@@ -158,21 +158,21 @@ func (c *snapshotArtifactCapture) captureWIP(ctx context.Context) (failed bool, 
 }
 
 // captureHomeState saves the agent's conversation and harness state.
+var snapshotHomeSourceForCapture = func(c *snapshotArtifactCapture) snapshotHomeSource {
+	if c.target != nil {
+		return containerSnapshotHomeSource{server: c.server, target: c.target}
+	}
+	return localSnapshotHomeSource{homeDir: os.UserHomeDir}
+}
+
 func (c *snapshotArtifactCapture) captureHomeState(ctx context.Context) {
 	nextLifecyclePhase(ctx, "home_capture")
 	stop := c.progress.heartbeat(ctx, "home-copy")
 	defer stop()
-	var source snapshotHomeSource = localSnapshotHomeSource{homeDir: os.UserHomeDir}
-	if c.target != nil {
-		source = containerSnapshotHomeSource{server: c.server, target: c.target}
-	}
+	source := snapshotHomeSourceForCapture(c)
 	limits := c.homeLimits
 	limits.archiveBytes = min(limits.archiveBytes, c.budget)
-	home, err := newSnapshotHomeArchiver(source, limits, c.conversation)
-	if err == nil {
-		err = home.captureRequired(ctx)
-		c.manifest.Skipped = append(c.manifest.Skipped, home.takeSkipped()...)
-	}
+	home, err := c.captureConsistentHome(ctx, source, limits)
 	if err != nil {
 		if home != nil {
 			home.discard()
@@ -181,6 +181,7 @@ func (c *snapshotArtifactCapture) captureHomeState(ctx context.Context) {
 		return
 	}
 	c.home = home
+	c.manifest.Skipped = append(c.manifest.Skipped, home.takeSkipped()...)
 	c.budget -= home.size()
 }
 

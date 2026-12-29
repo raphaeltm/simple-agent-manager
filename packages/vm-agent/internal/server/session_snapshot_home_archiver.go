@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -247,7 +248,14 @@ func (a *snapshotHomeArchiver) saveGroups(ctx context.Context, root snapshotArch
 			return nil
 		}
 		delete(owner, rel) // A second entry of the same name would make the archive invalid.
-		return saver.add(index, snapshotArchiveName(root.logicalName, rel), header, body)
+		record := &snapshotRecordReader{Reader: body}
+		if err := saver.add(index, snapshotArchiveName(root.logicalName, rel), header, record); err != nil {
+			return err
+		}
+		if !optional && a.conversation.owns(rel) && strings.HasSuffix(rel, ".jsonl") && record.read > 0 && record.read == header.Size && record.last != '\n' {
+			return fmt.Errorf("%w: incomplete conversation record in %q", errSnapshotHomeChanged, rel)
+		}
+		return nil
 	})
 	if errors.Is(streamErr, errSnapshotArchiveWrite) {
 		return streamErr

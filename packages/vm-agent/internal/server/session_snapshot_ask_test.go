@@ -313,8 +313,8 @@ func TestStagedCredentialOverTheLimitIsNotReported(t *testing.T) {
 func TestSubagentFilesBelongToTheConversation(t *testing.T) {
 	forEachSnapshotRuntime(t, compressedSnapshotConfig(12*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
 		trip.agentType = "claude-code"
-		subagent := incompressible(1, 9*testMiB)
-		writeNestedHomeFile(t, trip.home, ".claude/projects/-w/acp-1.jsonl", "conversation")
+		subagent := incompressible(1, 9*testMiB) + "\n"
+		writeNestedHomeFile(t, trip.home, ".claude/projects/-w/acp-1.jsonl", "conversation\n")
 		writeNestedHomeFile(t, trip.home, ".claude/projects/-w/acp-1/subagents/agent-7.jsonl", subagent)
 		writeNestedHomeFile(t, trip.home, ".claude/projects/-w/acp-0.jsonl", incompressible(2, 8*testMiB))
 		manifest := trip.mustSleepCompletely()
@@ -376,7 +376,7 @@ func TestOldConversationsMakeRoomForThisOne(t *testing.T) {
 		t.Run(harness.agentType, func(t *testing.T) {
 			forEachSnapshotRuntime(t, compressedSnapshotConfig(12*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
 				trip.agentType = harness.agentType
-				current := incompressible(1, 10*testMiB)
+				current := incompressible(1, 10*testMiB) + "\n"
 				writeNestedHomeFile(t, trip.home, harness.current, current)
 				writeNestedHomeFile(t, trip.home, harness.old, incompressible(2, 9*testMiB))
 				writeNestedHomeFile(t, trip.home, "keep/plan.md", "plan")
@@ -398,8 +398,8 @@ func TestEveryRolloutOfTheCodexThreadIsTheConversation(t *testing.T) {
 	forEachSnapshotRuntime(t, compressedSnapshotConfig(12*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
 		const dir = ".codex/sessions/2026/12/"
 		first, current, other := dir+"rollout-2026-12-25-acp-1.jsonl", dir+"rollout-2026-12-26-acp-1_7.jsonl", dir+"rollout-2026-12-24-acp-12.jsonl"
-		content := incompressible(1, 10*testMiB)
-		writeNestedHomeFile(t, trip.home, first, "first part")
+		content := incompressible(1, 10*testMiB) + "\n"
+		writeNestedHomeFile(t, trip.home, first, "first part\n")
 		writeNestedHomeFile(t, trip.home, current, content)
 		writeNestedHomeFile(t, trip.home, other, incompressible(2, 9*testMiB))
 		manifest := trip.mustSleepCompletely()
@@ -407,7 +407,7 @@ func TestEveryRolloutOfTheCodexThreadIsTheConversation(t *testing.T) {
 			t.Fatalf("left out %q, want only the other thread", got)
 		}
 		home := trip.wake()
-		assertStartupPreservedFile(t, filepath.Join(home, first), "first part")
+		assertStartupPreservedFile(t, filepath.Join(home, first), "first part\n")
 		assertStartupPreservedFile(t, filepath.Join(home, current), content)
 	})
 }
@@ -416,7 +416,7 @@ func TestOldConversationOverThePerFileLimitDoesNotCostTheSleep(t *testing.T) {
 	settings := compressedSnapshotConfig(64*testMiB, 64*testMiB)
 	settings["entryThresholdBytes"] = 8 * testMiB
 	forEachSnapshotRuntime(t, settings, func(t *testing.T, trip *sleepRoundTrip) {
-		writeNestedHomeFile(t, trip.home, ".codex/sessions/rollout-acp-1.jsonl", "conversation")
+		writeNestedHomeFile(t, trip.home, ".codex/sessions/rollout-acp-1.jsonl", "conversation\n")
 		writeNestedHomeFile(t, trip.home, ".codex/sessions/rollout-old.jsonl", incompressible(1, 9*testMiB))
 		manifest := trip.mustSleepCompletely()
 		if got := leftOutPaths(manifest.LeftOut); !slices.Equal(got, []string{"~/.codex/sessions/rollout-old.jsonl"}) || len(importantLeftOut(manifest)) != 0 {

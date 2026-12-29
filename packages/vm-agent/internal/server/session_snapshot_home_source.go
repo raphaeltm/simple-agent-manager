@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -76,7 +77,7 @@ func (c containerSnapshotHomeSource) inventory(ctx context.Context, root snapsho
 func (c containerSnapshotHomeSource) stream(ctx context.Context, root snapshotArchiveRoot, rels []string, tolerant bool, visit snapshotEntryVisitor) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd, err := c.server.workspaceExecCommand(ctx, c.target.containerID, c.target.user, c.target.workDir, containerSnapshotTarArgs(root.path, tolerant)...)
+	cmd, err := c.server.workspaceExecCommandWithEnv(ctx, c.target.containerID, c.target.user, c.target.workDir, []string{"LC_ALL=C"}, containerSnapshotTarArgs(root.path, tolerant)...)
 	if err != nil {
 		return err
 	}
@@ -101,6 +102,13 @@ func (c containerSnapshotHomeSource) stream(ctx context.Context, root snapshotAr
 		cancel()
 	}
 	waitErr := cmd.Wait()
+	// Do not accept tar exit 1. Its partial archive is unusable, but a fresh attempt can
+	// succeed after the harness stops writing. Other tar errors remain ordinary failures.
+	var exit *exec.ExitError
+	if !tolerant && errors.As(waitErr, &exit) && exit.ExitCode() == 1 &&
+		(strings.Contains(stderr.String(), "file changed as we read it") || strings.Contains(stderr.String(), "File shrank by")) {
+		return fmt.Errorf("%w: archive container snapshot root %q: %w: %s", errSnapshotHomeChanged, root.logicalName, waitErr, strings.TrimSpace(stderr.String()))
+	}
 	if readErr != nil {
 		if waitErr != nil && !errors.Is(readErr, errSnapshotArchiveWrite) {
 			return fmt.Errorf("archive container snapshot root %q: %w: %s", root.logicalName, readErr, strings.TrimSpace(stderr.String()))
@@ -349,7 +357,7 @@ func (l localSnapshotHomeSource) stream(ctx context.Context, root snapshotArchiv
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := streamLocalSnapshotEntry(ctx, filepath.Join(root.path, filepath.FromSlash(rel)), rel, visit); err != nil {
+		if err := streamLocalSnapshotEntry(ctx, filepath.Join(root.path, filepath.FromSlash(rel)), rel, tolerant, visit); err != nil {
 			if tolerant && !errors.Is(err, errSnapshotArchiveWrite) && ctx.Err() == nil {
 				continue
 			}
@@ -359,7 +367,7 @@ func (l localSnapshotHomeSource) stream(ctx context.Context, root snapshotArchiv
 	return nil
 }
 
-func streamLocalSnapshotEntry(ctx context.Context, path, rel string, visit snapshotEntryVisitor) error {
+func streamLocalSnapshotEntry(ctx context.Context, path, rel string, tolerant bool, visit snapshotEntryVisitor) error {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return err
@@ -375,11 +383,34 @@ func streamLocalSnapshotEntry(ctx context.Context, path, rel string, visit snaps
 		return err
 	}
 	defer file.Close()
+	before, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if !tolerant && (!os.SameFile(info, before) || info.Size() != before.Size() || !info.ModTime().Equal(before.ModTime())) {
+		return fmt.Errorf("%w: %q replaced before reading", errSnapshotHomeChanged, rel)
+	}
 	header := &tar.Header{Typeflag: tar.TypeReg, Mode: int64(info.Mode().Perm()), ModTime: info.ModTime(), Size: info.Size()}
 	// A log can grow or shrink while it is read. tar pins the size in the header, so read
 	// exactly that much, padding a shortened file the way GNU tar does.
 	body := io.LimitReader(io.MultiReader(&contextReader{ctx: ctx, reader: file}, zeroReader{}), info.Size())
-	return visit(rel, header, body)
+	if err := visit(rel, header, body); err != nil {
+		return err
+	}
+	if !tolerant {
+		after, err := file.Stat()
+		if err != nil {
+			return err
+		}
+		current, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if !os.SameFile(before, current) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
+			return fmt.Errorf("%w: %q changed while reading", errSnapshotHomeChanged, rel)
+		}
+	}
+	return nil
 }
 
 type contextReader struct {

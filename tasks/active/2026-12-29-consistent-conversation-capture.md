@@ -14,9 +14,9 @@ Proposed approach: discard and rebuild required HOME on a recognized consistency
 
 ## Checklist
 
-- [ ] Reproduce current main through hibernate capture for Claude and Codex, container and standalone.
-- [ ] Check bounded consistency model and connect its properties to real tests.
-- [ ] Implement shared deadline-bounded retry, mutation detection and record-boundary guard.
+- [x] Reproduce current main through hibernate capture for Claude and Codex, container and standalone.
+- [x] Check bounded consistency model and connect its properties to real tests.
+- [x] Implement shared deadline-bounded retry, mutation detection and record-boundary guard.
 - [ ] Test append then pause, partial last record then completion, continuous mutation, read failures, cancellation and cleanup. Restore and compare exact transcript.
 - [ ] Run regression tests against old code and fixed code; retain changing-required-state refusal.
 - [ ] Validate configuration, documentation, build, lint and relevant suites.
@@ -30,3 +30,23 @@ Proposed approach: discard and rebuild required HOME on a recognized consistency
 Available/none capture restores a valid transcript without a torn last record after writes pause, for both agent layouts and runtimes. Required state that never stabilizes still fails within the documented bound. PR must show throughput arithmetic at the outer probable input limit, including retry waits, and executed test results.
 
 After the owner-approved release, check privately that incident signature a637426a8a6d5a19 gains no new "changed while being read" occurrences on the new agent release. An absence of traffic is inconclusive. Keep idea 01MA0FNKXS9MQERAQJSVG9Z7DP open until the fix ships and recurrence stops. Do not copy raw operational data into public artifacts.
+
+## Correctness evidence
+
+Before implementation: TLC 2026.12.27.014309, Java 17.0.21, `java -cp tla2tools.jar tlc2.TLC -workers 1 -config HomeCapture.cfg HomeCapture.tla`: PASS, 293 generated / 146 distinct states, depth 13, no queued states, no deadlock or invariant/liveness error. Model and configs: `packages/vm-agent/internal/server/testdata/home_capture_consistency/`. `HomeCaptureUnsafe.cfg` deliberately accepts unchecked reads and fails `Consistent` in five states: begin → append → accept dirty read → publish. Stable input reaches publish, so the safety check is nonvacuous.
+
+Scope: one required transcript, three bounded append/complete edges, three abstract deadline ticks. `Check` models successful tar exit or the local post-read metadata check plus newline boundary. A write after `Check` does not invalidate already captured bytes. Fair execution of reads/retries and a progressing deadline clock match the process/context contract. Payload bytes, multiple files, filesystem metadata behavior and actual time are outside the model; real capture/restore tests cover those boundaries. A finite model does not verify the implementation.
+
+| Property | Enforcement | Regression |
+| --- | --- | --- |
+| Only consistent complete records publish | required stream refuses tar errors / local changed identity,size,mtime; owned active JSONL requires final newline | `TestSleepRetriesAConversationThatGrowsDuringCapture`, `TestSleepWaitsForTheLastConversationRecord` |
+| Permanent inconsistency terminates visibly | extra retry deadline begins once at first failure; parent deadline wins; failed archive discarded | `TestSleepRefusesConversationStateThatNeverStabilizes` |
+| No attempt leaks committed groups or metadata | fresh archiver and inventory per retry; discard before next attempt | exact restored bytes, one temp archive per attempt and none after refusal |
+
+Eight new success cases failed on old behavior before implementation: both layouts' container cases produced degraded/home-skipped with tar mutation; standalone accepted the older prefix and never retried. After implementation those eight cases passed (6.869 s). The old changing-required-state rejection test remains unchanged. Full test/review/staging results will be added when complete.
+
+## Work bounds (rule 81)
+
+The first required capture keeps the existing operation deadline (default 15 min). Only a recognized consistency failure starts `SESSION_SNAPSHOT_HOME_RETRY_TIMEOUT` (agent default 30 s). `SESSION_SNAPSHOT_HOME_RETRY_INTERVAL` (default 250 ms) waits between attempts; there is no attempt count cap. Each attempt re-inventories and rereads required harness state only, in batches, never repository history or optional HOME. No failed attempt uploads HOME. The parent deadline wins, and container pipe cleanup retains the existing callback timeout (`WaitDelay`, default 5 s).
+
+At the default outer save limits (1 GiB encoded / 2 GiB uncompressed), a fresh full 2 GiB reread needs about 68.8 MiB/s to fit a 30 s retry window after its 250 ms wait; a 128 MiB transcript needs about 4.3 MiB/s. Slower or continuously changing required state fails visibly; no promise of success without enough quiet time. After the first detected failure, wall time is bounded by the smaller remaining operation deadline / 30 s, plus up to the existing 5 s container pipe cleanup and local filesystem call latency. The existing total operation remains 15 min; retries cannot renew it. Operators can tune the VM-agent process settings for slower storage. Progress heartbeats continue over the whole retry window. Successful consistency does not imply a save that exceeds the unchanged byte limit fits.
