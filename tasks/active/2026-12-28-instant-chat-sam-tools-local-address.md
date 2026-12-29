@@ -43,9 +43,11 @@ agent receives only a token-less local address.
 
 - [x] Platform facts recorded (idea): availability, limits (plain-HTTP only at our
       compat date, 100 MiB outbound body), cost per call. (done on idea)
-- [ ] Minimal kill-switched interception deployed to staging and verified on one real
+- [x] Minimal kill-switched interception deployed to staging and verified on one real
       Instant chat (token attached outside; per-instance isolation; fails closed with
       no intercept) BEFORE building the MCP routing on top. Report result.
+      The first exercise was reported and the routing built after it. The no-registration case was
+      proven later, on e21983144 (see the log), so the order was not kept for that one point.
 
 ### Control plane
 
@@ -55,9 +57,11 @@ agent receives only a token-less local address.
       Authorization, forward through the loopback binding (fixed in 0b35f132f).
 - [x] Session-id-in-address validated against the container's own sessions; foreign
       session refused with non-disclosing not-found.
-- [ ] Register interception at every container start and on Durable Object rebuild
+- [x] Register interception at every container start and on Durable Object rebuild
       while the container runs; never rely on it surviving. No interception -> SAM
-      tools withheld (never fall back to delivering a token).
+      tools withheld (never fall back to delivering a token). The Container SDK does it once the
+      class carries `outboundByHost`; tested with the installed SDK and the exported class in
+      `apps/api/tests/unit/durable-objects/vm-agent-container-interception.test.ts`.
 - [x] Forward only the MCP paths (`/mcp`, `/mcp/webhook-claims/...`); strip response
       credentials; manual redirect; always check the host.
 - [x] (no caching added) Per-isolate caching only for values stable between rotations (cannot outlive a
@@ -88,7 +92,8 @@ agent receives only a token-less local address.
 
 - [x] Attack test: a container naming a foreign session gets nothing; owner control
       passes; deleting the check fails the attack test.
-- [ ] Interception registered before any session work; fails closed with no intercept.
+- [x] Interception registered before any session work (the test above: before the container
+      starts); fails closed with no intercept (live on staging2, e21983144).
 - [x] Rollout: old agent image (no capability) keeps the current path; new image gets
       the token-less path. Kill-switch OFF path tested (start, added session, wake).
 - [x] vm-agent: internal http host accepted only with the capability; rejected
@@ -125,6 +130,15 @@ agent receives only a token-less local address.
 
 Notes:
 
+- Round trips per SAM tools call. Before: one request from the container to `/mcp`. Now: the same,
+  plus one Durable Object call, one storage read and one loopback request. Per first start: one
+  settings read, one capability check of the agent, one call that records the token. Per added
+  session: one settings read, one call asking whether a token is held, the capability check only if
+  none is, one call that records the token. A wake adds one settings read and storage only.
+- Undoing it: the setting stops new starts, wakes and added sessions from using the address. It does
+  not remove the interception itself, which the class registers whatever the setting says; if that
+  registration ever failed, Instant containers would not start and the way back is a revert.
+- Token renewal for Instant chats is a follow-up: idea 01MAVHBM66HWR2MZ2EZGP0MKH1.
 - Token lifetime: the token idles out after 8 hours unused and ends 24 hours after it was issued.
   Nothing renews it for Instant, on main as here; a wake issues a new one. In a chat awake for longer
   each call fails with the reason and what to do (`SAM_TOOLS_SIGN_IN_ENDED`), and the Durable Object

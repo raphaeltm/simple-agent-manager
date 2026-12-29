@@ -342,8 +342,14 @@ describe('SAM tools auth on wake', () => {
   });
   afterEach(() => settings.sqlite.close());
 
-  /** Wakes the container; returns every body sent into it and the one token SAM minted. */
-  async function wake(capabilities: Record<string, unknown>) {
+  /**
+   * Wakes the container; returns every body sent into it and the one token SAM minted.
+   * `running`: the previous container never went away, so the start finds it running.
+   */
+  async function wake(
+    capabilities: Record<string, unknown>,
+    { running = false, recorded = endedEntry as unknown[] } = {}
+  ) {
     const { fake, values } = makeRecoveryFake({
       capabilityResponse: Response.json({
         sessionRuntimeContract: { supported: true, version: 1 },
@@ -351,7 +357,11 @@ describe('SAM tools auth on wake', () => {
       }),
     });
     Object.assign(fake.env, settings.env);
-    values.set(SAM_TOOLS_AUTH_KEY, endedEntry);
+    values.set(SAM_TOOLS_AUTH_KEY, recorded);
+    fake.ctx.container.running = running;
+    fake.startRuntime.mockImplementation(async () => {
+      fake.ctx.container.running = true;
+    });
     let recordedAtCreate: unknown;
     const sent = new Map<string, string>();
     const containerFetch = fake.containerFetch.getMockImplementation()!;
@@ -407,12 +417,33 @@ describe('SAM tools auth on wake', () => {
     });
   });
 
-  it('the setting off gives the direct entry and records nothing', async () => {
+  it('a container still running on the address keeps it, whatever it answers now', async () => {
+    const { recordedAtCreate, sent, token } = await wake({}, { running: true });
+
+    expect(recordedAtCreate).toEqual([{ agentSessionId: 'agent-session-1', token }]);
+    expect(deliveredEntry(sent)).toEqual(internalEntry);
+    expect([...sent.values()].join()).not.toContain(token);
+  });
+
+  it('a container still running with nothing recorded is an older image: direct entry', async () => {
+    const { recordedAtCreate, sent, token } = await wake({}, { running: true, recorded: [] });
+
+    expect(recordedAtCreate).toEqual([]);
+    expect(deliveredEntry(sent)).toMatchObject({ url: 'https://api.example.test/mcp', token });
+  });
+
+  it.each([
+    ['a new container', false],
+    ['a container still running on the address', true],
+  ])('the setting off gives the direct entry and records nothing: %s', async (_name, running) => {
     await updateAdminSettings(settings.env, {
       changes: [{ name: 'chat.instantSamToolsLocalAddressEnabled', value: false }],
       actorUserId: 'admin',
     });
-    const { recordedAtCreate, sent, token } = await wake({ samToolsLocalAddress: true });
+    const { recordedAtCreate, sent, token } = await wake(
+      { samToolsLocalAddress: true },
+      { running }
+    );
 
     expect(recordedAtCreate).toEqual([]);
     expect(deliveredEntry(sent)).toMatchObject({ url: 'https://api.example.test/mcp', token });

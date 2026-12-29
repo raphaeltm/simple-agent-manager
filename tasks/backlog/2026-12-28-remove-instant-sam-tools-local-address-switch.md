@@ -26,7 +26,10 @@ placeholders). The switch is `true` by default.
       (`apps/api/src/services/instant-sam-tools-local-address.ts`), drop the switch read; keep
       the capability probe as the sole gate (the local address is emitted whenever the agent
       advertises `samToolsLocalAddress`).
-- [ ] Update the switch-off test in
+- [ ] Drop the second read of the switch, on the wake path: `isInstantSamToolsLocalAddressSwitchEnabled`
+      in `wakeFromSnapshot` (`apps/api/src/durable-objects/vm-agent-container.ts`), then the function.
+- [ ] Remove the switch-off tests of the resolver, the first start, an added session and the wake.
+      Search `apps/api/tests` for `instantSamToolsLocalAddressEnabled`; the resolver's own test is
       `apps/api/tests/unit/services/instant-sam-tools-local-address.test.ts`.
 - [ ] Remove the references to this task file from the switch comment and the resolver doc block.
 

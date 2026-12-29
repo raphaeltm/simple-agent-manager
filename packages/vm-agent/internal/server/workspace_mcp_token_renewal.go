@@ -15,8 +15,8 @@ package server
 // never leaves the machine, and tells SAM whether the workspace's slot qualifies.
 //
 // An Instant chat on the internal SAM tools address (acp.SamMcpEntryIsInternalHost) is not checked:
-// this agent has only a stand-in. Nothing renews the token its Durable Object holds; a wake issues
-// a new one. Past the lifetime SAM refuses the calls, and the Durable Object tells the coding agent
+// this agent has only a stand-in. Nothing renews the token its Durable Object holds (follow-up: idea
+// 01MAVHBM66HWR2MZ2EZGP0MKH1); a wake issues a new one. Past the lifetime SAM refuses the calls, and the Durable Object tells the coding agent
 // why and logs sam_tools.outbound_refused (sign_in_refused), in place of the warning recorded here.
 //
 // A renewed token is installed like a rotated one (installRotatedSessionMcpServers): the

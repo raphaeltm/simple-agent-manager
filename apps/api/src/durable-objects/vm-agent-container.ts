@@ -1006,6 +1006,10 @@ export class VmAgentContainer extends Container<Env> {
     }
     if (!context) return this.degradeRecovery(recovery, 'unexpected');
     const target = toRuntimeRecoveryTarget(config, context);
+    // Read before the start: a container that is still running with a recorded token has already
+    // shown SAM that it takes the internal address. A new container has to say so itself.
+    const runningOnInternalAddress =
+      this.ctx.container?.running === true && (await hasSamToolsAuth(this.ctx.storage));
 
     try {
       // The generations persistRuntimeRecovering rotated for this runtime: the previous
@@ -1066,10 +1070,11 @@ export class VmAgentContainer extends Container<Env> {
       const capabilities = await capabilityResponse.json();
       assertSessionRuntimeContractCapability(capabilities);
       // Wake the SAM tools through the token-less internal address only when the kill switch is on
-      // AND this live container (which may predate the capability during a rollout) advertises it.
-      // Both halves are re-evaluated here against this exact container, never assumed from a deploy.
+      // AND this live container (which may predate the capability during a rollout) advertises it,
+      // or already used it before this recovery. Both halves are re-evaluated here against this
+      // exact container, never assumed from a deploy.
       const samToolsInternalAddress =
-        capabilityAdvertisesSamToolsLocalAddress(capabilities) &&
+        (runningOnInternalAddress || capabilityAdvertisesSamToolsLocalAddress(capabilities)) &&
         (await isInstantSamToolsLocalAddressSwitchEnabled(this.env));
       await this.assertSourceTaskGuard(sourceTaskGuard);
       const restoreWorkspace = await loadInstantRestoreWorkspace(this.env, {
