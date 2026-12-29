@@ -167,6 +167,9 @@ func (p *containerProof) startSlot(id string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(layout.SlotDir(id), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Symlink(p.outside, filepath.Join(layout.SlotDir(id), "external-sentinel")); err != nil {
 		t.Fatal(err)
 	}
