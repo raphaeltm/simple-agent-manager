@@ -103,6 +103,22 @@ func TestKillLooksTwiceBeforeItSaysTheUserIsGone(t *testing.T) {
 	}
 }
 
+func TestKillSignalsTheUserEvenWhenLaunchdDoesNotAnswer(t *testing.T) {
+	procs := &onTheProcessList{running: map[int]int{4242: firstUserID + 3}}
+	procs.use(t)
+	wasBootOut, wasAll := bootOut, endAllAs
+	t.Cleanup(func() { bootOut, endAllAs = wasBootOut, wasAll })
+	bootOut = func(ctx context.Context, _ int) error { <-ctx.Done(); return ctx.Err() } // launchd waits
+	signalled := 0
+	endAllAs = func(context.Context, accountLauncher, int) { signalled++ }
+	if err := (accountLauncher{}).kill(t.Context(), 3); err != nil {
+		t.Fatalf("kill says %v", err)
+	}
+	if signalled == 0 || !slices.Contains(procs.ended, 4242) {
+		t.Errorf("kill signalled the user %d times and ended %v", signalled, procs.ended)
+	}
+}
+
 func TestKillThatRunsOutOfTimeDoesNotSayTheUserIsGone(t *testing.T) {
 	procs := &onTheProcessList{running: map[int]int{4242: firstUserID + 3}}
 	procs.use(t)

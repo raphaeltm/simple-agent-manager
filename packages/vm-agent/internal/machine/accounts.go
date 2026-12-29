@@ -32,7 +32,9 @@ const (
 	// killTimeout bounds kill: a user whose processes outlast it is not cleared, and its number is not
 	// given to another chat.
 	killTimeout = 20 * time.Second
-	killPause   = 100 * time.Millisecond
+	// bootoutTimeout bounds launchd's stop of the user's jobs, before killTimeout starts.
+	bootoutTimeout = 5 * time.Second
+	killPause      = 100 * time.Millisecond
 	// killAllTimeout bounds the user's own kill -1.
 	killAllTimeout = 2 * time.Second
 	shareTimeout   = 10 * time.Second
@@ -399,10 +401,14 @@ func trimLog(path string) {
 // killTimeout, and says the user is gone only when two lists in a row hold none of its processes:
 // a process that forks and ends at once can be missing from one.
 func (a accountLauncher) kill(ctx context.Context, number int) error {
+	id := firstUserID + number
+	// launchd may wait for a job that ignores the signal to stop, so this has a bound of its own and the
+	// loop below always gets its time.
+	stop, stopped := context.WithTimeout(ctx, bootoutTimeout)
+	_ = bootOut(stop, id)
+	stopped()
 	ctx, cancel := context.WithTimeout(ctx, killTimeout)
 	defer cancel()
-	id := firstUserID + number
-	_ = command(ctx, "/bin/launchctl", "bootout", "user/"+strconv.Itoa(id))
 	for empty := 0; empty < 2; {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("processes of %s may still run: %w", accountName(number), err)
@@ -427,9 +433,13 @@ func (a accountLauncher) kill(ctx context.Context, number int) error {
 	return nil
 }
 
-// userProcesses lists the processes of a user, endProcess ends one, endAllAs signals as the user,
-// and processUsers lists the user IDs of all processes; tests replace them.
+// bootOut takes the user's jobs from launchd, userProcesses lists the processes of a user, endProcess
+// ends one, endAllAs signals as the user, and processUsers lists the user IDs of all processes; tests
+// replace them.
 var (
+	bootOut = func(ctx context.Context, id int) error {
+		return command(ctx, "/bin/launchctl", "bootout", "user/"+strconv.Itoa(id))
+	}
 	processUsers  = usersOfProcesses
 	userProcesses = processesOf
 	endProcess    = endProcessOf
