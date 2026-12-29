@@ -1,0 +1,168 @@
+//go:build linux
+
+package server
+
+import (
+	"database/sql"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"syscall"
+	"testing"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/workspace/vm-agent/internal/config"
+	"github.com/workspace/vm-agent/internal/persistence"
+	"github.com/workspace/vm-agent/internal/statefiles"
+)
+
+// These tests read files as another account, which needs root. CI runs them as root in VM Agent
+// Test, where SAM_REQUIRE_ROOT_TESTS=1 turns a skip into a failure.
+func stateFilesNobody(t *testing.T) *user.User {
+	t.Helper()
+	if os.Geteuid() != 0 {
+		if os.Getenv("SAM_REQUIRE_ROOT_TESTS") == "1" {
+			t.Fatal("state file tests need root")
+		}
+		t.Skip("state file tests need root")
+	}
+	u, err := user.Lookup("nobody")
+	if err != nil {
+		t.Fatalf("look up nobody: %v", err)
+	}
+	// The agent runs under the usual umask; files SQLite creates would otherwise be 0644.
+	old := syscall.Umask(0o022)
+	t.Cleanup(func() { syscall.Umask(old) })
+	return u
+}
+
+// stateFolder is /var/lib/vm-agent as cloud-init leaves it (mkdir -p: 0755), inside a folder
+// other accounts can pass through.
+func stateFolder(t *testing.T) string {
+	t.Helper()
+	base, err := os.MkdirTemp("", "sam-state-files-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	if err := os.Chmod(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(base, "vm-agent")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func runAsNobody(t *testing.T, u *user.User, argv ...string) bool {
+	t.Helper()
+	uid, _ := strconv.Atoi(u.Uid)
+	gid, _ := strconv.Atoi(u.Gid)
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = "/"
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{uint32(gid)}}}
+	return cmd.Run() == nil
+}
+
+// startAgentStores does what an agent start does with the state folder: secure it (main), open
+// the state store (openServerPersistence) and a chat's message database (openSQLiteDB), and
+// write to both so SQLite keeps its side files.
+func startAgentStores(t *testing.T, dir string) (*persistence.Store, *sql.DB, string) {
+	t.Helper()
+	cfg := &config.Config{PersistenceDBPath: filepath.Join(dir, "state.db")}
+	if err := statefiles.Secure(dir); err != nil {
+		t.Fatalf("secure: %v", err)
+	}
+	store, err := openServerPersistence(cfg, nil)
+	if err != nil {
+		t.Fatalf("open state store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.UpsertWorkspaceMetadata(persistence.WorkspaceMetadata{WorkspaceID: "ws-1", Repository: "o/r"}); err != nil {
+		t.Fatalf("write state store: %v", err)
+	}
+	msgPath := messageReporterDBPath(cfg.PersistenceDBPath, "ws-1")
+	msgDB, err := openSQLiteDB(msgPath)
+	if err != nil {
+		t.Fatalf("open message database: %v", err)
+	}
+	t.Cleanup(func() { _ = msgDB.Close() })
+	if _, err := msgDB.Exec(`CREATE TABLE IF NOT EXISTS probe (body TEXT); INSERT INTO probe VALUES ('hello')`); err != nil {
+		t.Fatalf("write message database: %v", err)
+	}
+	return store, msgDB, msgPath
+}
+
+func assertPrivateToAgent(t *testing.T, nobody *user.User, dir, msgPath string) {
+	t.Helper()
+	files := []string{"state.db", "state.db-wal", "state.db-shm", filepath.Base(msgPath), filepath.Base(msgPath) + "-wal", filepath.Base(msgPath) + "-shm"}
+	for _, name := range files {
+		path := filepath.Join(dir, name)
+		if _, err := os.Lstat(path); err != nil {
+			t.Fatalf("liveness: %s should exist while the stores are open: %v", name, err)
+		}
+		if runAsNobody(t, nobody, "cat", path) {
+			t.Errorf("another account can read %s", name)
+		}
+	}
+	if runAsNobody(t, nobody, "ls", dir) {
+		t.Error("another account can list the state folder")
+	}
+	if !runAsNobody(t, nobody, "test", "-x", dir) {
+		t.Error("the state folder must stay passable, for folders inside it other accounts need")
+	}
+}
+
+func TestStateFiles_FreshStartKeepsDatabasesAndSideFilesPrivate(t *testing.T) {
+	nobody := stateFilesNobody(t)
+	dir := stateFolder(t)
+	store, msgDB, msgPath := startAgentStores(t, dir)
+	assertPrivateToAgent(t, nobody, dir, msgPath)
+
+	// Owner path: the agent still reads and writes both.
+	if meta, err := store.GetWorkspaceMetadata("ws-1"); err != nil || meta == nil || meta.Repository != "o/r" {
+		t.Fatalf("agent cannot read its state store: %v %v", meta, err)
+	}
+	var body string
+	if err := msgDB.QueryRow(`SELECT body FROM probe`).Scan(&body); err != nil || body != "hello" {
+		t.Fatalf("agent cannot read its message database: %q %v", body, err)
+	}
+}
+
+// A node whose earlier agent left its databases at SQLite's default modes: the next start makes
+// them private, and the agent keeps what they hold.
+func TestStateFiles_RestartOverLooseFilesMakesThemPrivate(t *testing.T) {
+	nobody := stateFilesNobody(t)
+	dir := stateFolder(t)
+	msgPath := messageReporterDBPath(filepath.Join(dir, "state.db"), "ws-1")
+	for _, path := range []string{filepath.Join(dir, "state.db"), msgPath} {
+		// Opened the way agents did before: SQLite creates everything 0644.
+		db, err := sql.Open("sqlite", "file:"+path+"?cache=shared&mode=rwc&_journal_mode=WAL")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS old (v TEXT); INSERT INTO old VALUES ('kept')`); err != nil {
+			t.Fatal(err)
+		}
+		info, _ := os.Stat(path + "-wal")
+		if info == nil || info.Mode().Perm() != 0o644 {
+			t.Fatalf("precondition: an old agent's %s-wal should be 0644, got %v", filepath.Base(path), info)
+		}
+		// Leave the side files behind, as a killed agent does.
+		defer db.Close()
+	}
+	if !runAsNobody(t, nobody, "cat", msgPath) {
+		t.Fatal("precondition: the loose message database should be readable before the fix runs")
+	}
+
+	_, msgDB, _ := startAgentStores(t, dir)
+	assertPrivateToAgent(t, nobody, dir, msgPath)
+	var v string
+	if err := msgDB.QueryRow(`SELECT v FROM old`).Scan(&v); err != nil || v != "kept" {
+		t.Fatalf("agent lost what its message database held: %q %v", v, err)
+	}
+}

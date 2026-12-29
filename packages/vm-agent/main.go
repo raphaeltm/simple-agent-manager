@@ -41,6 +41,7 @@ func main() {
 	}
 
 	slog.Info("Configuration loaded", "node", cfg.NodeID, "port", cfg.Port, "role", cfg.Role)
+	secureStateFiles(cfg)
 
 	// Branch on node role
 	if cfg.IsDeploymentMode() {

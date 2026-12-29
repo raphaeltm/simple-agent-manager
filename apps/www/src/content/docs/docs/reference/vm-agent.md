@@ -379,12 +379,31 @@ still sets up the server finishes that first, or is ended after 90 seconds.
 If the agent ends while it clones a repository, the next build of that workspace clones again
 (`packages/vm-agent/internal/bootstrap/bootstrap.go:ensureRepositoryReady`).
 
+### Private state files
+
+At every start, before any store opens, the agent tightens its state folder, the folder of
+`PERSISTENCE_DB_PATH` (`secureStateFiles` in `packages/vm-agent/state_files.go`, `Secure` in
+`packages/vm-agent/internal/statefiles/statefiles.go`):
+
+- The folder loses its read and write permission for other accounts, so they can pass through it
+  to a folder they need but cannot list it.
+- Every file directly in it becomes readable and writable by its owner only.
+- The resource-history and diagnostic spool folders (`RESOURCE_HISTORY_SPOOL_DIR`,
+  `ERROR_REPORT_SPOOL_DIR`) become private with everything in them.
+
+It never adds a permission, follows no links, and refuses a shared folder such as `/tmp`. Other
+folders inside, such as the devcontainer image cache, keep their own modes. Each SQLite database
+is created at mode `0600` before it is first opened, and SQLite gives the side files it creates
+later (`-wal`, `-shm`) the same mode (`PrepareSQLite` in the same file). The agent logs the
+resulting modes at start ("Agent state file modes"), without reading any file. A file it cannot
+change is logged as an error and the agent starts anyway.
+
 ### Durable workspace credential encryption
 
 Managed agents using a callback file pin their existing boot-derived workspace
 credential encryption key in `<PERSISTENCE_DB_PATH>.callback-key` (normally
 `/var/lib/vm-agent/state.db.callback-key`). This is a private host file at mode
-`0600`, under the persistence directory (created with mode `0700` on fresh nodes). It contains key bytes,
+`0600`, under the persistence directory (see [Private state files](#private-state-files)). It contains key bytes,
 not another bearer token. Existing encrypted workspace credentials remain
 unchanged when the node callback file rotates. The key is pinned from the boot
 credential before callbacks start, then lives as long as that host's database;
