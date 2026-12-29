@@ -25,7 +25,7 @@ Cause, from reading the code; the stored error text is redacted, so it is not co
 - The replacement, a Durable Object counter, is used only after an activation record exists
   (`docs/architecture/reliability-c-storage-rollout.md`). staging2 has no such record. The record is
   published only by a GitHub workflow that someone starts by hand (`reliability-storage-activation.yml`);
-no migration, deploy step or installer step creates it.
+  no migration, deploy step or installer step creates it.
 
 Not checked: whether production and `staging` have the record.
 
