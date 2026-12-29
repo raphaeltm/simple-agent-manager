@@ -16,6 +16,7 @@ import {
   updateWatch,
 } from '@simple-agent-manager/project-data/internal/do/project-standing-watches-storage';
 import type { Env } from '@simple-agent-manager/project-data/internal/do/types';
+import { PROJECT_EVENT_SCHEDULE_RETAINED_WINDOW_MS } from '@simple-agent-manager/shared';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -54,9 +55,9 @@ function fixture(overrides: ProjectEventScheduleEnv = {}) {
     agentProfileId: null,
     skillId: null,
   };
-  const scheduleRequest = (key: string) => ({
+  const scheduleRequest = (key: string, at = now) => ({
     action,
-    dueAt: now + 60_000,
+    dueAt: at + 60_000,
     displayTimezone: 'UTC',
     idempotencyKey: key,
   });
@@ -65,24 +66,24 @@ function fixture(overrides: ProjectEventScheduleEnv = {}) {
     filter: { version: 1, source: 'github' },
     idempotencyKey: key,
   });
-  const create = (key: string) =>
+  const create = (key: string, at = now) =>
     db.transaction(() =>
       createSchedule(
         sql,
         env,
         'project',
         { userId: 'user', chatSessionId: null },
-        scheduleRequest(key),
-        now
+        scheduleRequest(key, at),
+        at
       )
     )();
-  const watch = (key: string) =>
-    db.transaction(() => createWatch(sql, env, 'project', 'user', watchRequest(key), now))();
+  const watch = (key: string, at = now) =>
+    db.transaction(() => createWatch(sql, env, 'project', 'user', watchRequest(key), at))();
   return { db, sql, env, now, create, watch };
 }
 
 describe('schedule retained capacity and executable input', () => {
-  it('cancelled schedules consume retained capacity while replays and other projects remain available', () => {
+  it('recently cancelled schedules still count while replays and other projects remain available', () => {
     const f = fixture();
     for (const key of ['first', 'second']) {
       const created = f.create(key);
@@ -90,7 +91,7 @@ describe('schedule retained capacity and executable input', () => {
         cancelSchedule(f.sql, f.env, 'project', created.schedule.id, { expectedVersion: 1 }, f.now)
       )();
     }
-    expect(() => f.create('third')).toThrow('Retained schedule capacity reached');
+    expect(() => f.create('third')).toThrow('Too many schedules created in the last 24 hours');
     expect(f.create('first')).toMatchObject({ idempotent: true, schedule: { state: 'cancelled' } });
     expect(() =>
       createSchedule(
@@ -109,7 +110,7 @@ describe('schedule retained capacity and executable input', () => {
     ).not.toThrow();
   });
 
-  it('revoked watches consume retained capacity without breaking idempotency', () => {
+  it('recently revoked watches still count without breaking idempotency', () => {
     const f = fixture();
     for (const key of ['first', 'second']) {
       const created = f.watch(key);
@@ -117,8 +118,44 @@ describe('schedule retained capacity and executable input', () => {
         revokeWatch(f.sql, f.env, 'project', created.watch.id, { expectedVersion: 1 }, f.now)
       )();
     }
-    expect(() => f.watch('third')).toThrow('Retained standing watch capacity reached');
+    expect(() => f.watch('third')).toThrow(
+      'Too many standing watches created in the last 24 hours'
+    );
     expect(f.watch('first')).toMatchObject({ idempotent: true, watch: { state: 'revoked' } });
+  });
+
+  it('finished schedules and watches older than the window no longer block new ones', () => {
+    const f = fixture();
+    for (const key of ['first', 'second']) {
+      const schedule = f.create(key).schedule;
+      const watch = f.watch(key).watch;
+      f.db.transaction(() => {
+        cancelSchedule(f.sql, f.env, 'project', schedule.id, { expectedVersion: 1 }, f.now);
+        revokeWatch(f.sql, f.env, 'project', watch.id, { expectedVersion: 1 }, f.now);
+      })();
+    }
+    const justBefore = f.now + PROJECT_EVENT_SCHEDULE_RETAINED_WINDOW_MS - 1;
+    expect(() => f.create('third', justBefore)).toThrow('Too many schedules created');
+    expect(() => f.watch('third', justBefore)).toThrow('Too many standing watches created');
+
+    const later = f.now + PROJECT_EVENT_SCHEDULE_RETAINED_WINDOW_MS;
+    expect(f.create('third', later)).toMatchObject({ changed: true, idempotent: false });
+    expect(f.watch('third', later)).toMatchObject({ changed: true, idempotent: false });
+    // The old records are still there, so a repeated create still finds the first result.
+    expect(f.create('first')).toMatchObject({ idempotent: true, schedule: { state: 'cancelled' } });
+    expect(f.db.prepare('SELECT id FROM project_schedules').all()).toHaveLength(3);
+  });
+
+  it('open schedules and watches older than the window stay bounded by the active limits', () => {
+    const f = fixture({
+      PROJECT_EVENT_SCHEDULE_MAX_SCHEDULES: '1',
+      PROJECT_EVENT_SCHEDULE_MAX_WATCHES: '1',
+    });
+    f.create('first');
+    f.watch('first');
+    const later = f.now + 2 * PROJECT_EVENT_SCHEDULE_RETAINED_WINDOW_MS;
+    expect(() => f.create('second', later)).toThrow('Active schedule capacity reached');
+    expect(() => f.watch('second', later)).toThrow('Standing watch capacity reached');
   });
 
   it('preserves the independent active capacity limit', () => {
