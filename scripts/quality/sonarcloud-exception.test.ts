@@ -175,11 +175,11 @@ describe('an exception belongs to one head commit', () => {
 
   it('parses a hostile comment from anyone in linear time', async () => {
     const hostile = `SonarCloud exception: ${' '.repeat(60_000)}x\nCommit:${' '.repeat(60_000)}x`;
-    const keyed = `a:${' '.repeat(60_000)}b${' '.repeat(60_000)}`;
+    const keyed = `a:${' '.repeat(60_000)}b${' '.repeat(60_000)}\na${' '.repeat(60_000)}b\n${'a, '.repeat(30_000)}`;
     const comments = Array.from({ length: 20 }, (_, i) =>
       comment({
         login: 'stranger',
-        body: i % 2 ? hostile : `${keyed}\n${hostile}`,
+        body: i % 2 ? hostile : `${hostile}\n${keyed}`,
         createdAt: `2026-12-29T11:${String(i).padStart(2, '0')}:00Z`,
       })
     );
@@ -302,6 +302,22 @@ describe('"finding incorrect": every failed condition and finding needs its own 
     );
     // The whole text is shown, quoted, for the reader to judge.
     expect(result.output).toContain('>     AaLARsj01zgZ-uHyrrEe: the cipher here only decodes');
+    // An accepted exception does not tell the reader to fix and push.
+    expect(result.output).not.toContain('Fix the findings');
+  });
+
+  it('one line may name several findings with one cause; each key still appears once', async () => {
+    const shared =
+      'AaLARsj01zgZ-uHyrrEe, `AaLARs2y1zgZ-uHyrrEf`: both are the same generated fixture table, copied twice';
+    accepted(await runGate(securityRed([COND, shared])));
+    // A key named on two lines is refused, even with different reasons.
+    ignoredBecause(
+      await runGate(securityRed([COND, shared, ISSUE1])),
+      'each key must appear on one line only; named again: AaLARsj01zgZ-uHyrrEe'
+    );
+    // A shared line does not cover a finding it does not name.
+    const partial = 'AaLARsj01zgZ-uHyrrEe, ISSUE-X: these two share a cause explained right here';
+    ignoredBecause(await runGate(securityRed([COND, partial])), 'AaLARs2y1zgZ-uHyrrEf');
   });
 
   it('a rule key does not stand in for the findings of that rule', async () => {
@@ -394,6 +410,22 @@ describe('"finding incorrect": every failed condition and finding needs its own 
     ignoredBecause(await runGate(securityRed([cond], sonar)), 'HS-1');
     const spot = 'HS-1: the regex runs on a fixed internal string, never on user input';
     accepted(await runGate(securityRed([cond, spot], sonar)));
+  });
+
+  it('reads SonarCloud once per run, however many comments it examines', async () => {
+    const state = securityRed([COND, ISSUE1, ISSUE2]);
+    state.comments = [
+      comment({
+        ...SAM,
+        body: findingIncorrect([COND, ISSUE1, ISSUE2]),
+        createdAt: '2026-12-29T11:00:00Z',
+      }),
+      comment({ ...SAM, body: findingIncorrect([COND]), createdAt: '2026-12-29T11:30:00Z' }),
+    ];
+    const result = await runGate(state);
+    accepted(result);
+    expect(result.exception?.ignored).toHaveLength(1);
+    expect(result.calls.filter((c) => c.includes('/project_pull_requests/list'))).toHaveLength(1);
   });
 
   it('refuses when SonarCloud last analysed another commit', async () => {

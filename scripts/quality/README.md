@@ -147,10 +147,10 @@ shared by every agent); nobody else edited it; it is not hidden; it names the ex
 ran" only when SonarCloud produced no verdict: no run 20 minutes after it could start, or a run
 without a result 20 minutes after that run started (a live result always wins); "finding
 incorrect" only on a failed result whose latest SonarCloud analysis is the head, with a line per
-failed condition and per finding, by issue or hotspot key, behind a rating or hotspot condition (read from
+failed condition and every finding, named once by issue or hotspot key (findings with one cause may share a line, `KEY1, KEY2: reason`), behind a rating or hotspot condition (read from
 SonarCloud's public API: `project_pull_requests/list`, `qualitygates/project_status`,
 `issues/search`, `hotspots/search`), each reason at least `SONARCLOUD_EXCEPTION_MIN_REASON_CHARS`
-(40) characters, no two alike. A condition whose findings the job cannot list is refused rather
+(40) characters, no two lines alike. A condition whose findings the job cannot list is refused rather
 than accepted on one line: a metric that is neither mapped to findings nor a coverage or
 duplication metric, a failed rating with no open findings returned, or more than 500 findings.
 Comment lines are parsed in linear time, since anyone can comment. Only the newest 100 PR comments

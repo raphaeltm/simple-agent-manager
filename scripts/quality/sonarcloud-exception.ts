@@ -14,7 +14,8 @@
  *     SonarCloud exception: finding incorrect
  *     Commit: <the full 40-character head SHA>
  *     new_security_rating: <why the failed condition is wrong>
- *     AaLARsj01zgZ-uHyrrEe: <why this finding is wrong>     (one line per issue key)
+ *     AaLARsj01zgZ-uHyrrEe: <why this finding is wrong>     (each issue key on one line;
+ *     AaLARs2y1zgZ-uHyrrEf, AaLARs3a1zgZ-uHyrrEg: <one cause>  several may share a line)
  *
  * What the job checks mechanically: who wrote it, that nobody else edited it, that it
  * names the exact head, that its case matches SonarCloud's live state, the measured wait
@@ -34,11 +35,21 @@ export const EXCEPTION_AUTHOR_PERMISSIONS: ReadonlySet<string> = new Set(['admin
 
 const MARKER = 'sonarcloud exception:';
 /**
- * `key: reason`, where a key is a metric or an issue key. Matched against a line that is
- * already trimmed, with no trailing-whitespace pattern, so it runs in linear time on any
- * input (comments from anyone are parsed before their author is checked).
+ * `key: reason` or `key1, key2: reason`, where a key is a metric or an issue key. Parsed by
+ * splitting at the first colon, with no backtracking pattern, so it runs in linear time on
+ * any input (comments from anyone are parsed before their author is checked).
  */
-const KEYED_LINE = /^(?:[-*][ \t]+)?`?([A-Za-z0-9_.-]+)`?[ \t]*:[ \t]+(\S.*)$/;
+const KEY = /^[A-Za-z0-9_.-]+$/;
+
+function keyedLine(line: string): { keys: string[]; reason: string } | null {
+  const colon = line.indexOf(':');
+  if (colon < 0) return null;
+  const reason = line.slice(colon + 1);
+  if (!/^[ \t]/.test(reason) || reason.trim() === '') return null;
+  const head = line.slice(0, colon).replace(/^[-*][ \t]+/, '');
+  const keys = head.split(',').map((key) => key.trim().replace(/^`|`$/g, ''));
+  return keys.every((key) => KEY.test(key)) ? { keys, reason: reason.trim() } : null;
+}
 const COMMIT_VALUE = /^`?([0-9a-f]{40})`?$/;
 const RESERVED_KEYS = new Set(['commit', 'reason']);
 
@@ -47,8 +58,14 @@ export interface ParsedException {
   caseText: string;
   commit: string | null;
   reason: string | null;
-  /** Keyed reasons, `key -> reason`, for the "finding incorrect" case. */
-  keyed: Map<string, string>;
+  /**
+   * Keyed reasons for the "finding incorrect" case: `key -> { reason, line }`. One line
+   * may name several keys (`KEY1, KEY2: reason`) when one cause explains them; `line`
+   * identifies it, so the shared reason counts once.
+   */
+  keyed: Map<string, { reason: string; line: number }>;
+  /** Keys named on more than one line. Each key must appear exactly once. */
+  repeated: string[];
 }
 
 /** Every line break GitHub or Markdown honours, a lone carriage return included. */
@@ -71,8 +88,9 @@ export function parseExceptionComment(body: string): ParsedException | null {
   if (caseText === null) return null;
   let commit: string | null = null;
   let reason: string | null = null;
-  const keyed = new Map<string, string>();
-  for (const raw of lines.slice(first + 1)) {
+  const keyed = new Map<string, { reason: string; line: number }>();
+  const repeated: string[] = [];
+  for (const [index, raw] of lines.slice(first + 1).entries()) {
     const line = raw.trim();
     const commitValue = valueAfter(line, 'commit:');
     if (commitValue !== null) {
@@ -84,12 +102,21 @@ export function parseExceptionComment(body: string): ParsedException | null {
       reason ??= reasonValue || null;
       continue;
     }
-    const match = KEYED_LINE.exec(line);
-    if (!match?.[1] || !match[2]) continue;
-    if (RESERVED_KEYS.has(match[1].toLowerCase())) continue;
-    keyed.set(match[1], match[2].trim());
+    const entry = keyedLine(line);
+    if (!entry) continue;
+    if (entry.keys.some((key) => RESERVED_KEYS.has(key.toLowerCase()))) continue;
+    for (const key of entry.keys) {
+      if (keyed.has(key)) repeated.push(key);
+      else keyed.set(key, { reason: entry.reason, line: index });
+    }
   }
-  return { caseText: caseText.toLowerCase().replace(/\s+/g, ' '), commit, reason, keyed };
+  return {
+    caseText: caseText.toLowerCase().replace(/\s+/g, ' '),
+    commit,
+    reason,
+    keyed,
+    repeated,
+  };
 }
 
 /** A failed quality-gate condition and, where it has them, the findings behind it. */
@@ -217,18 +244,22 @@ async function findingIncorrectProblem(
   }
   if (report.conditions.length === 0) return 'SonarCloud lists no failed condition for this PR';
 
+  if (parsed.repeated.length > 0) {
+    return `each key must appear on one line only; named again: ${[...new Set(parsed.repeated)].slice(0, 10).join(', ')}`;
+  }
   const missing: string[] = [];
-  const used: string[] = [];
-  const need = (key: string, reason: string | undefined, label = key) => {
-    const problem = reasonProblem(label, reason, context.minReasonChars);
-    if (problem) missing.push(label);
-    else if (reason) used.push(reason);
+  /** Reasons by line: a line naming several keys gives one reason, counted once. */
+  const used = new Map<number, string>();
+  const need = (key: string, label = key) => {
+    const entry = parsed.keyed.get(key);
+    if (reasonProblem(label, entry?.reason, context.minReasonChars)) missing.push(label);
+    else if (entry) used.set(entry.line, entry.reason);
   };
   for (const condition of report.conditions) {
     if (condition.unknown) {
       return `the job does not know which findings stand behind ${condition.metricKey}, so it cannot check them; fix the finding, or map the metric in scripts/quality/sonarcloud-exception.ts`;
     }
-    need(condition.metricKey, parsed.keyed.get(condition.metricKey));
+    need(condition.metricKey);
     if (!condition.findings) continue;
     if (condition.findings.length === 0) {
       return `${condition.metricKey} failed but SonarCloud returned no open findings behind it, so they cannot be checked one by one`;
@@ -237,7 +268,7 @@ async function findingIncorrectProblem(
       return `${condition.metricKey} has ${condition.total} findings, more than the job can read and check`;
     }
     for (const finding of condition.findings) {
-      need(finding.key, parsed.keyed.get(finding.key), `${finding.key} (rule ${finding.rule})`);
+      need(finding.key, `${finding.key} (rule ${finding.rule})`);
     }
   }
   if (missing.length > 0) {
@@ -245,9 +276,9 @@ async function findingIncorrectProblem(
     const more = missing.length > 10 ? ` and ${missing.length - 10} more` : '';
     return `these need their own line with a reason of at least ${context.minReasonChars} characters: ${shown}${more}`;
   }
-  const normalised = used.map((reason) => reason.toLowerCase().replace(/\s+/g, ' '));
+  const normalised = [...used.values()].map((reason) => reason.toLowerCase().replace(/\s+/g, ' '));
   if (new Set(normalised).size !== normalised.length) {
-    return 'two or more findings give the same reason; each needs its own';
+    return 'two or more lines give the same reason; name findings with one cause on one line (KEY1, KEY2: reason), or give each its own reason';
   }
   return null;
 }
