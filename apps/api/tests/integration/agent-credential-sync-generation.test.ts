@@ -154,38 +154,48 @@ beforeEach(() => {
   env = { ...runtime.env, DATABASE: database, ENCRYPTION_KEY: KEY } as Env;
 });
 
-describe.each(AGENTS)('credential sync for $agentType', (agent) => {
-  beforeEach(() => seed(agent));
+// Null: a runtime that was never replaced. Its token carries no generation.
+const CASES = AGENTS.flatMap((agent) => ['runtime-1', null].map((first) => ({ agent, first })));
 
-  it('stores what the current runtime sends', async () => {
-    const response = await sync(agent);
+describe.each(CASES)(
+  'credential sync for $agent.agentType, generation $first',
+  ({ agent, first }) => {
+    beforeEach(async () => {
+      await seed(agent);
+      runtime.sqlite.prepare('UPDATE workspaces SET callback_generation = ?').run(first);
+      runtime.sqlite.prepare('UPDATE nodes SET callback_generation = ?').run(first);
+    });
 
-    expect(await response.json()).toEqual({ success: true, updated: true });
-    expect(await storedCredential()).toBe(agent.synced);
-  });
+    it('stores what the current runtime sends', async () => {
+      const response = await sync(agent);
 
-  it('stores what a recovered runtime sends', async () => {
-    await replaceRuntime();
+      expect(await response.json()).toEqual({ success: true, updated: true });
+      expect(await storedCredential()).toBe(agent.synced);
+    });
 
-    const response = await sync(agent);
+    it('stores what a recovered runtime sends', async () => {
+      await replaceRuntime();
 
-    expect(await response.json()).toEqual({ success: true, updated: true });
-    expect(await storedCredential()).toBe(agent.synced);
-  });
+      const response = await sync(agent);
 
-  it('stores nothing when the runtime is replaced while the request is read', async () => {
-    const response = await sync(agent, replaceRuntime);
+      expect(await response.json()).toEqual({ success: true, updated: true });
+      expect(await storedCredential()).toBe(agent.synced);
+    });
 
-    expect(await storedCredential()).toBe(agent.stored);
-    expect(response.status).toBe(410);
-  });
+    it('stores nothing when the runtime is replaced while the request is read', async () => {
+      const response = await sync(agent, replaceRuntime);
 
-  it('stores nothing when the runtime is replaced just before the write', async () => {
-    beforeWrite = replaceRuntime;
+      expect(await storedCredential()).toBe(agent.stored);
+      expect(response.status).toBe(410);
+    });
 
-    const response = await sync(agent);
+    it('stores nothing when the runtime is replaced just before the write', async () => {
+      beforeWrite = replaceRuntime;
 
-    expect(await storedCredential()).toBe(agent.stored);
-    expect(response.status).toBe(410);
-  });
-});
+      const response = await sync(agent);
+
+      expect(await storedCredential()).toBe(agent.stored);
+      expect(response.status).toBe(410);
+    });
+  }
+);
