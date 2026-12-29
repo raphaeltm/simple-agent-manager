@@ -70,3 +70,31 @@ func TestSamMcpTokenRotation_SkipsAnInstantInternalEntry(t *testing.T) {
 		t.Fatalf("the Instant entry became %+v", got)
 	}
 }
+
+// The renewal pass never presents an Instant chat's stand-in to SAM, so it records no refusal for
+// it. A chat holding a real token in the same container is still checked. The own-machine stand-in,
+// which must be presented, is covered in workspace_mcp_token_held_outside_test.go.
+func TestSamMcpTokenRenewal_SkipsAnInstantInternalEntry(t *testing.T) {
+	h := newMcpRenewalHarness(t, "mcp-a")
+	h.cp.answer(notDueReply(mcpRenewalEpoch.Add(24*time.Hour), 3600))
+	instantKey := mcpRenewalWorkspace + ":instant"
+	h.s.registerSessionMcpServers(mcpRenewalWorkspace, "instant", heldOutsideEntries(internalSamToolsURL))
+
+	h.pass(0)
+	h.pass(25 * time.Hour)
+
+	if h.cp.requestCount() != 2 {
+		t.Fatalf("requests = %d, want the direct chat's two checks", h.cp.requestCount())
+	}
+	for _, request := range h.cp.requests {
+		if request.body["mcpToken"] != "mcp-a" {
+			t.Fatal("a renewal request did not carry the direct chat's token")
+		}
+	}
+	h.s.mcpTokenRenewal.mu.Lock()
+	state := h.s.mcpTokenRenewal.state[instantKey]
+	h.s.mcpTokenRenewal.mu.Unlock()
+	if state.refused || state.unavailable || state.reported || state.failures != 0 {
+		t.Fatalf("the Instant chat's renewal state is %+v, want nothing recorded", state)
+	}
+}

@@ -294,6 +294,27 @@ describe('handleSamToolsOutboundForContainer', () => {
     expect(await res.text()).toBe('{"ok":true}');
   });
 
+  // Nothing renews an Instant chat's token. One that stays awake past the token's hard lifetime
+  // must see the API's own answer, not a local refusal that would read as "not your session".
+  it('passes the API’s 401 for an expired token through, and still counts as forwarded', async () => {
+    const body = JSON.stringify({ error: 'Unauthorized: invalid or expired MCP token' });
+    const fetchImpl = mockFetch(
+      () => new Response(body, { status: 401, headers: { 'content-type': 'application/json' } })
+    );
+    const { response: res, outcome } = await handleSamToolsOutboundForContainer(
+      interceptedRequest(`/s/${OWNER_SESSION}/mcp`),
+      storageWithAuth(),
+      BASE_DOMAIN,
+      fetchImpl
+    );
+
+    expect(res.status).toBe(401);
+    expect(outcome).toBe('forwarded');
+    const seen = await res.text();
+    expect(seen).toBe(body);
+    expect(seen).not.toContain(TOKEN);
+  });
+
   it('fail closed: no loopback binding returns 404 for an owner request', async () => {
     const { response: res, outcome } = await handleSamToolsOutboundForContainer(
       interceptedRequest(`/s/${OWNER_SESSION}/mcp`),
