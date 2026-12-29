@@ -136,6 +136,15 @@ type sessionSnapshotHandlerInput struct {
 	// "checkpoint" (an idle or operator checkpoint). It only labels the step trace. An older
 	// control plane sends none, which keeps the previous "sleep" label.
 	purpose string
+	// captureLock is the chat's snapshot lock, already held, for a background sleep capture.
+	captureLock sessionSnapshotLock
+}
+
+func writeSnapshotPending(w http.ResponseWriter, accepted bool) {
+	writeJSON(w, http.StatusAccepted, map[string]interface{}{
+		"status":   "pending",
+		"accepted": accepted,
+	})
 }
 
 func (s *Server) sessionSnapshotHandlerInput(w http.ResponseWriter, r *http.Request, restoring bool) (*sessionSnapshotHandlerInput, bool) {
@@ -178,6 +187,29 @@ func (s *Server) sessionSnapshotHandlerInput(w http.ResponseWriter, r *http.Requ
 			return nil, false
 		}
 	}
+	var captureLock sessionSnapshotLock
+	handedOver := false
+	purpose := strings.TrimSpace(body.Purpose)
+	if !restoring && body.Background && purpose == snapshotPurposeSleep {
+		if err := s.requireWorkspaceNotEvicting(workspaceID); err != nil {
+			writeError(w, http.StatusConflict, err.Error())
+			return nil, false
+		}
+		// A running capture of this chat also holds the workspace lifecycle lock that binding
+		// needs, often for longer than the caller waits. Say so now: a sleep asks again. Nobody
+		// repeats a checkpoint, so that one waits for its turn.
+		lock := s.sessionSnapshotLock(body.ChatSessionID)
+		if !lock.TryLock() {
+			writeSnapshotPending(w, false)
+			return nil, false
+		}
+		captureLock = lock
+		defer func() {
+			if !handedOver {
+				lock.Unlock()
+			}
+		}()
+	}
 	if !restoring {
 		if status, err := s.bindHibernateRequestRuntime(r.Context(), workspaceID, body.ChatSessionID, body.WorkspaceCallbackToken); err != nil {
 			writeError(w, status, err.Error())
@@ -209,6 +241,7 @@ func (s *Server) sessionSnapshotHandlerInput(w http.ResponseWriter, r *http.Requ
 			acpSessionID = strings.TrimSpace(session.AcpSessionID)
 		}
 	}
+	handedOver = true
 	return &sessionSnapshotHandlerInput{
 		runtimeContract:        body.RuntimeContract,
 		workspaceID:            workspaceID,
@@ -222,7 +255,8 @@ func (s *Server) sessionSnapshotHandlerInput(w http.ResponseWriter, r *http.Requ
 		workspaceCallbackToken: strings.TrimSpace(body.WorkspaceCallbackToken),
 		acpSessionID:           acpSessionID,
 		freshHarnessExpected:   body.FreshHarnessExpected,
-		purpose:                strings.TrimSpace(body.Purpose),
+		purpose:                purpose,
+		captureLock:            captureLock,
 	}, true
 }
 
@@ -232,11 +266,13 @@ func (s *Server) handleHibernateAgentSession(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if input.background {
-		accepted := s.startBackgroundSessionSnapshot(input)
-		writeJSON(w, http.StatusAccepted, map[string]interface{}{
-			"status":   "pending",
-			"accepted": accepted,
-		})
+		accepted := true
+		if input.captureLock != nil {
+			s.runBackgroundSessionSnapshot(input, input.captureLock)
+		} else {
+			accepted = s.startBackgroundSessionSnapshot(input)
+		}
+		writeSnapshotPending(w, accepted)
 		return
 	}
 	result, err := s.captureSessionSnapshot(r.Context(), input)

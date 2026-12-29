@@ -19,6 +19,7 @@ func openServerPersistence(cfg *config.Config, errorReporter *errorreport.Report
 	if err := os.MkdirAll(filepath.Dir(cfg.PersistenceDBPath), 0o700); err != nil {
 		return nil, fmt.Errorf("create persistence directory: %w", err)
 	}
+	secureStateFolder(cfg)
 	store, err := persistence.Open(cfg.PersistenceDBPath)
 	if err != nil {
 		return nil, fmt.Errorf("open persistence store: %w", err)
