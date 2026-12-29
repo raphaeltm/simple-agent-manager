@@ -1,11 +1,11 @@
-# Instant clone fails when the first node heartbeat lands during the git-token request
+# Instant clone fails when the node reports ready during the git-token request
 
 ## Problem
 
 An Instant chat can fail at start with `standalone git clone failed ... could not read Username`.
 The VM agent asks `POST /api/workspaces/:id/git-token` for clone credentials. The route takes a
 workspace callback identity snapshot, then re-checks it (`assertWorkspaceCallbackIdentityCurrent`)
-before returning the token. The node's first heartbeat moves the node from `creating` to `running`.
+before returning the token. The node's first ready call moves the node from `creating` to `running`.
 If that write lands between the two reads, the re-check sees a changed node status, logs
 `workspace_callback.incarnation_changed` and answers 410. The agent then clones without a token
 (`standaloneCloneSpec` proceeds without one) and the clone fails.
@@ -51,7 +51,7 @@ The comparison is shared by about 18 callers. They keep the exact comparison:
 ## Decisions
 
 - The clone still proceeds without a credential when the token request fails. Public repositories clone
-  that way, and with the race gone a refusal means that the runtime has ended.
+  that way, so a failed request cannot simply end the start.
 
 ## Acceptance Criteria
 

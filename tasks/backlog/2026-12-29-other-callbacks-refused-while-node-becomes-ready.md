@@ -14,16 +14,16 @@ credential, so each one needs its own proof before it may accept the change.
 
 ## Context
 
-Found by reading the code on 2026-12-29. A trial that relaxed the comparison for every caller showed:
+Found by reading the code on 2026-12-29, not seen in a running chat:
 
-- Reproduced with real routes on SQLite, the ready call landing just before the write: the ready and
-  provisioning-failed reports (`transitionWorkspaceFromCallback`) and a task's step report
-  (`setTaskStatus` and the step update in `routes/tasks/callback.ts`) are lost.
+- A ready call that lands just before the write makes these reports fail: a workspace's ready and
+  provisioning-failed reports (`transitionWorkspaceFromCallback`) and a task's status and step reports
+  (`setTaskStatus` and the step update in `routes/tasks/callback.ts`).
 - The final writes repeat the node status in SQL, so they need the same change: those two, plus
   `routes/workspaces/agent-credential-sync.ts` and `scopedPinPredicate` in
   `services/provider-limit-credential-pin.ts`.
-- Two callers rely on the exact comparison to notice a node that has **ended**, and would hand out a
-  credential if it were only relaxed: `assertProviderLimitCredentialPin` and
+- Two callers compare without a check of their own that the node has not **ended**, so a comparison that
+  ignored the node's status would let them hand out a credential: `assertProviderLimitCredentialPin` and
   `mintWorkspaceCallbackTokenForNodeDelivery`.
 - The final write in `agent-credential-sync.ts` does not compare `callback_generation`. A runtime
   replaced between the last check and that write, with every status reading the same again, is not
