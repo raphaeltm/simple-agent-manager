@@ -37,3 +37,7 @@ the runtime is gone. The 2026-09-28 fix covered `sleeping` only.
 - [ ] Control: a deleted, stopped or failed Instant runtime is still refused at once.
 - [ ] Control: an unhealthy rented VM is still refused as it is today.
 - [ ] The wait is bounded: a recovery that never finishes ends in an error the person can see.
+
+## Reproduced
+
+On main's code at `32ac6138e` (Workers test pool, real D1): a chat on a healthy Instant node resolves; after `persistRuntimeRecovering` runs for it, `resolveVmPromptDeliveryTarget` answers `failed` / `dead_target`.
