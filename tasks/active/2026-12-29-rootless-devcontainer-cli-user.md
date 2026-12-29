@@ -63,8 +63,15 @@ root fallback when the user lookup fails).
       committed lockfile is treated as none
 - [x] Review fix: docs list the whole built environment and keep the not-yet-re-tested caveat
 - [ ] Review finding, pre-existing and outside the CLI change: which agent files on the node the
-      Docker user can read. Details on idea `01M4ER0YBMJ03NN592BYBY6VSR`; fix-here-or-follow-up
-      decision asked of the coordinator
+      Docker user can read. Details on idea `01M4ER0YBMJ03NN592BYBY6VSR`. Fixed separately in
+      #3366 (agent state file modes), which merges before this PR
+- [ ] MERGE-BLOCKING (coordinator decision 2026-12-29, event efa4c51e): live, discriminating
+      check that the agent's state files are refused to the Docker user. This slice is the first
+      change where something a repository controls runs as the Docker user on the host, so it is
+      the first place the check can be shown live. Two staging builds on fresh switch-on nodes:
+      this branch with #3366, where the attempt from the host-side hook is refused, and this
+      branch without #3366, where the same attempt succeeds. Method and results go on the private
+      idea and in the Library only, not in this file or the PR. Do not merge before it passes
 - [ ] Live staging run on a fresh node with the switch on, with a repository whose
       `initializeCommand` records its user and environment and tries to write in the repository
 - [ ] Local reviewers: go-specialist ADDRESSED (two rounds), security-auditor ADDRESSED (re-review
