@@ -18,12 +18,12 @@ Implementation: discard and rebuild required HOME on a recognized consistency fa
 - [x] Check bounded consistency model and connect its properties to real tests.
 - [x] Implement shared deadline-bounded retry, mutation detection and record-boundary guard.
 - [x] Test append then pause, partial last record then completion, continuous mutation, read failures, cancellation and cleanup. Restore and compare exact transcript.
-- [ ] Run regression tests against old code and fixed code; retain changing-required-state refusal.
-- [ ] Validate configuration, documentation, build, lint and relevant suites.
-- [ ] Local specialist and completion review; resolve findings.
-- [ ] Fresh VM installation-service staging save while writing, wake/compare, heartbeat/version evidence, cleanup and annotated MP4.
+- [x] Run regression tests against old code and fixed code; retain changing-required-state refusal.
+- [x] Validate configuration, documentation, build, lint and relevant suites.
+- [x] Local specialist and completion review; resolve findings.
+- [x] Fresh VM installation-service staging save while writing, wake/compare, heartbeat/version evidence, cleanup and annotated MP4.
 - [ ] PR, CI, CodeRabbit request/wait, merge and main CI.
-- [ ] Add PR note to existing idea; leave it open pending release/incident verification.
+- [x] Add PR note to existing idea; leave it open pending release/incident verification.
 
 ## Acceptance and release follow-up
 
@@ -43,7 +43,7 @@ Scope: one required transcript, three bounded append/complete edges, three abstr
 | Permanent inconsistency terminates visibly    | extra retry deadline begins once at first failure; parent deadline wins; failed archive discarded                   | `TestSleepRefusesConversationStateThatNeverStabilizes`                                                                                                   |
 | No attempt leaks committed groups or metadata | fresh archiver and inventory per retry; discard before next attempt                                                 | exact restored bytes, one temp archive per attempt and none after refusal                                                                                |
 
-Eight new success cases failed on old behavior before implementation: both layouts' container cases produced degraded/home-skipped with tar mutation; standalone accepted the older prefix and never retried. After implementation those eight cases passed (6.869 s). The old changing-required-state rejection test remains unchanged. Full test/review/staging results will be added when complete.
+Eight new success cases failed on old behavior before implementation: both layouts' container cases produced degraded/home-skipped with tar mutation; standalone accepted the older prefix and never retried. After implementation those eight cases passed (6.869 s). The old changing-required-state rejection test remains unchanged. Full local lint, type, build and test suites passed, including 39/39 repository tasks. All required local specialist findings were addressed; Codex reported no findings and fresh Sonar analysis reported zero new issues. PR #3359 remains subject to final CI and merge gates.
 
 ## Work bounds (rule 81)
 
@@ -58,3 +58,11 @@ Review changes: apply record-boundary validation independently of conversation o
 CI runs the nearly-2-GiB volume fixture in a separate normal-build step (`ci.yml`, eight-minute test cap) to measure the production codec. The file has a `!race` build constraint; all smaller writer/error/cancellation interleavings stay in the race suite, including non-current required transcripts. A trial instrumented 2-GiB read was cancelled after 3m33s of CPU work in its first read; that instrumentation throughput does not represent the production binary. The existing VM test job gets a 25-minute cap to accommodate the explicit volume proof and normal-build compilation. Discovery checks confirm the volume test is present in normal builds and the interleaving tests remain present under `-race`.
 
 Local review: go-specialist, test-engineer and task-completion-validator findings addressed; constitution validation passed; environment and documentation reviewers verified the process-only settings are separated from forwarded launch controls. Five temporary code mutations independently produced assertion failures for retry, local mutation detection, JSONL boundary, non-current transcript coverage and blanket tar-status ignoring. No mutation was left in the candidate.
+
+## Staging verification and delivery
+
+The staging2 installation service deployed `207b2a8a6`. A fresh VM reported the expected content-hash agent release and a heartbeat. The disposable Claude chat generated a separate native transcript below the optional-state threshold, appended records, then held a partial last record while the controller invoked Sleep. Required HOME capture spent 14.714 s in the writer window and completed available/none. Wake restored all 1,380,352 bytes with the exact expected SHA-256, valid JSONL and a final newline; the original native chat remembered its pre-sleep phrase. The local automated suite separately covers both Claude/Codex layouts and both runtimes, including tar mutation, large inputs and bounded refusal.
+
+Both test workspaces and nodes and the disposable project were deleted; authenticated inventory confirmed zero remaining test nodes. The staging slot was released. The initial Codex test could not start because that staging account has no Codex provider connection; its configured Claude connection was used without changing owner credentials. An initial installation-service bootstrap stop succeeded on one bounded retry. No production deployment ran.
+
+Annotated evidence: [project Library MP4](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MB0C336PME9S2CQNW5RN4HJ5). The final clip explicitly reads stored live-run verification and cleanup results. PR #3359 contains the generated current-head evidence record and remaining CI/merge state. This final task-document update changes no deployed code or VM-agent build input.
