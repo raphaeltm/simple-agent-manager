@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -119,8 +120,10 @@ func TestMacChatGitHelperNeverSendsItsBearerToWhoeverHoldsTheAgentPort(t *testin
 	}
 	cmd := exec.Command("/bin/sh", helper, "get")
 	cmd.Stdin = strings.NewReader("protocol=https\nhost=github.com\n\n")
-	// What a Mac chat's processes see: their workspace, and the port number the machine still sets.
-	cmd.Env = hermeticEnv("SAM_WORKSPACE_ID="+workspaceID, "VM_AGENT_PORT="+strconv.Itoa(imp.port))
+	// What a Mac chat's processes see: their workspace, the port number the machine still sets, and an
+	// endpoint variable a shared project setting could carry.
+	cmd.Env = hermeticEnv("SAM_WORKSPACE_ID="+workspaceID, "VM_AGENT_PORT="+strconv.Itoa(imp.port),
+		"SAM_GIT_CREDENTIAL_ENDPOINT=http://127.0.0.1:"+strconv.Itoa(imp.port)+"/git-credential")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("helper: %v (%q)", err, out)
@@ -234,4 +237,26 @@ func shortTempDir(t *testing.T) string {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	return dir
+}
+
+// An older agent's helper names a port. If the new one cannot be written, the old one must not stay
+// behind for git to keep using.
+func TestAHelperThatCannotBeRewrittenIsRemoved(t *testing.T) {
+	const workspaceID = "ws-mac-rewrite"
+	lockStandaloneExchange(t, workspaceID)
+	t.Cleanup(func() { _ = bootstrap.RemoveCredentialHelperFromHost(workspaceID) })
+	helper := filepath.Join(t.TempDir(), "git-credential-sam")
+	if err := installStandaloneGitCredentialExchange(helper, workspaceID, 5*time.Second, agentEndpoint{port: 18200}); err != nil {
+		t.Fatalf("install the older helper: %v", err)
+	}
+	if _, err := os.Stat(helper); err != nil {
+		t.Fatalf("the older helper was not written: %v", err)
+	}
+
+	if err := installStandaloneGitCredentialExchange(helper, workspaceID, 5*time.Second, agentEndpoint{}); err == nil {
+		t.Fatal("a helper with no address to its agent was installed")
+	}
+	if _, err := os.Stat(helper); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the older helper is still there after a failed rewrite: %v", err)
+	}
 }

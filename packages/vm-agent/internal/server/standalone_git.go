@@ -55,11 +55,11 @@ url_encode_query_value() {
 
 # Where this chat's agent answers, written in when the helper was installed. Never a port read from
 # the environment: on a Mac another chat could be listening on it.
-endpoint="${SAM_GIT_CREDENTIAL_ENDPOINT:-}"
-socket=""
-if [ -z "$endpoint" ]; then
-  endpoint={{ agent_endpoint }}
-  socket={{ agent_socket }}
+# SAM_GIT_CREDENTIAL_ENDPOINT points a helper without a socket elsewhere (tests); a socket always wins.
+endpoint={{ agent_endpoint }}
+socket={{ agent_socket }}
+if [ -z "$socket" ] && [ -n "${SAM_GIT_CREDENTIAL_ENDPOINT:-}" ]; then
+  endpoint="$SAM_GIT_CREDENTIAL_ENDPOINT"
 fi
 [ -n "$endpoint" ] || exit 0
 
@@ -197,6 +197,8 @@ func installStandaloneGitCredentialExchange(path, workspaceID string, timeout ti
 		return fmt.Errorf("prepare credential exchange: %w", err)
 	}
 	if err := writeStandaloneGitCredentialHelper(path, timeout, exchangeToken, at); err != nil {
+		// A helper an older agent wrote may still name a port; with no new one written, none is safer.
+		_ = os.Remove(path)
 		return fmt.Errorf("write credential helper: %w", err)
 	}
 	if reused {

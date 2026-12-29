@@ -121,11 +121,12 @@ func filterRules(numbers []int) (anchor, samTools string) {
 	for _, number := range numbers {
 		owner, own := firstUserID+number, portsOf(number)
 		keep(blockPorts(number), owner)
-		// The chat's agent and its relay to the broker listen as its user and nobody else may: a port
-		// another chat takes while they restart receives nothing, so a client of this chat never
-		// talks to it. The agent listens on a socket now; its port stays covered for an agent of an
-		// older build until it restarts.
+		// The chat's agent and its relay to the broker listen as its user and nobody else may, and only
+		// its user may connect to them: a port another chat takes while they restart receives nothing,
+		// and another chat cannot call them. The agent listens on a socket now; its port stays covered
+		// for an agent of an older build until it restarts.
 		fmt.Fprintf(&rules, "block return in quick on lo0 proto tcp from any to any port %d user != %d\n", own.Agent, owner)
+		fmt.Fprintf(&rules, "block return out quick on lo0 proto tcp from any to any port %d user != %d\n", own.Agent, owner)
 		fmt.Fprintf(&rules, "block return in quick on lo0 proto tcp from any to any port %d user != %d\n", own.Broker, owner)
 		fmt.Fprintf(&rules, "block return out quick on lo0 proto tcp from any to any port %d user != %d\n", own.Broker, owner)
 	}
