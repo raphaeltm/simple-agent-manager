@@ -536,14 +536,15 @@ func (a accountLauncher) release(ctx context.Context, workspaceID string, number
 	a.leaveBuilds(ctx, workspaceID, number)
 	// A chat that sleeps keeps its number, so nobody else can reach what it left: its files stay, in
 	// the shared places too (a clone in /tmp with names in the chat's own folder), until it is given up.
-	if !keep {
-		steps = errors.Join(steps, a.clearAccount(ctx, number),
-			files.try(ctx, a, number, chatStartedAt(a.layout.SlotDir(workspaceID))))
+	// Then the walk deletes them, once the user's processes are certainly gone: one still running
+	// could make files behind it.
+	if !keep && steps == nil {
+		steps = files.try(ctx, a, number)
 	}
 	// What a chat locked, even root cannot delete, and not all of it stays while the chat sleeps. find
 	// complains about folders of the user's settings, which macOS lets no service open.
 	dir := filepath.Dir(filepath.Dir(a.socket(number)))
 	_ = command(ctx, "/usr/bin/find", "-P", "-x", dir, "-path", filepath.Join(dir, "work"), "-prune", "-o",
 		"-uid", strconv.Itoa(firstUserID+number), "-flags", "+uchg,uappnd", "-exec", "/usr/bin/chflags", "-h", "nouchg,nouappnd", "{}", "+")
-	return decide(ctx, a, number, errors.Join(steps, a.access().dismiss(ctx, number)))
+	return decide(ctx, a, number, errors.Join(steps, a.access().dismiss(ctx, number)), !keep)
 }

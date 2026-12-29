@@ -395,6 +395,29 @@ func TestAFullDiskTakesCachesFirstThenTheLongestAsleep(t *testing.T) {
 	}
 }
 
+// A discard that does not end, such as one whose files wait for the walk of the shared places, frees
+// nothing yet: the clean-up stops there instead of giving up every other sleeping chat as well.
+func TestAFullDiskStopsAtADiscardThatDidNotEnd(t *testing.T) {
+	l := &stubLauncher{}
+	r := newRig(t, l)
+	for i, id := range []string{"A", "B", "C"} {
+		r.asleep(t, id)
+		if err := r.slots.change(id, func(s *Slot) { s.KeptAt = s.KeptAt.Add(time.Duration(i-10) * time.Hour) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.mu.Lock()
+	l.removeFails = 1
+	l.mu.Unlock()
+	r.slots.diskPercent = func() (float64, error) { return 99, nil }
+	r.slots.tidy(context.Background(), keptRules{Days: 7, DiskPercent: 80})
+	for _, id := range []string{"B", "C"} {
+		if r.slots.sleeping(id) == nil || !r.has(id, "") {
+			t.Errorf("%s was given up after a discard that did not end", id)
+		}
+	}
+}
+
 // The machine's page shows a reading that may be seconds old. The clean-up must not go by that one.
 func TestTheCleanUpStopsAsSoonAsTheDiskHasRoom(t *testing.T) {
 	r := newRig(t, &stubLauncher{})

@@ -55,7 +55,9 @@ var (
 
 type accountJanitor interface {
 	clear(ctx context.Context, a accountLauncher, number int) error
-	leftovers(ctx context.Context, a accountLauncher, number int) error
+	// leftovers checks what the clear should have ended or deleted. withFiles: also the user's files in
+	// the shared places, which a chat that sleeps keeps.
+	leftovers(ctx context.Context, a accountLauncher, number int, withFiles bool) error
 }
 
 type macJanitor struct{}
@@ -307,7 +309,7 @@ func isFound(err error) bool {
 // leftovers says what of a user is still on this Mac: a process, a job, a System V object it made, a
 // mount, a file in the places open to every user, or an entry that lets it into SAM's folders. A number
 // with any of it goes to no new chat.
-func (macJanitor) leftovers(ctx context.Context, a accountLauncher, number int) error {
+func (macJanitor) leftovers(ctx context.Context, a accountLauncher, number int, withFiles bool) error {
 	name, id := accountName(number), firstUserID+number
 	running, err := hostOutput(ctx, "/usr/bin/pgrep", "-U", strconv.Itoa(id))
 	var ended *exec.ExitError
@@ -346,6 +348,9 @@ func (macJanitor) leftovers(ctx context.Context, a accountLauncher, number int) 
 		if slices.Contains(users, name) {
 			return leftover{fmt.Sprintf("%s may still open %s", name, path)}
 		}
+	}
+	if !withFiles {
+		return nil
 	}
 	return sharedLeft(ctx, strconv.Itoa(id))
 }
@@ -438,17 +443,17 @@ func (a accountLauncher) checkClaimed(slotDir string, number int) error {
 
 // clearForNew clears what a number's user may have left since its last chat ended.
 func (a accountLauncher) clearForNew(ctx context.Context, number int) error {
-	return decide(ctx, a, number, errors.Join(janitor.clear(ctx, a, number), a.clearAccount(ctx, number)))
+	return decide(ctx, a, number, errors.Join(janitor.clear(ctx, a, number), a.clearAccount(ctx, number)), true)
 }
 
 // decide runs the check after the steps of a clear. A number is clear when every step worked and the
 // check of what is on the Mac finds nothing. Only what the check finds can retire the number
 // (isLeftover); a failed step only keeps it from the next chat, since the check does not see all
-// that a step does, such as the user's folder in /var/folders.
-func decide(ctx context.Context, a accountLauncher, number int, steps error) error {
+// that a step does, such as the user's folder in /var/folders. withFiles: as for leftovers.
+func decide(ctx context.Context, a accountLauncher, number int, steps error, withFiles bool) error {
 	ctx, cancel := context.WithTimeout(ctx, accountCheckTimeout)
 	defer cancel()
-	return errors.Join(steps, janitor.leftovers(ctx, a, number))
+	return errors.Join(steps, janitor.leftovers(ctx, a, number, withFiles))
 }
 
 // unclaim takes back the link that claim made, under the same lock.

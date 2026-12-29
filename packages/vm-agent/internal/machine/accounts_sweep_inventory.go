@@ -101,7 +101,7 @@ func (i *sweepInventory) list(done chan struct{}, walked []string) {
 		err = fmt.Errorf("%s is not a folder", inventoryRoot)
 	}
 	if err == nil {
-		err = walk.root(ctx, inventoryRoot, nil, nil) // a missing volume lists nothing, so it is checked above
+		err = walk.root(ctx, inventoryRoot) // a missing volume lists nothing, so it is checked above
 	}
 	if err == nil && len(walk.blind) > 0 {
 		err = fmt.Errorf("could not look into %d folders, such as %s", len(walk.blind), walk.blind[0])

@@ -45,6 +45,8 @@ type plantedJanitor struct {
 	blind   map[int]bool
 	failing map[int]error // a step of the clear fails, though the check then finds nothing
 	cleared []int
+	// withFiles is what each check was asked about the user's files in the shared places.
+	withFiles []bool
 }
 
 func (j *plantedJanitor) plant(number int, what string) {
@@ -66,9 +68,10 @@ func (j *plantedJanitor) clear(_ context.Context, _ accountLauncher, number int)
 	return j.failing[number]
 }
 
-func (j *plantedJanitor) leftovers(_ context.Context, _ accountLauncher, number int) error {
+func (j *plantedJanitor) leftovers(_ context.Context, _ accountLauncher, number int, withFiles bool) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	j.withFiles = append(j.withFiles, withFiles)
 	if j.blind[number] {
 		return errors.New("the check timed out")
 	}
@@ -700,10 +703,10 @@ func TestAMountWithAHostileNameIsFoundForItsUserOnly(t *testing.T) {
 	l, _ := onAMac(t)
 	check := onTheCheck{pgrepErr: none, mounts: map[int][]mounted{firstUserID + 3: {{point: "a\nz on -A (q, mounted by _samws7)\nb", from: "/dev/disk5s1"}}}}
 	check.use(t)
-	if err := (macJanitor{}).leftovers(t.Context(), l, 7); err != nil {
+	if err := (macJanitor{}).leftovers(t.Context(), l, 7, true); err != nil {
 		t.Errorf("number 7 is held by the mount of number 3: %v", err)
 	}
-	err := macJanitor{}.leftovers(t.Context(), l, 3)
+	err := macJanitor{}.leftovers(t.Context(), l, 3, true)
 	if !isLeftover(err) || !strings.Contains(err.Error(), `"a\nz on -A`) {
 		t.Errorf("the mount of number 3 is not found as it is: %v", err)
 	}
@@ -791,7 +794,7 @@ func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
 				}
 				t.Cleanup(func() { _ = os.Remove(path) })
 			}
-			err := macJanitor{}.leftovers(t.Context(), l, 2)
+			err := macJanitor{}.leftovers(t.Context(), l, 2, true)
 			if isLeftover(err) != c.found || isFound(err) != (c.found || c.planted) || (err != nil && !c.found && !c.planted) != c.blind {
 				t.Errorf("the check says %v (leftover %v, found %v)", err, isLeftover(err), isFound(err))
 			}
@@ -982,7 +985,7 @@ func TestTheRealClearRemovesWhatAUserLeft(t *testing.T) {
 // slowJanitor's check takes as long as it is let.
 type slowJanitor struct{ plantedJanitor }
 
-func (j *slowJanitor) leftovers(ctx context.Context, _ accountLauncher, _ int) error {
+func (j *slowJanitor) leftovers(ctx context.Context, _ accountLauncher, _ int, _ bool) error {
 	<-ctx.Done()
 	return fmt.Errorf("the check ran out of time: %w", ctx.Err())
 }
@@ -1016,5 +1019,20 @@ func TestACheckThatRunsOutOfTimeCouldNotLook(t *testing.T) {
 	note, waiting := l.layout.waiting(first, time.Now())
 	if !waiting || note.State != stateCouldNotLook || l.layout.isRetired(first) {
 		t.Errorf("after a check that ran out of time the note is %+v (waiting %v), retired %v", note, waiting, l.layout.isRetired(first))
+	}
+}
+
+// A chat that sleeps keeps its files in the shared places, so the check after its processes ended does
+// not look for them there; the check when its number is given up does.
+func TestTheCheckOfASleepLeavesTheFilesInTheSharedPlaces(t *testing.T) {
+	none := exec.Command("/bin/sh", "-c", "exit 1").Run() // pgrep: no process
+	l, _ := onAMac(t)
+	check := onTheCheck{pgrepErr: none, files: "/private/tmp/build.log\n"}
+	check.use(t)
+	if err := (macJanitor{}).leftovers(t.Context(), l, 4, false); err != nil {
+		t.Errorf("the check of a sleep looked for the chat's files: %v", err)
+	}
+	if err := (macJanitor{}).leftovers(t.Context(), l, 4, true); !isFound(err) {
+		t.Errorf("the check of a release did not find the file left: %v", err)
 	}
 }

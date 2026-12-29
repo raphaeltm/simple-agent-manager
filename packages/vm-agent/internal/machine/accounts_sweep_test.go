@@ -3,6 +3,7 @@ package machine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -154,7 +155,7 @@ func TestTheWalkLeavesTheFilesOfOthers(t *testing.T) {
 	path := filepath.Join(root, "sub", "theirs")
 	writeLeft(t, path, os.ModeSetuid|0o755)
 	walk := newSweepWalk(sweepUsers{uint32(os.Getuid()) + 1: true})
-	if err := walk.root(t.Context(), root, nil, nil); err != nil {
+	if err := walk.root(t.Context(), root); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Lstat(path)
@@ -183,7 +184,7 @@ func TestAFileMovedPastTheWalkIsFoundByTheCheck(t *testing.T) {
 	}}
 	sweepWalked = log.hook
 
-	if err := sweeper.try(t.Context(), a, 7, time.Time{}); err != nil {
+	if err := sweeper.try(t.Context(), a, 7); err != nil {
 		t.Fatalf("the walk did not end clear: %v", err)
 	}
 	if !absent(to) || !absent(from) {
@@ -194,9 +195,134 @@ func TestAFileMovedPastTheWalkIsFoundByTheCheck(t *testing.T) {
 	}
 }
 
-// A walk that runs out of time goes on where it stopped at the release's next try: the folders it
-// finished are not walked again, only checked.
-func TestAWalkThatRunsOutOfTimeGoesOnWhereItStopped(t *testing.T) {
+// A folder the walk changed itself is looked into again by the check: a file moved there in the
+// same tick of the clock as the walk's own change leaves the folder with the same change time.
+func TestAFolderTheWalkChangedIsLookedIntoAgain(t *testing.T) {
+	_, a := chatsLayout(t)
+	root := t.TempDir()
+	sweeper := useSweep(t, 7, root)
+	writeLeft(t, filepath.Join(root, "removed"), 0o644)
+	time.Sleep(2 * sweepClockSlack) // so that only the walk's own change counts
+	looked := &walkedLog{}
+	sweepLooked = looked.hook
+	t.Cleanup(func() { sweepLooked = nil })
+
+	if err := sweeper.try(t.Context(), a, 7); err != nil {
+		t.Fatalf("the walk did not end clear: %v", err)
+	}
+	if n := looked.count(root); n != 2 {
+		t.Errorf("the folder the walk changed was looked into %d times, want in the walk and the check", n)
+	}
+}
+
+// A folder moved past the walk keeps its own change time, and so does what is in it: the check looks
+// at all of it, since the folder it went into changed.
+func TestAFolderMovedPastTheWalkIsFoundByTheCheck(t *testing.T) {
+	_, a := chatsLayout(t)
+	walkedFirst, walkedLast := t.TempDir(), t.TempDir()
+	sweeper := useSweep(t, 7, walkedFirst, walkedLast)
+	from, to := filepath.Join(walkedLast, "tree"), filepath.Join(walkedFirst, "tree")
+	writeLeft(t, filepath.Join(from, "sub", "file"), 0o644)
+	time.Sleep(2 * sweepClockSlack) // so that the folders below it count as unchanged since the walk
+	var once sync.Once
+	sweepWalked = (&walkedLog{then: func(path string) {
+		if path == walkedFirst {
+			once.Do(func() {
+				if err := os.Rename(from, to); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	}}).hook
+
+	if err := sweeper.try(t.Context(), a, 7); err != nil {
+		t.Fatalf("the walk did not end clear: %v", err)
+	}
+	if !absent(filepath.Join(to, "sub", "file")) {
+		t.Error("the file in the folder moved past the walk is still there")
+	}
+}
+
+// A file with another name that could not be emptied keeps the name the walk found: the release
+// waits, and the next try finds it again.
+func TestAFileThatCouldNotBeEmptiedKeepsItsName(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root opens any file for writing")
+	}
+	root, elsewhere := t.TempDir(), t.TempDir()
+	path := filepath.Join(root, "linked")
+	writeLeft(t, path, 0o444)
+	if err := os.Link(path, filepath.Join(elsewhere, "other")); err != nil {
+		t.Fatal(err)
+	}
+	walk := newSweepWalk(sweepUsers{uint32(os.Getuid()): true})
+	if err := walk.root(t.Context(), root); err != nil {
+		t.Fatal(err)
+	}
+	if absent(path) {
+		t.Error("the walk took the name of a file it could not empty")
+	}
+	if tally := walk.tally[uint32(os.Getuid())]; tally == nil || tally.stuckN != 1 {
+		t.Errorf("the file is not stuck: %+v", tally)
+	}
+}
+
+// Others change the shared folders all the time. A check that looks into every changed folder and
+// comes upon nothing of the released users ends the walk: what others do there does not keep it going.
+func TestOthersChangingFoldersDoNotKeepTheWalkGoing(t *testing.T) {
+	_, a := chatsLayout(t)
+	busy := t.TempDir()
+	sweeper := useSweep(t, -1, busy) // the files made here are of another user than number 3's
+	made := 0
+	log := &walkedLog{then: func(path string) {
+		if path == busy {
+			made++
+			writeLeft(t, filepath.Join(busy, fmt.Sprintf("other-%d", made)), 0o644)
+		}
+	}}
+	sweepWalked = log.hook
+
+	if err := sweeper.try(t.Context(), a, 3); err != nil {
+		t.Fatalf("the walk did not end clear: %v", err)
+	}
+	if n := log.count(busy); n != 2 {
+		t.Errorf("the busy folder was gone through %d times, want the walk and one check", n)
+	}
+}
+
+// Files of a released user that keep turning up in the checks mean someone moves them about faster
+// than the walk: after the last check the number waits, as one that could not look, and is not retired.
+func TestFilesStillMovedAboutAfterTheLastCheckKeepTheNumberWaiting(t *testing.T) {
+	_, a := chatsLayout(t)
+	busy := t.TempDir()
+	sweeper := useSweep(t, 7, busy)
+	wasChecks := sweepMaxChecks
+	t.Cleanup(func() { sweepMaxChecks = wasChecks })
+	sweepMaxChecks = 2
+	made := 0
+	log := &walkedLog{then: func(path string) {
+		if path == busy {
+			made++
+			writeLeft(t, filepath.Join(busy, fmt.Sprintf("moved-%d", made)), 0o644)
+		}
+	}}
+	sweepWalked = log.hook
+
+	err := sweeper.try(t.Context(), a, 7)
+	if err == nil || isFound(err) || !strings.Contains(err.Error(), "still being moved after 2 checks") {
+		t.Fatalf("the number did not wait as unsettled: %v", err)
+	}
+	if n := log.count(busy); n != 3 {
+		t.Errorf("the busy folder was gone through %d times, want the walk and 2 checks", n)
+	}
+	if _, cleared := sweeper.cleared[7]; cleared {
+		t.Error("the number counts as clear")
+	}
+}
+
+// A try waits for the walk only so long; the walk goes on without it, and a later try has its result.
+// Nothing is walked twice for that: each folder is gone through by the walk and by one check.
+func TestAWalkGoesOnAfterATryStopsWaiting(t *testing.T) {
 	_, a := chatsLayout(t)
 	root := t.TempDir()
 	sweeper := useSweep(t, -1, root) // number 3's user owns nothing here, so every folder stays
@@ -204,34 +330,26 @@ func TestAWalkThatRunsOutOfTimeGoesOnWhereItStopped(t *testing.T) {
 		writeLeft(t, filepath.Join(root, folder, "file"), 0o644)
 	}
 	time.Sleep(2 * sweepClockSlack) // so that no folder counts as changed since the walk began
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	var first string
-	log := &walkedLog{}
-	log.then = func(path string) {
-		if path != root && first == "" {
-			first = path
-			cancel() // the try's time is up once one folder is walked
+	gate := make(chan struct{})
+	var once sync.Once
+	log := &walkedLog{then: func(path string) {
+		if path != root {
+			once.Do(func() { <-gate }) // the walk is slow while the first try waits
 		}
-	}
+	}}
 	sweepWalked = log.hook
 
-	err := sweeper.try(ctx, a, 3, time.Time{})
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	err := sweeper.try(ctx, a, 3)
 	var pending sweepPending
-	if !errors.As(err, &pending) || !pending.progress {
-		t.Fatalf("a try that got further said %v", err)
+	if !errors.As(err, &pending) || !pending.progress || !strings.Contains(err.Error(), "walking") {
+		t.Fatalf("a try that stopped waiting said %v", err)
 	}
-	walked := 0
-	for _, folder := range []string{"c1", "c2", "c3"} {
-		walked += log.count(filepath.Join(root, folder))
-	}
-	if walked != 1 {
-		t.Fatalf("the first try walked %d folders, want it to stop after one", walked)
-	}
-	if err := sweeper.try(t.Context(), a, 3, time.Time{}); err != nil {
+	close(gate)
+	if err := sweeper.try(t.Context(), a, 3); err != nil {
 		t.Fatalf("the next try did not end clear: %v", err)
 	}
-	// Each folder is walked once and checked once: the one the first try walked is not walked again.
 	for _, folder := range []string{"c1", "c2", "c3"} {
 		if n := log.count(filepath.Join(root, folder)); n != 2 {
 			t.Errorf("%s was gone through %d times, want 2", folder, n)
@@ -248,11 +366,11 @@ func TestOneWalkServesEveryWaitingRelease(t *testing.T) {
 	sweeper.wanting[2] = time.Now()
 	log := &walkedLog{}
 	sweepWalked = log.hook
-	if err := sweeper.try(t.Context(), a, 1, time.Time{}); err != nil {
+	if err := sweeper.try(t.Context(), a, 1); err != nil {
 		t.Fatal(err)
 	}
 	walks := log.count(root)
-	if err := sweeper.try(t.Context(), a, 2, time.Time{}); err != nil {
+	if err := sweeper.try(t.Context(), a, 2); err != nil {
 		t.Fatalf("the number covered by the walk is not clear: %v", err)
 	}
 	if log.count(root) != walks {
@@ -294,22 +412,30 @@ func TestAWalkThatCannotLookEverywhereKeepsTheNumberWaiting(t *testing.T) {
 	}
 }
 
-// A folder too deep for the walk is one it could not look into.
-func TestAFolderTooDeepCouldNotLook(t *testing.T) {
+// A folder deeper than the walk keeps open on its way down is walked after the rest, reached again
+// from its root: what a chat left there goes too.
+func TestAFolderDeeperThanTheWalkGoesIsWalkedToo(t *testing.T) {
 	root := t.TempDir()
 	deep := root
-	for range sweepMaxDepth + 1 {
+	for range 2*sweepMaxDepth + 3 {
 		deep = filepath.Join(deep, "d")
 	}
 	if err := os.MkdirAll(deep, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	left := filepath.Join(deep, "left")
+	writeLeft(t, left, 0o644)
 	walk := newSweepWalk(sweepUsers{uint32(os.Getuid()): true})
-	if err := walk.root(t.Context(), root, nil, nil); err != nil {
+	log := &walkedLog{}
+	walk.walked = log.hook
+	if err := walk.root(t.Context(), root); err != nil {
 		t.Fatal(err)
 	}
-	if len(walk.blind) != 1 || !strings.Contains(walk.blind[0], "folders deep") {
-		t.Errorf("not looked into: %q", walk.blind)
+	if len(walk.blind) != 0 {
+		t.Errorf("could not look into %q", walk.blind)
+	}
+	if log.count(deep) != 1 || !absent(left) {
+		t.Errorf("the deepest folder was walked %d times, and what was left there is still there: %v", log.count(deep), !absent(left))
 	}
 }
 
@@ -351,7 +477,7 @@ func TestAFolderOpenToEverybodyElsewhereIsWalkedToo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := sweeper.try(t.Context(), a, 7, time.Now()); err != nil {
+	if err := sweeper.try(t.Context(), a, 7); err != nil {
 		t.Fatalf("the walk did not end clear: %v", err)
 	}
 	if !absent(filepath.Join(open, "deep")) {
@@ -362,14 +488,14 @@ func TestAFolderOpenToEverybodyElsewhereIsWalkedToo(t *testing.T) {
 	}
 }
 
-// The folders open to everybody are listed again when the last list began before the chat started,
-// and a list newer than every waiting chat serves them all.
-func TestTheOpenFoldersAreListedAfterTheChatStarted(t *testing.T) {
+// The folders open to everybody are listed after the release asked, when its user had ended: a folder
+// opened to everybody after an earlier list, while the chat ran, is walked too.
+func TestTheOpenFoldersAreListedAfterTheReleaseAsked(t *testing.T) {
 	_, a := chatsLayout(t)
 	sweeper := useSweep(t, 7, t.TempDir())
 	volume := t.TempDir()
 	inventoryRoot = volume
-	if err := sweeper.try(t.Context(), a, 7, time.Time{}); err != nil {
+	if err := sweeper.try(t.Context(), a, 7); err != nil {
 		t.Fatal(err)
 	}
 	first := sweeper.inventory.began
@@ -380,17 +506,15 @@ func TestTheOpenFoldersAreListedAfterTheChatStarted(t *testing.T) {
 		t.Fatal(err)
 	}
 	sweepUserOf = func(int) uint32 { return uint32(os.Getuid()) }
-	if err := sweeper.try(t.Context(), a, 8, first.Add(-time.Second)); err != nil {
+	asked := time.Now()
+	if err := sweeper.try(t.Context(), a, 8); err != nil {
 		t.Fatal(err)
 	}
-	if !sweeper.inventory.began.Equal(first) || absent(filepath.Join(late, "left")) {
-		t.Error("a chat that started before the last list began had the folders listed again")
+	if !sweeper.inventory.began.After(first) || sweeper.inventory.began.Before(asked) {
+		t.Error("the release was walked on a list that began before it asked")
 	}
-	if err := sweeper.try(t.Context(), a, 9, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if !sweeper.inventory.began.After(first) || !absent(filepath.Join(late, "left")) {
-		t.Error("a chat that started after the last list began was walked on the old list")
+	if !absent(filepath.Join(late, "left")) {
+		t.Error("what the chat left in a folder opened to everybody after the first list is still there")
 	}
 }
 
@@ -399,7 +523,7 @@ func TestAListThatFailedClearsNothingAndWaitsToTryAgain(t *testing.T) {
 	_, a := chatsLayout(t)
 	sweeper := useSweep(t, 7, t.TempDir())
 	inventoryRoot = filepath.Join(t.TempDir(), "missing")
-	err := sweeper.try(t.Context(), a, 7, time.Now())
+	err := sweeper.try(t.Context(), a, 7)
 	if err == nil || !strings.Contains(err.Error(), "could not list") {
 		t.Fatalf("a missing volume was taken as listed: %v", err)
 	}
@@ -408,7 +532,7 @@ func TestAListThatFailedClearsNothingAndWaitsToTryAgain(t *testing.T) {
 	}
 	failedAt := sweeper.inventory.failAt
 	inventoryRoot = t.TempDir()
-	err = sweeper.try(t.Context(), a, 7, time.Now())
+	err = sweeper.try(t.Context(), a, 7)
 	if err == nil || !strings.Contains(err.Error(), "tries again after") || !sweeper.inventory.failAt.Equal(failedAt) {
 		t.Errorf("a list began again at once: %v", err)
 	}
@@ -429,7 +553,7 @@ func TestAPlaceLeftOutIsLeftOutUnderEveryPath(t *testing.T) {
 	sweepSkipped = []string{filepath.Join(root, "link", "kept")}
 	walk := newSweepWalk(sweepUsers{uint32(os.Getuid()): true})
 	walk.skip = skippedBySweep()
-	if err := walk.root(t.Context(), filepath.Join(root, "real"), nil, nil); err != nil {
+	if err := walk.root(t.Context(), filepath.Join(root, "real")); err != nil {
 		t.Fatal(err)
 	}
 	if absent(kept) {
@@ -483,7 +607,7 @@ func TestAPlaceKeptFromRootIsLeftOnlyWhenNoChatCanWriteThere(t *testing.T) {
 // A chat that goes to sleep keeps its number, and with it every file, in the shared places too (a
 // clone there has names in the chat's own folder): nothing is walked until the number is given up.
 func TestASleepingChatKeepsItsFilesAndTheirOtherNames(t *testing.T) {
-	withJanitor(t)
+	j := withJanitor(t)
 	a, _ := onAMac(t)
 	layout := a.layout
 	if err := os.MkdirAll(layout.Slots(), 0o755); err != nil {
@@ -526,6 +650,32 @@ func TestASleepingChatKeepsItsFilesAndTheirOtherNames(t *testing.T) {
 		if !absent(path) {
 			t.Errorf("once its number was given up, %s is still there", path)
 		}
+	}
+	if checks := j.withFiles; len(checks) < 2 || !slices.Equal(checks[len(checks)-2:], []bool{false, true}) { // the sleep, then the end
+		t.Errorf("the checks looked for files in the shared places: %v, want only when given up", j.withFiles)
+	}
+}
+
+// A release whose user could not be ended walks nothing: a process still running could make files
+// behind the walk, and the number waits anyway.
+func TestNoWalkWhileTheUserMayStillRun(t *testing.T) {
+	j := withJanitor(t)
+	a, _ := onAMac(t)
+	if err := os.MkdirAll(a.layout.Slots(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	number := newChat(t, a, "A")
+	shared := t.TempDir()
+	useSweep(t, number, shared, a.layout.Chats())
+	left := filepath.Join(shared, "left")
+	writeLeft(t, left, 0o644)
+	j.failing[number] = errors.New("a process of the user would not end")
+
+	if err := a.Remove(t.Context(), "A"); err == nil {
+		t.Fatal("the chat was removed although its user may still run")
+	}
+	if absent(left) || len(files.wanting) != 0 {
+		t.Errorf("the walk ran: left there %v, waiting %v", !absent(left), files.wanting)
 	}
 }
 

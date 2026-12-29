@@ -241,15 +241,16 @@ func (m *slotManager) tidy(ctx context.Context, rules keptRules) {
 			m.measure(ctx, slot)
 		}
 	}
-	for _, step := range []func(*Slot){
-		func(slot *Slot) { m.dropCaches(ctx, slot) },
-		func(slot *Slot) { m.discard(ctx, slot, "the disk is nearly full") },
+	// A discard that does not end at once, such as one whose files wait for the walk of the shared
+	// places, frees nothing yet: the next tidy goes on, rather than giving up every sleeping chat now.
+	for _, step := range []func(*Slot) bool{
+		func(slot *Slot) bool { m.dropCaches(ctx, slot); return true },
+		func(slot *Slot) bool { return m.discard(ctx, slot, "the disk is nearly full") },
 	} {
 		for _, slot := range m.allSleeping() {
-			if ctx.Err() != nil || !m.crowded(rules.DiskPercent) {
+			if ctx.Err() != nil || !m.crowded(rules.DiskPercent) || !step(slot) {
 				return
 			}
-			step(slot)
 		}
 	}
 }
@@ -262,19 +263,23 @@ func (m *slotManager) crowded(limit float64) bool {
 	return err == nil && limit > 0 && used >= limit
 }
 
-// asleepLocked runs work on kept files, unless a chat took them over since they were listed.
-func (m *slotManager) asleepLocked(slot *Slot, work func() error) {
+// asleepLocked runs work on kept files, unless a chat took them over since they were listed. It says
+// whether the work failed.
+func (m *slotManager) asleepLocked(slot *Slot, work func() error) bool {
 	defer m.lock(slot.WorkspaceID)()
 	if !slices.ContainsFunc(m.allSleeping(), func(s *Slot) bool { return s.WorkspaceID == slot.WorkspaceID }) {
-		return
+		return false
 	}
 	if err := work(); err != nil {
 		slog.Error("machine: kept files not cleaned up", "workspaceId", slot.WorkspaceID, "error", err)
+		return true
 	}
+	return false
 }
 
-func (m *slotManager) discard(ctx context.Context, slot *Slot, why string) {
-	m.asleepLocked(slot, func() error {
+// discard deletes kept files, and says whether that ended.
+func (m *slotManager) discard(ctx context.Context, slot *Slot, why string) bool {
+	return !m.asleepLocked(slot, func() error {
 		if err := m.change(slot.WorkspaceID, func(s *Slot) { s.Deleting = true }); err != nil {
 			return err
 		}

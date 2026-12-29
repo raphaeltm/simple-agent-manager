@@ -55,7 +55,7 @@ func TestMeasureTheSweepOfThisMac(t *testing.T) {
 		start := time.Now()
 		for _, root := range strings.Split(roots, ":") {
 			began, entries := time.Now(), walk.entries
-			if err := walk.root(t.Context(), root, nil, nil); err != nil {
+			if err := walk.root(t.Context(), root); err != nil {
 				t.Error(err)
 			}
 			t.Logf("%s: %d entries in %s", root, walk.entries-entries, time.Since(began).Round(time.Millisecond))
@@ -72,7 +72,7 @@ func TestMeasureTheSweepOfThisMac(t *testing.T) {
 		check.verify, check.since = true, start
 		began := time.Now()
 		for _, root := range strings.Split(roots, ":") {
-			if err := check.root(t.Context(), root, nil, nil); err != nil {
+			if err := check.root(t.Context(), root); err != nil {
 				t.Error(err)
 			}
 		}
@@ -111,7 +111,7 @@ func TestListWhereRootCannotLook(t *testing.T) {
 	}
 	walk := newSweepWalk(sweepUsers{})
 	walk.skip, walk.protected = skippedBySweep(), protectedFromSweep
-	if err := walk.root(t.Context(), dataVolume, nil, nil); err != nil {
+	if err := walk.root(t.Context(), dataVolume); err != nil {
 		t.Fatal(err)
 	}
 	places := slices.Concat(walk.skipped, sweepSkipped)
@@ -199,7 +199,7 @@ func TestWhatAUserLockedGoesWithTheWalk(t *testing.T) {
 	}
 	root, others := lockedTree(t)
 	walk := newSweepWalk(sweepUsers{0: true}) // what the test made is root's
-	if err := walk.root(t.Context(), root, nil, nil); err != nil {
+	if err := walk.root(t.Context(), root); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"file", "folder", "link", "theirs/in-theirs"} {
