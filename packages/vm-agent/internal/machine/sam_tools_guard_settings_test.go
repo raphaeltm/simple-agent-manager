@@ -3,7 +3,11 @@ package machine
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"log"
 	"log/slog"
+	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -32,9 +36,15 @@ func (b *lockedBuffer) String() string {
 func captureLogs(t *testing.T) *lockedBuffer {
 	t.Helper()
 	out := &lockedBuffer{}
-	previous := slog.Default()
+	// slog.SetDefault also points the log package at the new handler; putting slog back does not
+	// undo that, so log's own output and flags are put back too.
+	previous, writer, flags := slog.Default(), log.Writer(), log.Flags()
 	slog.SetDefault(slog.New(slog.NewTextHandler(out, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
+	t.Cleanup(func() {
+		slog.SetDefault(previous)
+		log.SetOutput(writer)
+		log.SetFlags(flags)
+	})
 	return out
 }
 
@@ -63,5 +73,24 @@ func TestAMacRecordsItsCheckSettingsOnceAtTheFirstCheck(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("the log lacks %q:\n%s", want, text)
 		}
+	}
+}
+
+// The settings come from the machine service's environment when it starts: a test binary started with
+// them set runs with them.
+func TestTheRetrySettingsComeFromTheServiceEnvironment(t *testing.T) {
+	const child = "SAM_TEST_RETRY_SETTINGS_CHILD"
+	if os.Getenv(child) == "1" {
+		fmt.Printf("settings %s %s %d %v\n", samToolsOwnerRetryWindow, samToolsOwnerRetryPause, samToolsOutsiderTriesUnderLoad, samToolsRetrySettingsRefused)
+		return
+	}
+	run := exec.Command(os.Args[0], "-test.run=^TestTheRetrySettingsComeFromTheServiceEnvironment$")
+	run.Env = append(os.Environ(), child+"=1", samToolsOwnerRetryWindowEnv+"=2500ms", samToolsOwnerRetryPauseEnv+"=50ms", samToolsOutsiderTriesEnv+"=2")
+	out, err := run.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if !strings.Contains(string(out), "settings 2.5s 50ms 2 <nil>") {
+		t.Fatalf("the service did not run with its environment's settings:\n%s", out)
 	}
 }

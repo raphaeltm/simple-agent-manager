@@ -150,7 +150,8 @@ const (
 )
 
 // The settings are read once, when the service starts; samToolsRetrySettingsRefused says why overrides
-// were not used, if they were not. logSamToolsCheckSettings records both at the first check.
+// were not used, if they were not. logSamToolsCheckSettings records both at the first timed check
+// (watchSamTools), once a workspace holds ports.
 var samToolsOwnerRetryWindow, samToolsOwnerRetryPause, samToolsOutsiderTriesUnderLoad, samToolsRetrySettingsRefused = samToolsRetrySettings(os.Getenv)
 
 // samToolsRetrySettings reads the overrides. They act together, so when any value is not valid, or
@@ -184,12 +185,18 @@ func logSamToolsCheckSettings(interval time.Duration) {
 		"ownerRetryPause", samToolsOwnerRetryPause, "outsiderTriesUnderLoad", samToolsOutsiderTriesUnderLoad, "timeout", samToolsGuardTimeout)
 }
 
-// samToolsRetryFits says whether the settings work inside one check (samToolsGuardTimeout): a pause
-// shorter than the window, and after the window the owner's last try and the outsider's tries, each
-// up to the test connection's timeout, with a second to spare.
+// samToolsRetryFits says whether the settings work inside one check (samToolsGuardTimeout). The window
+// must hold at least one owner try again, even if a refused owner try waits out the test connection's
+// timeout as a refused outsider try does on loopback: longer than one try and a pause. After the
+// window come the owner's last try and the outsider's tries, each up to that timeout, and a second is
+// left for the rest of the check (pfctl, starting nc). The values are bounded before they are added,
+// so a huge one cannot wrap around.
 func samToolsRetryFits(window, pause time.Duration, outsiderTries int) bool {
-	return pause > 0 && pause < window &&
-		window+time.Duration(1+outsiderTries)*samToolsTestConnectionTimeout+time.Second <= samToolsGuardTimeout
+	if pause <= 0 || window <= samToolsTestConnectionTimeout+pause || window > samToolsGuardTimeout ||
+		outsiderTries < 1 || outsiderTries > int(samToolsGuardTimeout/samToolsTestConnectionTimeout) {
+		return false
+	}
+	return window+time.Duration(1+outsiderTries)*samToolsTestConnectionTimeout+time.Second <= samToolsGuardTimeout
 }
 
 func durationOr(value string, fallback time.Duration) (time.Duration, error) {

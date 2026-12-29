@@ -363,8 +363,10 @@ func TestTheFilterCheckLoadsMissingRulesAgain(t *testing.T) {
 // waits it out), still fits inside one check. A service that sets none of the overrides runs with
 // these (read through samToolsRetrySettings at start).
 func TestTheOwnerRetryDefaultsFitInsideOneCheck(t *testing.T) {
-	if samToolsOwnerRetryWindow < 10*samToolsOwnerRetryPause {
-		t.Errorf("window %s tries the owner fewer than 10 times at %s", samToolsOwnerRetryWindow, samToolsOwnerRetryPause)
+	// Refusals that come back at once give many tries; refusals that wait out the timeout still give one
+	// more try.
+	if samToolsOwnerRetryWindow < 10*samToolsOwnerRetryPause || samToolsOwnerRetryWindow <= samToolsTestConnectionTimeout+samToolsOwnerRetryPause {
+		t.Errorf("window %s at %s gives too few owner tries", samToolsOwnerRetryWindow, samToolsOwnerRetryPause)
 	}
 	worst := samToolsOwnerRetryWindow + time.Duration(1+samToolsOutsiderTriesUnderLoad)*samToolsTestConnectionTimeout
 	if worst >= samToolsGuardTimeout {
@@ -394,12 +396,15 @@ func TestTheOwnerRetrySettingsHaveDefaultsAndOverrides(t *testing.T) {
 		want                 settings
 	}{
 		{"none", "", "", "", defaults},
-		{"all set", "2s", "50ms", "2", settings{2 * time.Second, 50 * time.Millisecond, 2}},
+		{"all set", "2500ms", "50ms", "2", settings{2500 * time.Millisecond, 50 * time.Millisecond, 2}},
 		{"window only", "2500ms", "", "", settings{2500 * time.Millisecond, defaultSamToolsOwnerRetryPause, defaultSamToolsOutsiderTriesUnderLoad}},
 		{"tries only", "", "", "1", settings{defaultSamToolsOwnerRetryWindow, defaultSamToolsOwnerRetryPause, 1}},
 		{"window too long for the check", "3100ms", "", "", defaults},
 		{"too many outsider tries for the check", "", "", "4", defaults},
 		{"pause as long as the window", "1s", "1s", "", defaults},
+		{"window that holds no second owner try", "2s", "50ms", "", defaults},
+		{"huge window", "2562047h47m16s", "", "", defaults},
+		{"huge outsider tries", "", "", "5000000000", defaults},
 		{"not a duration", "soon", "", "", defaults},
 		{"negative pause", "", "-1ms", "", defaults},
 		{"no outsider tries", "", "", "0", defaults},
