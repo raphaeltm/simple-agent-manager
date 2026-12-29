@@ -127,7 +127,7 @@ inherit button; report such fixtures rather than changing D1 directly.
 
 For a connection, the owner uses **Settings → Infrastructure → Cloud accounts → Connect account
 → Google Cloud → Connect with Google**, chooses the credited project/default zone, and completes
-**Connect with Workload Identity Federation**. This consent authorizes short-lived runtime
+**Connect with WIF**. This consent authorizes short-lived runtime
 credentials; an agent does not need the owner's ongoing browser session. A personal connection
 does not make the installation's shared fallback GCP-capable. Shared GCP setup is separate owner
 work, required for users who must inherit it.
@@ -206,15 +206,14 @@ about 5 minutes: never reuse one across calls. Example:
    smoke test); exit 6 means the installation refuses authentication. Choose `exec_with_secrets`
    inputs from the installation's registry `smokeAuth` (absent means token mode):
    - Token mode: `secretNames: ["SAM_PLAYWRIGHT_PRIMARY_USER"]`, no `oidc`.
-   - Workload identity: `secretNames: []`, `oidc: { audience:
-"https://api.<baseDomain>/api/auth/workload-identity-login" }`. The registry target identifies
+   - Workload identity: `secretNames: []` with
+     `oidc: { audience: "https://api.<baseDomain>/api/auth/workload-identity-login" }`. The registry target identifies
      the working test account. The CLI owns one session for the suite and revokes it afterward;
      browser contexts borrow its private storage state. Never print tokens/cookies or persist them
      in recordings, traces, commits or public artifacts. `SMOKE_AUTH_MODE` and `SMOKE_AUTH_TARGET`
      are explicit overrides for a deliberate test, not permission to change identity silently.
-     The opt-in admin/Runtime
-     performance audit is the same command with `env: { "SAM_PERFORMANCE_AUDIT": "true" }` and
-     `-- admin-runtime-performance.spec.ts`.
+   The opt-in admin/Runtime performance audit is the same command with
+   `env: { "SAM_PERFORMANCE_AUDIT": "true" }` and `-- admin-runtime-performance.spec.ts`.
 5. **Live checks:** verify the feature end to end (section 2, and the infrastructure checks where
    they apply) **on the installation you deployed**, using `app.<baseDomain>` and `api.<baseDomain>`
    from its registry entry and the intended test account. Keep the hold for all
@@ -264,80 +263,62 @@ If the deployment fails:
 
 ### 2. Log In and Verify Using Playwright
 
-After staging deployment succeeds, use Playwright to test the live app **of the installation you
-deployed**. The examples below use primary `staging` (`sammy.party`); for `staging2` use
-`app.sammy2.party` / `api.sammy2.party` and sign in with your workload identity ("Signing in to
-staging2" above). Checks against the other installation do not test your branch.
+After deployment succeeds, verify the live app **of the selected installation**. Resolve
+`baseDomain` and `smokeAuth` from `scripts/deploy/staging-services.json`; use
+`https://app.<baseDomain>` and `https://api.<baseDomain>`. A primary-staging login does not test
+a branch deployed elsewhere. Do not use the production `SAM_API_URL` for staging authentication.
 
-1. Authenticate using the smoke test token via the token-login API:
-
-   ```typescript
-   // In Playwright, use page.request to POST to the token-login endpoint.
-   // This sets the session cookie on the browser context automatically.
-   const loginResp = await page.request.post('https://api.sammy.party/api/auth/token-login', {
-     data: { token: process.env.SAM_PLAYWRIGHT_PRIMARY_USER },
-     headers: { 'Content-Type': 'application/json' },
-   });
-   // Verify login succeeded (status 200, response has success: true)
-   ```
-
-   - The `SAM_PLAYWRIGHT_PRIMARY_USER` env var contains the smoke test token
-   - The `SAM_PLAYWRIGHT_*` tokens are staging tokens. They must be exchanged by Playwright against `https://api.sammy.party`, not `SAM_API_URL`.
-   - Do not use SAM CLI login as the normal staging verification path. The required flow is browser auth through Playwright, then browser navigation to `https://app.sammy.party`.
-   - If the env var is not set, ask the human — do NOT skip this step
-
-   **Alternative: sign in with your workload identity (no stored token).** When staging is
-   configured to trust production (`AGENT_SIGN_IN_TRUST` on its API Worker),
-   an agent running in the SAM project on production can sign in as the staging smoke-test user
-   without `SAM_PLAYWRIGHT_PRIMARY_USER`. Guide: `apps/www/src/content/docs/docs/guides/agent-sign-in.md`.
-
-   Staging trusts:
-
-   | Value          |                                                                  |
-   | -------------- | ---------------------------------------------------------------- |
-   | Issuer         | `https://api.simple-agent-manager.org/oidc`                      |
-   | Source project | `01KHRJGANBBWGDY1NZ0KVF0D4J` (SAM)                               |
-   | Source user    | `4bw1FJlXCOgSGq0TsQgpiMAhQKjGOSXx` (chats owned by this user)    |
-   | Target         | `toWzGjNW3IyUkCVItRQv3qSn0wI8c22y` (the staging smoke-test user) |
-   | Audience       | `https://api.sammy.party/api/auth/workload-identity-login`       |
-
-   a. Exchange a token (one `exec_with_secrets` call; the token never appears in output):
-
-   ```json
-   {
-     "shell": "bash",
-     "secretNames": [],
-     "oidc": { "audience": "https://api.sammy.party/api/auth/workload-identity-login" },
-     "command": "printf '{\"token\":\"%s\",\"target\":\"%s\"}' \"$SAM_OIDC_TOKEN\" toWzGjNW3IyUkCVItRQv3qSn0wI8c22y | curl -sS --fail-with-body https://api.sammy.party/api/auth/workload-identity-login -H 'content-type: application/json' --data-binary @-"
-   }
-   ```
-
-   b. In Playwright, add the returned `sessionCookie` (`__Secure-better-auth.session_token=VALUE`)
-   for `.sammy.party` and open the app:
+1. Authenticate inside the Playwright process, without printing tokens or cookies. For the smoke
+   suite, the CLI already prepares a private browser storage state and revokes its session when
+   the suite finishes. Put feature-specific browser checks in that suite when appropriate.
+2. For a separate live script, use the same registry authentication choice. Token mode posts
+   `{ token: process.env.SAM_PLAYWRIGHT_PRIMARY_USER }` to the selected API's
+   `/api/auth/token-login` using `context.request`; verify success before navigating.
+3. Workload identity requires `exec_with_secrets` with `secretNames: []` and an OIDC audience
+   equal to the selected API's complete `/api/auth/workload-identity-login` URL. Post the token
+   and configured test target from inside the browser script:
 
    ```js
-   await page.context().addCookies([
+   // api, app, baseDomain and target come from the selected registry entry.
+   const response = await context.request.post(`${api}/api/auth/workload-identity-login`, {
+     data: { token: process.env.SAM_OIDC_TOKEN, target },
+   });
+   if (!response.ok()) throw new Error('Workload sign-in refused; check owner trust and target.');
+   const { sessionCookie } = await response.json();
+   const separator = sessionCookie.indexOf('=');
+   await context.addCookies([
      {
-       name: '__Secure-better-auth.session_token',
-       value: 'VALUE',
-       domain: '.sammy.party',
+       name: sessionCookie.slice(0, separator),
+       value: sessionCookie.slice(separator + 1),
+       domain: `.${baseDomain}`,
        path: '/',
        httpOnly: true,
        secure: true,
        sameSite: 'Lax',
      },
    ]);
-   await page.goto('https://app.sammy.party');
+   await page.goto(app);
    ```
 
-   c. Clean up before signing out: stop and delete deployments, workspaces and nodes you created for the test, unless the person who asked wants to look at them (then say they are still running).
-   d. Sign out when finished (`POST https://api.sammy.party/api/auth/sign-out` from the browser context, with `origin: https://app.sammy.party`). Each token works once (request a new one per
-   sign-in); the session lasts one hour. A `404` means staging is not configured for it; fall
-   back to the stored smoke token. Production must never carry `AGENT_SIGN_IN_TRUST`.
+   Keep the response in memory or a private file under `.tmp/`; never print it or include it in
+   traces, recordings, commits or PR evidence. The owner configures application trust on the
+   selected API Worker. If sign-in refuses the intended target, report it; do not silently use a
+   credential-free bootstrap account or another installation's token. Public reference:
+   `apps/www/src/content/docs/docs/guides/agent-sign-in.md`.
 
-2. Navigate to `https://app.sammy.party` (staging) — the session cookie from step 1 authenticates you
-3. Verify your changes work as intended (see verification checklists below)
-4. Verify existing core workflows still work (see regression checklist below)
+4. Verify the changed feature and core workflows on that app. Keep the queue hold throughout.
+   In a `finally` block, remove every test chat, workspace and node, confirm their counts, then
+   sign out:
+
+   ```js
+   await context.request.post(`${api}/api/auth/sign-out`, {
+     data: {},
+     headers: { origin: app },
+   });
+   ```
+
+   Confirm sign-out succeeds before closing the browser. Deleting
+   an authentication session does not stop VMs or deployments. Release the queue last.
 
 ### 3. Report Evidence
 

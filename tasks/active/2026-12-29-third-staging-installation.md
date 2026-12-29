@@ -61,7 +61,8 @@ domains belong in this task, commits or the PR.
 - [ ] Run focused tests, relevant quality gates and local specialist reviews.
 - [ ] Open one support PR, with all pending owner/runtime gates accurately recorded.
 
-Remaining unchecked items are explicit runtime/owner gates, not completion claims. No real third
+Remaining work includes agent validation/PR delivery and the explicit owner/runtime gates, not
+completion claims. No real third
 service has been registered yet, no staging settings have changed, and no test resources exist.
 The support PR depends on #3389 for workload-identity smoke; its docs describe that final contract.
 

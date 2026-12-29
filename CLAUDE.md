@@ -240,8 +240,8 @@ Users select their provider mode per-agent in Settings → Agent Settings. The `
 
 ## Testing
 
-- **Staging authentication**: Use Playwright browser auth with the staging smoke/API token in `SAM_PLAYWRIGHT_PRIMARY_USER`. In the Playwright browser context, POST to `https://api.sammy.party/api/auth/token-login` with body `{ "token": "<value>" }`, verify a 200 response, then navigate to `https://app.sammy.party`. Do not rely on `SAM_API_URL`; it may point at production, where staging tokens correctly fail with `401 Invalid token`. See `.claude/rules/13-staging-verification.md` for full procedure.
-- **Two staging installations**: `staging` (`sammy.party`) and `staging2` (`sammy2.party`), each with its own installation service, queue and data (origins in `scripts/deploy/staging-services.json`); take whichever is free. staging2 is signed into by workload identity only. Details: full staging reference, "Two Staging Installations".
+- **Staging authentication**: sign Playwright into the selected installation using its configured token or workload identity. Derive the target API/app from its registry entry; never send staging credentials to production or use `SAM_API_URL`. Exact commands: `.claude/rules/13-staging-verification.md` and its full reference.
+- **Staging installations**: available names, domains, services and smoke authentication are in `scripts/deploy/staging-services.json`; status all available queues and reserve a free or shorter one. Each has independent data. Full staging reference: "Registered Staging Installations".
 - **Production authentication**: Use GitHub OAuth credentials at `/workspaces/.tmp/secure/demo-credentials.md` (outside repo)
 - **Live test cleanup required**: delete test workspaces/nodes after verification
 - **Staging verification required for every code PR** — see `.claude/rules/13-staging-verification.md`

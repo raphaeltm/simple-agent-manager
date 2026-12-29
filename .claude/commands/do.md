@@ -283,20 +283,12 @@ one across calls.
 
 5. **Open the live app** using Playwright at `https://app.<baseDomain>` from the selected registry entry.
 
-6. **Authenticate** using the smoke test token via token-login API:
-
-   ```
-   POST https://api.sammy.party/api/auth/token-login
-   Body: { "token": "<SAM_PLAYWRIGHT_PRIMARY_USER env var>" }
-   ```
-
-   Do this inside Playwright so the browser context receives the session cookie, then navigate that browser to `https://app.sammy.party`. Do not exchange the staging smoke/API token against `SAM_API_URL`; these tokens correctly fail against production.
-   If the env var is not set, ask the human for credentials.
-
-   On `staging2` (`sammy2.party`), sign in with your workload identity instead (audience
-   `https://api.sammy2.party/api/auth/workload-identity-login`, target `staging2-test-user`, the
-   account that holds staging2's credentials, once the trust names it); see "Registered Staging
-   Installations" in the full reference.
+6. **Authenticate** with the selected registry entry's `smokeAuth` mode and target. Post the
+   primary smoke token only to its configured test API. Workload-identity installations use a
+   fresh token whose audience is their API's `/api/auth/workload-identity-login` URL, with no
+   stored secret. Keep cookies in the browser/private storage state; never print them. Verify
+   inside Playwright at the selected app, then revoke the session after resource cleanup. Exact
+   recipe: full staging reference, section 2. A missing target or trust is an owner setup gate.
 
 7. **Verify the changed behavior works end-to-end:**
    - **UI changes**: interact as a real user — click buttons, submit forms, navigate pages

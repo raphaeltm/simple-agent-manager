@@ -11,7 +11,7 @@
  * picked in Admin → Infrastructure. The agent sign-in trust comes from the installation's own
  * GitHub secret (`AGENT_SIGN_IN_TRUST_STAGING2` for staging2, written by configure-secrets.sh).
  * The manual steps are in `.agent-instructions/reference/rules/13-staging-verification-full.md`,
- * "Two Staging Installations".
+ * "Registered Staging Installations".
  *
  * Every write is keyed on a fixed ID and safe to repeat. The script refuses to run unless the
  * installation is a registered secondary installation of the given non-production environment,
@@ -260,7 +260,7 @@ async function main(): Promise<void> {
         `- Database: ${databaseName}`,
         `- Users: ${report.users.join(', ')}`,
         `- SAM AI proxy opt-in: ${report.proxyAgents.join(', ')}`,
-        '- Platform credentials, agent keys, pool machines and the agent sign-in trust are set up by hand (see "Two Staging Installations").',
+        '- Platform credentials, agent keys, pool machines and the agent sign-in trust are set up by hand (see "Registered Staging Installations").',
         '',
       ].join('\n')
     );
