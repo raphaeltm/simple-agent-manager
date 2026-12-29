@@ -257,7 +257,7 @@ func (s *Server) handleFileDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	workDir, err = s.resolveWorktreeWorkDir(r, workspaceID, containerID, user, workDir)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeConfinementError(w, err)
 		return
 	}
 

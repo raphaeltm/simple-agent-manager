@@ -98,7 +98,14 @@ func newConfinementFixture(t *testing.T, runtime confinementRuntime) confinement
 			t.Skipf("%s is required: %v", bin, err)
 		}
 	}
-	root := t.TempDir()
+	// The working tree sits in a folder of its own, as on a Mac (chats/<n>/work), so a test can
+	// replace a folder above it. The temporary directory is resolved: the agent is told a path
+	// with no link in it.
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, "chat")
 	repo := filepath.Join(root, "repo")
 	outside := filepath.Join(root, "outside")
 	for _, dir := range []string{filepath.Join(repo, "sub"), filepath.Join(repo, "vendor", "lib", ".git"), outside} {
@@ -196,6 +203,7 @@ func newConfinementFixture(t *testing.T, runtime confinementRuntime) confinement
 		sessionManager:  sm,
 		workspaces:      map[string]*WorkspaceRuntime{confinementWorkspaceID: workspace},
 		workspaceEvents: map[string][]EventRecord{},
+		worktreeCache:   map[string]cachedWorktreeList{},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /workspaces/{workspaceId}/git/status", s.handleGitStatus)

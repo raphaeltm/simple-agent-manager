@@ -64,6 +64,40 @@ func sanitizeConfinedPath(path string) (string, error) {
 	return "./" + cleaned, nil
 }
 
+// confinedWorkDir returns the directory a confined request reads from: the working tree SAM
+// assigned to the workspace, and only while the workspace still resolves it to itself.
+//
+// Every later check measures against the root the workspace resolves, and the workspace's user
+// owns the folders that root is made of, so the root is held to the assignment: SAM writes that path
+// itself (the slot's environment on a Mac, /workspaces/<repo> in a devcontainer, the Instant
+// container's environment) and none of those layouts has a link in it. A root that resolves
+// anywhere else is refused, whichever folder of the path was replaced. A worktree is the
+// workspace's own choice of directory, so it is not available under confinement; the control
+// plane never asks for one.
+func (s *Server) confinedWorkDir(ctx context.Context, containerID, user, assigned, worktree string) (string, error) {
+	if worktree != "" {
+		return "", fmt.Errorf("%w: no worktree under confinement", errPathOutsideWorkTree)
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.config.GitExecTimeout)
+	defer cancel()
+	out, _, err := s.execInContainer(ctx, containerID, user, assigned, "realpath", ".")
+	if err != nil {
+		return "", fmt.Errorf("%w: resolve working tree: %v", errPathOutsideWorkTree, err)
+	}
+	if err := confineAssignedRoot(assigned, strings.TrimSuffix(out, "\n")); err != nil {
+		return "", err
+	}
+	return assigned, nil
+}
+
+// confineAssignedRoot accepts a resolved working tree only when it is the assigned one.
+func confineAssignedRoot(assigned, resolved string) error {
+	if !filepath.IsAbs(assigned) || filepath.Clean(resolved) != filepath.Clean(assigned) {
+		return errPathOutsideWorkTree
+	}
+	return nil
+}
+
 // confinedGitPath is the path git commands receive under confinement: relative and cleaned,
 // so git reads it from the working tree root.
 func confinedGitPath(path string) (string, error) {
@@ -78,8 +112,8 @@ func confinedGitPath(path string) (string, error) {
 // and returns the real path when it is the working tree or inside it. The caller reads the
 // returned path, not the requested one.
 //
-// The check and the read are separate commands, so a process inside the workspace could swap
-// a path for a symlink between them. That is accepted: only code running in the workspace can
+// The checks and the read are separate commands (confinedWorkDir checks the working tree
+// first), so a process inside the workspace could swap a path for a symlink between them. That is accepted: only code running in the workspace can
 // make the swap, and such code can already read every file there itself. A teammate gets that
 // only through the agent, which the share dialog warns about and whose commands show in the
 // chat.
