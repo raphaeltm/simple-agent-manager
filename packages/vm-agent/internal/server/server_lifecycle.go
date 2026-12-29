@@ -15,6 +15,7 @@ func (s *Server) Start() error {
 	s.startNodeHealthReporter()
 	s.startAcpHeartbeatReporter()
 	s.startResourceGuard()
+	s.startWorkspaceNetworkListener()
 	s.resourceHistoryStarted.Store(true)
 	s.startAllResourceHistoryCollectors()
 

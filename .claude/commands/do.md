@@ -229,18 +229,25 @@ Address every bug or correctness issue raised. Push fixes and re-run quality che
 
 ---
 
-## Phase 6: Staging Verification (BLOCKING — DO NOT SKIP)
+## Phase 6: Verify the selected proof (blocking)
 
 > **Checkpoint**: Before entering Phase 6, re-read `.do-state.md` and verify the "Phase 5: Review Tracker" has ZERO reviewers with status `PENDING`. Every reviewer must show `PASS` or `ADDRESSED`. If any reviewer is still outstanding, STOP — go back to Phase 5 and wait for it. If you have lost track of reviewer status due to context compaction, assume they are NOT complete — re-read `.do-state.md` to recover state. If `.do-state.md` is also incomplete, add `needs-human-review` label and do NOT merge.
 
-Deploy and verify the branch before merging. Skip this phase only for repository Markdown
-listed in `scripts/quality/staging-video.md`. Plan and record the real staging run, including
+Before reserving, read Secret Scan on the ready PR. If it selects CI proof per
+`scripts/quality/staging-video.md`, confirm the selected jobs passed in that run,
+link the run in the PR and finish Phase 6 without a staging turn. A skipped or
+missing proof job blocks merge. Recheck the selection after each push.
+If Secret Scan reports “Reused verified record”, keep the original evidence,
+verify all selected jobs passed again and take no new turn.
+
+Otherwise deploy and verify the branch. Plan and record the real staging run, including
 non-UI changes. Explain the problem, relevant iterations and outcome in the MP4. Zoom in and
 highlight decisive details. Review the downloaded Library copy and paste the verified block
-into the PR before merge. Refresh evidence on a new head. Keep screenshot checks.
+into the PR before merge. Keep the original recording after docs, tests or notes only when
+Secret Scan verifies the intervening history. Keep screenshot checks.
 No owner viewing pause is required.
 
-### 6a. Standard Verification (All Code Changes)
+### 6a. Standard verification for staging
 
 Staging deploys go through each installation's **installation service**; there is no GitHub
 Actions staging deploy. There are two installations, `staging` (`sammy.party`) and `staging2`

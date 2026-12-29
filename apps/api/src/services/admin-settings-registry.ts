@@ -27,6 +27,7 @@ import { PROJECT_EVENT_SETTINGS } from './admin-settings-project-event-definitio
 import { SESSION_SNAPSHOT_SETTINGS } from './admin-settings-session-snapshot-definitions';
 import { TASK_RUNNER_PLACEMENT_SETTINGS } from './admin-settings-task-runner-placement-definitions';
 import { TWO_FACTOR_SETTINGS } from './admin-settings-two-factor-definitions';
+import { VM_DOCKER_SETTINGS } from './admin-settings-vm-docker-definitions';
 import { AI_PROXY_SETTINGS } from './ai-proxy-settings';
 import { REPOSITORY_SETTINGS } from './artifacts/settings';
 import { llmEndpointSettingDefinitions } from './llm-endpoint-settings';
@@ -62,6 +63,7 @@ const definitions = [
   ...MACHINE_SETTINGS,
   ...SESSION_SNAPSHOT_SETTINGS,
   ...DEVCONTAINER_CACHE_SETTINGS,
+  ...VM_DOCKER_SETTINGS,
   ...APP_ROUTE_DNS_SETTINGS,
   ...DEPLOYMENT_NODE_EXISTENCE_SETTINGS,
   ...FEATURE_SETTINGS,

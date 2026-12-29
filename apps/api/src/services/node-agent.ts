@@ -23,6 +23,7 @@ import {
   waitForNodeAgentReadyWith,
 } from './node-agent-readiness';
 import { resolveNodeAgentRoute, retargetNodeAgentUrl } from './node-agent-route';
+import { nodeDockerModeDispatchRefusal } from './node-docker-mode';
 import { recordNodeRoutingMetric } from './telemetry';
 import {
   fetchVmAgentContainer,
@@ -54,6 +55,8 @@ interface NodeAgentRequestOptions extends RequestInit {
   recoverContainerOnTimeout?: boolean;
   /** Route an Instant request only to an already-running container. */
   noWakeContainer?: boolean;
+  /** The request makes the agent start a container: refuse a node whose Docker mode does not accept work. */
+  startsContainer?: boolean;
 }
 
 interface FetchNodeAgentControls {
@@ -63,6 +66,7 @@ interface FetchNodeAgentControls {
   beforeExternalMutation?: () => Promise<void>;
   recoverContainerOnTimeout?: boolean;
   noWakeContainer?: boolean;
+  startsContainer?: boolean;
 }
 
 export interface GuardedNodeAgentMutationOptions {
@@ -194,6 +198,7 @@ export async function nodeAgentRequest(
     beforeExternalMutation,
     recoverContainerOnTimeout = true,
     noWakeContainer = false,
+    startsContainer = false,
     ...requestOptions
   } = options;
   const { token } = await signNodeManagementToken(userId, nodeId, workspaceId, env);
@@ -227,7 +232,13 @@ export async function nodeAgentRequest(
     url,
     { ...requestOptions, headers },
     requestTimeoutMs,
-    { sourceTaskGuard, beforeExternalMutation, recoverContainerOnTimeout, noWakeContainer }
+    {
+      sourceTaskGuard,
+      beforeExternalMutation,
+      recoverContainerOnTimeout,
+      noWakeContainer,
+      startsContainer,
+    }
   );
 
   recordNodeRoutingMetric(
@@ -310,6 +321,7 @@ export async function fetchNodeAgent(
     recoverContainerOnTimeout = true,
     noWakeContainer = false,
     allowApplicationRedirects = false,
+    startsContainer = false,
   } = controls;
   if (!env.DATABASE || typeof env.DATABASE.prepare !== 'function') {
     await beforeExternalMutation?.();
@@ -321,10 +333,22 @@ export async function fetchNodeAgent(
 
   const db = drizzle(env.DATABASE, { schema });
   const node = await db
-    .select({ runtime: schema.nodes.runtime, transport: schema.nodes.transport })
+    .select({
+      runtime: schema.nodes.runtime,
+      transport: schema.nodes.transport,
+      dockerMode: schema.nodes.dockerMode,
+      dockerModeApplied: schema.nodes.dockerModeApplied,
+      dockerModeProblem: schema.nodes.dockerModeProblem,
+    })
     .from(schema.nodes)
     .where(eq(schema.nodes.id, nodeId))
     .get();
+  // Paths that skip the placement gates (a node turning ready with pending workspaces, a
+  // restart, a rebuild) still cannot start a container on a refused Docker daemon.
+  if (startsContainer && node) {
+    const refusal = nodeDockerModeDispatchRefusal(nodeId, node);
+    if (refusal) throw refusal;
+  }
 
   // Same single node read as before; only an installed build transport adds its own lookup.
   const route = await resolveNodeAgentRoute(env, nodeId, node);
@@ -449,6 +473,7 @@ export async function createWorkspaceOnNode(
   const internalGitUrl = await ensureInternalRemote(env, { workspaceId: workspace.workspaceId });
   return nodeAgentRequest(nodeId, env, '/workspaces', {
     method: 'POST',
+    startsContainer: true,
     userId,
     workspaceId: workspace.workspaceId,
     body: JSON.stringify({ ...workspace, internalGitUrl }),
@@ -528,6 +553,7 @@ export async function restartWorkspaceOnNode(
 ): Promise<unknown> {
   return nodeAgentRequest(nodeId, env, `/workspaces/${workspaceId}/restart`, {
     method: 'POST',
+    startsContainer: true,
     ...workspaceReprovisionBody(options),
     userId,
     workspaceId,
@@ -1039,6 +1065,7 @@ export async function rebuildWorkspaceOnNode(
 ): Promise<unknown> {
   return nodeAgentRequest(nodeId, env, `/workspaces/${workspaceId}/rebuild`, {
     method: 'POST',
+    startsContainer: true,
     ...workspaceReprovisionBody(options),
     userId,
     workspaceId,
