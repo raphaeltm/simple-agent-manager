@@ -296,11 +296,9 @@ func update(ctx context.Context, layout Layout, cp *controlPlane, want wanted) (
 	if err := download(ctx, agentDownloadURL(cp.id.ControlPlaneURL, want.AgentRelease), "", next, 0o755); err != nil {
 		return updated, fmt.Errorf("agent %s: %w", want.AgentRelease, err)
 	}
-	// Signed before it is run, so that the file the version check runs is the file put in place.
+	// Signed before it is run, so that the file the version check runs is the file put in place. A
+	// failure is tried again at the next renewal, as a download that does not run is.
 	if err := hardenBinary(ctx, next); err != nil {
-		if ctx.Err() == nil { // Counts as tried, so that it is not downloaded again every few minutes.
-			_ = writeJSONFile(layout.trialFile(), trial{Version: want.AgentRelease, FailedAt: time.Now().UTC()})
-		}
 		return updated, fmt.Errorf("agent %s: %w", want.AgentRelease, err)
 	}
 	version, err := output(ctx, next, "machine", "version")

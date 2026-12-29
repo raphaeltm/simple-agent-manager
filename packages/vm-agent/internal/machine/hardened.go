@@ -12,12 +12,14 @@ import (
 	"context"
 	"debug/macho"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -157,6 +159,10 @@ func syncFile(path string) error {
 // hardening serializes hardenInstalled: the service's start and chat starts share its copy's path.
 var hardening sync.Mutex
 
+// signInstalled is how a chat start signs the installed program again; tests replace it, since
+// signing is a no-op off a Mac.
+var signInstalled = hardenInstalled
+
 // ensureHardened checks the program a chat's agent is about to start from. When it is not signed so,
 // it signs the installed program again before it gives up: a signing that failed at the service's
 // start is otherwise not tried again until the service restarts.
@@ -165,7 +171,7 @@ func ensureHardened(ctx context.Context, layout Layout, path string) error {
 	if err == nil || path != layout.Binary() {
 		return err
 	}
-	if signErr := hardenInstalled(ctx, layout); signErr != nil {
+	if signErr := signInstalled(ctx, layout); signErr != nil {
 		return fmt.Errorf("%w; signing it again failed: %w", err, signErr)
 	}
 	return checkHardenedFile(path)
@@ -202,9 +208,13 @@ func hardenInstalled(ctx context.Context, layout Layout) error {
 	return nil
 }
 
-// agentRefusalMark is in the line a chat's agent logs when it does not start without the hardened
-// runtime (protectControlPlaneCredentials in the agent's main package).
-const agentRefusalMark = "refusing to start"
+// A chat's agent that does not start without the hardened runtime logs agentRefusalMsg with an error
+// that begins with agentRefusalPrefix (main and protectControlPlaneCredentials in the agent's main
+// package), as JSON or as text depending on its log format.
+const (
+	agentRefusalMsg    = "Failed to start"
+	agentRefusalPrefix = "refusing to start: "
+)
 
 // logSize is where a slot's log ends before its agent starts, so that only that start's lines count.
 func logSize(path string) int64 {
@@ -215,8 +225,9 @@ func logSize(path string) int64 {
 	return info.Size()
 }
 
-// agentRefusal returns the line in which a chat's agent, written to its log after from, said it does
-// not start, or "". It is the reason the service records for the chat instead of a timeout.
+// agentRefusal returns the error with which a chat's agent, in its log after from, said it does not
+// start, or "". It is the reason the service records for the chat instead of a timeout. Only the
+// agent's own record counts: a line its coding agent printed is logged under another message.
 func agentRefusal(path string, from int64) string {
 	f, err := os.Open(path)
 	if err != nil {
@@ -228,9 +239,40 @@ func agentRefusal(path string, from int64) string {
 		return ""
 	}
 	for _, line := range strings.Split(string(text), "\n") {
-		if strings.Contains(line, agentRefusalMark) {
-			return tail(strings.TrimSpace(line), 400)
+		if reason := refusalIn(strings.TrimSpace(line)); reason != "" {
+			return tail(reason, 400)
 		}
 	}
 	return ""
+}
+
+func refusalIn(line string) string {
+	var record struct {
+		Msg   string `json:"msg"`
+		Error string `json:"error"`
+	}
+	if json.Unmarshal([]byte(line), &record) == nil {
+		if record.Msg == agentRefusalMsg && strings.HasPrefix(record.Error, agentRefusalPrefix) {
+			return record.Error
+		}
+		return ""
+	}
+	at := strings.Index(line, ` msg="`+agentRefusalMsg+`" `)
+	if at < 0 {
+		return ""
+	}
+	rest := line[at:]
+	e := strings.Index(rest, " error=")
+	if e < 0 {
+		return ""
+	}
+	value, err := strconv.QuotedPrefix(rest[e+len(" error="):])
+	if err != nil {
+		return ""
+	}
+	reason, err := strconv.Unquote(value)
+	if err != nil || !strings.HasPrefix(reason, agentRefusalPrefix) {
+		return ""
+	}
+	return reason
 }

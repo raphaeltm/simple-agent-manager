@@ -327,9 +327,15 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 		return err
 	}
 	m.setAddress(slot.WorkspaceID, address)
+	return m.awaitAgent(ctx, slot.WorkspaceID, address, logFrom)
+}
+
+// awaitAgent waits until a slot's agent answers. An agent that refused to start, in its log after
+// logFrom, ends the wait with its own reason.
+func (m *slotManager) awaitAgent(ctx context.Context, workspaceID, address string, logFrom int64) error {
 	deadline := time.Now().Add(slotStartTimeout)
 	for !m.healthy(ctx, address) {
-		if refusal := agentRefusal(m.layout.SlotLog(slot.WorkspaceID), logFrom); refusal != "" {
+		if refusal := agentRefusal(m.layout.SlotLog(workspaceID), logFrom); refusal != "" {
 			return fmt.Errorf("the workspace agent did not start: %s", refusal)
 		}
 		if time.Now().After(deadline) {

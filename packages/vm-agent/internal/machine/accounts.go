@@ -314,6 +314,10 @@ func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, er
 		return "", err
 	}
 	defer log.Close()
+	// Checked again just before it runs: an undone update can have replaced the file meanwhile.
+	if err := checkHardenedFile(spec.Binary); err != nil {
+		return "", err
+	}
 	cmd, secret, err := a.agentCommand(number, at.Dir, spec.Binary, settings)
 	if err != nil {
 		return "", err
@@ -322,10 +326,6 @@ func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, er
 		docker.admit(cmd)
 	}
 	cmd.Stdout, cmd.Stderr = log, log
-	// Checked again just before it runs: an undone update can have replaced the file meanwhile.
-	if err := checkHardenedFile(spec.Binary); err != nil {
-		return "", err
-	}
 	if err := startHandedOver(cmd, secret); err != nil {
 		return "", err
 	}

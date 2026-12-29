@@ -3,10 +3,9 @@
 ## Problem
 
 On a person's own Mac, each chat's workspace agent (`vm-agent`, started by the machine service as
-the chat's own account) holds its workspace's credentials. SAM ships the binary as Go's linker
-signs it: ad hoc, without Apple's hardened runtime. macOS gives a program's memory its protection
-when the program is signed with the hardened runtime and no entitlements. SAM should sign its agent
-that way on every Mac, and refuse to run a chat's agent signed otherwise. Follow-up of idea
+the chat's own account) holds its workspace's credentials. macOS gives a program's memory its
+protection when the program is signed with Apple's hardened runtime and no entitlements. SAM should
+sign its agent that way on every Mac, and refuse to run a chat's agent signed otherwise. Follow-up of idea
 01MAXAHEFM7GTP8V7VBYKQZ26A (local SAM tools proxy, PR #3341).
 
 ## Research
@@ -31,7 +30,8 @@ that way on every Mac, and refuse to run a chat's agent signed otherwise. Follow
       then the file check. Mac only.
 - [x] `installSelf` signs the copy before putting it in place.
 - [x] `update` signs `vm-agent.next` before its version check, so the file tried is the file
-      installed; a failure counts as a failed trial unless the update was cancelled.
+      installed; a signing failure is tried again at the next renewal, as a download that does not
+      run is.
 - [x] Service start signs the installed binary when it is not signed so (`hardenInstalled`, a
       signed copy renamed over it); a failure is logged and chats then refuse.
 - [x] `accountLauncher.Start` checks the program at every chat start, signs the installed program
@@ -40,7 +40,14 @@ that way on every Mac, and refuse to run a chat's agent signed otherwise. Follow
 - [x] The agent's own refusal at start is the chat's start error (`agentRefusal` in the slot start).
 - [x] The agent sets its core file limit to zero and confirms it (`HardenProcess`).
 - [x] Review fixes: the signed file is flushed to disk, a short signature read is an error, one
-      signing at a time.
+      signing at a time, and the installed program changes (update, undone update, signing at a
+      chat start) only under one lock; only the agent's own record of its refusal (`msg` "Failed to
+      start", error "refusing to start: …", JSON or text) becomes the chat's reason; the second
+      check comes before the hand-over pipe is opened.
+- [x] Tests for the call sites: a slot start ends with the agent's refusal (`awaitAgent`); a chat
+      start signs the installed program again before it refuses (`signInstalled` replaced in the
+      test); a forged refusal line does not count. Each proven discriminating by removing the
+      guard.
 - [x] `childenv.HardenProcess` on darwin reads the process's own status; on a Mac the agent does
       not start without it (`HardeningRequired`).
 - [x] Unit tests: accepted, refused (as built, ad hoc only, unsigned, entitlements, not Mach-O,
@@ -51,9 +58,7 @@ that way on every Mac, and refuse to run a chat's agent signed otherwise. Follow
       off again, confirmed with `-status`): the Mac's service updated itself from the previous release
       and signed the installed program at its start (flags `adhoc,runtime`); a new chat called SAM
       tools and ran a shell command; against its real agent, the chat's own account and another
-      account were refused a debugger and a read port, and so was root; a control in the same run (the
-      same test program unsigned) was read by the account and by root, its hardened copy refused like
-      the agent.
+      account were refused a debugger and a read port, and so was root.
 - [x] Live: sleep and wake (new agent process, SAM tools answered), service restart (SAM tools
       answered after it)
 - [x] Live: the signed service installs a newer release and signs it (staging, release `3fe04ab5` to
@@ -63,7 +68,11 @@ that way on every Mac, and refuse to run a chat's agent signed otherwise. Follow
       chat's agent logs that it runs hardened and writes no core file; the chat's own account sent its
       agent SIGABRT and then SIGSEGV: no core file, no crash report anywhere, a new agent started and
       the chat answered through SAM tools; `heap` and `leaks` as the account report the agent is not
-      debuggable and show only its read-only memory, `vmmap` shows only its memory layout.
+      debuggable and show only its read-only memory, `vmmap` shows only its memory layout. These
+      tools gave the same answer for a test program without the runtime, so the debugger and
+      read-port refusals are the deciding evidence; a Go program writes no core file on these
+      signals by default either, so the zero core limit rests on the agent's check (its log line
+      and `harden_darwin_test.go` on a real Mac).
 - [x] Live: a program that cannot be signed again (signature without the runtime, file made
       immutable) refuses the chat, with the reason on the task; once it can, the next chat start signs
       it and the chat answers.
@@ -74,7 +83,9 @@ that way on every Mac, and refuse to run a chat's agent signed otherwise. Follow
 
 - Every per-chat agent on a Mac runs signed with the hardened runtime and no entitlements, after a
   fresh install, an update from an older service, and an undone update to a release that has this
-  change. (Moving back to a release from before it leaves the agent unprotected.)
+  change. Verified live: the update from an older service, and every chat start (which signs the
+  installed program again when needed). A fresh install and an undone update rely on the same
+  chat-start check; neither was run live. (A release from before it does not sign the program, so moving back to one undoes this.)
 - The agent runs with a core file limit of zero.
 - A binary signed otherwise does not start as a chat's agent, and the reason is recorded.
 - No change on Linux.
