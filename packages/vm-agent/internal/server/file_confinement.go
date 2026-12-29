@@ -112,8 +112,8 @@ func confineAssignedRoot(assigned, resolved string) error {
 // confinedGitOptions go before a confined git command's subcommand. Git takes its working tree
 // from core.worktree and finds its repository by searching upwards, both of which the workspace
 // controls, so a confined command names the repository and the working tree of the assigned
-// directory itself, and runs no file-system monitor the repository configures. What .git holds
-// is still the workspace's own.
+// directory itself, and runs no file-system monitor the repository configures. Which repository
+// .git leads to is checked first, by confineGitRepository.
 func confinedGitOptions(confined bool) []string {
 	if !confined {
 		return nil
@@ -122,12 +122,45 @@ func confinedGitOptions(confined bool) []string {
 }
 
 // confinedDiffOptions go after a confined "git diff": no external diff or text conversion the
-// repository configures.
+// repository configures, and no submodule, whose own git settings name its own working tree.
 func confinedDiffOptions(confined bool) []string {
 	if !confined {
 		return nil
 	}
-	return []string{"--no-ext-diff", "--no-textconv"}
+	return []string{"--no-ext-diff", "--no-textconv", "--ignore-submodules=all"}
+}
+
+// confinedStatusOptions go after a confined "git status": no submodule, as for a diff.
+func confinedStatusOptions(confined bool) []string {
+	if !confined {
+		return nil
+	}
+	return []string{"--ignore-submodules=all"}
+}
+
+// confineGitRepository refuses a confined git command unless the repository is the working
+// tree's own .git directory. A .git file or link, or a common directory named in .git, leads git
+// to another repository, whose committed and staged files it would then read. This is the
+// mechanism a git worktree uses, and worktrees are refused under confinement for the same
+// reason (confinedWorkDir); the owner's requests do not run this check. The repository's object
+// alternates can still name other object stores, which is the workspace's own doing.
+func (s *Server) confineGitRepository(ctx context.Context, containerID, user, workDir string) error {
+	out, _, err := s.execInContainer(ctx, containerID, user, workDir,
+		"git", "--git-dir=.git", "--work-tree=.", "rev-parse", "--absolute-git-dir", "--git-common-dir")
+	if err != nil {
+		slog.Warn("files: confined git refused: repository could not be resolved",
+			"containerId", containerID, "workDir", workDir, "error", err, "action", "rejected")
+		return fmt.Errorf("%w: resolve repository: %w", errPathOutsideWorkTree, err)
+	}
+	own := filepath.Join(workDir, ".git")
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	// Older git prints the common directory relative to the working directory.
+	if len(lines) != 2 || filepath.Clean(lines[0]) != own || (lines[1] != ".git" && filepath.Clean(lines[1]) != own) {
+		slog.Warn("files: confined git refused: repository is not the working tree's own .git",
+			"containerId", containerID, "workDir", workDir, "resolved", lines, "action", "rejected")
+		return errPathOutsideWorkTree
+	}
+	return nil
 }
 
 // confinedGitPath is the path git commands receive under confinement: relative and cleaned,
@@ -145,13 +178,16 @@ func confinedGitPath(path string) (string, error) {
 // returned path, not the requested one.
 //
 // What confinement is: it limits what a teammate's request can name, and it refuses links, a
-// replaced working tree and a redirected git working tree that are in place when it checks. It
-// is not a boundary against code running in the workspace, on any runtime. That code runs as the
-// same user as the files and the tools that enforce this: it can copy or hardlink any file it
-// can read into the working tree, change a path between this check and the read (they are
-// separate commands), make git print what it likes through the repository's filters, or
-// interfere with the tools and the agent themselves. A teammate is only as safe as the code in
-// the workspace, which the share dialog says.
+// replaced working tree and a repository other than the working tree's own .git that are in
+// place when it checks; git is told the working tree itself and skips submodules. It is not a
+// boundary against code running in the workspace, on any runtime. That code runs as the same
+// user as the files and the tools that enforce this: it can copy or hardlink any file it can
+// read into the working tree, change a path or .git between this check and the read (they are
+// separate commands), point the repository at other object stores, make git print what it
+// likes through the repository's filters, or interfere with the tools and the agent themselves.
+// Every such route needs code in the workspace, so a teammate is only as safe as that code. The
+// share dialog warns that the teammate sees the repository's files and changes, keys and .env
+// files included; it does not say that code in the chat can widen this.
 func (s *Server) resolveConfinedPath(ctx context.Context, containerID, user, workDir, path string) (string, error) {
 	confined, err := sanitizeConfinedPath(path)
 	if err != nil {

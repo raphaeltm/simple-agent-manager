@@ -100,7 +100,13 @@ func (s *Server) handleGitStatus(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), s.config.GitExecTimeout)
 	defer cancel()
 
-	args := slices.Concat([]string{"git"}, confinedGitOptions(confined), []string{"status", "--porcelain=v1"})
+	if confined {
+		if err := s.confineGitRepository(ctx, containerID, user, workDir); err != nil {
+			writeConfinementError(w, err)
+			return
+		}
+	}
+	args := slices.Concat([]string{"git"}, confinedGitOptions(confined), []string{"status", "--porcelain=v1"}, confinedStatusOptions(confined))
 	stdout, _, err := s.execInContainer(ctx, containerID, user, workDir, args...)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("git status failed: %v", err))
@@ -144,6 +150,12 @@ func (s *Server) handleGitDiff(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), s.config.GitExecTimeout)
 	defer cancel()
 
+	if confined {
+		if err := s.confineGitRepository(ctx, containerID, user, workDir); err != nil {
+			writeConfinementError(w, err)
+			return
+		}
+	}
 	var err error
 	var diff string
 	args := slices.Concat([]string{"git", "--literal-pathspecs"}, confinedGitOptions(confined), []string{"diff"}, confinedDiffOptions(confined))
@@ -205,6 +217,10 @@ func (s *Server) handleGitFile(w http.ResponseWriter, r *http.Request) {
 		if confined {
 			// git show reads committed objects only, so a relative path is all it needs.
 			if showPath, err = confinedGitPath(filePath); err != nil {
+				writeConfinementError(w, err)
+				return
+			}
+			if err = s.confineGitRepository(ctx, containerID, user, workDir); err != nil {
 				writeConfinementError(w, err)
 				return
 			}
