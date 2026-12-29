@@ -46,8 +46,9 @@ agent receives only a token-less local address.
 - [x] Minimal kill-switched interception deployed to staging and verified on one real
       Instant chat (token attached outside; per-instance isolation; fails closed with
       no intercept) BEFORE building the MCP routing on top. Report result.
-      The first exercise was reported and the routing built after it. The no-registration case was
-      proven later, on e21983144 (see the log), so the order was not kept for that one point.
+      The order was not kept: the routing was already written when the first exercise ran, and that
+      exercise proved only that the call reached the right container's Durable Object. The token
+      attached outside and "no intercept, no answer" were proven on e21983144 (see the log).
 
 ### Control plane
 
