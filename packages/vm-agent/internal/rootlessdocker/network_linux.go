@@ -81,9 +81,10 @@ var errNotDockerUserNamespace = errors.New("network namespace does not belong to
 // differs from node to node, so it is never read.
 //
 // The file sits in a directory the Docker user controls, and the agent reads it as root.
-// So it is opened once, refusing a link as its last component and any /proc link on
-// the way, with every link resolved inside the child's root. All the checks then run on
-// that descriptor, and the returned target enters through it: it is a namespace file,
+// So its path is looked up once, refusing a link as its last component and any /proc
+// link on the way, with every link resolved inside the child's root, and opened for
+// reading only after it is shown to be a namespace file (openDetachedNamespace). All the
+// checks then run on that descriptor, and the returned target enters through it: it is a namespace file,
 // of a network namespace, whose owning user namespace the Docker user created, and it is
 // neither the agent's own nor the host's. The child must belong to the Docker user and
 // still be the process the pid file named: a pidfd taken before the open must still be
@@ -126,6 +127,13 @@ func (h *Host) NetworkNamespace() (netns.Target, error) {
 // Links on the way resolve inside the child's root (RootlessKit's --copy-up=/run makes
 // /run/user one), a link at the end or a /proc link anywhere is refused, and nothing is
 // created.
+//
+// The Docker user can bind any file over that path, including a device node. Opening a
+// device runs its driver's open as root (a terminal would become the agent's controlling
+// terminal), so the path is first opened with O_PATH, which runs no driver. Only once
+// that descriptor is shown to be a namespace file is the same object opened for reading,
+// through the agent's own descriptor link, so no path the Docker user controls is
+// looked up twice.
 func (h *Host) openDetachedNamespace(proc string) (*os.File, error) {
 	root, err := unix.Open(proc+"/root", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -133,8 +141,8 @@ func (h *Host) openDetachedNamespace(proc string) (*os.File, error) {
 	}
 	defer unix.Close(root)
 	rel := strings.TrimPrefix(filepath.Join(h.RuntimeDir(), "dockerd-rootless", "netns"), "/")
-	fd, err := unix.Openat2(root, rel, &unix.OpenHow{
-		Flags:   unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_CLOEXEC,
+	pathFD, err := unix.Openat2(root, rel, &unix.OpenHow{
+		Flags:   unix.O_PATH | unix.O_NOFOLLOW | unix.O_CLOEXEC,
 		Resolve: unix.RESOLVE_IN_ROOT | unix.RESOLVE_NO_MAGICLINKS,
 	})
 	if errors.Is(err, unix.ENOENT) {
@@ -146,7 +154,40 @@ func (h *Host) openDetachedNamespace(proc string) (*os.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open detached network namespace /%s: %w", rel, err)
 	}
+	defer unix.Close(pathFD)
+	var st unix.Stat_t
+	if err := unix.Fstat(pathFD, &st); err != nil {
+		return nil, fmt.Errorf("read detached network namespace /%s: %w", rel, err)
+	}
+	if st.Mode&unix.S_IFMT == unix.S_IFLNK {
+		return nil, fmt.Errorf("%w: /%s is a link the agent does not follow", errNotDockerUserNamespace, rel)
+	}
+	if err := requireNamespaceFS(pathFD); err != nil {
+		return nil, err
+	}
+	fd, err := unix.Open("/proc/thread-self/fd/"+strconv.Itoa(pathFD), unix.O_RDONLY|unix.O_NOCTTY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open detached network namespace /%s: %w", rel, err)
+	}
+	var reopened unix.Stat_t
+	if err := unix.Fstat(fd, &reopened); err != nil || reopened.Dev != st.Dev || reopened.Ino != st.Ino {
+		unix.Close(fd)
+		return nil, fmt.Errorf("%w: /%s changed while it was opened", errNotDockerUserNamespace, rel)
+	}
 	return os.NewFile(uintptr(fd), "/"+rel), nil
+}
+
+// requireNamespaceFS refuses fd unless it is a file of the kernel's namespace file
+// system (nsfs).
+func requireNamespaceFS(fd int) error {
+	var fs unix.Statfs_t
+	if err := unix.Fstatfs(fd, &fs); err != nil {
+		return fmt.Errorf("read namespace file: %w", err)
+	}
+	if fs.Type != unix.NSFS_MAGIC {
+		return fmt.Errorf("%w: it is not a namespace file", errNotDockerUserNamespace)
+	}
+	return nil
 }
 
 // checkNamespaceFile refuses f unless it is a network namespace whose owning user
@@ -154,12 +195,8 @@ func (h *Host) openDetachedNamespace(proc string) (*os.File, error) {
 // (init's). Every check reads f, never a path to it.
 func checkNamespaceFile(f *os.File, uid int) error {
 	fd := int(f.Fd())
-	var fs unix.Statfs_t
-	if err := unix.Fstatfs(fd, &fs); err != nil {
-		return fmt.Errorf("read namespace file: %w", err)
-	}
-	if fs.Type != unix.NSFS_MAGIC {
-		return fmt.Errorf("%w: it is not a namespace file", errNotDockerUserNamespace)
+	if err := requireNamespaceFS(fd); err != nil {
+		return err
 	}
 	kind, err := unix.IoctlRetInt(fd, unix.NS_GET_NSTYPE)
 	if err != nil {
@@ -173,7 +210,9 @@ func checkNamespaceFile(f *os.File, uid int) error {
 		return fmt.Errorf("read network namespace: %w", err)
 	}
 	for _, other := range []struct{ path, name string }{
-		{"/proc/self/ns/net", "the agent's own"},
+		// The calling thread's namespace, not /proc/self's: that shows the main
+		// thread, which a dial into the detached namespace can be holding right now.
+		{"/proc/thread-self/ns/net", "the agent's own"},
 		{"/proc/1/ns/net", "the host's"},
 	} {
 		var ost unix.Stat_t

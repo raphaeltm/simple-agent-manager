@@ -51,12 +51,6 @@ func startPlainChild(t *testing.T) *Host {
 	return hostWithChild(t, os.Getuid(), strconv.Itoa(cmd.Process.Pid))
 }
 
-// startRootlessKitChild starts a process laid out like RootlessKit's child with
-// --detach-netns: a user and mount namespace of this test's user, and a network
-// namespace that exists only as the file bound at the namespace file path inside that
-// mount namespace. script runs in the child after the file is bound, with $1 the file,
-// and must end by exec'ing something long-running. It skips where user namespaces
-// cannot be made, and where the namespace cannot be entered (that needs root).
 // skipUnlessRequired skips a test that needs root or user namespaces, except in CI's
 // root run (SAM_REQUIRE_ROOT_TESTS=1), where a missing prerequisite must fail rather
 // than pass silently.
@@ -68,6 +62,12 @@ func skipUnlessRequired(t *testing.T, reason string) {
 	t.Skip(reason)
 }
 
+// startRootlessKitChild starts a process laid out like RootlessKit's child with
+// --detach-netns: a user and mount namespace of this test's user, and a network
+// namespace that exists only as the file bound at the namespace file path inside that
+// mount namespace. script runs in the child after the file is bound, with $1 the file,
+// and must end by exec'ing something long-running. It skips where user namespaces
+// cannot be made, and where the namespace cannot be entered (that needs root).
 func startRootlessKitChild(t *testing.T, script string) (*Host, int) {
 	t.Helper()
 	if os.Geteuid() != 0 {
@@ -207,40 +207,49 @@ func TestNetworkNamespaceRefusesANamespaceBoundInPlace(t *testing.T) {
 		"a UTS namespace":               {"/proc/self/ns/uts", "not a network namespace"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if os.Geteuid() != 0 {
-				skipUnlessRequired(t, "binding a namespace file needs a user namespace; run as root")
-			}
-			h := &Host{uid: os.Getuid(), runDir: t.TempDir()}
-			file := namespaceFile(t, h)
-			if err := os.WriteFile(file, nil, 0o400); err != nil {
-				t.Fatal(err)
-			}
-			ready := filepath.Join(t.TempDir(), "ready")
-			// No --net: the bound namespace is the VM's, as RootlessKit's child sees it.
-			cmd := exec.Command("unshare", "--mount", "--propagation", "private", "sh", "-c",
-				`set -e; mount --bind "$3" "$1"; : > "$2"; exec sleep 60`, "sh", file, ready, tc.bind)
-			if err := cmd.Start(); err != nil {
-				skipUnlessRequired(t, fmt.Sprintf("cannot start a child with its own mount namespace: %v", err))
-			}
-			t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-			for i := 0; ; i++ {
-				if _, err := os.Stat(ready); err == nil {
-					break
-				}
-				if i == 300 {
-					skipUnlessRequired(t, "child never bound the namespace file")
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-			if err := os.WriteFile(filepath.Join(filepath.Dir(file), "child_pid"), []byte(strconv.Itoa(cmd.Process.Pid)), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			h := startChildWithBound(t, tc.bind)
 			_, err := h.NetworkNamespace()
 			if !errors.Is(err, errNotDockerUserNamespace) || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error = %v, want a refusal naming %q", err, tc.want)
 			}
 		})
 	}
+}
+
+// startChildWithBound starts a child of this test's user in its own mount namespace,
+// with bind mounted over the namespace file path there, as the Docker user can do in
+// RootlessKit's child, and points the returned host's pid file at it. It needs root.
+func startChildWithBound(t *testing.T, bind string) *Host {
+	t.Helper()
+	if os.Geteuid() != 0 {
+		skipUnlessRequired(t, "binding over the namespace file needs a mount namespace; run as root")
+	}
+	h := &Host{uid: os.Getuid(), runDir: t.TempDir()}
+	file := namespaceFile(t, h)
+	if err := os.WriteFile(file, nil, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	ready := filepath.Join(t.TempDir(), "ready")
+	// No --net: the child's own namespace is the VM's, as RootlessKit's child sees it.
+	cmd := exec.Command("unshare", "--mount", "--propagation", "private", "sh", "-c",
+		`set -e; mount --bind "$3" "$1"; : > "$2"; exec sleep 60`, "sh", file, ready, bind)
+	if err := cmd.Start(); err != nil {
+		skipUnlessRequired(t, fmt.Sprintf("cannot start a child with its own mount namespace: %v", err))
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	for i := 0; ; i++ {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if i == 300 {
+			skipUnlessRequired(t, "child never bound the namespace file")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(file), "child_pid"), []byte(strconv.Itoa(cmd.Process.Pid)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return h
 }
 
 // checkNamespaceFile on descriptors any user can open: the agent's own network
