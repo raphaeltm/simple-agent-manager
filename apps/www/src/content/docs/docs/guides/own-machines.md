@@ -139,6 +139,10 @@ Signing an app for a real iPhone or for the App Store has not been tried yet.
 Files that a chat makes on a Mac can only be read by that chat. If an agent packs a Mac app for other
 people, ask it to run `umask 022` before it builds, so that they can read the app's files.
 
+SAM signs its own program on the Mac with Apple's hardened runtime, so a debugger cannot attach to the
+program that runs a chat, not even from the chat itself. A chat that is running when the Mac updates gets
+this from its next start.
+
 ### Faster Xcode builds
 
 Xcode 27 or newer can reuse what it compiled before, also in another folder. SAM switches that on for every

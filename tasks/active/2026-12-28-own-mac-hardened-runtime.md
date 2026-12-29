@@ -41,10 +41,17 @@ that way on every Mac, and refuse to run a chat's agent signed otherwise. Follow
       missing), malformed signatures, no-op off a Mac; both refusal checks proven discriminating.
 - [x] Mac tests (run on a real Mac): reader agrees with codesign before and after signing; the
       hardened test binary runs; the kernel's verdict follows the signature.
-- [ ] Live on a Mac with Developer mode on, against the real per-chat agent: protection in force,
-      and chat start, SAM tools call, coding-agent run, sleep and resume, service restart and
-      update to a newer binary all work.
-- [ ] Docs: own-machine page and security architecture.
+- [x] Live on a Mac (staging, release `3fe04ab5`, Developer mode on only for each memory check and
+      off again, confirmed with `-status`): the Mac's service updated itself from the previous release
+      and signed the installed program at its start (flags `adhoc,runtime`); a new chat called SAM
+      tools and ran a shell command; against its real agent, the chat's own account and another
+      account were refused a debugger and a read port, and so was root; a control in the same run (the
+      same test program unsigned) was read by the account and by root, its hardened copy refused like
+      the agent.
+- [x] Live: sleep and wake (new agent process, SAM tools answered), service restart (SAM tools
+      answered after it)
+- [ ] Live: the signed service installs a newer release and signs it (next staging deploy)
+- [x] Docs: own-machine page and security architecture.
 
 ## Acceptance criteria
 
