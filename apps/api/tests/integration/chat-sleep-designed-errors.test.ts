@@ -230,6 +230,64 @@ describe('chat sleep designed outcomes through the combined app', () => {
     await pending;
   });
 
+  it('waits out the save after a turn, then sleeps on its own final save', async () => {
+    const finalSave = mocks.hibernateAgentSessionOnNode.getMockImplementation()!;
+    const row = () =>
+      sqlite.prepare('SELECT snapshot_generation, sleep_status FROM session_snapshots').get();
+    const afterTurnSave = (set: string) =>
+      sqlite.prepare(`UPDATE session_snapshots SET ${set} WHERE chat_session_id = 'chat-1'`).run();
+    const steps: string[] = [];
+    let finishFinalSave!: () => void;
+    mocks.stopWorkspaceOnNode.mockImplementation(async () => void steps.push('stop'));
+    mocks.hibernateAgentSessionOnNode
+      .mockImplementationOnce(async () => {
+        afterTurnSave("capture_generation = 'after-turn'");
+        return { status: 'pending', accepted: false };
+      })
+      .mockImplementationOnce(async (...args) => {
+        // SAM has just read the running save. It finishes, and the final save is accepted.
+        await finalSave(...args);
+        afterTurnSave(
+          ['snapshot_generation', 'home_r2_key', 'manifest_r2_key']
+            .map(
+              (column) => `${column} = replace(${column}, 'generation-final-chat-1', 'after-turn')`
+            )
+            .join(', ')
+        );
+        finishFinalSave = () => {
+          steps.push('final save');
+          void finalSave(...args);
+        };
+        // The agent registers the final save a moment later: at the latest while SAM checks files.
+        const register = () => void afterTurnSave("capture_generation = 'final'");
+        const timer = setTimeout(register, 5);
+        const head = mocks.r2Head.getMockImplementation()!;
+        mocks.r2Head.mockImplementationOnce((key: string) => {
+          if (steps.length === 0) {
+            clearTimeout(timer);
+            register();
+          }
+          return head(key);
+        });
+        return { status: 'pending', accepted: true };
+      });
+
+    const pending = post();
+    await vi.waitFor(() => expect(finishFinalSave).toBeDefined());
+    await vi.advanceTimersByTimeAsync(50);
+    expect(steps).toEqual([]);
+    finishFinalSave();
+    await vi.advanceTimersByTimeAsync(50);
+
+    expect((await pending).status).toBe(200);
+    expect(steps).toEqual(['final save', 'stop']);
+    expect(row()).toEqual({
+      snapshot_generation: 'generation-final-chat-1',
+      sleep_status: 'sleeping',
+    });
+    expect(errorLog).not.toHaveBeenCalled();
+  });
+
   it('reports a slow upload at the no-progress window without a 500', async () => {
     env.SESSION_SNAPSHOT_PROGRESS_IDLE_TIMEOUT_MS = '5600';
     mocks.hibernateAgentSessionOnNode.mockResolvedValue({ status: 'pending', accepted: true });

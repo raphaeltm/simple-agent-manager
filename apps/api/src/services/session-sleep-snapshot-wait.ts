@@ -70,6 +70,9 @@ export async function waitForFinalSessionSnapshot(
   );
   const requestDeadline = Date.now() + requestTimeoutMs;
   let baselineGeneration: string | null = null;
+  // The save after a turn may still run when sleep is asked for. It can finish between reading its
+  // state and the final capture being accepted, and is then new here, but not the final capture.
+  let earlierCaptureGeneration: string | null = null;
   let acceptedFinalCapture = false;
   let activeCaptureGeneration: string | null = null;
   let lastProgressAt = Date.now();
@@ -117,6 +120,7 @@ export async function waitForFinalSessionSnapshot(
     }
     if (result.accepted === true) {
       baselineGeneration = current?.snapshotGeneration ?? null;
+      earlierCaptureGeneration = current?.captureGeneration ?? null;
       acceptedFinalCapture = true;
       lastProgressAt = Date.now();
       break;
@@ -168,7 +172,8 @@ export async function waitForFinalSessionSnapshot(
     if (
       current &&
       !current.captureGeneration &&
-      current.snapshotGeneration !== baselineGeneration
+      current.snapshotGeneration !== baselineGeneration &&
+      (!earlierCaptureGeneration || current.snapshotGeneration !== earlierCaptureGeneration)
     ) {
       if (
         (current.status === 'available' && current.degradation === 'none') ||
