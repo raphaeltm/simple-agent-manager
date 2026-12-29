@@ -30,6 +30,7 @@ func TestMain(m *testing.M) {
 		}
 	}
 	janitor = &plantedJanitor{}
+	stubTheKernel()
 	code := m.Run()
 	_ = os.RemoveAll(root)
 	os.Exit(code)
@@ -458,12 +459,10 @@ func TestTheBoundForClearingHasADefaultAndLimits(t *testing.T) {
 
 func TestARetiredNumberGetsNoEntriesWhenTheServiceStarts(t *testing.T) {
 	l, r := onAMac(t)
-	owners := processOwners
-	t.Cleanup(func() { processOwners = owners })
+	owners := processUsers
+	t.Cleanup(func() { processUsers = owners })
 	// A process of retired number 3 survived; chat 4 runs.
-	processOwners = func(context.Context) (string, error) {
-		return strconv.Itoa(firstUserID+3) + "\n" + strconv.Itoa(firstUserID+4) + "\n0\n", nil
-	}
+	processUsers = func() ([]int, error) { return []int{firstUserID + 3, firstUserID + 4, 0}, nil }
 	if err := l.layout.retire(3, errors.New("a process is still there"), time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -608,9 +607,9 @@ func TestARecheckThatCannotRetireKeepsTheNumberAndSaysWhy(t *testing.T) {
 
 func TestASleepingChatOnARetiredNumberKeepsItsEntries(t *testing.T) {
 	l, r := onAMac(t)
-	owners := processOwners
-	t.Cleanup(func() { processOwners = owners })
-	processOwners = func(context.Context) (string, error) { return strconv.Itoa(firstUserID+3) + "\n", nil }
+	owners := processUsers
+	t.Cleanup(func() { processUsers = owners })
+	processUsers = func() ([]int, error) { return []int{firstUserID + 3}, nil }
 	// Its release ran out of time while it slept; it kept its link, and woke.
 	if err := errors.Join(os.MkdirAll(l.layout.Slots(), 0o755), os.MkdirAll(filepath.Join(l.layout.Chats(), "3"), 0o700)); err != nil {
 		t.Fatal(err)

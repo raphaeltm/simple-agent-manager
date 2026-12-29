@@ -13,7 +13,6 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 	"syscall"
 )
 
@@ -169,7 +168,7 @@ func chatNumber(user string) (int, bool) {
 
 // openBroker opens the broker's socket to the chats that run.
 func (a accountLauncher) openBroker(ctx context.Context) error {
-	running, err := a.running(ctx)
+	running, err := a.running()
 	if err != nil {
 		return err
 	}
@@ -178,28 +177,24 @@ func (a accountLauncher) openBroker(ctx context.Context) error {
 
 // closeChats closes the folder of the chats, except to those that run.
 func (a accountLauncher) closeChats(ctx context.Context) error {
-	running, err := a.running(ctx)
+	running, err := a.running()
 	if err != nil {
 		return err
 	}
 	return a.access().close(ctx, running)
 }
 
-// processOwners lists the user ids of all processes of this Mac; tests replace it.
-var processOwners = func(ctx context.Context) (string, error) {
-	return output(ctx, "/bin/ps", "-axo", "uid=")
-}
-
-// running are the numbers of the chats that have a process. It does not ask which chats there are, so
-// a slot that cannot be read keeps no other chat out. A retired number that no chat holds is no chat's
-// any more, even if a process of its user survived: its Remove is over, and nothing would take its
-// entries away again. One whose chat sleeps keeps it, for the chat that wakes.
-func (a accountLauncher) running(ctx context.Context) ([]int, error) {
-	processes, err := processOwners(ctx)
+// running are the numbers of the chats that have a process: one with the chat's user ID as its real,
+// effective or saved one, from the same list kill reads (processUsers). It does not ask which chats
+// there are, so a slot that cannot be read keeps no other chat out. A retired number that no chat holds
+// is no chat's any more, even if a process of its user survived: its Remove is over, and nothing would
+// take its entries away again. One whose chat sleeps keeps it, for the chat that wakes.
+func (a accountLauncher) running() ([]int, error) {
+	users, err := processUsers()
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(runningNumbers(processes), func(number int) bool {
+	return slices.DeleteFunc(runningNumbers(users), func(number int) bool {
 		return foreign(number) || (a.layout.isRetired(number) && !a.holds(number))
 	}), nil
 }
@@ -212,10 +207,10 @@ func (a accountLauncher) holds(number int) bool {
 	return err == nil && taken[number]
 }
 
-func runningNumbers(processes string) []int {
+func runningNumbers(users []int) []int {
 	var running []int
-	for _, id := range strings.Fields(processes) {
-		if user, err := strconv.Atoi(id); err == nil && user >= firstUserID && user < firstUserID+accountLimit {
+	for _, user := range users {
+		if user >= firstUserID && user < firstUserID+accountLimit {
 			running = append(running, user-firstUserID)
 		}
 	}
