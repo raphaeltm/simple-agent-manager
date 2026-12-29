@@ -167,6 +167,10 @@ running agent session, and the container DO tests mocked `loadRuntimeRecoveryCon
   verdict reads `health_status`, a `sleeping`/`recovery` status, or any similar mirror, name the
   writer that sets it to mean "gone". If the only writers are the sleep, wake, or recovery paths,
   the verdict must not read it.
+- **Fix the marker for every state its writers leave, not only the incident's.** The fix above
+  exempted `sleeping` alone. `persistRuntimeRecovering` writes the same `unhealthy` onto a chat that
+  never slept, so every message sent while a crashed container recovered was still refused for good
+  until 2026-12-29 (`tasks/archive/2026-12-29-instant-recovery-message-delivery.md`).
 - **Changing a resumer's precondition requires a round-trip test**: run every real writer that
   leaves the resource asleep, then the real precondition, on one real SQL engine. A test that
   mocks the precondition cannot see it exclude the sleeper's state. See
