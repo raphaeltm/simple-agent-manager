@@ -86,11 +86,14 @@ For a single build, open **Chat options** above the new chat box and set **Requi
 
 ![The Chat options panel with Required OS set to macOS and "Requires an available Mac in your compute pool." under it. vCPU, memory and disk are on Auto.](/images/docs/chat-options-required-os.png)
 
-If **macOS** is greyed out, the profile or skill you picked for this chat runs in an **Instant container**,
-which is always Linux. Pick another one, or set its **Runtime** to **Cloud VM or registered machine**.
+If **macOS** is greyed out, this chat would run in an **Instant container**, which is always Linux. Pick
+another profile, or edit this one and set **Runtime**, under **Infrastructure**, to **Cloud VM or registered
+machine**. If macOS stays greyed out, the skill you picked asks for an Instant container itself: pick another
+skill, or none.
 
 For every build that uses a particular skill, set **Required OS** on that skill instead. You can
 also [set it on a profile, trigger or project](/docs/guides/compute-pools/#where-you-can-set-them).
+The profile you use with it must not run in an Instant container, or the chat does not start.
 
 Keep the Mac in the pool the project uses. If no Mac of yours in that pool can take the work,
 SAM reports the problem. It cannot rent a Mac or use a teammate's Mac.
