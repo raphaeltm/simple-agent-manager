@@ -92,6 +92,19 @@ describe('resolveInstantSamToolsLocalAddress', () => {
     expect(nodeAgentRequest).toHaveBeenCalledOnce();
   });
 
+  // Just after a deploy a running container's object still runs the earlier Worker version.
+  it('added session: an object from before this feature leaves the answer to its container', async () => {
+    vi.mocked(resolveAdminSetting).mockResolvedValue(true);
+    const older = () =>
+      Promise.reject(new TypeError('The RPC receiver does not implement "holdsSamToolsAuth".'));
+    for (const samToolsLocalAddress of [false, true]) {
+      vi.mocked(nodeAgentRequest).mockResolvedValue({ samToolsLocalAddress });
+      await expect(
+        resolveInstantSamToolsLocalAddress(env, { ...probe, containerHoldsAuth: older })
+      ).resolves.toBe(samToolsLocalAddress);
+    }
+  });
+
   it('added session: the setting off still wins over a recorded token', async () => {
     vi.mocked(resolveAdminSetting).mockResolvedValue(false);
     const containerHoldsAuth = vi.fn(async () => true);

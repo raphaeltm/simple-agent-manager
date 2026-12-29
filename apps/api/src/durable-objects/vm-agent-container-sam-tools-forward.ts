@@ -72,6 +72,15 @@ function samToolsNotFound(): Response {
 }
 
 /**
+ * What the coding agent reads when SAM no longer accepts the chat's own token. Nothing renews an
+ * Instant chat's token while it is awake; a wake issues a new one.
+ */
+export const SAM_TOOLS_SIGN_IN_ENDED =
+  "SAM tools stopped working in this chat: the chat's SAM tools sign-in has expired or was ended. " +
+  'Nothing in the container can renew it. Tell the user to put this chat to sleep and wake it, ' +
+  'which gives it a new sign-in.';
+
+/**
  * Record one session's SAM tools auth beside those of the container's other sessions, replacing
  * an earlier entry for the same session. Called by the control plane before it creates a session.
  */
@@ -119,7 +128,8 @@ export type SamToolsOutboundOutcome =
   | 'no_auth_recorded'
   | 'foreign_session'
   | 'no_loopback'
-  | 'forward_failed';
+  | 'forward_failed'
+  | 'sign_in_refused';
 
 export interface SamToolsOutboundResult {
   response: Response;
@@ -204,6 +214,16 @@ export async function handleSamToolsOutboundForContainer(
     return {
       response: new Response('SAM tools are unavailable', { status: 502 }),
       outcome: 'forward_failed',
+      requestedSessionId: parsed.agentSessionId,
+    };
+  }
+  if (response.status === 401) {
+    // The container holds no credential, so a 401 would only send the MCP client looking for a
+    // sign-in page, and the reason would never reach the agent. A 403 with the reason does.
+    await response.body?.cancel().catch(() => undefined);
+    return {
+      response: new Response(SAM_TOOLS_SIGN_IN_ENDED, { status: 403 }),
+      outcome: 'sign_in_refused',
       requestedSessionId: parsed.agentSessionId,
     };
   }

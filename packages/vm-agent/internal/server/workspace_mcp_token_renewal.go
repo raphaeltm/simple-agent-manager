@@ -16,7 +16,8 @@ package server
 //
 // An Instant chat on the internal SAM tools address (acp.SamMcpEntryIsInternalHost) is not checked:
 // this agent has only a stand-in. Nothing renews the token its Durable Object holds; a wake issues
-// a new one, and past the lifetime the API answers 401 and logs mcp_token.refused (max_lifetime).
+// a new one. Past the lifetime SAM refuses the calls, and the Durable Object tells the coding agent
+// why and logs sam_tools.outbound_refused (sign_in_refused), in place of the warning recorded here.
 //
 // A renewed token is installed like a rotated one (installRotatedSessionMcpServers): the
 // session's MCP list is replaced, persisted and handed to its live SessionHost. An agent

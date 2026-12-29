@@ -1,3 +1,4 @@
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -5,6 +6,7 @@ import {
   recordSamToolsAuth,
   resetSamToolsAuth,
   SAM_TOOLS_AUTH_KEY,
+  SAM_TOOLS_SIGN_IN_ENDED,
   type SamToolsAuthEntry,
   type SamToolsAuthStorage,
   type SamToolsAuthTransactionalStorage,
@@ -14,6 +16,12 @@ import {
 const BASE_DOMAIN = 'sammy.party';
 const OWNER_SESSION = '01OWNERSESSIONAAAAAAAAAAAAA';
 const TOKEN = 'sam-mcp-token-value-abc123';
+
+interface JsonRpcCall {
+  id?: number;
+  method: string;
+  params?: { protocolVersion?: string };
+}
 
 type FakeStorage = SamToolsAuthStorage & SamToolsAuthTransactionalStorage;
 
@@ -294,25 +302,56 @@ describe('handleSamToolsOutboundForContainer', () => {
     expect(await res.text()).toBe('{"ok":true}');
   });
 
-  // Nothing renews an Instant chat's token. One that stays awake past the token's hard lifetime
-  // must see the API's own answer, not a local refusal that would read as "not your session".
-  it('passes the API’s 401 for an expired token through, and still counts as forwarded', async () => {
-    const body = JSON.stringify({ error: 'Unauthorized: invalid or expired MCP token' });
-    const fetchImpl = mockFetch(
-      () => new Response(body, { status: 401, headers: { 'content-type': 'application/json' } })
+  // Nothing renews an Instant chat's token. In one that stays awake past the token's hard lifetime
+  // the agent must read what happened and what to do, not "not your session" or a sign-in prompt.
+  it('tells the chat’s own MCP client why SAM tools stopped when SAM refuses the token', async () => {
+    let expired = false;
+    const outcomes: string[] = [];
+    const loopback = async (request: Request) => {
+      if (expired) return Response.json({ error: 'Unauthorized' }, { status: 401 });
+      const call = request.method === 'POST' ? ((await request.json()) as JsonRpcCall) : null;
+      if (call?.id === undefined) return new Response(null, { status: call ? 202 : 405 });
+      const result =
+        call.method === 'initialize'
+          ? {
+              protocolVersion: call.params?.protocolVersion,
+              capabilities: { tools: {} },
+              serverInfo: { name: 'sam', version: '1' },
+            }
+          : { content: [{ type: 'text', text: 'worked' }] };
+      return Response.json({ jsonrpc: '2.0', id: call.id, result });
+    };
+    const client = new Client({ name: 'agent', version: '1' });
+    await client.connect(
+      new StreamableHTTPClientTransport(
+        new URL(`http://sam-tools.internal/s/${OWNER_SESSION}/mcp`),
+        {
+          fetch: async (url, init) => {
+            const { response, outcome } = await handleSamToolsOutboundForContainer(
+              new Request(url, init),
+              storageWithAuth(),
+              BASE_DOMAIN,
+              loopback
+            );
+            outcomes.push(outcome);
+            return response;
+          },
+        }
+      )
     );
-    const { response: res, outcome } = await handleSamToolsOutboundForContainer(
-      interceptedRequest(`/s/${OWNER_SESSION}/mcp`),
-      storageWithAuth(),
-      BASE_DOMAIN,
-      fetchImpl
-    );
+    const call = () => client.callTool({ name: 'workspace_read', arguments: {} });
+    expect(JSON.stringify(await call())).toContain('worked');
 
-    expect(res.status).toBe(401);
-    expect(outcome).toBe('forwarded');
-    const seen = await res.text();
-    expect(seen).toBe(body);
-    expect(seen).not.toContain(TOKEN);
+    expired = true;
+    const error = await call().then(
+      () => null,
+      (e: Error) => e
+    );
+    expect(error?.message).toContain(SAM_TOOLS_SIGN_IN_ENDED);
+    expect(error?.message).not.toContain(TOKEN);
+    expect(outcomes.at(-1)).toBe('sign_in_refused');
+    expect(outcomes.slice(0, -1)).not.toContain('sign_in_refused');
+    await client.close();
   });
 
   it('streams the call’s body through and never follows a redirect with the token', async () => {

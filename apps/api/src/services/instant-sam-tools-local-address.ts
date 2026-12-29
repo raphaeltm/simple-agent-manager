@@ -71,6 +71,18 @@ export async function isInstantSamToolsLocalAddressSwitchEnabled(env: Env): Prom
 }
 
 /**
+ * For minutes after a deploy a running container's Durable Object still runs the Worker version it
+ * started with. One from before this feature has no such method, so it recorded no token, and its
+ * container's agent then answers for itself. Any other failure stays a failure.
+ */
+function olderObjectHoldsNone(error: unknown): false {
+  if (error instanceof Error && error.message.includes('does not implement "holdsSamToolsAuth"')) {
+    return false;
+  }
+  throw error;
+}
+
+/**
  * Returns false only when the kill switch is off, or the container's agent answered without the
  * `samToolsLocalAddress` capability and SAM holds no token of that container already. Never throws:
  * a failed probe resolves to true (see above).
@@ -86,7 +98,7 @@ export async function resolveInstantSamToolsLocalAddress(
   }
 
   try {
-    if (await probe.containerHoldsAuth?.()) return true;
+    if (await probe.containerHoldsAuth?.().catch(olderObjectHoldsNone)) return true;
     const capabilities = await nodeAgentRequest(
       probe.nodeId,
       env,
