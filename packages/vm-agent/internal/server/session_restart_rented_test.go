@@ -588,11 +588,14 @@ func TestAChatWhoseEndpointAddressCarriesAKeyIsNotKept(t *testing.T) {
 // left it.
 func TestAChatStoppedDuringItsReturnStaysStopped(t *testing.T) {
 	for name, c := range map[string]struct {
-		handler func(*Server) http.HandlerFunc
-		want    agentsessions.Status
+		handler  func(*Server) http.HandlerFunc
+		want     agentsessions.Status
+		setupErr error // host setup fails after the owner's action
 	}{
-		"stopped":      {func(s *Server) http.HandlerFunc { return s.handleStopAgentSession }, agentsessions.StatusStopped},
-		"put to sleep": {func(s *Server) http.HandlerFunc { return s.handleSuspendAgentSession }, agentsessions.StatusSuspended},
+		"stopped":                             {func(s *Server) http.HandlerFunc { return s.handleStopAgentSession }, agentsessions.StatusStopped, nil},
+		"put to sleep":                        {func(s *Server) http.HandlerFunc { return s.handleSuspendAgentSession }, agentsessions.StatusSuspended, nil},
+		"stopped, then host setup fails":      {func(s *Server) http.HandlerFunc { return s.handleStopAgentSession }, agentsessions.StatusStopped, errors.New("docker did not come back")},
+		"put to sleep, then host setup fails": {func(s *Server) http.HandlerFunc { return s.handleSuspendAgentSession }, agentsessions.StatusSuspended, errors.New("docker did not come back")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			vm := newRentedVM(t)
@@ -608,7 +611,7 @@ func TestAChatStoppedDuringItsReturnStaysStopped(t *testing.T) {
 			if w := nodeManagementPOST(t, after, c.handler(after), "ws", "session", "/", nil); w.Code != http.StatusOK {
 				t.Fatalf("%s: %d %s", name, w.Code, w.Body)
 			}
-			ready(nil)
+			ready(c.setupErr)
 			waitUntil(t, func() bool {
 				after.sessionHostMu.Lock()
 				defer after.sessionHostMu.Unlock()
@@ -632,8 +635,8 @@ func TestAChatStoppedDuringItsReturnStaysStopped(t *testing.T) {
 			}
 			vm.mu.Lock()
 			defer vm.mu.Unlock()
-			if len(vm.settled) != 0 {
-				t.Errorf("SAM settled the return: %+v", vm.settled)
+			if len(vm.settled) != 0 || len(vm.reports) != 0 {
+				t.Errorf("SAM settled the return: %+v %v", vm.settled, vm.reports)
 			}
 		})
 	}

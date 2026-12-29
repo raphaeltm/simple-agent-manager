@@ -273,6 +273,14 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession, cutO
 	if err != nil {
 		// Host setup restarts Docker, which cuts every agent off. Without it nothing can be opened.
 		s.recordResume(remembered, 0, 0, err)
+		if !s.chatStillWanted(name, remembered) {
+			// Its owner stopped it or put it to sleep while the host was set up: that is its last word,
+			// not that its agent could not be started.
+			if announced {
+				s.noteReturnEnded(remembered)
+			}
+			return
+		}
 		release()
 		s.confirmRestart(name, remembered, report(0, err), nil)
 		return
@@ -406,6 +414,18 @@ func (s *Server) recordResume(m rememberedSession, attempt int, took time.Durati
 	slog.Warn("Chat not resumed yet", "sessionId", m.SessionID, "attempt", attempt, "error", text)
 	detail["error"] = text
 	s.appendNodeEvent(m.WorkspaceID, "warn", "agent_session.resume_failed", "Chat not resumed yet after a restart of the VM agent", detail)
+}
+
+// chatStillWanted says whether a returning chat is still to come back: its record is kept, its owner
+// has not stopped it or put it to sleep since, and its workspace takes agents.
+func (s *Server) chatStillWanted(name string, m rememberedSession) bool {
+	if _, gone := s.recallAgain(name, m); gone || !s.workspaceTakesAgents(m.WorkspaceID) {
+		return false
+	}
+	if session, ok := s.agentSessions.Get(m.WorkspaceID, m.SessionID); ok {
+		return session.Status != agentsessions.StatusStopped && session.Status != agentsessions.StatusSuspended
+	}
+	return true
 }
 
 // resumeFromMemory opens the chat's conversation again. The last attempt starts the agent in a new
