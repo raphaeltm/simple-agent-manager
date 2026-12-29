@@ -19,11 +19,17 @@ neither file):
 
 - message accepted with 202 at 13:25:11; workspace restored at 13:26:01
 - the agent's network install took 105 s; agent ready at 13:27:58
-- delivery failed on its fifth attempt at 13:28:00: "Target agent session is error"
-- agent session marked running at 13:28:06
+- SAM's request to start the agent ended with HTTP 524 after 127 s, at 13:27:54; that set `error`, and a
+  retry was scheduled for 10 s later
+- the delivery's fifth attempt failed at 13:28:00: "Target agent session is error"
+- the retry succeeded and the agent session was marked running at 13:28:06
 
-Inferred, not proven: the `error` came from SAM's own wait for the start running out. The row had been
-set back to `running` before it was read.
+All 59 requests of that machine, workspace and agent session in this window were answered with 200 or
+204, so no refused callback was involved.
+
+This is the same family as the slow Instant request (#3365): a passing state is read as final. #3365
+would not have prevented it. That change is in the Instant container object
+(`VmAgentContainer.markRequestInterrupted`), which a rented VM does not use.
 
 ## Acceptance criteria
 
