@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import * as v from 'valibot';
 
+import { readConfig } from '../deploy/staging-service-lib.mjs';
 import { proofJobs, reuseJobs } from './staging-proof';
 
 const sha = v.pipe(v.string(), v.regex(/^[0-9a-f]{40}$/));
@@ -82,6 +83,27 @@ function withoutComments(body: string): string {
   return parts.join('');
 }
 
+// Consume each line once; an unmatched fence hides the rest of the example. Keeping its
+// marker and width avoids a multi-line backreference scanning repeatedly for a closing fence.
+function withoutFences(body: string): string {
+  const visible: string[] = [];
+  let fence: { marker: string; width: number } | undefined;
+  for (const line of body.split('\n')) {
+    const [prefix = '', run = ''] = /^ {0,3}(`{3,}|~{3,})/.exec(line) ?? [];
+    if (!fence) {
+      if (run) fence = { marker: run.charAt(0), width: run.length };
+      else visible.push(line);
+    } else if (
+      run.startsWith(fence.marker) &&
+      run.length >= fence.width &&
+      /^[ \t]*$/.test(line.slice(prefix.length))
+    ) {
+      fence = undefined;
+    }
+  }
+  return visible.join('\n');
+}
+
 // CI checks the visible receipt. Private bytes are decoded by the local producer.
 export function verifyRecord(
   body: string,
@@ -90,10 +112,7 @@ export function verifyRecord(
   library: string,
   base?: string
 ) {
-  const visible = withoutComments(body)
-    .replaceAll('\r\n', '\n')
-
-    .replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[ \t]*$|(?![\s\S]))/gm, '');
+  const visible = withoutFences(withoutComments(body).replaceAll('\r\n', '\n'));
   const sections = visible.split(/^### Staging video[ \t]*$/m);
   requireEvidence(sections.length === 2, 'Add one visible Staging video section.');
   const lines = ((sections[1] ?? '').split(/^#{1,6} /m)[0] ?? '')
@@ -105,11 +124,15 @@ export function verifyRecord(
   const title = lines
     .shift()
     ?.match(
-      /^\[Watch the MP4\]\(([^\s()]+)\) · staging2? · ([1-9]\d*)s · PR #(\d+) · `([a-f0-9]{40})`$/
+      /^\[Watch the MP4\]\(([^\s()]+)\) · ([a-z][a-z0-9-]*) · ([1-9]\d*)s · PR #(\d+) · `([a-f0-9]{40})`$/
     );
   requireEvidence(
-    title?.[3] === String(pr) && title[4],
+    title?.[4] === String(pr) && title[5],
     'Regenerate the record for this PR and current head.'
+  );
+  requireEvidence(
+    Object.hasOwn(readConfig(), title[2] ?? ''),
+    'Use an installation registered in scripts/deploy/staging-services.json.'
   );
   const link = title[1] ?? '';
   const prefix = library + '?preview=';
@@ -122,7 +145,7 @@ export function verifyRecord(
     'Verify the uploaded file and include its digest.'
   );
   requireEvidence(lines.pop() === review, 'Review playback, annotations and privacy.');
-  const duration = Number(title[2]);
+  const duration = Number(title[3]);
   let last = -1;
   const labels = new Set<string>();
   for (const line of lines) {
@@ -147,7 +170,7 @@ export function verifyRecord(
     labels.size === 3,
     'Explain why this matters, what changed during development and what proves the result.'
   );
-  const recorded = title[4];
+  const recorded = title[5];
   if (recorded === head) return { recorded, receipt, jobs: ['secret-scan'] };
   const jobs = base && reuseJobs(base, head, recorded);
   requireEvidence(

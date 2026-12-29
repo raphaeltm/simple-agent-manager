@@ -112,17 +112,27 @@ cloud credentials. Use an explicit list unless every account on the instance is 
 
 Where to set the value:
 
-- **SAM's GitHub Actions deployment:** add `AGENT_SIGN_IN_TRUST` as a secret of the GitHub
-  Environment you deploy (for example `staging`), then run the deployment. The deploy copies it
-  to the API Worker. Write the JSON on one line: GitHub masks multi-line secrets line by line.
-  The GitHub secret is the only source: a value set by hand on the Worker is removed by the next
-  deployment. It cannot be set from the admin settings page or the API.
+- **Installation service:** the owner adds `AGENT_SIGN_IN_TRUST` as a secret on the installation's
+  API Worker in Cloudflare. Staging-mode deployments and adopted installations preserve that
+  Worker secret when no replacement is supplied. This is separate from the service's **Agents**
+  trust, which authorizes deployments rather than application sign-in.
+- **Legacy GitHub Actions deployments:** for an installation that still uses this path, add
+  `AGENT_SIGN_IN_TRUST` as a secret of its GitHub Environment, then run that installation's
+  deployment. Staging installations use the installation-service path above. The legacy deploy
+  copies the value to the API Worker. Write the JSON on one line: GitHub masks multi-line secrets line by line.
+  Ordinary fresh deployments without preservation remove an unspecified Worker value. Secondary
+  deployments that preserve owner-set trust require deleting the Worker secret to revoke it.
 - **Local development:** add it to `apps/api/.dev.vars`.
+
+It cannot be set from the application admin settings page or API.
 
 The test instance must have an administrator account before agents can sign in.
 
-To turn the feature off, delete the secret and deploy again. The deployment removes the Worker
-secret when the GitHub secret is gone.
+To turn the feature off on an installation service, the owner deletes `AGENT_SIGN_IN_TRUST` from
+the API Worker. If a deployment also supplies it, remove that source too so the next deployment
+does not restore it. For ordinary GitHub deployments that do not preserve owner-set values,
+removing the GitHub secret and deploying removes the Worker value. Deleting only the GitHub
+secret does **not** revoke trust on a deployment that preserves the Worker secret.
 
 Turning the feature off stops **new** sign-ins only. Sessions that already exist keep working
 until their own hard expiry (`sessionTtlSeconds`, at most 24 hours), because the check that ends
@@ -132,7 +142,8 @@ them reads the session, not the secret.
 
 If a trusted workload may be compromised, end its sessions as well as turning the feature off:
 
-1. **Stop new sign-ins:** delete the `AGENT_SIGN_IN_TRUST` secret and deploy, as above.
+1. **Stop new sign-ins:** remove `AGENT_SIGN_IN_TRUST` using the deployment-specific steps above;
+   for an installation service, the owner must delete the API Worker's secret.
 2. **Delete every agent sign-in session.** Agent sessions are the only rows in `sessions` with a
    `hard_expires_at`, so this leaves everyone's ordinary sessions alone. With Wrangler and an
    account token that can write the test instance's D1 database (replace the database name):

@@ -166,16 +166,17 @@ test('argument handling', () => {
     assert.throws(() => parseCommand(argv), UsageError, argv.join(' '));
 });
 
-test('installation config: checked-in map, staging2 matches the deploy allowlist, origins validated', () => {
+test('installation config: registered services resolve independently; legacy targets match their allowlist', () => {
   const checkedIn = readConfig();
-  assert.deepEqual(Object.keys(checkedIn).sort(), ['staging', 'staging2']);
-  assert.equal(checkedIn.staging2.baseDomain, SECONDARY_INSTALLATIONS.staging2.baseDomain);
+  assert.ok(Object.hasOwn(checkedIn, 'staging'));
+  for (const [name, entry] of Object.entries(SECONDARY_INSTALLATIONS)) {
+    assert.equal(checkedIn[name].baseDomain, entry.baseDomain);
+  }
   assert.throws(() => resolveInstallation(checkedIn, 'production'), /Unknown installation/);
-  // Both installations have a service: the checked-in origins resolve with no override, each to
-  // its own https origin (staging services were cut over on 2026-12-14).
-  const resolved = ['staging', 'staging2'].map((name) => resolveInstallation(checkedIn, name, {}));
+  // Every ready installation has its own origin; adding another needs no test allowlist edit.
+  const resolved = Object.keys(checkedIn).map((name) => resolveInstallation(checkedIn, name, {}));
   for (const target of resolved) assert.match(target.origin, /^https:\/\/[a-z0-9.-]+$/);
-  assert.notEqual(resolved[0].origin, resolved[1].origin);
+  assert.equal(new Set(resolved.map((target) => target.origin)).size, resolved.length);
   assert.equal(resolveInstallation(installations, 'staging').origin, ORIGIN);
   assert.equal(
     resolveInstallation(installations, 'staging', {
@@ -189,6 +190,28 @@ test('installation config: checked-in map, staging2 matches the deploy allowlist
       UsageError,
       bad
     );
+});
+
+test('a third service resolves without a legacy GitHub deployment registration', () => {
+  const registered = readConfig(
+    JSON.stringify({
+      installations: {
+        ...installations,
+        staging3: {
+          serviceOrigin: 'https://third-maintenance.example.workers.dev',
+          baseDomain: 'third-staging.example',
+        },
+      },
+    })
+  );
+  assert.deepEqual(resolveInstallation(registered, 'staging3'), {
+    name: 'staging3',
+    origin: 'https://third-maintenance.example.workers.dev',
+    baseDomain: 'third-staging.example',
+    overridden: false,
+  });
+  assert.throws(() => resolveInstallation(registered, 'production'), /Unknown installation/);
+  assert.throws(() => resolveInstallation(registered, 'staging4'), /Unknown installation/);
 });
 
 test('token: required, audience must be the service, not expired', () => {

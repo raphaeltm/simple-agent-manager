@@ -24,7 +24,7 @@ import {
 
 export const USAGE = `Usage: node scripts/deploy/staging-service.mjs <command> <installation> [options]
 
-Installation: staging or staging2 (scripts/deploy/staging-services.json).
+Installation: a registered name from scripts/deploy/staging-services.json.
 Every command except smoke needs SAM_OIDC_TOKEN for audience = the service origin
 (exec_with_secrets oidc); mint a fresh one per call.
 

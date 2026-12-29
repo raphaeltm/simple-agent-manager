@@ -1,7 +1,7 @@
 // Agent-side staging deploys through an installation service (apps/installer, agent API), the
 // only staging deploy path (rule 13):
 //
-//   node scripts/deploy/staging-service.mjs status  <staging|staging2>
+//   node scripts/deploy/staging-service.mjs status  <installation from staging-services.json>
 //   node scripts/deploy/staging-service.mjs reserve <installation> [--label L] [--task ID]
 //   node scripts/deploy/staging-service.mjs deploy  <installation> [--commit SHA|HEAD] [--hold N] [--wait]
 //   node scripts/deploy/staging-service.mjs job     <installation> <jobId> [--wait]

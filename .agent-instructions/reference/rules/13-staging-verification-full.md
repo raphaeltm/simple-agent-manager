@@ -33,12 +33,14 @@ The author cannot waive staging with a label or PR description.
 
 **Staging is `sammy.party`, NOT `simple-agent-manager.org`.** When verifying PRs, always test against the staging domain.
 
-## Two Staging Installations
+## Registered Staging Installations
 
-There are two staging installations in the staging Cloudflare account. Each has its own Workers,
+The available installations are registered in `scripts/deploy/staging-services.json`. Each has its own Workers,
 D1, KV, R2, Pages, DNS zone, Pulumi stack, users and data, and its own **installation service**
 (a Cloudflare Worker plus a builder container, in staging mode) that deploys it and keeps its
-deploy queue. They share the account's workers.dev subdomain and the Hetzner account.
+deploy queue. The original installations share a Cloudflare account; a fresh installation uses
+the account and cloud connections its owner selects. The table below describes the original pair;
+the registry is authoritative for additional installations and their domains.
 
 | Installation | App                        | API                        | Prefix / stack      |
 | ------------ | -------------------------- | -------------------------- | ------------------- |
@@ -51,8 +53,8 @@ SAM's issuer and this project. There is no GitHub Actions path for staging deplo
 `Deploy Staging` workflow and its GitHub-deployments lease were retired on 2026-12-14. Never deploy
 an installation by any other route while its service manages it.
 
-**Choosing one.** Run `status` on both (section 1) and reserve the one that is free or has the
-shorter queue. Each has its own queue and data, so two agents can verify at the same time. A
+**Choosing one.** Run `status` on every available registered installation (section 1) and reserve
+one that is free or has the shorter queue. Independent queues allow concurrent verification. A
 branch that adds a Durable Object migration must use `staging2` (below).
 
 **The staging2 account to use.** Since 2026-11-17 the working account is
@@ -62,15 +64,16 @@ own credentials by hand: a Claude Code OAuth credential, a GCP cloud credential,
 (`staging2-agent-admin`, `staging2-agent-user`) have no credentials of their own.
 
 **Signing in to staging2.** Use workload identity; no separate token exists for staging2.
-Audience `https://api.sammy2.party/api/auth/workload-identity-login`; target `staging2-test-user`
-once the trust names it, otherwise `staging2-agent-admin` (superadmin) or `staging2-agent-user`.
+Audience `https://api.sammy2.party/api/auth/workload-identity-login`; target the configured working
+test account (`test-user@simple-agent-manager.org`, user `staging2-test-user`). If trust refuses
+that account, report the missing owner configuration; the bootstrap accounts have no compute
+credentials and are not substitute VM-test identities.
 Add the returned cookie for `.sammy2.party`. The issuer and allowed source project/user are the
 same as for `staging`. The trust is a Worker secret of staging2 that a person sets; agents never
 change it.
 
-The staging smoke token works on staging2 only where a registration row already exists (the one
-made before 2026-11-17 does). When an installation refuses the token, `smoke` exits 6 and runs
-nothing.
+The registry's optional `smokeAuth` selects the authentication path and intended account. Do not
+try the primary installation's smoke token on another installation as an authentication fallback.
 
 **Secrets and credentials.** Each installation's Worker secrets, platform credentials, pool
 machines and sign-in trust are set up by a person (Raphaël), by hand, never copied between
@@ -100,8 +103,48 @@ undo it: it is refused for exactly that reason, and the tag cannot be rolled bac
 - If the branch will not merge after all, file an inbox item asking Raphaël to reset staging2,
   and release. Do not try to fix it by redeploying `main`.
 
-Adding a third installation: an installation service for it, and an entry in
-`scripts/deploy/staging-services.json`.
+### Registering another installation
+
+1. The owner buys/adds a domain, completes the installer and its first deployment, then enables
+   **Settings → Staging mode** on the installation service and configures **Agents** trust for
+   this SAM project. Domain, Cloudflare token/gateway/billing and Google consent/IAM actions
+   remain owner actions. Agents cannot perform the first installation through the staging API.
+2. The owner signs into the new app, configures its intended test account's AI and cloud
+   connections, and sets `AGENT_SIGN_IN_TRUST` on that installation's **API Worker**, allowing
+   the source project/user and the intended test target. Service Agents trust and application
+   sign-in trust are separate. Never copy or read back another installation's secrets.
+3. Once the service's actual origin and domain exist, add an alias such as `staging3` to
+   `scripts/deploy/staging-services.json` with `serviceOrigin`, `baseDomain`, and workload-identity
+   `smokeAuth` targeting that test account. Do not commit guessed domains or null service entries.
+   A fresh installer generates its own resource prefix/stack; this alias needs no entry in the
+   legacy `staging-installations.mjs` GitHub deployment registry.
+4. Verify status, reserve, deploy with `--wait`, smoke, live checks and release using the alias.
+   Fresh staging-mode and adopted deployments preserve owner-set API sign-in trust when no new
+   value is supplied; this does not create trust when it is absent. Ordinary fresh production
+   installations retain the default of disabling unspecified workload sign-in.
+
+### Compute for VM tests
+
+An enabled `google-infrastructure` integration enables Google OAuth; it does not supply a
+compute credential. The working accounts on the original installations use personal Google Cloud
+connections, while their shared installation pools offer Hetzner. Inspect the effective pool for
+the **actual signed-in test user and project**: project → user → installation. An existing empty
+or disabled higher-scope pool can shadow working lower-scope capacity. There is no pool-reset or
+inherit button; report such fixtures rather than changing D1 directly.
+
+For a connection, the owner uses **Settings → Infrastructure → Cloud accounts → Connect account
+→ Google Cloud → Connect with Google**, chooses the credited project/default zone, and completes
+**Connect with WIF**. This consent authorizes short-lived runtime
+credentials; an agent does not need the owner's ongoing browser session. A personal connection
+does not make the installation's shared fallback GCP-capable. Shared GCP setup is separate owner
+work, required for users who must inherit it.
+
+GCP-first source order affects new placements but still permits fallback and reuse of existing
+Hetzner machines. For ordinary tests that must land on GCP, use an approved GCP-only test pool
+(exclude its Hetzner source) and a project without an overriding pool; verify selected provider,
+provisioning, heartbeat and an actual chat reply. Ask before changing an existing staging pool.
+An explicit provider test must deliberately use suitable pool capacity; provider selection cannot
+override an excluded source. Remove and count every test VM, workspace and chat afterward.
 
 ## Why This Exists
 
@@ -169,15 +212,16 @@ about 5 minutes: never reuse one across calls. Example:
 }
 ```
 
-1. **Pick an installation.** Run `status staging` and `status staging2` (holder, queue, your
-   place) and take the one that is free or has the shorter queue. A branch that adds a Durable
-   Object migration tag `origin/main` lacks must use `staging2` (see "Two Staging Installations";
+1. **Pick an installation.** Run `status <name>` for every available name in the registry (holder,
+   queue, your place) and take one that is free or has the shorter queue. A branch that adds a Durable
+   Object migration tag `origin/main` lacks must use `staging2` (see "Registered Staging Installations";
    `node scripts/deploy/check-staging-do-migrations.mjs staging --commit HEAD` runs the check on
    its own).
 2. **Reserve:** `reserve <installation>`. The label defaults to your branch and the task to
    `SAM_TASK_ID`. The output shows your position and `turnStarts`. If you are not first, schedule
    a one-time SAM wake (`schedules_write` `create`, `message_session`) for `turnStarts`, persist
-   its ID, and end the turn or do independent work. Do not poll. Reserving again renews your
+   its ID, and end the turn or do independent work. If scheduling is unavailable, tell the
+   coordinator that a timer is needed; do not poll or bypass the queue. Reserving again renews your
    place without losing it. When the slot frees, the head of the queue has a turn of 10 minutes
    (the service's grace setting) to deploy; after an early release the head's turn lasts until
    the holder's announced expiry plus grace. A reservation expires after 8 hours unless renewed.
@@ -195,16 +239,23 @@ about 5 minutes: never reuse one across calls. Example:
      `SOURCE_UNSUPPORTED` means rebase onto `origin/main`).
    - Exit 3: the Durable Object migration check refused a deploy to `staging`; use `staging2`.
      Redeploying your branch while you hold the slot renews the hold from that moment.
-4. **Smoke tests:** through `exec_with_secrets` with `secretNames: ["SAM_PLAYWRIGHT_PRIMARY_USER"]`
-   (no `oidc` needed): `node scripts/deploy/staging-service.mjs smoke <installation>`, optionally
+4. **Smoke tests:** `node scripts/deploy/staging-service.mjs smoke <installation>`, optionally
    followed by `-- <spec file>`. It prepares Playwright and Chromium itself; the first run in a
    workspace can take a few minutes while it installs system libraries. Exit 0 means the selected tests passed (with no spec file, every
-   smoke test); exit 6 means the installation refuses the smoke token. The opt-in admin/Runtime
-   performance audit is the same command with `env: { "SAM_PERFORMANCE_AUDIT": "true" }` and
-   `-- admin-runtime-performance.spec.ts`.
+   smoke test); exit 6 means the installation refuses authentication. Choose `exec_with_secrets`
+   inputs from the installation's registry `smokeAuth` (absent means token mode):
+   - Token mode: `secretNames: ["SAM_PLAYWRIGHT_PRIMARY_USER"]`, no `oidc`.
+   - Workload identity: `secretNames: []` with
+     `oidc: { audience: "https://api.<baseDomain>/api/auth/workload-identity-login" }`. The registry target identifies
+     the working test account. The CLI owns one session for the suite and revokes it afterward;
+     browser contexts borrow its private storage state. Never print tokens/cookies or persist them
+     in recordings, traces, commits or public artifacts. `SMOKE_AUTH_MODE` and `SMOKE_AUTH_TARGET`
+     are explicit overrides for a deliberate test, not permission to change identity silently.
+   The opt-in admin/Runtime performance audit is the same command with
+   `env: { "SAM_PERFORMANCE_AUDIT": "true" }` and `-- admin-runtime-performance.spec.ts`.
 5. **Live checks:** verify the feature end to end (section 2, and the infrastructure checks where
-   they apply) **on the installation you deployed**: `app.`/`api.sammy.party` for `staging`,
-   `app.`/`api.sammy2.party` with workload-identity sign-in for `staging2`. Keep the hold for all
+   they apply) **on the installation you deployed**, using `app.<baseDomain>` and `api.<baseDomain>`
+   from its registry entry and the intended test account. Keep the hold for all
    of them.
 6. **Release:** `release <installation>`, only after every live check and after cleaning up test
    resources. Release also removes you from the queue if you were waiting. **If you release
@@ -254,80 +305,62 @@ If the deployment fails:
 
 ### 2. Log In and Verify Using Playwright
 
-After staging deployment succeeds, use Playwright to test the live app **of the installation you
-deployed**. The examples below use primary `staging` (`sammy.party`); for `staging2` use
-`app.sammy2.party` / `api.sammy2.party` and sign in with your workload identity ("Signing in to
-staging2" above). Checks against the other installation do not test your branch.
+After deployment succeeds, verify the live app **of the selected installation**. Resolve
+`baseDomain` and `smokeAuth` from `scripts/deploy/staging-services.json`; use
+`https://app.<baseDomain>` and `https://api.<baseDomain>`. A primary-staging login does not test
+a branch deployed elsewhere. Do not use the production `SAM_API_URL` for staging authentication.
 
-1. Authenticate using the smoke test token via the token-login API:
-
-   ```typescript
-   // In Playwright, use page.request to POST to the token-login endpoint.
-   // This sets the session cookie on the browser context automatically.
-   const loginResp = await page.request.post('https://api.sammy.party/api/auth/token-login', {
-     data: { token: process.env.SAM_PLAYWRIGHT_PRIMARY_USER },
-     headers: { 'Content-Type': 'application/json' },
-   });
-   // Verify login succeeded (status 200, response has success: true)
-   ```
-
-   - The `SAM_PLAYWRIGHT_PRIMARY_USER` env var contains the smoke test token
-   - The `SAM_PLAYWRIGHT_*` tokens are staging tokens. They must be exchanged by Playwright against `https://api.sammy.party`, not `SAM_API_URL`.
-   - Do not use SAM CLI login as the normal staging verification path. The required flow is browser auth through Playwright, then browser navigation to `https://app.sammy.party`.
-   - If the env var is not set, ask the human — do NOT skip this step
-
-   **Alternative: sign in with your workload identity (no stored token).** When staging is
-   configured to trust production (`AGENT_SIGN_IN_TRUST` in the `staging` GitHub Environment),
-   an agent running in the SAM project on production can sign in as the staging smoke-test user
-   without `SAM_PLAYWRIGHT_PRIMARY_USER`. Guide: `apps/www/src/content/docs/docs/guides/agent-sign-in.md`.
-
-   Staging trusts:
-
-   | Value          |                                                                  |
-   | -------------- | ---------------------------------------------------------------- |
-   | Issuer         | `https://api.simple-agent-manager.org/oidc`                      |
-   | Source project | `01KHRJGANBBWGDY1NZ0KVF0D4J` (SAM)                               |
-   | Source user    | `4bw1FJlXCOgSGq0TsQgpiMAhQKjGOSXx` (chats owned by this user)    |
-   | Target         | `toWzGjNW3IyUkCVItRQv3qSn0wI8c22y` (the staging smoke-test user) |
-   | Audience       | `https://api.sammy.party/api/auth/workload-identity-login`       |
-
-   a. Exchange a token (one `exec_with_secrets` call; the token never appears in output):
-
-   ```json
-   {
-     "shell": "bash",
-     "secretNames": [],
-     "oidc": { "audience": "https://api.sammy.party/api/auth/workload-identity-login" },
-     "command": "printf '{\"token\":\"%s\",\"target\":\"%s\"}' \"$SAM_OIDC_TOKEN\" toWzGjNW3IyUkCVItRQv3qSn0wI8c22y | curl -sS --fail-with-body https://api.sammy.party/api/auth/workload-identity-login -H 'content-type: application/json' --data-binary @-"
-   }
-   ```
-
-   b. In Playwright, add the returned `sessionCookie` (`__Secure-better-auth.session_token=VALUE`)
-   for `.sammy.party` and open the app:
+1. Authenticate inside the Playwright process, without printing tokens or cookies. For the smoke
+   suite, the CLI already prepares a private browser storage state and revokes its session when
+   the suite finishes. Put feature-specific browser checks in that suite when appropriate.
+2. For a separate live script, use the same registry authentication choice. Token mode posts
+   `{ token: process.env.SAM_PLAYWRIGHT_PRIMARY_USER }` to the selected API's
+   `/api/auth/token-login` using `context.request`; verify success before navigating.
+3. Workload identity requires `exec_with_secrets` with `secretNames: []` and an OIDC audience
+   equal to the selected API's complete `/api/auth/workload-identity-login` URL. Post the token
+   and configured test target from inside the browser script:
 
    ```js
-   await page.context().addCookies([
+   // api, app, baseDomain and target come from the selected registry entry.
+   const response = await context.request.post(`${api}/api/auth/workload-identity-login`, {
+     data: { token: process.env.SAM_OIDC_TOKEN, target },
+   });
+   if (!response.ok()) throw new Error('Workload sign-in refused; check owner trust and target.');
+   const { sessionCookie } = await response.json();
+   const separator = sessionCookie.indexOf('=');
+   await context.addCookies([
      {
-       name: '__Secure-better-auth.session_token',
-       value: 'VALUE',
-       domain: '.sammy.party',
+       name: sessionCookie.slice(0, separator),
+       value: sessionCookie.slice(separator + 1),
+       domain: `.${baseDomain}`,
        path: '/',
        httpOnly: true,
        secure: true,
        sameSite: 'Lax',
      },
    ]);
-   await page.goto('https://app.sammy.party');
+   await page.goto(app);
    ```
 
-   c. Clean up before signing out: stop and delete deployments, workspaces and nodes you created for the test, unless the person who asked wants to look at them (then say they are still running).
-   d. Sign out when finished (`POST https://api.sammy.party/api/auth/sign-out` from the browser context, with `origin: https://app.sammy.party`). Each token works once (request a new one per
-   sign-in); the session lasts one hour. A `404` means staging is not configured for it; fall
-   back to the stored smoke token. Production must never carry `AGENT_SIGN_IN_TRUST`.
+   Keep the response in memory or a private file under `.tmp/`; never print it or include it in
+   traces, recordings, commits or PR evidence. The owner configures application trust on the
+   selected API Worker. If sign-in refuses the intended target, report it; do not silently use a
+   credential-free bootstrap account or another installation's token. Public reference:
+   `apps/www/src/content/docs/docs/guides/agent-sign-in.md`.
 
-2. Navigate to `https://app.sammy.party` (staging) — the session cookie from step 1 authenticates you
-3. Verify your changes work as intended (see verification checklists below)
-4. Verify existing core workflows still work (see regression checklist below)
+4. Verify the changed feature and core workflows on that app. Keep the queue hold throughout.
+   In a `finally` block, remove every test chat, workspace and node, confirm their counts, then
+   sign out:
+
+   ```js
+   await context.request.post(`${api}/api/auth/sign-out`, {
+     data: {},
+     headers: { origin: app },
+   });
+   ```
+
+   Confirm sign-out succeeds before closing the browser. Deleting
+   an authentication session does not stop VMs or deployments. Release the queue last.
 
 ### 3. Report Evidence
 
