@@ -111,12 +111,23 @@ operation. After this change the record is always present, so a per-isolate cach
 - [x] Follow-up Ideas filed: KV bridge removal `01MB10RMKJDGXQ7GPKT4BWYPRR`, per-isolate cache of a
       present record `01MB10RR45BTB6JCKK6V9BDR32`, first self-host (celld) run of both Durable
       Objects, unverified here, `01MB11E3X55RY21SE1FNF8Y7W9`
-- [ ] Full Worker suite green (local run timed out at 50 min on a shared machine without a summary;
-      CI's sharded suite on the ready PR is the record. Reliability files: 27/27 locally) with the record now present in every test file
-- [ ] Staging2 live proof: burst fails before deploy (KV), record read back after deploy (rule 70),
+- [x] Full Worker suite green (local run timed out at 50 min on a shared machine without a summary;
+      CI's sharded suite on the ready PR is the record. Reliability files: 27/27 locally) with the record now present in every test file.
+      CI run 52553962478 on `56c3bfb`: every job passed except the staging-video gate (no video yet)
+- [x] Staging2 live proof: burst fails before deploy (KV), record read back after deploy (rule 70),
       burst passes after cutover, and one VM workspace start whose boot log is read back through
       `GET /api/workspaces/:id` with no KV `bootlog:<id>` key (coordinator: a record that flips two
       stores must show both). Only VM workspace starts write boot logs; Instant writes none
+      Done 17:55-18:14Z on `56c3bfb` (staging2 turn, video in Library `/pr-evidence/3376/`):
+      record absent before the deploy (17:55:35Z); the deploy's own migration wrote it (published
+      17:57:57Z, both cutovers 17:59:00Z, window 60); burst after cutover `ok=45 failed=0`, with
+      `McpRateCounter` taking 53 DO requests against 55 `/mcp` requests and 0
+      `mcp.rate_limit_check_failed` / window / `request_error` log events (search liveness: 202
+      "mcp" events); smoke 12 passed, 1 skipped; VM workspace `01MB1G10NRVFEY06DV2AWD4T76` showed
+      3, 5, then 12 boot-log steps through `GET /api/workspaces/:id`, `WorkspaceBootLog` took 8
+      DO requests, no KV `bootlog:` key. The pre-deploy KV burst ran at 13:50Z (chat `a096c11b`,
+      21 of 91 tool rows mention an error, not analysed further); the measured KV undercount is the
+      local box's 6 of 47 below. Test VM, node, profile and chats deleted; staging2 released 18:14:30Z
 - [x] Counter failures are diagnosable: `checkMcpRateLimit` logs `mcp.rate_limit_check_failed`
       (rate key, failed step, window, cutover, error) and rethrows, so the 500 is unchanged; test
       proven red with the log removed
@@ -134,11 +145,11 @@ operation. After this change the record is always present, so a per-isolate cach
 
 ## Acceptance criteria
 
-- [ ] A new installation is activated by its first deploy's migrations (test: fresh-install case;
+- [x] A new installation is activated by its first deploy's migrations (test: fresh-install case;
       Cloudflare live: only by tests, no new installation may be created; self-host: shown on a
       local box, fresh and upgraded)
-- [ ] An unactivated installation moves over at its next update (test: update case; live: staging2)
-- [ ] An activated installation's record is byte-identical (test; live: staging record unchanged is
+- [x] An unactivated installation moves over at its next update (test: update case; live: staging2)
+- [x] An activated installation's record is byte-identical (test; live: staging record unchanged is
       not exercised since staging is not deployed by this task; production read-only)
 - [x] KV path removal proposed as a follow-up (Idea `01MB10RMKJDGXQ7GPKT4BWYPRR`)
 - [x] A window other than 60 is refused at deploy before migrations, in every value a deploy writes
