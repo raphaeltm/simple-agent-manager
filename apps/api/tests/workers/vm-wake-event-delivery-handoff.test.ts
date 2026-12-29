@@ -1054,6 +1054,108 @@ describe('VM wake handoff with its own queued event delivery', () => {
     });
   });
 
+  it('rolls back the task and consumed save when a later handoff statement fails', async () => {
+    const database = env.DATABASE;
+    let rolledBack: unknown;
+    await withEventWakes(async (f) => {
+      await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
+        Object.assign((instance as unknown as { env: Env }).env, {
+          SESSION_SNAPSHOT_OPERATION_TIMEOUT: '1ms',
+          SESSION_SNAPSHOT_REQUEST_TIMEOUT_MS: '1000',
+        });
+      });
+      // This valid later statement aborts AFTER the task transition and snapshot
+      // cleanup have run in the real D1 batch. It is not a transport stand-in.
+      await env.DATABASE.prepare(
+        `CREATE TRIGGER reject_test_handoff
+        BEFORE INSERT ON task_status_events WHEN NEW.to_status = 'in_progress'
+        BEGIN SELECT RAISE(ABORT, 'controlled later handoff failure'); END`
+      ).run();
+      try {
+        const { alarm, vm } = await wakeToHeldRestore(f);
+        await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
+          (instance as unknown as { env: Env }).env.DATABASE = new Proxy(database, {
+            get(target, property) {
+              if (property === 'batch')
+                return async (statements: D1PreparedStatement[]) => {
+                  try {
+                    return await target.batch(statements);
+                  } catch (error) {
+                    rolledBack = await target
+                      .prepare(
+                        `SELECT t.status AS task_status,
+                    s.recovery_status, s.sleep_status, s.recovery_attempts FROM tasks t
+                    JOIN session_snapshots s ON s.recovery_task_id = t.id WHERE t.id = ?`
+                      )
+                      .bind(f.b.taskId)
+                      .first();
+                    throw error;
+                  }
+                };
+              const value = Reflect.get(target, property, target) as unknown;
+              return typeof value === 'function' ? value.bind(target) : value;
+            },
+          });
+        });
+        await new Promise((resolve) => setTimeout(resolve, 1_100));
+        vm.releaseRestore();
+        await alarm;
+        expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
+        const snapshot = await env.DATABASE.prepare(
+          'SELECT sleeping_at, sleep_status, recovery_attempts, status FROM session_snapshots WHERE chat_session_id = ?'
+        )
+          .bind(f.b.sessionId)
+          .first();
+        expect(snapshot).toMatchObject({
+          sleep_status: 'sleeping',
+          recovery_attempts: 1,
+          status: 'available',
+        });
+        expect(snapshot?.sleeping_at).not.toBeNull();
+        expect(await batchState(f)).toBe('pending');
+        expect(await inboxRow(f)).toMatchObject({ delivery_state: 'retry_wait' });
+        expect(
+          await env.DATABASE.prepare(
+            "SELECT count(*) AS total FROM task_status_events WHERE task_id = ? AND to_status = 'in_progress'"
+          )
+            .bind(f.b.taskId)
+            .first()
+        ).toEqual({ total: 0 });
+      } finally {
+        await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
+          const runtime = (instance as unknown as { env: Env }).env;
+          runtime.DATABASE = database;
+          runtime.SESSION_SNAPSHOT_OPERATION_TIMEOUT = undefined;
+          runtime.SESSION_SNAPSHOT_REQUEST_TIMEOUT_MS = undefined;
+        });
+        await database.prepare('DROP TRIGGER reject_test_handoff').run();
+      }
+      expect(rolledBack).toEqual({
+        task_status: 'delegated',
+        recovery_status: 'restored',
+        sleep_status: 'sleeping',
+        recovery_attempts: 1,
+      });
+      const retry = await wakeToHeldRestore(f, true, { workspaceId: `rollback-${f.b.taskId}` });
+      retry.vm.releaseRestore();
+      await retry.alarm;
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'in_progress' });
+      expect(
+        await database
+          .prepare(
+            'SELECT sleeping_at, sleep_status, recovery_attempts FROM session_snapshots WHERE chat_session_id = ?'
+          )
+          .bind(f.b.sessionId)
+          .first()
+      ).toEqual({ sleeping_at: null, sleep_status: null, recovery_attempts: 0 });
+      expect(await runDueDelivery(f, Date.now() + config.retryMaxMs)).toMatchObject({
+        kind: 'accepted',
+      });
+      expect(retry.vm.prompts()).toHaveLength(1);
+      expect(await batchState(f)).toBe('delivered');
+    });
+  });
+
   it('spends the existing three-wake burst budget when every restored handoff fails', async () => {
     const realDatabase = env.DATABASE;
     await withEventWakes(async (f) => {
