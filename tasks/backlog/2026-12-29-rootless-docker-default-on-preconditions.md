@@ -34,6 +34,22 @@ heartbeat. It passes only if all of these hold, read from the node itself and fr
 Record the commands and results on the idea and in the Library; the PR that closes this item
 links them.
 
+## The Daemon Restart On A New Docker Version (Condition For Updating The Agent In Place)
+
+`setup.sh` restarts the Docker user's daemon when an installed node gets a different pinned
+docker-ce or containerd.io version (`replaces_installed`, 8043f6100). This cannot happen today and
+was not shown live: the pins are compiled into the agent binary, nothing sets the
+`SAM_ROOTLESS_DOCKER_VERSION` / `SAM_ROOTLESS_CONTAINERD_VERSION` overrides, and a rented VM never
+replaces its agent binary in place. It becomes reachable with an in-place agent update on a
+switch-on node, or a pin override set on the agent's unit.
+
+Before SAM updates the agent in place on a switch-on node, run this path live: an installed
+switch-on node with a running workspace, then the new pin. The user daemon's config strips
+`live-restore`, so the restart stops every workspace container on the node and running chats are
+interrupted until their workspaces are recovered. Pass: afterwards the running daemon reports the
+new pin, the node reports no `docker_mode_problem`, and the workspace starts again with its
+uncommitted file.
+
 ## Acceptance Criteria
 
 - [ ] Containment re-tested on a current build, switch off and on, with the results on the idea
@@ -43,6 +59,7 @@ links them.
 - [ ] A Codex agent chat on a switch-on node: SAM tools, port forwarding and git push
 - [ ] Network helper chosen from a measured comparison (`slirp4netns` was chosen from the GCP MTU
       finding, not from measurements)
-- [ ] The node reboot check below passes
+- [ ] The node reboot check above passes
+- [ ] Before any in-place agent update on a switch-on node: the daemon restart above shown live
 - [ ] Slice 2 merged: the devcontainer CLI and its host-side hooks run as the Docker user
 - [ ] The workspace-to-workspace crossing on one node measured and written up
