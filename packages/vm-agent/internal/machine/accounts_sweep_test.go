@@ -1,0 +1,330 @@
+package machine
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// useSweep gives a test its own walk over roots, in which the files of number belong to this test's
+// own user (every file a test makes is), and every other number to a user no file has.
+func useSweep(t *testing.T, number int, roots ...string) *fileSweeper {
+	t.Helper()
+	wasFiles, wasRoots, wasUser, wasWalked := files, sweepRoots, sweepUserOf, sweepWalked
+	t.Cleanup(func() { files, sweepRoots, sweepUserOf, sweepWalked = wasFiles, wasRoots, wasUser, wasWalked })
+	files = newFileSweeper()
+	sweepRoots = func(accountLauncher) []string { return roots }
+	me := uint32(os.Getuid())
+	sweepUserOf = func(n int) uint32 {
+		if n == number {
+			return me
+		}
+		return 4_000_000_000 + uint32(n)
+	}
+	return files
+}
+
+// walkedLog records each folder a walk went through.
+type walkedLog struct {
+	mu    sync.Mutex
+	paths []string
+	then  func(path string)
+}
+
+func (l *walkedLog) hook(path string) {
+	l.mu.Lock()
+	l.paths = append(l.paths, path)
+	then := l.then
+	l.mu.Unlock()
+	if then != nil {
+		then(path)
+	}
+}
+
+func (l *walkedLog) count(path string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for _, p := range l.paths {
+		if p == path {
+			n++
+		}
+	}
+	return n
+}
+
+func writeLeft(t *testing.T, path string, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("left by the chat"), mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, mode); err != nil { // past the umask
+		t.Fatal(err)
+	}
+}
+
+func absent(path string) bool {
+	_, err := os.Lstat(path)
+	return errors.Is(err, os.ErrNotExist)
+}
+
+// The removal of a chat walks the places others reach: what its user left there goes, a file with a
+// name elsewhere is closed to all and emptied, and a link is removed without being followed. The
+// number then goes to the next chat.
+func TestARemovedChatsFilesGoFromThePlacesOthersReach(t *testing.T) {
+	withJanitor(t)
+	a, _ := onAMac(t)
+	layout := a.layout
+	if err := os.MkdirAll(layout.Slots(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	number := newChat(t, a, "A")
+	shared, elsewhere := t.TempDir(), t.TempDir()
+	useSweep(t, number, shared)
+
+	program := filepath.Join(shared, "tool")
+	writeLeft(t, program, os.ModeSetuid|0o755)
+	deep := filepath.Join(shared, "a", "b", "c", "notes")
+	writeLeft(t, deep, 0o644)
+	kept := filepath.Join(elsewhere, "kept")
+	writeLeft(t, kept, 0o644)
+	if err := os.Symlink(elsewhere, filepath.Join(shared, "away")); err != nil {
+		t.Fatal(err)
+	}
+	second := filepath.Join(elsewhere, "second-name")
+	if err := os.Link(program, second); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := a.Remove(t.Context(), "A"); err != nil {
+		t.Fatalf("the chat was not removed: %v", err)
+	}
+	for _, path := range []string{program, deep, filepath.Join(shared, "a"), filepath.Join(shared, "away")} {
+		if !absent(path) {
+			t.Errorf("%s is still there", path)
+		}
+	}
+	if absent(kept) {
+		t.Error("the walk followed a link out of the places it walks")
+	}
+	info, err := os.Lstat(second)
+	if err != nil {
+		t.Fatalf("the other name of the file went, or cannot be looked at: %v", err)
+	}
+	if info.Mode().Perm() != 0 || info.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 || info.Size() != 0 {
+		t.Errorf("the file's other name is %v with %d bytes, want mode 0 and empty", info.Mode(), info.Size())
+	}
+	if _, waiting := layout.waiting(number, time.Now()); waiting {
+		t.Error("the number waits after a walk that ended with nothing left")
+	}
+	var out strings.Builder
+	if err := printAccounts(&out, layout); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "last walk for files ended") || !strings.Contains(out.String(), " 1 emptied, 0 not removed, 0 not looked into, 0 skipped") {
+		t.Errorf("machine accounts does not say what the walk did:\n%s", out.String())
+	}
+	if err := os.Remove(layout.SlotDir("A")); err != nil { // as the slot manager does next
+		t.Fatal(err)
+	}
+	if got := newChat(t, a, "B"); got != number {
+		t.Errorf("the next chat got number %d, want %d", got, number)
+	}
+}
+
+// What belongs to other users is not touched (control for the walk's choice of files).
+func TestTheWalkLeavesTheFilesOfOthers(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "sub", "theirs")
+	writeLeft(t, path, os.ModeSetuid|0o755)
+	walk := newSweepWalk(sweepUsers{uint32(os.Getuid()) + 1: true})
+	if err := walk.root(t.Context(), root, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode() != os.ModeSetuid|0o755 {
+		t.Errorf("a file of another user was changed: %v %v", info, err)
+	}
+}
+
+// A file moved from a folder the walk has not reached into one it has walked is found by the check
+// that follows the walk: the folder it went into changed since the walk began.
+func TestAFileMovedPastTheWalkIsFoundByTheCheck(t *testing.T) {
+	_, a := chatsLayout(t)
+	walkedFirst, walkedLast := t.TempDir(), t.TempDir()
+	sweeper := useSweep(t, 7, walkedFirst, walkedLast)
+	from, to := filepath.Join(walkedLast, "moved"), filepath.Join(walkedFirst, "moved")
+	writeLeft(t, from, 0o644)
+	var once sync.Once
+	log := &walkedLog{then: func(path string) {
+		if path == walkedFirst {
+			once.Do(func() {
+				if err := os.Rename(from, to); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	}}
+	sweepWalked = log.hook
+
+	if err := sweeper.try(t.Context(), a, 7); err != nil {
+		t.Fatalf("the walk did not end clear: %v", err)
+	}
+	if !absent(to) || !absent(from) {
+		t.Error("the file moved past the walk is still there")
+	}
+	if log.count(walkedFirst) < 2 {
+		t.Errorf("the folder the file went into was walked %d times, want again in a check", log.count(walkedFirst))
+	}
+}
+
+// A walk that runs out of time goes on where it stopped at the release's next try: the folders it
+// finished are not walked again, only checked.
+func TestAWalkThatRunsOutOfTimeGoesOnWhereItStopped(t *testing.T) {
+	_, a := chatsLayout(t)
+	root := t.TempDir()
+	sweeper := useSweep(t, -1, root) // number 3's user owns nothing here, so every folder stays
+	for _, folder := range []string{"c1", "c2", "c3"} {
+		writeLeft(t, filepath.Join(root, folder, "file"), 0o644)
+	}
+	time.Sleep(2 * sweepClockSlack) // so that no folder counts as changed since the walk began
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var first string
+	log := &walkedLog{}
+	log.then = func(path string) {
+		if path != root && first == "" {
+			first = path
+			cancel() // the try's time is up once one folder is walked
+		}
+	}
+	sweepWalked = log.hook
+
+	err := sweeper.try(ctx, a, 3)
+	var pending sweepPending
+	if !errors.As(err, &pending) || !pending.progress {
+		t.Fatalf("a try that got further said %v", err)
+	}
+	walked := 0
+	for _, folder := range []string{"c1", "c2", "c3"} {
+		walked += log.count(filepath.Join(root, folder))
+	}
+	if walked != 1 {
+		t.Fatalf("the first try walked %d folders, want it to stop after one", walked)
+	}
+	if err := sweeper.try(t.Context(), a, 3); err != nil {
+		t.Fatalf("the next try did not end clear: %v", err)
+	}
+	// Each folder is walked once and checked once: the one the first try walked is not walked again.
+	for _, folder := range []string{"c1", "c2", "c3"} {
+		if n := log.count(filepath.Join(root, folder)); n != 2 {
+			t.Errorf("%s was gone through %d times, want 2", folder, n)
+		}
+	}
+}
+
+// One walk serves every release waiting for it: a number whose files were looked for in the walk of
+// another needs no walk of its own.
+func TestOneWalkServesEveryWaitingRelease(t *testing.T) {
+	_, a := chatsLayout(t)
+	root := t.TempDir()
+	sweeper := useSweep(t, 1, root)
+	sweeper.wanting[2] = time.Now()
+	log := &walkedLog{}
+	sweepWalked = log.hook
+	if err := sweeper.try(t.Context(), a, 1); err != nil {
+		t.Fatal(err)
+	}
+	walks := log.count(root)
+	if err := sweeper.try(t.Context(), a, 2); err != nil {
+		t.Fatalf("the number covered by the walk is not clear: %v", err)
+	}
+	if log.count(root) != walks {
+		t.Error("the second release walked again")
+	}
+	if len(sweeper.wanting) != 0 {
+		t.Errorf("released numbers are still in later walks: %v", sweeper.wanting)
+	}
+}
+
+// A walk that cannot look everywhere proves nothing: the number waits, and is not retired.
+func TestAWalkThatCannotLookEverywhereKeepsTheNumberWaiting(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root opens any folder")
+	}
+	withJanitor(t)
+	a, _ := onAMac(t)
+	layout := a.layout
+	if err := os.MkdirAll(layout.Slots(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	number := newChat(t, a, "A")
+	root := t.TempDir()
+	useSweep(t, number, root)
+	closed := filepath.Join(root, "closed")
+	writeLeft(t, filepath.Join(closed, "file"), 0o644)
+	if err := os.Chmod(closed, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o755) })
+
+	err := a.Remove(t.Context(), "A")
+	if err == nil || !strings.Contains(err.Error(), "could not look") {
+		t.Fatalf("the chat was removed, or for another reason: %v", err)
+	}
+	note, waiting := layout.waiting(number, time.Now())
+	if !waiting || note.State != stateCouldNotLook || layout.isRetired(number) {
+		t.Errorf("the number does not wait as could not look: %+v %v", note, waiting)
+	}
+}
+
+// A folder too deep for the walk is one it could not look into.
+func TestAFolderTooDeepCouldNotLook(t *testing.T) {
+	root := t.TempDir()
+	deep := root
+	for range sweepMaxDepth + 1 {
+		deep = filepath.Join(deep, "d")
+	}
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	walk := newSweepWalk(sweepUsers{uint32(os.Getuid()): true})
+	if err := walk.root(t.Context(), root, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(walk.blind) != 1 || !strings.Contains(walk.blind[0], "folders deep") {
+		t.Errorf("not looked into: %q", walk.blind)
+	}
+}
+
+// A try whose walk got further does not count as one that failed, and the next one comes soon; one
+// that got nowhere waits like any other.
+func TestATryThatGotFurtherIsFollowedSoon(t *testing.T) {
+	layout, _ := chatsLayout(t)
+	now := time.Now()
+	if err := layout.settle(4, sweepPending{what: "walking", progress: true}, now); err == nil {
+		t.Fatal("a number with its walk under way settled")
+	}
+	note, _ := readNote(layout.clearing(4))
+	if !note.Soon || note.Attempts != 0 || !note.nextTry().Equal(now.Add(sweepRetryPause)) {
+		t.Errorf("after a try that got further: %+v, next %v", note, note.nextTry())
+	}
+	later := now.Add(time.Minute)
+	_ = layout.settle(4, sweepPending{what: "walking"}, later)
+	note, _ = readNote(layout.clearing(4))
+	if note.Soon || note.Attempts != 1 || !note.nextTry().Equal(later.Add(clearRetryFirst)) {
+		t.Errorf("after a try that got nowhere: %+v, next %v", note, note.nextTry())
+	}
+	if slices.Contains([]string{stateFound}, note.State) {
+		t.Error("a walk under way counts as something found")
+	}
+}

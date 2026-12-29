@@ -238,6 +238,11 @@ func printAccounts(w io.Writer, l Layout) error {
 		note := retired[number]
 		fmt.Fprintf(w, "%s\tretired since %s\t%q\n", accountName(number), at(note.Since), note.Reason)
 	}
+	var walk sweepRecord
+	if data, err := os.ReadFile(l.sweepRecord()); err == nil && json.Unmarshal(data, &walk) == nil {
+		fmt.Fprintf(w, "last walk for files ended %s: %d places, %d entries, %d checks, %d removed, %d emptied, %d not removed, %d not looked into, %d skipped as kept from root by macOS\n",
+			at(walk.Ended), walk.Places, walk.Entries, walk.Checks, walk.Removed, walk.Emptied, walk.Stuck, walk.Blind, walk.Skipped)
+	}
 	return nil
 }
 

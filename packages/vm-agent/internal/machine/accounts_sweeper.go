@@ -8,8 +8,12 @@ package machine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -26,6 +30,8 @@ const (
 	sweepTryTimeout = time.Minute
 	// sweepRetryPause is how soon a release whose walk got further in its last try is tried again.
 	sweepRetryPause = 15 * time.Second
+	// sweepRecordSkippedLimit bounds how many skipped places the record names.
+	sweepRecordSkippedLimit = 100
 )
 
 // sweepSkipped are places the walk leaves out: the keychain service keeps a file there for every user,
@@ -56,6 +62,12 @@ var sweepRoots = func(a accountLauncher) []string {
 
 // files is the service's one walk for the files of released numbers.
 var files = newFileSweeper()
+
+// sweepUserOf is the user ID of a number; tests give their own. sweepWalked is passed to each walk.
+var (
+	sweepUserOf = func(number int) uint32 { return uint32(firstUserID + number) }
+	sweepWalked func(path string)
+)
 
 type fileSweeper struct {
 	mu sync.Mutex
@@ -100,15 +112,22 @@ type sweepPass struct {
 	ours                map[inodeKey]unix.Timespec
 	tally               map[uint32]*sweepTally
 	blind               []string
+	skipped             map[string]bool
+	entries             int
+	layout              Layout
 	finished            bool
 }
 
 func (s *fileSweeper) newPass(a accountLauncher, now time.Time) *sweepPass {
 	p := &sweepPass{users: sweepUsers{}, roots: sweepRoots(a), started: now, roundStarted: now, since: now,
-		doneRoots: map[string]bool{}, doneTop: map[string]bool{}, ours: map[inodeKey]unix.Timespec{}, tally: map[uint32]*sweepTally{}}
-	for number := range s.wanting {
+		doneRoots: map[string]bool{}, doneTop: map[string]bool{}, ours: map[inodeKey]unix.Timespec{}, tally: map[uint32]*sweepTally{},
+		skipped: map[string]bool{}, layout: a.layout}
+	for number, asked := range s.wanting {
+		if at, ok := s.cleared[number]; ok && !at.Before(asked) {
+			continue // its release learns that at its next try
+		}
 		p.numbers = append(p.numbers, number)
-		p.users[uint32(firstUserID+number)] = true
+		p.users[sweepUserOf(number)] = true
 	}
 	slices.Sort(p.numbers)
 	return p
@@ -117,42 +136,44 @@ func (s *fileSweeper) newPass(a accountLauncher, now time.Time) *sweepPass {
 // try is a release's turn with the walk. It returns nil once a walk that began after the release first
 // asked ended with nothing of the number's user left; from then on the number is not in any walk, so it
 // can go to the next chat. The caller has ended the user, so nothing of it adds files while it walks.
+// A try of a number that the walk under way does not cover takes that walk further first, so no
+// release waits on the tries of another.
 func (s *fileSweeper) try(ctx context.Context, a accountLauncher, number int) error {
 	if !s.mu.TryLock() {
 		return sweepPending{what: "another release is looking for files, and this one goes next", progress: true}
 	}
 	defer s.mu.Unlock()
-	now := time.Now()
 	if _, ok := s.wanting[number]; !ok {
-		s.wanting[number] = now
-	}
-	if s.pass == nil || !slices.Contains(s.pass.numbers, number) {
-		if err, ok := s.result(number); ok {
-			return err
-		}
-		if s.pass != nil {
-			return sweepPending{what: "files of the workspace are looked for after the walk under way", progress: true}
-		}
-		s.pass = s.newPass(a, now)
+		s.wanting[number] = time.Now()
 	}
 	ctx, cancel := context.WithTimeout(ctx, sweepTryTimeout)
 	defer cancel()
-	progress := s.pass.run(ctx)
-	if !s.pass.finished {
-		return sweepPending{what: "files of the workspace are still looked for: " + s.pass.describe(), progress: progress}
+	progress := false
+	for {
+		if s.pass == nil || !slices.Contains(s.pass.numbers, number) {
+			if err, ok := s.result(number); ok {
+				return err
+			}
+			if s.pass == nil {
+				s.pass = s.newPass(a, time.Now())
+			}
+		}
+		if s.pass.run(ctx) {
+			progress = true
+		}
+		if !s.pass.finished {
+			return sweepPending{what: "files of the workspace are still looked for: " + s.pass.describe(), progress: progress}
+		}
+		s.settlePass(s.pass)
+		s.pass = nil
+		progress = true
 	}
-	s.settlePass(s.pass)
-	s.pass = nil
-	if err, ok := s.result(number); ok {
-		return err
-	}
-	return errors.New("the walk for files of the workspace ended without it") // not reached
 }
 
 // settlePass records what a walk that ended found of each of its numbers.
 func (s *fileSweeper) settlePass(p *sweepPass) {
 	for _, number := range p.numbers {
-		t := p.tally[uint32(firstUserID+number)]
+		t := p.tally[sweepUserOf(number)]
 		switch {
 		case len(p.blind) > 0:
 			s.stuck[number] = "" // could not look: none of them is clear
@@ -165,6 +186,47 @@ func (s *fileSweeper) settlePass(p *sweepPass) {
 	}
 	if len(p.blind) > 0 {
 		s.blind = fmt.Sprintf("could not look for files of the workspace in %d folders, such as %s", len(p.blind), p.blind[0])
+	}
+	p.record()
+}
+
+// sweepRecord is what the last walk that ended did, for the service's log and `machine accounts`.
+type sweepRecord struct {
+	Ended     time.Time `json:"ended"`
+	Began     time.Time `json:"began"`
+	Numbers   []int     `json:"numbers"`
+	Places    int       `json:"places"`
+	Entries   int       `json:"entries"`
+	Checks    int       `json:"checks"`
+	Removed   int       `json:"removed"`
+	Emptied   int       `json:"emptied"`
+	Stuck     int       `json:"stuck"`
+	Blind     int       `json:"blind"`
+	Skipped   int       `json:"skipped"`
+	SkippedAt []string  `json:"skippedAt,omitempty"`
+}
+
+func (l Layout) sweepRecord() string { return filepath.Join(l.State(), "sweep.json") }
+
+func (p *sweepPass) record() {
+	r := sweepRecord{Ended: time.Now(), Began: p.started, Numbers: p.numbers, Places: len(p.roots), Entries: p.entries,
+		Checks: p.round, Blind: len(p.blind), Skipped: len(p.skipped)}
+	for _, t := range p.tally {
+		r.Removed, r.Emptied, r.Stuck = r.Removed+t.removed, r.Emptied+t.emptied, r.Stuck+t.stuckN
+	}
+	skipped := slices.Sorted(maps.Keys(p.skipped))
+	r.SkippedAt = skipped[:min(len(skipped), sweepRecordSkippedLimit)]
+	slog.Info("machine: a walk for files of released workspaces ended", "numbers", r.Numbers, "places", r.Places,
+		"entries", r.Entries, "checks", r.Checks, "removed", r.Removed, "emptied", r.Emptied, "stuck", r.Stuck,
+		"blind", r.Blind, "skipped", r.Skipped, "took", r.Ended.Sub(r.Began).Round(time.Second))
+	data, err := json.Marshal(r)
+	if err == nil {
+		if err = os.MkdirAll(p.layout.State(), 0o700); err == nil {
+			err = writePrivate(p.layout.sweepRecord(), append(data, '\n'))
+		}
+	}
+	if err != nil {
+		slog.Warn("machine: could not record the walk for files", "error", err)
 	}
 }
 
@@ -211,7 +273,7 @@ func (p *sweepPass) step(ctx context.Context) bool {
 			}
 			walk := newSweepWalk(p.users)
 			walk.ours, walk.skip, walk.protected = p.ours, skippedBySweep, protectedFromSweep
-			walk.verify, walk.since = p.round > 0, p.since
+			walk.verify, walk.since, walk.walked = p.round > 0, p.since, sweepWalked
 			err := walk.root(ctx, root,
 				func(name string) bool { return p.doneTop[root+"\x00"+name] },
 				func(name string) { p.doneTop[root+"\x00"+name], progress = true, true })
@@ -248,7 +310,11 @@ func (p *sweepPass) add(walk *sweepWalk) {
 		sum.stuck = append(sum.stuck, t.stuck[:min(len(t.stuck), sweepStuckLimit-len(sum.stuck))]...)
 	}
 	p.blind = append(p.blind, walk.blind...)
+	for _, path := range walk.skipped {
+		p.skipped[path] = true
+	}
 	p.changed += walk.changed
+	p.entries += walk.entries
 }
 
 func (p *sweepPass) describe() string {

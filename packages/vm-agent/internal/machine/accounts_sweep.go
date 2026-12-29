@@ -32,8 +32,11 @@ const (
 	// sweepMaxDepth bounds how deep the walk goes: two descriptors a level, well within the Mac's
 	// limit. A folder deeper than that cannot be looked at, and the numbers wait.
 	sweepMaxDepth = 512
-	// sweepClockSlack allows for the clock having moved back a little while the walk ran.
-	sweepClockSlack = 2 * time.Second
+	// sweepClockSlack allows for the kernel stamping a change from a clock that lags the one the walk
+	// reads by up to a tick. A folder changed that close before a round began counts as changed, so
+	// the checks of a folder that has just changed repeat for at most this long. Only root can set
+	// the clock back while the walk runs.
+	sweepClockSlack = 50 * time.Millisecond
 	// sweepStuckLimit bounds how many paths are kept of what could not be removed.
 	sweepStuckLimit = 10
 )
@@ -66,8 +69,12 @@ type sweepWalk struct {
 	// protected says whether a folder that could not be opened is one macOS keeps from everyone.
 	protected func(path string, err error) bool
 
+	// walked, when set, hears of each folder whose entries were gone through; tests use it.
+	walked func(path string)
+
 	tally   map[uint32]*sweepTally
 	blind   []string // folders it could not look into
+	skipped []string // folders macOS keeps from it, which it leaves out
 	changed int      // folders found changed since `since`
 	entries int
 }
@@ -110,9 +117,11 @@ func (w *sweepWalk) stuckAt(uid uint32, path string, err error) {
 }
 
 func (w *sweepWalk) couldNotLook(path string, err error) {
-	if !w.protected(path, err) {
-		w.blind = append(w.blind, fmt.Sprintf("%s: %v", path, err))
+	if w.protected(path, err) {
+		w.skipped = append(w.skipped, path)
+		return
 	}
+	w.blind = append(w.blind, fmt.Sprintf("%s: %v", path, err))
 }
 
 // changedSince says whether a folder's entries may have changed since the walk before began.
@@ -148,6 +157,9 @@ func (w *sweepWalk) root(ctx context.Context, root string, done func(name string
 func (w *sweepWalk) dir(ctx context.Context, fd int, path string, st *unix.Stat_t, dev uint64, depth int, done func(string) bool, finished func(string)) error {
 	folder := os.NewFile(uintptr(fd), path)
 	defer folder.Close()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	look := !w.verify || w.changedSince(st)
 	if look && w.verify {
 		w.changed++
@@ -206,6 +218,9 @@ func (w *sweepWalk) dir(ctx context.Context, fd int, path string, st *unix.Stat_
 			w.ours[keyOf(&after)] = after.Ctim
 		}
 	}
+	if w.walked != nil {
+		w.walked(path)
+	}
 	return nil
 }
 
@@ -253,12 +268,19 @@ func (w *sweepWalk) remove(parent int, path, name string, es *unix.Stat_t) bool 
 		w.stuckAt(st.Uid, path, err)
 		return false
 	}
+	// A file with names elsewhere is emptied too, through a descriptor opened before its mode goes.
+	writer := -1
+	if st.Nlink > 1 {
+		writer = w.writer(parent, path, name, &st)
+	}
 	if err := unix.Fchmod(fd, 0); err != nil {
 		w.stuckAt(st.Uid, path, err)
-		return false
 	}
-	if st.Nlink > 1 {
-		w.empty(parent, path, name, &st)
+	if writer >= 0 {
+		if err := unix.Ftruncate(writer, 0); err != nil {
+			w.stuckAt(st.Uid, path, err)
+		}
+		unix.Close(writer)
 	}
 	if !w.unlinkSame(parent, path, name, &st, 0) {
 		return false
@@ -269,27 +291,26 @@ func (w *sweepWalk) remove(parent int, path, name string, es *unix.Stat_t) bool 
 	return true
 }
 
-// empty truncates a file through a name it has here, after checking it is the same file.
-func (w *sweepWalk) empty(parent int, path, name string, st *unix.Stat_t) {
+// writer opens a file for writing through a name it has here, after checking it is the same file.
+func (w *sweepWalk) writer(parent int, path, name string, st *unix.Stat_t) int {
 	fd, err := unix.Openat(parent, name, unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		if !gone(err) {
 			w.stuckAt(st.Uid, path, err)
 		}
-		return
+		return -1
 	}
-	defer unix.Close(fd)
 	var now unix.Stat_t
 	if err := unix.Fstat(fd, &now); err != nil || keyOf(&now) != keyOf(st) {
-		return
+		unix.Close(fd)
+		return -1
 	}
-	if err := unix.Ftruncate(fd, 0); err != nil {
-		w.stuckAt(st.Uid, path, err)
-	}
+	return fd
 }
 
-// unlinkSame removes a name when it still names the entry that was looked at. A folder that someone
-// locked is unlocked for it, and locked again.
+// unlinkSame removes a name when it still names the entry that was looked at. When that is refused,
+// the locks a user can set are cleared from the entry, which goes, and from its folder, which is
+// locked again after, and it is tried once more; a second refusal makes the number wait.
 func (w *sweepWalk) unlinkSame(parent int, path, name string, es *unix.Stat_t, flags int) bool {
 	var now unix.Stat_t
 	if err := unix.Fstatat(parent, name, &now, unix.AT_SYMLINK_NOFOLLOW); err != nil || keyOf(&now) != keyOf(es) {
@@ -297,8 +318,13 @@ func (w *sweepWalk) unlinkSame(parent int, path, name string, es *unix.Stat_t, f
 	}
 	err := unix.Unlinkat(parent, name, flags)
 	if errors.Is(err, unix.EPERM) {
-		if relock, unlockErr := unlockFolder(parent); unlockErr == nil {
+		relock, _ := unlockFolder(parent)
+		if unlockErr := unlockEntry(parent, name, &now); unlockErr != nil && !gone(unlockErr) {
+			err = errors.Join(err, unlockErr)
+		} else {
 			err = unix.Unlinkat(parent, name, flags)
+		}
+		if relock != nil {
 			relock()
 		}
 	}

@@ -10,6 +10,8 @@ import (
 
 func unlockFile(int, *unix.Stat_t) error { return nil }
 
+func unlockEntry(int, string, *unix.Stat_t) error { return nil }
+
 func unlockFolder(int) (func(), error) { return nil, unix.EPERM }
 
 // throttleThisThread only locks the goroutine to its thread, as on a Mac.

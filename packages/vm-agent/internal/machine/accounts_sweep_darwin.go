@@ -19,6 +19,27 @@ func unlockFile(fd int, st *unix.Stat_t) error {
 	return unix.Fchflags(fd, int(st.Flags&^userLocks))
 }
 
+// unlockEntry clears the locks a user set on an entry of a folder, a link itself included, after
+// checking it is the entry that was looked at.
+func unlockEntry(parent int, name string, st *unix.Stat_t) error {
+	if st.Flags&userLocks == 0 {
+		return nil
+	}
+	fd, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_SYMLINK|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	var now unix.Stat_t
+	if err := unix.Fstat(fd, &now); err != nil {
+		return err
+	}
+	if keyOf(&now) != keyOf(st) {
+		return unix.ENOENT // swapped since it was looked at
+	}
+	return unix.Fchflags(fd, int(now.Flags&^userLocks))
+}
+
 // unlockFolder clears the locks of a folder so that a name in it can go, and returns how to set them
 // again.
 func unlockFolder(fd int) (func(), error) {

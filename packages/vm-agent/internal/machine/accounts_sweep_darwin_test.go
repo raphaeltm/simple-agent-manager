@@ -3,10 +3,15 @@
 package machine
 
 import (
+	"errors"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestTheSweepThreadReadsAndWritesAtTheLowestPriority(t *testing.T) {
@@ -73,4 +78,88 @@ func TestMeasureTheSweepOfThisMac(t *testing.T) {
 		t.Logf("check: %d entries in %s, %d folders changed since the walk began", check.entries, time.Since(began).Round(time.Millisecond), check.changed)
 	}()
 	<-done
+}
+
+// lockedTree makes, in a new folder, what a user can lock against changes: a file, a folder with a
+// file in it, and a link, each with the user-immutable flag, and a file in a folder of another user
+// that is append-only.
+func lockedTree(t *testing.T) (root, others string) {
+	t.Helper()
+	root = t.TempDir()
+	mustWrite := func(path string) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite(filepath.Join(root, "file"))
+	mustWrite(filepath.Join(root, "folder", "inside"))
+	mustWrite(filepath.Join(root, "theirs", "in-theirs"))
+	if err := os.Symlink("/nowhere", filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{filepath.Join(root, "file"), filepath.Join(root, "folder", "inside"), filepath.Join(root, "folder")} {
+		if err := unix.Chflags(path, unix.UF_IMMUTABLE); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := exec.Command("/usr/bin/chflags", "-h", "uchg", filepath.Join(root, "link")).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	others = filepath.Join(root, "theirs")
+	if err := os.Chown(others, 5299, 5299); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Chflags(others, unix.UF_APPEND); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = unix.Chflags(others, 0)
+		_ = exec.Command("/usr/bin/chflags", "-R", "nouchg,nouappnd", root).Run()
+	})
+	return root, others
+}
+
+// What a user locked goes as well: its locks are cleared first. A folder of someone else it was in is
+// locked as before.
+func TestWhatAUserLockedGoesWithTheWalk(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("only root can clear the locks of another user")
+	}
+	root, others := lockedTree(t)
+	walk := newSweepWalk(sweepUsers{0: true}) // what the test made is root's
+	if err := walk.root(t.Context(), root, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"file", "folder", "link", "theirs/in-theirs"} {
+		if _, err := os.Lstat(filepath.Join(root, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s is still there (%v)", name, err)
+		}
+	}
+	if tally := walk.tally[0]; tally == nil || tally.stuckN != 0 {
+		t.Errorf("not removed: %+v", tally)
+	}
+	var st unix.Stat_t
+	if err := unix.Lstat(others, &st); err != nil || st.Flags&unix.UF_APPEND == 0 {
+		t.Errorf("the folder of another user is not locked as before: %v, flags %#x", err, st.Flags)
+	}
+}
+
+// The folder of a chat that ended goes with what its user locked in it.
+func TestAChatFolderGoesWithWhatItsUserLocked(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("only root can clear the locks of another user")
+	}
+	root, others := lockedTree(t)
+	if err := unix.Chflags(others, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := vacate(t.Context(), root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the folder is still there (%v)", err)
+	}
 }
