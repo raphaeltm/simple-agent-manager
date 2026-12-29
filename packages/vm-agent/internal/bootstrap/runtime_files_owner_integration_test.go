@@ -22,6 +22,7 @@ func TestIntegration_RuntimeFilesLeaveAgentStateWritable(t *testing.T) {
 		{"/home/node/.codex/config.toml", "/home/node"},
 		{"/home/node/custom/.claude/settings.json", "/home/node/custom"},
 		{"~/.claude/settings.json", "/home/node/custom"},
+		{"/tmp/home-alias/.claude/settings.json", "/home/node"},
 	} {
 		t.Run(tc.home+tc.path, func(t *testing.T) {
 			path := tc.path
@@ -30,6 +31,9 @@ func TestIntegration_RuntimeFilesLeaveAgentStateWritable(t *testing.T) {
 			cfg := &config.Config{ContainerLabelKey: "devcontainer.local_folder", ContainerLabelValue: label, ContainerUser: "node", ContainerWorkDir: "/tmp"}
 			if tc.home != "/home/node" {
 				stateFixtureDocker(t, id, "node", "mkdir", "-p", tc.home)
+			}
+			if strings.HasPrefix(path, "/tmp/home-alias/") {
+				stateFixtureDocker(t, id, "root", "ln", "-s", tc.home, "/tmp/home-alias")
 			}
 			env := []ProjectRuntimeEnvVar{{Key: " HOME ", Value: tc.home}}
 			if err := ensureProjectRuntimeAssets(context.Background(), cfg, env, []ProjectRuntimeFile{{Path: path, Content: "synthetic"}}); err != nil {
@@ -97,12 +101,30 @@ func TestIntegration_RuntimeSystemFileStillUsesRoot(t *testing.T) {
 	requireDockerAvailable(t)
 	id := mustStartContainer(t, config.DefaultDevcontainerImage, "devcontainer.local_folder", "/system-runtime-file")
 	cfg := &config.Config{ContainerLabelKey: "devcontainer.local_folder", ContainerLabelValue: "/system-runtime-file", ContainerUser: "node", ContainerWorkDir: "/tmp"}
-	if err := ensureProjectRuntimeAssets(context.Background(), cfg, nil, []ProjectRuntimeFile{{Path: "/etc/sam/control", Content: "synthetic"}}); err != nil {
+	// An unrelated unusable override must not block valid system injection.
+	stateFixtureDocker(t, id, "root", "ln", "-s", "/no-such-state-parent/root", "/tmp/broken-state-root")
+	env := []ProjectRuntimeEnvVar{{Key: "CLAUDE_CONFIG_DIR", Value: "/tmp/broken-state-root"}}
+	if err := ensureProjectRuntimeAssets(context.Background(), cfg, env, []ProjectRuntimeFile{{Path: "/etc/sam/control", Content: "synthetic"}}); err != nil {
 		t.Fatal(err)
 	}
 	out, err := exec.Command("docker", "exec", id, "stat", "-c", "%u", "/etc/sam/control").Output()
 	if err != nil || strings.TrimSpace(string(out)) != "0" {
 		t.Fatal("system file lost its root writer")
+	}
+}
+
+func TestIntegration_RuntimeRootFileSymlinkRefused(t *testing.T) {
+	requireDockerAvailable(t)
+	id := mustStartContainer(t, config.DefaultDevcontainerImage, "devcontainer.local_folder", "/system-runtime-symlink")
+	stateFixtureDocker(t, id, "node", "sh", "-c", "printf synthetic-original > /home/node/control")
+	stateFixtureDocker(t, id, "root", "ln", "-s", "/home/node/control", "/etc/sam-control")
+	cfg := &config.Config{ContainerLabelKey: "devcontainer.local_folder", ContainerLabelValue: "/system-runtime-symlink", ContainerUser: "node", ContainerWorkDir: "/tmp"}
+	err := ensureProjectRuntimeAssets(context.Background(), cfg, nil, []ProjectRuntimeFile{{Path: "/etc/sam-control", Content: "synthetic-replacement"}})
+	if err == nil || err.Error() != "runtime_file_write_failed: phase=runtime_files folder=runtime-file-parent category=unsupported_symlink" {
+		t.Fatalf("expected bounded symlink refusal, got %v", err)
+	}
+	if err := exec.Command("docker", "exec", "-u", "node", id, "node", "-e", `const fs=require('fs');if(fs.readFileSync('/home/node/control','utf8')!=='synthetic-original'||fs.statSync('/home/node/control').uid!==process.getuid())process.exit(2);`).Run(); err != nil {
+		t.Fatal("root symlink refusal changed its target")
 	}
 }
 

@@ -92,6 +92,13 @@ cat > "$2" || exit 75
 
 func writeProjectRuntimeFile(ctx context.Context, cfg *config.Config, containerID, workDir string, locations runtimeFileLocations, path, content string) error {
 	target, folder, userOwned := locations.destination(workDir, path)
+	if !userOwned {
+		var err error
+		folder, userOwned, err = physicalRuntimeFileWriter(ctx, containerID, locations, target)
+		if err != nil {
+			return err
+		}
+	}
 	user := "root"
 	script := runtimeFileWriteScript
 	if userOwned {
@@ -153,6 +160,8 @@ func runtimeFileErrorCategory(err error) string {
 			return "permission_denied"
 		case 74:
 			return "not_directory"
+		case 76:
+			return "unsupported_symlink"
 		}
 	}
 	return "write_failed"

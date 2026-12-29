@@ -385,6 +385,9 @@ On rented VMs, injected runtime files under the configured container user's home
 that user. This includes home-relative paths, a non-secret `HOME` override, and configured
 `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `XDG_DATA_HOME` roots outside HOME, from the image or runtime
 environment. System files still use the root writer. Existing owners and modes are not changed.
+Directory aliases into HOME or a configured state root also select the agent user. A prospective
+root write to an existing final-file symlink is refused with `unsupported_symlink`, leaving its
+target untouched; inject into the intended destination directly instead.
 
 Before Claude starts or receives a prompt, SAM checks that it can create a private directory and
 file in `${CLAUDE_CONFIG_DIR:-~/.claude}/projects`, using the agent's effective user and environment.
