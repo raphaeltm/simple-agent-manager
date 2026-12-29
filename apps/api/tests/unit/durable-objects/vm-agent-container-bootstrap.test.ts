@@ -5,6 +5,7 @@ import {
   VmAgentContainer,
   type VmAgentContainerLaunchConfig,
 } from '../../../src/durable-objects/vm-agent-container';
+import { SAM_TOOLS_AUTH_KEY } from '../../../src/durable-objects/vm-agent-container-sam-tools-forward';
 import type { Env } from '../../../src/env';
 
 const config: VmAgentContainerLaunchConfig = {
@@ -41,6 +42,35 @@ function fixture() {
   return { instance, physical, start, values };
 }
 afterEach(() => vi.restoreAllMocks());
+describe('SAM tools tokens held for an earlier container', () => {
+  const earlier = [{ agentSessionId: 'earlier-session', token: 'earlier-token' }];
+
+  it('are cleared by a launch', async () => {
+    const f = fixture();
+    f.values.set(SAM_TOOLS_AUTH_KEY, earlier);
+    f.start.mockImplementationOnce(async () => {
+      f.physical.running = true;
+    });
+    expect(await f.instance.holdsSamToolsAuth()).toBe(true);
+
+    await f.instance.launch(config, { nodeCallbackToken: 'private-token' });
+
+    expect(f.start).toHaveBeenCalledTimes(1);
+    expect(f.values.has(SAM_TOOLS_AUTH_KEY)).toBe(false);
+    expect(await f.instance.holdsSamToolsAuth()).toBe(false);
+  });
+
+  it('are cleared by a delete', async () => {
+    const f = fixture();
+    f.values.set(SAM_TOOLS_AUTH_KEY, earlier);
+    const destroy = vi.spyOn(Container.prototype, 'destroy').mockResolvedValue(undefined);
+
+    await f.instance.destroyForUser();
+
+    expect(destroy).toHaveBeenCalledTimes(1);
+    expect(f.values.has(SAM_TOOLS_AUTH_KEY)).toBe(false);
+  });
+});
 describe('Instant bootstrap exit through launch', () => {
   it('retries one confirmed stopped bootstrap on the same container and launch identity', async () => {
     const f = fixture();
