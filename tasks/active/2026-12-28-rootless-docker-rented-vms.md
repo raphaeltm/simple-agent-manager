@@ -118,6 +118,9 @@ VM agent
 - [x] RootlessKit namespace resolved from its detached namespace file, not `/proc/<pid>/ns/net`
       (found live 2026-12-29, see "Staging run"): opened once without following links, every
       check on the descriptor, entered through the same descriptor (`netns.FromFile`)
+- [x] Security review of the resolver alone: compare with the calling thread's namespace
+      (`/proc/thread-self`), and open nothing for reading until an `O_PATH` descriptor is shown
+      to be a namespace file; re-review found both closed. Root-only resolver tests run in CI
 - [ ] Re-prove SAM tools, port proxy and the tools-port refusal on a fresh cold switch-on node
       after the resolver fix
 - [x] Debug package diagnostics for the user daemon (`debug_package_rootless.go`)
