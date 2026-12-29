@@ -69,7 +69,7 @@ func requireLiveSELinuxMode(t *testing.T) {
 func assertLauncherSELinuxMode(t *testing.T, l launcher) {
 	t.Helper()
 	if expected := os.Getenv("SAM_TEST_SELINUX"); expected != "" {
-		if got := l.(containerLauncher).selinux; got != (expected == "enforcing") {
+		if l.(containerLauncher).selinux != (expected == "enforcing") {
 			t.Fatal("launcher did not retain the required Docker SELinux mode")
 		}
 	}

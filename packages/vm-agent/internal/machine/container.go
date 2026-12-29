@@ -28,11 +28,13 @@ const (
 	machineLabel     = "sam.machine"
 	dockerPlugins    = "/usr/local/libexec/docker/cli-plugins"
 	// A cloud host's metadata service hands out that host's credentials to anything that asks.
-	metadataNetwork      = "169.254.0.0/16"
-	appArmorProfile      = "sam-inner-docker"
-	appArmorProfilePath  = "/etc/apparmor.d/" + appArmorProfile
-	warmContainer        = "sam-agents"
-	dockerSecurityOption = "--security-opt"
+	metadataNetwork        = "169.254.0.0/16"
+	appArmorProfile        = "sam-inner-docker"
+	appArmorProfilePath    = "/etc/apparmor.d/" + appArmorProfile
+	warmContainer          = "sam-agents"
+	dockerSecurityOption   = "--security-opt"
+	dockerDropCapabilities = "--cap-drop"
+	dockerProcessLimit     = "--pids-limit"
 
 	// Where a slot sees its own directory. Snapshots expect attached files in it (snapshotAttachmentsDir).
 	slotInside = "/workspaces"
@@ -196,7 +198,7 @@ func (c containerLauncher) slotArgs(spec launchSpec) []string {
 		// Process 1 is the agent binary's own init (SlotInitCommand), not Docker's --init: it shares the
 		// workspace's user and holds the slot's environment, so it must keep that environment unreadable.
 		"--user", fmt.Sprintf("%d:%d", slotUserID, slotUserID),
-		"--cap-drop", "ALL", dockerSecurityOption, "no-new-privileges", "--pids-limit", slotProcessLimit,
+		dockerDropCapabilities, "ALL", dockerSecurityOption, "no-new-privileges", dockerProcessLimit, slotProcessLimit,
 		// The supervisor starts it again: Docker would do so without the metadata block.
 		"--restart", "no",
 		"--network", slotContainer(spec.WorkspaceID),
@@ -223,7 +225,7 @@ func (c containerLauncher) innerArgs(spec launchSpec, level string) []string {
 		"--log-driver", "local",
 		dockerSecurityOption, "seccomp=unconfined", dockerSecurityOption, "systempaths=unconfined",
 		// What rootless Docker needs to give its containers their own user ids, and nothing else.
-		"--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", "--pids-limit", slotProcessLimit,
+		dockerDropCapabilities, "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", dockerProcessLimit, slotProcessLimit,
 		"--device", "/dev/net/tun", "--device", "/dev/fuse",
 		"--volume", spec.Dir + ":" + slotInside,
 		"--mount", "type=volume,source=" + innerDocker(spec.WorkspaceID) +
@@ -378,7 +380,7 @@ func (c containerLauncher) warmArgs(controlPlaneURL string) []string {
 	l := c.layout
 	args := []string{"run", "--rm", "--name", warmContainer, "--label", machineLabel, "--log-driver", "none",
 		// Root, so that the agents belong to root and no workspace can change them.
-		"--user", "0:0", "--cap-drop", "ALL", dockerSecurityOption, "no-new-privileges", "--pids-limit", slotProcessLimit,
+		"--user", "0:0", dockerDropCapabilities, "ALL", dockerSecurityOption, "no-new-privileges", dockerProcessLimit, slotProcessLimit,
 		"--volume", l.Binary() + ":" + l.Binary() + ":ro", "--volume", l.Node() + ":" + l.Node() + ":ro",
 		"--volume", l.Agents() + ":" + l.Agents(), "--volume", acp.SharedCodexRuntimeRoot + ":" + acp.SharedCodexRuntimeRoot,
 		"--env", "HOME=/tmp/home", "--env", "NPM_CONFIG_PREFIX=" + l.Agents(), "--env", "NPM_CONFIG_CACHE=/tmp/npm",
