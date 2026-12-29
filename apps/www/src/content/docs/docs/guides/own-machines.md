@@ -8,7 +8,11 @@ You add it with one command. It needs no cloud account, and no opened ports: the
 SAM, not the other way round.
 
 On a Mac, agents can build apps for iPhone and iPad and test them in the simulator. They can also build
-Mac apps, but not open their windows.
+Mac apps, but not open their windows. Signing an app for a real iPhone or for the App Store has not been
+tried yet.
+
+**Required OS**, Docker on a Mac, faster Xcode builds and the macOS and Xcode update notes on this page need a
+release after `v2026.12.28`.
 
 ## What you need
 
@@ -136,7 +140,6 @@ OpenCode, a message you send while the agent works waits until it has finished.
 Agents can use Docker only after you [switch it on](#docker-on-a-mac). Nobody can see a simulator's window. Agents
 take screenshots of it instead.
 A chat has no desktop, so an app for the Mac itself can be built and its code tested, but not looked at.
-Signing an app for a real iPhone or for the App Store has not been tried yet.
 Files that a chat makes on a Mac can only be read by that chat. If an agent packs a Mac app for other
 people, ask it to run `umask 022` before it builds, so that they can read the app's files.
 

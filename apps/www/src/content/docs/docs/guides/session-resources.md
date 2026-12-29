@@ -56,12 +56,18 @@ received bytes below it. Zoom in to see what a build or a download transferred.
 1. Open **Resources → Project network** in any chat of the project. It covers the whole project.
 2. Choose **New · 24h** to see hosts that appeared for the first time in the last day, or search for a host
    or port.
-3. Expand a host to see when it was first and last contacted, and open the chat that contacted it.
+3. Look at the numbers: each host shows how much was sent and received, and in how many connections. To find a
+   large download, look for a high **received**.
+4. Expand a host to see when it was first and last contacted, and open the chat that contacted it. There, look
+   at what the agent was doing at that time, or ask it why it needed the host.
+
+**New** means new in the history SAM still has, which is 7 days at most. A host that your agents used before that
+shows as new again. With a **Partial results** warning, SAM has even less history in view.
 
 ![The Project network tab: Network activity for project chats over the last 7 days, a line for incoming preview requests, a search box, the filters All 4 and New · 24h 2, and a list of hosts. api.payments.example.com is expanded and shows when it was first and last seen, with a link to the chat.](/images/docs/project-network.png)
 
-**Incoming preview requests** counts visits to the previews SAM serves for you, by port and, when known,
-by country. It does not count connections made to a machine directly.
+**Incoming preview requests** counts requests to the previews SAM serves for you, by port and, when known, by
+country. Opening one page can make many requests. Connections made to a machine directly are not counted.
 
 New activity shows up after the next upload, normally within 15 minutes. Select **Refresh** then.
 
@@ -69,8 +75,7 @@ New activity shows up after the next upload, normally within 15 minutes. Select 
 does not decrypt the traffic, and stores no paths, headers, contents or visitor addresses. A host that is
 missing here may still have been contacted, because some programs ignore the proxy that SAM uses to
 count, and projects can set a proxy of their own. It does not block anything either. Instant sessions are not
-recorded. When the view shows a partial-results warning, a host can look new only because its older
-records are not in view.
+recorded.
 
 Agents can read the same report: see [Asking an agent to read it](#asking-an-agent-to-read-it).
 

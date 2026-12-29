@@ -126,9 +126,13 @@ In short, when a chat sleeps and wakes with the default settings:
 | Files you attached to the chat, and the folder `~/keep`      | Caches and tools the agent installed                                |
 | The rest of the home folder, as far as it fits               | Sign-in files such as `.ssh` and `.npmrc`, and everything in `/tmp` |
 
-A save can take 1 GiB and is kept for 7 days. To make sure of a file, ask the agent to push it, upload it to
-the [Library](/docs/guides/library/) or put it in `~/keep`. A chat on
-[your own machine](/docs/guides/own-machines/#when-a-chat-sleeps) keeps all its files there as well.
+**To make sure of a file, ask the agent to push it or to upload it to the [Library](/docs/guides/library/).**
+A save can take 1 GiB and is kept for 7 days. After that the chat expires: you can still read it, but its files
+are gone. `~/keep` and attached files are saved before the rest of the home folder, but only if they fit. A
+repository in the middle of a merge or rebase is not saved.
+
+A chat on [your own machine](/docs/guides/own-machines/#when-a-chat-sleeps) also keeps its repository and home
+folder there, with what a save leaves out, for 7 days by default or until the disk is nearly full.
 
 The rest of this section has the details. A snapshot captures:
 

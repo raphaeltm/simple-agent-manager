@@ -177,8 +177,11 @@ The item reads as a conversation with the agent:
 The answer buttons sit in the latest message from the agent, so there is only one set. The message box is always at
 the bottom ([Reply to an item](#reply-to-an-item)).
 
-**Coming back to an item** you replied to, you start at the first thing the agent did after your reply, under
-a **New since your reply** line. If the agent has not reacted yet, the conversation ends by saying so:
+**Coming back to an item you replied to:** if the agent has responded, the item is under **Needs you** again, with
+a green dot. If not, it is under **Archived**, marked **With the agent**.
+
+Open it, and you start at the first thing the agent did after your reply, under a **New since your reply**
+line. If the agent has not reacted yet, the conversation ends by saying so:
 
 | It says                                                                                            | What to do                                      |
 | -------------------------------------------------------------------------------------------------- | ----------------------------------------------- |

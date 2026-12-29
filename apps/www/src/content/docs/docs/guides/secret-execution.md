@@ -33,7 +33,7 @@ Use a VM workspace with a Git checkout. If SAM reports an outdated VM agent, sle
 chat and wake it on an updated VM. Instant workspaces don't support these commands.
 
 1. Ask the agent to propose the commands. Say which steps must pass before the sample check.
-2. Open the request in your inbox. Review every command, its arguments, setup steps,
+2. Open the request in your Inbox, or open **Commands** in the chat. Review every command, its arguments, setup steps,
    time limit, dependencies and the names of any keys. Decline if you want changes.
 3. If a command needs a key, enter it in the approval form. Approve the set. Keep the key out
    of chat. SAM encrypts it for that revision. It won't appear as a project secret

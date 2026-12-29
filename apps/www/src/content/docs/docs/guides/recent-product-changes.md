@@ -33,7 +33,10 @@ Finished, but not in a release when this was written.
 
 ### For self-hosters & admins
 
-No new secrets, and no setting you have to change. The update runs one database migration by itself. The
+**Updating from a version before v2026.12.28?** First check the Cloudflare token permission
+[in this cycle's section](#for-self-hosters--admins-1).
+
+There are no new secrets, and no setting you have to change. The update runs one database migration by itself. The
 VM agent changed, so running VMs are replaced as they become idle.
 
 - **Admins set how much a sleeping chat saves, and for how long.** Two new settings in
@@ -50,6 +53,13 @@ VM agent changed, so running VMs are replaced as they become idle.
 
 The release each change arrived in is named in brackets.
 
+**Check these after the update:**
+
+- Did you add a Mac on v2026.12.27? Restart it once.
+- Does a profile use GPT-5.6 Sol, GPT-5.6 Terra or SubQ Savant 1.4 Free? See [Model changes](#model-changes).
+- Did you use the terminal in a workspace? It is gone: ask the agent to run commands in the chat.
+- Do you run the installation? Check [one token permission](#for-self-hosters--admins-1) before you update.
+
 ### For everyone
 
 **Run chats on your own computer**
@@ -59,9 +69,9 @@ The release each change arrived in is named in brackets.
   apps and test them in the simulator.
   → [Your Own Machines](/docs/guides/own-machines/)
 - **More on your own machines** (v2026.12.28). Each chat's memory and processor use is shown, Mac builds
-  run at full speed, and Gemini CLI, Antigravity, Mistral Vibe and Amp install on a Mac. SAM can update
+  run at full speed, and Antigravity, Mistral Vibe and Amp now also install on a Mac (we have not tried a whole
+  chat with them there yet). SAM can update
   Docker on Ubuntu and Debian, and you can lock those updates with a passkey that the machine itself checks.
-  If you added a Mac on v2026.12.27, restart it once after the update.
   → [What runs on it](/docs/guides/own-machines/#what-runs-on-it),
   [Update your tools](/docs/guides/own-machines/#update-your-tools)
 
@@ -110,8 +120,10 @@ The release each change arrived in is named in brackets.
 
 **What you can ask an agent to do**
 
-- **Run commands you approved once** (v2026.12.24). The agent proposes a set of commands, you review
-  them, and it can then run exactly those in this chat, also with a key it never sees. An admin has to turn this on.
+- **Run commands you approved once** (v2026.12.24). The agent proposes a set of commands and you review
+  them. It can then run them again in this chat without asking. A command can use a key you enter: SAM
+  keeps it out of the chat, but other code in the agent's container could read it while the command runs.
+  An admin has to turn this on.
   → [Approve commands for a chat](/docs/guides/secret-execution/#approve-commands-for-a-chat)
 - **Save an experiment for another chat** (v2026.12.24). The agent pushes a branch to a private
   repository inside SAM, and another chat in the project can continue from it.
@@ -142,7 +154,7 @@ The release each change arrived in is named in brackets.
 
 ### For self-hosters & admins
 
-**Before updating to v2026.12.28,** check the Cloudflare token permission below. There are no new secrets
+**Before updating to v2026.12.28 or later,** check the Cloudflare token permission below. There are no new secrets
 to supply, and the update runs its database migrations by itself.
 
 - **New VMs use Cloudflare Tunnel by default** (v2026.12.28) instead of a public IP address, unless
