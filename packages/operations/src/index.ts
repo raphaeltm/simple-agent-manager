@@ -354,6 +354,7 @@ export {
   recordWorkStartIdeaLink,
   requireOpenIdeaForWorkStart,
 } from './start-work-core';
+export { taskRunInfo } from './task-run-info';
 export { readTeamTasks } from './team-lineage';
 export { samTeamStatus } from './team-operations';
 export {

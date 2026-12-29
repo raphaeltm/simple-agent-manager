@@ -1320,13 +1320,10 @@ export class VmAgentContainer extends Container<Env> {
       }
       return true;
     });
-    if (!applied) {
-      // A stop crossed exhaustion. If a fresh container was launched earlier in
-      // this wake, tear it down before returning terminal. Idempotent/safe if
-      // stopForUser() already stopped it.
-      await this.stop().catch(() => undefined);
-      return stoppedRecoveryResult();
-    }
+    // The container may still run: a stop crossed exhaustion, or this object restarted during the
+    // last attempt. Nothing can use it any more. Safe when it was already stopped.
+    await this.stop().catch(() => undefined);
+    if (!applied) return stoppedRecoveryResult();
     return {
       ok: false,
       status: 'degraded',

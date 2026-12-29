@@ -11,6 +11,7 @@ import { membershipCondition, operationLink } from './connector-read-core';
 import { formatOperationCursor, readOperationCursor } from './cursors';
 import { OperationError } from './errors';
 import { clampOperationNumber, getPlatformOperationLimits } from './limits';
+import { taskRunInfo } from './task-run-info';
 import type { OperationContext } from './types';
 
 type TaskSearchRow = {
@@ -84,12 +85,25 @@ export async function getTask(ctx: OperationContext, projectId: string, taskId: 
       updatedAt: schema.tasks.updatedAt,
       startedAt: schema.tasks.startedAt,
       completedAt: schema.tasks.completedAt,
+      userId: schema.tasks.userId,
+      workspaceId: schema.tasks.workspaceId,
+      agentConfigurationId: schema.tasks.agentConfigurationId,
+      agentRunSettingsJson: schema.tasks.agentRunSettingsJson,
     })
     .from(schema.tasks)
     .where(and(eq(schema.tasks.id, id), eq(schema.tasks.projectId, projectId)))
     .limit(1);
   const task = rows[0];
   if (!task) throw new OperationError('not_found', 'Task not found in this project');
+  const run = await taskRunInfo(db, {
+    taskId: task.id,
+    projectId,
+    ownerId: task.userId,
+    callerId: ctx.actor.userId,
+    workspaceId: task.workspaceId,
+    configurationId: task.agentConfigurationId,
+    settingsJson: task.agentRunSettingsJson,
+  });
   // One whole-message read serves both fields: the newest reply is the final message.
   const recent = await ctx.ports.tasks.recentAssistantMessages(
     projectId,
@@ -123,6 +137,7 @@ export async function getTask(ctx: OperationContext, projectId: string, taskId: 
     finalAssistantMessage,
     errorMessage: task.errorMessage,
     sessionId: task.chatSessionId,
+    run,
     recentAssistantMessages,
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,

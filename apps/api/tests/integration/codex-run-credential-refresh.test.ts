@@ -13,6 +13,8 @@
  * Every attack case has an owner-path control (rule 28).
  */
 import Database from 'better-sqlite3';
+import { eq } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/d1';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -31,19 +33,42 @@ vi.mock('../../src/services/jwt', () => ({
   signCallbackToken: vi.fn(),
   signCurrentWorkspaceCallbackToken: vi.fn(),
 }));
-vi.mock('../../src/services/project-data', () => ({ persistMessage: vi.fn(async () => 'notice') }));
+vi.mock('../../src/services/project-data', () => ({
+  createSession: vi.fn(async (...args) => args[6]),
+  persistMessage: vi.fn(async () => 'notice'),
+  getActivePolicies: vi.fn(async () => []),
+  recordActivityEvent: vi.fn(),
+}));
+const dispatchMocks = vi.hoisted(() => ({ instant: vi.fn(), start: vi.fn() }));
+vi.mock('../../src/services/task-runner-do', () => ({ startTaskRunnerDO: dispatchMocks.start }));
+vi.mock('../../src/services/instant-session', () => ({
+  launchInstantSession: dispatchMocks.instant,
+}));
+vi.mock('../../src/routes/projects/_helpers', () => ({ requireRepositoryOwnerAccess: vi.fn() }));
+vi.mock('../../src/services/task-title', () => ({
+  generateTaskTitle: vi.fn(async () => 'Dispatch child'),
+  getTaskTitleConfig: vi.fn(() => ({})),
+}));
 
 import * as schema from '../../src/db/schema';
 import { CodexRefreshLock } from '../../src/durable-objects/codex-refresh-lock';
 import type { Env } from '../../src/env';
 import { AppError } from '../../src/middleware/error';
 import { codexRefreshRoutes } from '../../src/routes/codex-refresh';
+import { handleDispatchTask } from '../../src/routes/mcp/dispatch-tool';
 import { agentCredentialSyncRoutes } from '../../src/routes/workspaces/agent-credential-sync';
 import { runtimeRoutes } from '../../src/routes/workspaces/runtime';
+import { ensureDefaultCapacityPoolsForExistingCredentials } from '../../src/services/default-capacity-pools';
 import { decrypt, encrypt } from '../../src/services/encryption';
 import { verifyCallbackToken } from '../../src/services/jwt';
+import * as runAccounts from '../../src/services/run-agent-configuration';
 import { RUN_CREDENTIAL_CANDIDATE_LIMIT } from '../../src/services/run-agent-credential';
+import { reactivateSleepingTask } from '../../src/services/session-recovery';
+import { loadRecoveryContext } from '../../src/services/session-recovery-context';
+import { startRecoveryTask } from '../../src/services/session-recovery-task';
+import { pickStarterMachines } from '../helpers/capacity-pool-picks';
 import { createAllSchemaTables, createSqliteD1 } from '../helpers/sqlite-d1';
+import { seedCloudCredential } from '../unit/routes/capacity-pool-test-seeds';
 
 const ENCRYPTION_KEY = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
 const NOW = '2026-11-08T00:00:00.000Z';
@@ -303,6 +328,52 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+async function dispatchRunAccount(
+  configurationId?: string,
+  runtime: 'vm' | 'cf-container' = 'cf-container'
+) {
+  env.CF_CONTAINER_ENABLED = 'true';
+  const bindWorkspace = async (input: { taskId: string; chatSessionId: string }) => {
+    // Runtime allocation is the external boundary. Bind the real dispatched
+    // row without handing the selected account or credential reference to boot.
+    sqlite.prepare(`UPDATE tasks SET workspace_id = NULL WHERE id = 't1'`).run();
+    sqlite.prepare(`UPDATE tasks SET workspace_id = 'w1' WHERE id = ?`).run(input.taskId);
+    sqlite
+      .prepare(`UPDATE workspaces SET chat_session_id = ? WHERE id = 'w1'`)
+      .run(input.chatSessionId);
+    return {};
+  };
+  if (runtime === 'vm') {
+    seedCloudCredential(sqlite, { id: 'cloud', userId: 'u1', projectId: 'p1' });
+    env.COMPUTE_QUOTA_ENFORCEMENT_ENABLED = 'false';
+    const db = drizzle(env.DATABASE, { schema });
+    await ensureDefaultCapacityPoolsForExistingCredentials(db, {
+      userId: 'u1',
+      projectId: 'p1',
+      includeInstallation: false,
+    });
+    await pickStarterMachines(db as never);
+    dispatchMocks.start.mockImplementationOnce(async (_env, input) => bindWorkspace(input));
+  } else
+    dispatchMocks.instant.mockImplementationOnce(async (_db, _env, input) => bindWorkspace(input));
+  const result = await handleDispatchTask(
+    1,
+    {
+      description: 'Use chosen run settings',
+      agentProfileId: 'prof-1',
+      agentConfigurationId: configurationId,
+      model: 'gpt-6.3-astra',
+      effort: 'high',
+      runtime,
+    },
+    { taskId: 't1', projectId: 'p1', userId: 'u1', workspaceId: 'w1', createdAt: NOW },
+    env
+  );
+  expect(result.error).toBeUndefined();
+  const db = drizzle(env.DATABASE, { schema });
+  return (await db.select().from(schema.tasks).where(eq(schema.tasks.workspaceId, 'w1')).get())!;
+}
+
 describe('a Codex run refreshes the account it was seeded with', () => {
   beforeEach(async () => {
     await seedCcAccount('default');
@@ -310,6 +381,203 @@ describe('a Codex run refreshes the account it was seeded with', () => {
     await seedCcAccount('profile');
     attachDefault('default');
   });
+
+  it('dispatch account override reaches real boot attribution and refresh writes only the selected account', async () => {
+    pinProject('project');
+    pinProfile('profile');
+    await dispatchRunAccount('cfg-default');
+    expect(dispatchMocks.instant).toHaveBeenCalledWith(
+      expect.anything(),
+      env,
+      expect.objectContaining({
+        overrides: expect.objectContaining({ model: 'gpt-6.3-astra', effort: 'high' }),
+      })
+    );
+    const key = await agentKey();
+    expect(key.status).toBe(200);
+    expect(key.body.credentialReference).toBe('cc_credentials:cred-default');
+    expect(
+      sqlite
+        .prepare(
+          `SELECT agent_credential_reference AS reference, agent_credential_scope AS scope FROM agent_sessions WHERE id = 's1'`
+        )
+        .get()
+    ).toEqual({ reference: 'cc_credentials:cred-default', scope: 'run' });
+    expect((await refresh('default-refresh-1')).status).toBe(200);
+    expect(await refreshTokenOf('cc_credentials', 'cred-default')).toBe('default-refresh-2');
+    expect(await secret('cc_credentials', 'cred-profile')).toBe(codexAuth('profile'));
+    expect(await secret('cc_credentials', 'cred-project')).toBe(codexAuth('project'));
+  });
+
+  it('plain dispatch without a named account boots on its profile pin as before', async () => {
+    pinProfile('profile');
+    await dispatchRunAccount();
+    const key = await agentKey();
+    expect(key.status).toBe(200);
+    expect(key.body.credentialReference).toBe('cc_credentials:cred-profile');
+  });
+
+  it('dispatched VM sleep/wake keeps the named account through real recovery, boot attribution and refresh', async () => {
+    pinProfile('profile');
+    const child = await dispatchRunAccount('cfg-default', 'vm');
+    expect((await agentKey()).body.credentialReference).toBe('cc_credentials:cred-default');
+    sqlite.prepare(`UPDATE tasks SET status='sleeping' WHERE id=?`).run(child.id);
+    sqlite
+      .prepare(
+        `INSERT INTO session_snapshots (id,project_id,workspace_id,user_id,chat_session_id,runtime,status,degradation,manifest_r2_key,expires_at,sleeping_at,sleep_status,recovery_status,recovery_task_id,recovery_attempt_id,recovery_attempts) VALUES ('dispatch-snapshot','p1','w1','u1',?,'vm','available','none','manifest','2099-01-01',?,'sleeping','waking',?,'wake-attempt',1)`
+      )
+      .run(child.chatSessionId, NOW, child.id);
+    const db = drizzle(env.DATABASE, { schema });
+    const context = (await loadRecoveryContext(db, 'p1', child.chatSessionId!))!;
+    const placement = {
+      placement: { vmSize: 'small' },
+      credentialAttributionUserId: 'u1',
+      credentialAttributionProjectId: null,
+      credentialAttributionSource: 'user',
+      capacityPlacementSnapshot: null,
+    } as unknown as Parameters<typeof reactivateSleepingTask>[5];
+    const reactivated = await reactivateSleepingTask(
+      env.DATABASE,
+      db,
+      context,
+      child.chatSessionId!,
+      child.id,
+      placement,
+      'wake-attempt'
+    );
+    expect(reactivated).toMatchObject({
+      status: 'queued',
+      workspaceId: null,
+      agentConfigurationId: 'cfg-default',
+    });
+    dispatchMocks.start.mockImplementationOnce(async (_env, input) => {
+      // Real allocation boundary again. Neither the account id nor a credential
+      // reference is injected into the restarted session.
+      sqlite
+        .prepare(`UPDATE tasks SET workspace_id='w1',status='in_progress' WHERE id=?`)
+        .run(input.taskId);
+      sqlite.exec(
+        `UPDATE agent_sessions SET agent_credential_reference=NULL,agent_credential_scope=NULL,agent_credential_generation=0 WHERE id='s1'`
+      );
+    });
+    await startRecoveryTask(env, context, reactivated, child.chatSessionId!, placement);
+    expect(dispatchMocks.start).toHaveBeenLastCalledWith(
+      env,
+      expect.objectContaining({ agentType: CODEX, model: 'gpt-6.3-astra', effort: 'high' }),
+      { reactivate: true }
+    );
+    const key = await agentKey();
+    expect(key.status).toBe(200);
+    expect(key.body.credentialReference).toBe('cc_credentials:cred-default');
+    expect(
+      sqlite
+        .prepare(
+          `SELECT agent_credential_reference AS reference, agent_credential_scope AS scope FROM agent_sessions WHERE id='s1'`
+        )
+        .get()
+    ).toEqual({ reference: 'cc_credentials:cred-default', scope: 'run' });
+    expect((await refresh('default-refresh-1')).status).toBe(200);
+    expect(await refreshTokenOf('cc_credentials', 'cred-default')).toBe('default-refresh-2');
+    expect(await secret('cc_credentials', 'cred-profile')).toBe(codexAuth('profile'));
+  });
+
+  it('a binding change after validation cannot cause a second selection to seed a different account', async () => {
+    pinProfile('profile');
+    await dispatchRunAccount('cfg-default');
+    const resolve = runAccounts.resolveRunAgentConfiguration;
+    const barrier = vi
+      .spyOn(runAccounts, 'resolveRunAgentConfiguration')
+      .mockImplementationOnce(async (...args) => {
+        const selected = await resolve(...args);
+        // Deterministic interleaving: the validated snapshot is already selected,
+        // but the callback has not yet seeded or recorded the key.
+        sqlite.exec(
+          `UPDATE cc_configurations SET consumer_target='claude-code' WHERE id='cfg-default'`
+        );
+        return selected;
+      });
+    try {
+      const key = await agentKey();
+      expect(key.status).toBe(200);
+      expect(key.body.credentialReference).toBe('cc_credentials:cred-default');
+      expect((await refresh('default-refresh-1')).status).toBe(200);
+      expect(await refreshTokenOf('cc_credentials', 'cred-default')).toBe('default-refresh-2');
+      expect(await secret('cc_credentials', 'cred-profile')).toBe(codexAuth('profile'));
+    } finally {
+      barrier.mockRestore();
+    }
+  });
+
+  it.each(['not JSON', '{}', '{"tokens":{"access_token":"access-only"}}'])(
+    'dispatch refuses malformed Codex auth JSON and a valid owner account still starts (%#)',
+    async (badAuth) => {
+      const encrypted = await encrypt(badAuth, ENCRYPTION_KEY);
+      sqlite
+        .prepare(`UPDATE cc_credentials SET encrypted_token=?, iv=? WHERE id='cred-default'`)
+        .run(encrypted.ciphertext, encrypted.iv);
+      env.CF_CONTAINER_ENABLED = 'true';
+      const refused = await handleDispatchTask(
+        1,
+        {
+          description: 'Unusable account',
+          agentProfileId: 'prof-1',
+          agentConfigurationId: 'cfg-default',
+          runtime: 'cf-container',
+        },
+        { taskId: 't1', projectId: 'p1', userId: 'u1', workspaceId: 'w1', createdAt: NOW },
+        env
+      );
+      expect(refused.error?.message).toContain('invalid Codex auth JSON');
+      expect(dispatchMocks.instant).not.toHaveBeenCalled();
+      await dispatchRunAccount('cfg-profile');
+      expect((await agentKey()).body.credentialReference).toBe('cc_credentials:cred-profile');
+    }
+  );
+
+  it.each([
+    {
+      name: 'configuration paused',
+      mutate: `UPDATE cc_configurations SET is_active=0 WHERE id='cfg-default'`,
+    },
+    {
+      name: 'credential paused',
+      mutate: `UPDATE cc_credentials SET is_active=0 WHERE id='cred-default'`,
+    },
+    {
+      name: 'agent/provider changed',
+      mutate: `UPDATE cc_configurations SET consumer_target='claude-code' WHERE id='cfg-default'`,
+    },
+    {
+      name: 'kind changed',
+      mutate: `UPDATE cc_credentials SET kind='cloud-provider' WHERE id='cred-default'`,
+    },
+    {
+      name: 'undecryptable row',
+      mutate: `UPDATE cc_credentials SET iv='broken' WHERE id='cred-default'`,
+    },
+  ])(
+    'boot refuses when named $name after dispatch; ordinary boot still succeeds',
+    async ({ mutate }) => {
+      pinProfile('profile');
+      await dispatchRunAccount('cfg-default');
+      sqlite.exec(mutate);
+      const refused = await agentKey();
+      expect(refused.status).toBe(400);
+      expect(JSON.stringify(refused.body)).toContain(
+        'named account is no longer usable for openai-codex'
+      );
+      expect(
+        sqlite.prepare(`SELECT error_message FROM tasks WHERE workspace_id='w1'`).get()
+      ).toEqual({ error_message: expect.stringContaining('named account is no longer usable') });
+      expect(
+        sqlite.prepare(`SELECT agent_credential_reference FROM agent_sessions WHERE id='s1'`).get()
+      ).toEqual({ agent_credential_reference: null });
+      sqlite.exec(`UPDATE tasks SET agent_configuration_id=NULL WHERE workspace_id='w1'`);
+      const ownerControl = await agentKey();
+      expect(ownerControl.status).toBe(200);
+      expect(ownerControl.body.credentialReference).toBe('cc_credentials:cred-profile');
+    }
+  );
 
   it('profile pin: the pinned account rotates and the default is untouched', async () => {
     pinProject('project');
