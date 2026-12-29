@@ -44,9 +44,14 @@ import {
 export function registerSessionSnapshotCompleteRoute(routes: Hono<{ Bindings: Env }>): void {
   routes.post('/:id/session-snapshot/complete', async (c) => {
     const workspaceId = c.req.param('id');
-    await verifyWorkspaceCallbackAuth(c, workspaceId);
-    const { db, workspace } = await requireWorkspace(c, workspaceId, 'session_snapshot_complete');
+    const callbackGeneration = await verifyWorkspaceCallbackAuth(c, workspaceId);
     const body = await readJsonBody(c);
+    const { db, workspace } = await requireWorkspace(
+      c,
+      workspaceId,
+      'session_snapshot_complete',
+      callbackGeneration
+    );
     const chatSessionId = stringField(body, 'chatSessionId');
     if (!workspace.chatSessionId || workspace.chatSessionId !== chatSessionId) {
       throw errors.forbidden('Snapshot chat session does not match workspace');
@@ -290,6 +295,7 @@ export function registerSessionSnapshotCompleteRoute(routes: Hono<{ Bindings: En
 
     await completeSessionSnapshot(db, c.env, {
       workspaceId,
+      callbackGeneration,
       chatSessionId,
       agentSessionId,
       runtime: stringField(body, 'runtime', false) || 'runtime-neutral',

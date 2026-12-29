@@ -125,6 +125,7 @@ describe('workspaces session snapshot callback routes', () => {
     chatSessionId: 'chat-1',
     status: 'running',
     nodeStatus: 'running',
+    callbackGeneration: null,
   };
 
   beforeEach(() => {
@@ -230,6 +231,7 @@ describe('workspaces session snapshot callback routes', () => {
       chatSessionId: 'chat-1',
       agentSessionId: 'agent-session-1',
       runtime: 'cf-container',
+      callbackGeneration: null,
     });
     expect(mocks.resolveSessionSnapshotUploadTargets).toHaveBeenCalledWith(
       runtimeBindings,
