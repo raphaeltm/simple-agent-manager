@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type DurabilityFoundationHooks, reportActivity } from '../../src/do/durability-foundation';
 import { runMigrations } from '../../src/do/migrations';
 import { recordTurnEnd } from '../../src/do/session-state';
+import { terminalizeChatSessionActivity } from '../../src/do/session-state-prompt';
 import { getSessionState } from '../../src/do/session-state-read';
 import { createSqlStorage } from '../fixtures/sql-storage';
 
@@ -128,6 +129,26 @@ describe('session_state agent restart marker', () => {
     });
     await report('recovering');
     expect(getSessionState(sql, 'acp-1')?.agentRestartStartedAt).toBeNull();
+  });
+
+  it('a return that ends with the chat stopped leaves no restart behind for its wake', async () => {
+    // The VM agent abandons a return without a settling report when SAM stopped or slept the
+    // chat meanwhile; SAM's own stop is then the last write.
+    await report('recovering', RESTART);
+    expect(
+      terminalizeChatSessionActivity(sql, 'acp-1', { activity: 'stopped', reason: 'sleep' })
+    ).toBe(1);
+    expect(getSessionState(sql, 'acp-1')).toMatchObject({
+      activity: 'stopped',
+      agentRestartStartedAt: null,
+    });
+    // The wake's own start.
+    await report('recovering');
+    expect(getSessionState(sql, 'acp-1')).toMatchObject({
+      activity: 'recovering',
+      agentRestartStartedAt: null,
+    });
+    expect(lastBroadcast()).toMatchObject({ activity: 'recovering', agentRestartStartedAt: null });
   });
 
   it('a marker sent with a non-recovering activity is not stored', async () => {

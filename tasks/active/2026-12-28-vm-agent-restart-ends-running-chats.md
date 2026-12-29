@@ -285,3 +285,44 @@ is kept in `~/keep/t4tp5r-do-state.md` as well. Staging was reserved at 03:21Z (
 6. Record, render a new MP4 from the Claude and Codex rounds, upload, verify. Clean up, release staging.
 7. Report to the coordinator before merging; then mark the PR ready, request CodeRabbit, wait, merge.
 
+
+## Morning turn results (2026-12-29, staging)
+
+Commit c479d7fad (the restore code as it stands; later commits change only the restart capsule and its marker).
+A Codex chat (smoke user's own Codex account) and a Claude chat on one fresh node; the lab watcher signals the
+VM agent.
+
+- [x] Codex idle SIGTERM: idle again 18 s later, no notice; a follow-up answered with a tool result; SAM tools answered.
+- [x] Mid tool call: Codex SIGTERM, Claude SIGKILL. Restart notice, cut-off tool call not run again, one coding
+  agent in the container after the kill, SAM tools answered.
+- [x] Mid reply: Codex SIGKILL, Claude SIGTERM. Both turns continued after the notice.
+- [x] Idle: Codex SIGKILL, Claude SIGTERM. Both answered follow-ups with tool results.
+- [x] Sleep and wake after a restore (Codex): the woken chat read its marker file and SAM tools answered.
+- [x] Own Linux (GCP machine added while holding staging): the chat's record has exactly main's 11 keys, mode
+  0600. Not checked live: that the conversation reopened, nothing was continued and SAM got no restart report
+  (unit-tested only; listed under Untested Gaps in the PR). The machine was deleted and its absence confirmed.
+- [ ] Claude idle SIGKILL: not run in the morning turn. Runs in the 07:38Z turn on the final head.
+
+The same run showed the "Agent restarting" capsule on the wake too, because main reports `recovering` at every
+agent start. Fixed before merge (coordinator event):
+
+- [x] The restart report's `agentRestart.startedAt` is kept in a new nullable DO column,
+  `session_state.agent_restart_started_at` (DO migration 083, additive), set only while the activity is
+  `recovering` and cleared by any other activity; carried in the activity broadcast and session snapshot,
+  including the plan merge in `chat-agent-state.ts`. The web shows the capsule only with the marker.
+- [x] A distinct activity value or reason was rejected: every working-set and denylist over activity would need
+  it, main's own start re-reports `recovering` mid-restart, and `activity_reason` is nulled on working reports.
+  Trade-off: a crash of the coding agent alone no longer shows the capsule.
+- [x] DO and D1 migration safety checks pass; cloudflare-specialist read: 1 HIGH (plan merge dropped the marker)
+  and 1 LOW (second restart kept the first start) fixed, each with a test proven red on revert.
+- [x] Final validator LOWs: a chat stopped during a return leaves no marker for its wake (test); the restart's
+  own "could not tell the agent to continue" wording is tested.
+
+Still to do:
+
+- [ ] 07:38Z staging turn on the final head: a first start (no capsule, chat content visible), a real VM agent
+  restart in a chat that already has a plan (capsule; this is also the Claude idle SIGKILL round), a sleep and
+  wake (no capsule, chat content visible). Record, clean up, release staging.
+- [ ] Annotated MP4 (morning rounds labelled with their commit, plus the capsule re-check), uploaded and verified.
+- [ ] PR body refresh, mark ready, CodeRabbit, report to the coordinator before merging.
+- [ ] Rootless Docker restart check, owed by whichever of #3338 and #3351 merges second (#3338 not on main yet).

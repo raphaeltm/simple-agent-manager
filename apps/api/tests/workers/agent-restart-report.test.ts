@@ -161,6 +161,27 @@ describe('reports after a restart of the VM agent', () => {
     expect(notice).not.toContain('session.resumed');
   });
 
+  it('says the agent restarted when nothing would deliver the continuation', async () => {
+    const chat = await seedChat('in_progress');
+    const previous = testEnv.DURABLE_PROMPT_DELIVERY_ENABLED;
+    testEnv.DURABLE_PROMPT_DELIVERY_ENABLED = 'false';
+    try {
+      const cutOffTurn = Date.now() - MINUTE;
+      await chat.report('idle', { cutOffTurn, cutOffTurns: [cutOffTurn] });
+    } finally {
+      testEnv.DURABLE_PROMPT_DELIVERY_ENABLED = previous;
+    }
+    const messages = await chat.messages();
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({
+      role: 'system',
+      content: expect.stringContaining('The SAM agent on this machine restarted'),
+    });
+    expect(messages[0]?.content).toContain('durable prompt delivery is disabled');
+    // Not the wake's wording: this chat never slept.
+    expect(messages[0]?.content).not.toContain('workspace was stopped');
+  });
+
   // Every agent start reports `recovering`; only this report may make the chat say
   // "Agent restarting", so the restart's start time travels with it to the browser.
   it('marks the chat as restarting until the agent is back', async () => {
