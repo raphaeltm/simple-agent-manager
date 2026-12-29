@@ -1,10 +1,12 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, type SQL, sql } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
 import type { Env } from '../env';
+import { log } from '../lib/logger';
 import { parsePositiveInt } from '../lib/route-helpers';
 import { maybeJsonRecord, parseJsonRecord } from '../lib/runtime-validation';
+import { errors } from '../middleware/error';
 import { stripSignedUrlMaterial } from './secret-redaction';
 
 type Db = ReturnType<typeof drizzle<typeof schema>>;
@@ -155,9 +157,54 @@ export interface PrepareSessionSnapshotInput {
   chatSessionId: string;
   agentSessionId: string | null;
   runtime: string;
+  /**
+   * The generation of the runtime that asks. The write then needs the workspace to still have it.
+   * Undefined for a caller that does not act for a runtime.
+   */
+  callbackGeneration?: string | null;
+}
+
+/** Holds only while the workspace still runs under the generation of the runtime that asks. */
+export function askedByCurrentRuntime(input: {
+  workspaceId: string;
+  callbackGeneration?: string | null;
+}): SQL | undefined {
+  if (input.callbackGeneration === undefined) return undefined;
+  return sql`EXISTS (SELECT 1 FROM workspaces WHERE id = ${input.workspaceId}
+    AND callback_generation IS ${input.callbackGeneration})`;
+}
+
+/** What a write is refused with when `askedByCurrentRuntime` did not hold. */
+export function runtimeWasReplaced(input: {
+  workspaceId: string;
+  callbackGeneration?: string | null;
+}): Error {
+  log.info('session_snapshot.write_refused_incarnation_changed', {
+    workspaceId: input.workspaceId,
+    expectedCallbackGeneration: input.callbackGeneration,
+    action: 'terminal_gone',
+  });
+  return errors.gone('Workspace callback identity changed; callback resource is gone');
+}
+
+/** For a write that changed nothing: answers 410 when that is because the runtime was replaced. */
+export async function assertAskedByCurrentRuntime(
+  db: Db,
+  input: { workspaceId: string; callbackGeneration?: string | null }
+): Promise<void> {
+  const asked = askedByCurrentRuntime(input);
+  if (!asked) return;
+  const current = await db
+    .select({ id: schema.workspaces.id })
+    .from(schema.workspaces)
+    .where(and(eq(schema.workspaces.id, input.workspaceId), asked))
+    .get();
+  if (!current) throw runtimeWasReplaced(input);
 }
 
 export interface CompleteSessionSnapshotInput {
+  /** As in `PrepareSessionSnapshotInput`. */
+  callbackGeneration?: string | null;
   expectedStartupFailureIntentJson?: string | null;
   workspaceId: string;
   chatSessionId: string;
