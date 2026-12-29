@@ -3,41 +3,75 @@ import { d1ErrorCategory } from '../lib/d1-error-code';
 import { log } from '../lib/logger';
 import { resolveAdminSetting } from './admin-settings';
 import { AdminSettingsUnavailableError } from './admin-settings-cache';
+import { configFailureCategory } from './admin-settings-unavailable';
 import { DEFAULT_CONFIG_READ_TIMEOUT_MS } from './config-read-deadline';
 import { withDeadline } from './fetch-timeout';
+import {
+  type GitHubWebhookStep,
+  GitHubWebhookUnavailableError,
+} from './github-webhook-availability';
+import {
+  DEFAULT_GITHUB_WEBHOOK_D1_ATTEMPTS,
+  DEFAULT_GITHUB_WEBHOOK_D1_RETRY_WINDOW_MS,
+} from './github-webhook-retry-defaults';
 
 /**
  * One budget for the entire request, not one per intake step. Only call this with
  * operations whose partial/ambiguous completion is safe to repeat. Configuration
- * is lazy so healthy deliveries add no settings reads. The window bounds retry
- * starts; storage RPCs already in flight cannot be cancelled.
+ * resolves alongside secret bootstrap, sharing its settings snapshot. Failure
+ * recovery never needs a new configuration read. The caller owns the total deadline;
+ * storage RPCs already in flight cannot be cancelled.
  */
-export function githubWebhookRecovery(env: Env) {
+export function githubWebhookRecovery(env: Env, signal?: AbortSignal) {
   let failures = 0;
   let firstFailureAt: number | undefined;
-  let limits: { attempts: number; windowMs: number } | undefined;
-  return async function recover<T>(step: string, operation: () => Promise<T>): Promise<T> {
+  let limits: Promise<{ attempts: number; windowMs: number }> | undefined;
+  return async function recover<T>(
+    step: GitHubWebhookStep,
+    operation: () => Promise<T>
+  ): Promise<T> {
+    signal?.throwIfAborted();
+    // Start before the first read, never after discovering the database is unavailable.
+    limits ??= readRecoveryLimits(env);
     for (;;) {
+      signal?.throwIfAborted();
       try {
-        return await operation();
+        const result = await operation();
+        signal?.throwIfAborted();
+        return result;
       } catch (error) {
+        signal?.throwIfAborted();
         const category =
           error instanceof AdminSettingsUnavailableError
             ? error.d1Category
             : d1ErrorCategory(error);
-        if (category !== 'd1_transient') throw error;
+        const failureCategory = configFailureCategory(error);
+        // A deadline may hide a commit: only the secret step contains reads alone.
+        const retryable =
+          category === 'd1_transient' || (step === 'secret' && failureCategory === 'deadline');
+        const unavailable = () =>
+          new GitHubWebhookUnavailableError(
+            step,
+            failureCategory,
+            error instanceof AdminSettingsUnavailableError ? error.diagnostic : undefined
+          );
+        if (!retryable) {
+          if (step === 'secret') throw unavailable();
+          throw error;
+        }
         failures++;
         firstFailureAt ??= performance.now();
-        limits ??= await readRecoveryLimits(env, error);
-        if (failures >= limits.attempts || performance.now() - firstFailureAt >= limits.windowMs)
-          throw error;
+        const budget = await limits;
+        signal?.throwIfAborted();
+        if (failures >= budget.attempts || performance.now() - firstFailureAt >= budget.windowMs)
+          throw unavailable();
         log.warn('github.webhook.d1_retry', { step, retry: failures });
       }
     }
   };
 }
 
-async function readRecoveryLimits(env: Env, originalError: unknown) {
+async function readRecoveryLimits(env: Env) {
   try {
     // Bound the entire settings lookup: its cache can repeat individual reads.
     const [attempts, windowMs] = await withDeadline(
@@ -50,7 +84,10 @@ async function readRecoveryLimits(env: Env, originalError: unknown) {
     );
     return { attempts: Number(attempts), windowMs: Number(windowMs) };
   } catch {
-    // Preserve the intake's original classification if its budget cannot be loaded.
-    throw originalError;
+    // Availability policy, not credential data: the registry's defaults are safe.
+    return {
+      attempts: DEFAULT_GITHUB_WEBHOOK_D1_ATTEMPTS,
+      windowMs: DEFAULT_GITHUB_WEBHOOK_D1_RETRY_WINDOW_MS,
+    };
   }
 }

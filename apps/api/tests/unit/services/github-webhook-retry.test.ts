@@ -21,11 +21,22 @@ function settings(attempts = 3, windowMs = 2000) {
 }
 
 describe('request-wide GitHub webhook recovery budget', () => {
-  it('adds no configuration reads on healthy requests', async () => {
-    const recover = githubWebhookRecovery(env);
-    expect(await recover('first', async () => 'ok')).toBe('ok');
-    expect(await recover('second', async () => true)).toBe(true);
+  it('starts neither settings nor work when the request already expired', async () => {
+    const controller = new AbortController();
+    controller.abort(new Error('expired'));
+    const operation = vi.fn();
+    await expect(
+      githubWebhookRecovery(env, controller.signal)('secret', operation)
+    ).rejects.toThrow('expired');
+    expect(operation).not.toHaveBeenCalled();
     expect(setting).not.toHaveBeenCalled();
+  });
+  it('loads one shared configuration budget before healthy steps', async () => {
+    settings();
+    const recover = githubWebhookRecovery(env);
+    expect(await recover('secret', async () => 'ok')).toBe('ok');
+    expect(await recover('project_events', async () => true)).toBe(true);
+    expect(setting).toHaveBeenCalledTimes(2);
   });
 
   it('retries sanitized config failures using category only, without retaining diagnostic causes', async () => {
@@ -46,19 +57,26 @@ describe('request-wide GitHub webhook recovery budget', () => {
       new Error('D1_ERROR: no such table: synthetic_missing')
     );
     const operation = vi.fn().mockRejectedValue(failure);
-    await expect(githubWebhookRecovery(env)('secret', operation)).rejects.toBe(failure);
+    await expect(githubWebhookRecovery(env)('secret', operation)).rejects.toMatchObject({
+      statusCode: 503,
+      step: 'secret',
+    });
     expect(operation).toHaveBeenCalledTimes(1);
-    expect(setting).not.toHaveBeenCalled();
+    expect(setting).toHaveBeenCalledTimes(2);
   });
 
-  it('shares failures across intake steps and preserves the exhausted error', async () => {
+  it('shares failures across bootstrap and intake and sanitizes the exhausted error', async () => {
     settings();
     const recover = githubWebhookRecovery(env);
     const first = vi.fn().mockRejectedValueOnce(transient()).mockResolvedValue('durable');
-    expect(await recover('first', first)).toBe('durable');
+    expect(await recover('secret', first)).toBe('durable');
     const failure = transient();
     const next = vi.fn().mockRejectedValue(failure);
-    await expect(recover('next', next)).rejects.toBe(failure);
+    await expect(recover('trigger_intake', next)).rejects.toMatchObject({
+      statusCode: 503,
+      step: 'trigger_intake',
+      category: 'network',
+    });
     expect(first).toHaveBeenCalledTimes(2);
     expect(next).toHaveBeenCalledTimes(2);
   });
@@ -68,21 +86,30 @@ describe('request-wide GitHub webhook recovery budget', () => {
     setting.mockImplementation(() => new Promise(() => {}));
     const failure = transient();
     const operation = vi.fn().mockRejectedValue(failure);
-    const result = githubWebhookRecovery(env)('intake', operation).catch((error: unknown) => error);
+    const result = githubWebhookRecovery(env)('trigger_intake', operation).catch(
+      (error: unknown) => error
+    );
     await vi.advanceTimersByTimeAsync(5000);
-    expect(await result).toBe(failure);
+    expect(await result).toMatchObject({ statusCode: 503, category: 'network' });
     expect(operation).toHaveBeenCalledTimes(1);
   });
 
   it('does not start another retry once configuration resolution used the window', async () => {
+    vi.useFakeTimers();
     let now = 0;
     vi.spyOn(performance, 'now').mockImplementation(() => now);
-    setting.mockImplementation(async (_env: Env, name: string) => {
-      now = 5000;
-      return name.endsWith('Attempts') ? 5 : 5000;
-    });
+    setting.mockImplementation(
+      (_env: Env, name: string) =>
+        new Promise((resolve) =>
+          setTimeout(() => resolve(name.endsWith('Attempts') ? 5 : 5000), 100)
+        )
+    );
     const operation = vi.fn().mockRejectedValue(transient());
-    await expect(githubWebhookRecovery(env)('intake', operation)).rejects.toThrow();
+    const result = githubWebhookRecovery(env)('trigger_intake', operation).catch((error) => error);
+    await vi.advanceTimersByTimeAsync(0);
+    now = 5000;
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await result).toMatchObject({ statusCode: 503 });
     expect(operation).toHaveBeenCalledTimes(1);
   });
 
@@ -98,7 +125,7 @@ describe('request-wide GitHub webhook recovery budget', () => {
         now = 4999;
         return true;
       });
-    await recover('first', first);
+    await recover('secret', first);
     const second = vi
       .fn()
       .mockRejectedValueOnce(transient())
@@ -106,9 +133,9 @@ describe('request-wide GitHub webhook recovery budget', () => {
         now = 5000;
         return true;
       });
-    await recover('second', second);
+    await recover('project_events', second);
     const third = vi.fn().mockRejectedValue(transient());
-    await expect(recover('third', third)).rejects.toThrow();
+    await expect(recover('trigger_intake', third)).rejects.toThrow();
     expect(second).toHaveBeenCalledTimes(2);
     expect(third).toHaveBeenCalledTimes(1);
   });

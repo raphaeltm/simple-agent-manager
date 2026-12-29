@@ -1,4 +1,4 @@
-import { type D1ErrorCategory, d1ErrorCategory } from '../lib/d1-error-code';
+import { d1CauseCode, type D1ErrorCategory, d1ErrorCategory } from '../lib/d1-error-code';
 import { log } from '../lib/logger';
 import { IoTimeoutError } from './fetch-timeout';
 
@@ -30,10 +30,26 @@ interface Diagnostic {
   elapsedMs: number;
 }
 
+export type ConfigFailureCategory =
+  'deadline' | 'overload' | 'network' | 'validation' | 'unavailable';
+
+/** Fixed vocabulary only; never retain an exception, query, parameter or setting value. */
+export function configFailureCategory(error: unknown): ConfigFailureCategory {
+  if (error instanceof AdminSettingsUnavailableError) return error.failureCategory;
+  if (error instanceof IoTimeoutError) return 'deadline';
+  const code = d1CauseCode(error);
+  if (code === 'D1_TIMEOUT') return 'deadline';
+  if (code === 'D1_OVERLOADED' || code === 'SQLITE_BUSY' || code === 'SQLITE_LOCKED')
+    return 'overload';
+  if (code === 'D1_NETWORK') return 'network';
+  return 'unavailable';
+}
+
 /** Never retain raw causes: D1, validation and crypto errors may contain secrets. */
 export class AdminSettingsUnavailableError extends Error {
   readonly d1Category: D1ErrorCategory | undefined;
   readonly diagnostic: Diagnostic | undefined;
+  readonly failureCategory: ConfigFailureCategory;
 
   constructor(error?: unknown, diagnostic?: Diagnostic) {
     super('Admin settings are unavailable; retry after the database recovers.');
@@ -44,6 +60,15 @@ export class AdminSettingsUnavailableError extends Error {
       error instanceof AdminSettingsUnavailableError
         ? (error.diagnostic ?? diagnostic)
         : diagnostic;
+    this.failureCategory =
+      diagnostic?.reason === 'deadline' || diagnostic?.reason === 'snapshot_expired'
+        ? 'deadline'
+        : diagnostic?.reason === 'invalid_result' ||
+            diagnostic?.reason === 'invalid_shape' ||
+            diagnostic?.reason === 'invalid_stored_value' ||
+            diagnostic?.reason === 'decryption_failed'
+          ? 'validation'
+          : configFailureCategory(error);
   }
 }
 

@@ -1,0 +1,45 @@
+# Recover GitHub webhook configuration reads
+
+## Problem and evidence
+
+Transient settings/secret read deadlines reject signed GitHub deliveries before intake. Private production evidence: idea 01M6DR8GW83CQQE7XETJPFQQFD, weekly report 2026-12-28 C4. No infrastructure cause has been established; no raw diagnostics are retained here.
+
+## Preflight and trace
+
+Classes: business-logic-change, cross-component-change, security-sensitive-change, public-surface-change.
+`handleGitHubWebhook` reads body then secret, verifies HMAC, parses event, persists installation/repository effects, project events, PR mirror, trigger inbox, then schedules trigger processing.
+Secret resolution: `resolvePlatformConfig` first resolves OAuth/settings snapshot and integration credentials in parallel (two D1 reads, each 5s bootstrap deadline); legacy config then reads three settings and two credentials in parallel (five D1 reads, configured deadline 5s default, 30s max). Fresh cache hits add zero reads. Cache generation/abandonment recovery can repeat reads, so individual deadlines do not bound the route.
+Existing `githubWebhookRecovery` retries only native d1_transient, shares three attempts and a 2s retry-start window by default, lazily resolves two settings after failure (coalesced settings snapshot, at most 5s). It also covers idempotent intake writes; its window does not bound in-flight calls. Deadline wrappers bypass it.
+GitHub docs checked 2026-12-29: response required within 10s; failed deliveries are not automatically redelivered. See https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks and https://docs.github.com/en/webhooks/using-webhooks/handling-failed-webhook-deliveries.
+
+## Verification depth
+
+Behavioral route tests plus transition table; reuse unchanged delivery-ID uniqueness, PR timestamp fences and config generation fences. No new durable state or competing writer; bounded TLC is unnecessary. Transitions: read fails transiently → retry read only; read unavailable → 503/no intake; valid secret + bad signature → 401/no intake; verified event → existing deduplicated persistence; expired request → stop starting further steps. Late read results must not extend cache freshness.
+
+## Checklist and acceptance
+
+- [x] Recover one deadline or native transient read within the same request, without loading retry settings on failure.
+- [x] Bound webhook response below GitHub's 10s deadline, stop starting work after expiry, preserve idempotent write recovery.
+- [x] Safe step/category + request correlation in persisted errors; 503/Retry-After for unavailable reads; no raw causes, SQL, values or secrets.
+- [x] Preserve signature refusal, freshness, rotation/invalidation, no duplicate event/PR/intake rows.
+- [x] Signed real-route tests: deadline, transient, persistent, invalid signature; demonstrate intended failures on old code.
+- [x] Inspect session lookup cluster; include only a small directly shared fix, otherwise link a follow-up idea.
+- [ ] Count cold/warm/retry round trips in PR; validate local checks and specialist reviews.
+- [ ] Installation-service staging verification, visible SAM effect, safe failure path, annotated MP4.
+- [ ] Link PR on source idea; leave idea open until shipped; PR records post-release error-list check. Never deploy production.
+
+## Implementation and evidence
+
+`githubWebhookRecovery` starts its registry-backed policy lookup with the first secret read; failures across bootstrap and intake share the configured attempt/window limits. Only secret reads retry plain deadlines. Transient native failures at every existing repeat-safe step exhaust into a sanitized `GitHubWebhookUnavailableError`. The real route bounds the response at 9s and fences body, signature and post-operation continuations. The legacy resolver bypasses a shared flight with a longer deadline, retaining existing generation/freshness checks. Trigger intake reuses the already-verified configuration decision, including the feature-off switch.
+
+`AdminSettingsUnavailableError` preserves only a fixed failure category; `handleAppError` stores safe step/operation/category and the same request ID returned with 503. It retains no raw cause. Existing cache/invalidation tests remain green (independent reviewer: 29 cache/retry tests passed).
+
+Real Workers tests inject transport failures/deadlines under correctly signed HTTP requests and verify durable PR, ProjectData and trigger-inbox outcomes plus redelivery deduplication. Added persistent diagnostic canaries, bad signature after recovery, configured single-attempt, longer existing flight, auto-config/cache-off and late-commit barriers. Initial five-case original-route proof: five intended failures; final original-route/helper proof refreshed before PR.
+
+Session cluster: the existing BetterAuth adapter already retries native transient lookups. Its exhausted cause survives BetterAuth's APIError, but the outer deadline handler excluded it and returned 500. The narrow `read-auth-session.ts` change recognizes that cause, stops when the shared lookup budget is spent, and emits the existing sanitized AUTH_UNAVAILABLE 503. Two real authenticated-route cases: one failure recovers; persistent failure uses exactly two lookups. Persistent baseline reproduced 500, fixed version passes.
+
+Validation: initial repository lint/typecheck pass; targeted auth/config 58/58; independent cache/retry 29/29. Full lint/build and API/Workers suites tracked in the PR and local state. A concurrent root test run hit an unrelated UI test timeout; isolated acp-client rerun passed all 601 tests.
+
+Staging: primary installation has the webhook-secret binding and audit secret; secondary has neither. Primary reserved for 2026-12-29 07:48 UTC with a durable wake. Signed delivery proof, safe failure recording and annotated MP4 remain merge-blocking.
+
+Post-release check: after Raphaël approves the production release, inspect the error list and confirm webhook 500s from settings/secret reads stop appearing. Merging this PR does not deploy production. Source idea remains open until shipped and all its criteria are verified.

@@ -12,7 +12,9 @@ import { d1CauseCode, d1ErrorCategory, isFailedQueryError } from '../lib/d1-erro
 import { log, serializeError } from '../lib/logger';
 import { redactRequestPath } from '../lib/redact-request-path';
 import { getTaskSubmitOperation } from '../lib/task-submit-diagnostics';
+import { AdminSettingsUnavailableError } from '../services/admin-settings-unavailable';
 import { GcpApiError, sanitizeGcpError } from '../services/gcp-errors';
+import { GitHubWebhookUnavailableError } from '../services/github-webhook-availability';
 import { persistError, redactSensitiveData } from '../services/observability';
 import { TaskSubmitAuthorizationUnavailableError } from '../services/task-submit-authorization';
 import { AppError } from './error';
@@ -72,11 +74,18 @@ function scheduleErrorPersistence(
     const d1Category = d1ErrorCategory(err);
     const failingOperation = getTaskSubmitOperation(err);
     const failedQuery = isFailedQueryError(err);
+    const configDiagnostic =
+      err instanceof GitHubWebhookUnavailableError
+        ? { step: err.step, category: err.category, ...err.operation }
+        : err instanceof AdminSettingsUnavailableError
+          ? { category: err.failureCategory, ...err.diagnostic }
+          : undefined;
     const safe = redactSensitiveData({
       message: failedQuery ? 'Failed query: [REDACTED]' : err.message || 'Unhandled API error',
       stack: failedQuery ? null : (err.stack ?? null),
       context: {
         requestId,
+        ...(configDiagnostic ? { configRead: configDiagnostic } : {}),
         ...(failingOperation ? { failingOperation } : {}),
         ...(causeCode ? { causeCode } : {}),
         ...(d1Category ? { d1Category } : {}),
@@ -116,6 +125,7 @@ function scheduleErrorPersistence(
 
 /** Global Hono error handler shared by the production Worker and worker integration tests. */
 export function handleAppError(err: Error, c: AppContext): Response {
+  if (err instanceof GitHubWebhookUnavailableError) c.header('Retry-After', '1');
   const path = new URL(c.req.url).pathname;
   if (isBenignDisconnect(err, path)) {
     // Only the fixed BENIGN_DISCONNECT_PATHS reach here; none carries a credential.
