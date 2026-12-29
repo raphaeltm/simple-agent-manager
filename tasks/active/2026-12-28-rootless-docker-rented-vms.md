@@ -199,6 +199,17 @@ case (keeps the user daemon and its workspaces running); Hetzner functional rows
 no Hetzner credential and the admin agent's AI gateway balance is empty); the relay check with the
 switch off; node reboot. The terminal row no longer applies (human terminals were removed in #3246).
 
+## State at 2026-12-29 01:36Z (handoff point)
+
+- PR #3338 head 9f0932168 (also on `sam/take-over-finish-draft-gkey84`): resolver fix, its security
+  review fixes, root tests in CI, main merged (mergeable). PR body current.
+- Stopped at 85% of the 5-hour usage window. staging2 re-reserved for 02:23-02:33Z; the cold
+  switch-on re-proof and the agent-restart case run then. Nothing was deployed or created on
+  staging2 in the 01:30Z turn.
+- Remaining before merge: that re-proof; the agent-restart case and Hetzner functional rows (or a
+  coordinator waiver); task-completion-validator; staging video; mark ready, CodeRabbit request and
+  wait; merge with the switch off; watch main CI. Then slice 2.
+
 ## Acceptance criteria
 
 - [ ] Switch off: nodes provision exactly as today (column NULL, no environment line, root daemon)
