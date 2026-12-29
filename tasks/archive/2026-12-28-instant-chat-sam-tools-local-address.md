@@ -210,7 +210,7 @@ Notes:
     token by the quick check, and its own SAM tools call answered 200.
   - Both runs stopped at the second chat: first because the test's own earlier chats filled the three
     container slots, then because of the known clone race
-    (`tasks/backlog/2026-12-27-instant-git-token-node-status-race.md`). Neither run was retried.
+    (`tasks/archive/2026-12-27-instant-git-token-node-status-race.md`). Neither run was retried.
   - Found on the way: a recovered chat that is then stopped keeps its slot for about 16 minutes. The logs
     show the same open calls on main
     (`tasks/backlog/2026-12-29-instant-recovery-refuses-prompts-as-dead-target.md`).
