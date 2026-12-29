@@ -2,7 +2,49 @@
 
 MCP admission uses a dedicated SQLite `McpRateCounter` per existing task/agent-session/workspace fallback identity. Boot logs use a dedicated `WorkspaceBootLog` per workspace. Neither adds traffic to ProjectData. Wrangler migration v22 adds both SQLite classes and bindings; generated environments copy these top-level bindings. Existing installations append v22; new installations replay the unchanged earlier migrations plus v22.
 
-## Shared activation and approved quiet-window cutover
+## Activation by default (migration 0288, 2026-12-29)
+
+Every installation now publishes the activation record from D1 migration
+`0288_reliability_storage_activation_default.sql`, which every deploy path applies before the new
+Worker version goes live (the installer engine's `migrations` phase, the legacy CI deploy, and
+`celld d1 migrations apply` on self-host). No workflow run is needed, on a new installation or on
+an update.
+
+The migration writes the same record the workflow's `INSERT_ACTIVATION` writes and keeps its
+properties:
+
+- **Insert-once.** `WHERE NOT EXISTS` leaves an existing record byte-identical, so installations
+  activated by hand (production on 2026-10-17, `staging`) are unchanged. Migration 0197's triggers
+  still refuse any update, delete or replace, and re-running 0288 (for example after a renumber) is a
+  no-op.
+- **A future, window-aligned cutover.** `rateCutoverAt = bootLogCutoverAt` is the second 60-second
+  boundary after the migration's own clock (61 to 120 seconds ahead). Every Worker version since
+  migration 0197 reads the record on every call without caching and pins its window before reading,
+  so the Worker that is live while the migration runs and the one deployed after it agree on which
+  store owns each window: the window in progress at publication stays in KV, every later window is
+  Durable Object only.
+- **`windowSeconds = 60`**, the code default `DEFAULT_MCP_RATE_LIMIT_WINDOW_SECONDS`. No deploy path
+  sets `MCP_RATE_LIMIT_WINDOW_SECONDS` (it is not in `getOptionalProcessEnvVars`, and Wrangler
+  replaces a Worker's vars on deploy), so every installation runs a 60-second window.
+  `checkMcpRateLimit` still fails closed if the two ever differ.
+
+What the quiet window below protected against still applies, bounded, to one case only: an
+installation updating directly from a release before migration 0197 (before v2026.10.18), whose
+old Worker writes KV without reading the record. Until its new Worker is live, that old Worker can
+admit up to one extra window of calls for an identity, and its direct boot-log KV writes stay
+visible through the boot-log Durable Object's legacy read until a clear suppresses them. An
+installation on any later release reads the record and needs no quiet window.
+
+Tests: `apps/api/tests/workers/reliability-storage-default-activation.test.ts` applies the real
+migration chain (fresh installation), re-runs 0288 on a database with no record (an update) and on
+one with a hand-published record (unchanged), and drives a post-cutover burst and boot-log append
+through the real entry points.
+
+With the record now published everywhere, the workflow's publish path and the KV bridge code are
+reachable only in the at most two minutes before a newly published cutover, and for pre-0197
+stragglers during that one deploy. Their removal is proposed as a follow-up, not done here.
+
+## Shared activation and approved quiet-window cutover (historical, manual path)
 
 On 2026-10-17 at 11:41 UTC the user authorized a proportionate quiet-window cutover after the MCP, workspace start/restart/rebuild, failure/recovery and compatible rollback checks pass. SAM has the owner and two infrequent users. Possible extra authenticated admissions and omitted bounded diagnostic progress lines from old invocations are accepted. Old overlap has no proven 60-second ceiling. This supersedes the historical global prebridge-retirement/provider-support prerequisite; no support contact, cancellation, forced stop, credential or security change is authorized.
 

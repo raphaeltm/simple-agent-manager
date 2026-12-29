@@ -38,8 +38,15 @@ Finished, but not in a release when this was written.
 **Updating from a version before v2026.12.28?** First check the Cloudflare token permission
 [in this cycle's section](#for-self-hosters--admins-1).
 
-There are no new secrets, and no setting you have to change. The update runs one database migration by itself. The
+There are no new secrets, and no setting you have to change. The update runs its database migrations by itself. The
 VM agent changed, so running VMs are replaced as they become idle.
+
+- **SAM tool calls in a quick burst no longer fail.** Until now an installation counted SAM tool calls
+  in KV unless someone ran the **Reliability Storage Activation** workflow by hand, and an agent making
+  more than about ten calls in a few seconds got errors. The update now switches the request counter
+  and workspace boot logs to Durable Object storage by itself, about two minutes after its database
+  migration runs. An installation that already ran the workflow is left exactly as it is, and the
+  workflow is no longer needed.
 
 - **Admins set how much a sleeping chat saves, and for how long.** Two new settings in
   **Admin → Settings**, `sessionSnapshots.saveMaxMb` (256 to 2,048) and `sessionSnapshots.keepDays`
