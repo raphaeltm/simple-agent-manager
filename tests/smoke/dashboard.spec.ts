@@ -3,6 +3,9 @@ import { loginWithToken } from './helpers/auth';
 
 test.describe('Dashboard', () => {
   test('loads after token authentication', async ({ context }) => {
+    // The standard command performs the real login once and supplies its native state.
+    // This test checks that the resulting cookie reaches the dashboard in the browser.
+    // Direct spec runs still authenticate here through loginWithToken.
     const page = await loginWithToken(context);
 
     // Should be on the dashboard or redirected to it

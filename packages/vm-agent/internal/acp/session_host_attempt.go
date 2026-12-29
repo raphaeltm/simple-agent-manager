@@ -22,6 +22,8 @@ type PromptCompletionContext struct {
 }
 
 type promptAttempt struct {
+	// invoked is guarded by SessionHost.promptMu; admission alone has not consumed input.
+	invoked              bool
 	id                   uint64
 	credentialGeneration int64
 	credentialReference  string

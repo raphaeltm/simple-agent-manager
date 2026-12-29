@@ -4,19 +4,17 @@ import {
   type ProviderRequestContext,
   throwIfProviderRequestAborted,
 } from '@simple-agent-manager/providers';
-import { type CredentialProvider, type TaskMode } from '@simple-agent-manager/shared';
+import { type CredentialProvider } from '@simple-agent-manager/shared';
 import { type and, eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
 import type { Env } from '../env';
-import { log, serializeError } from '../lib/logger';
+import { log } from '../lib/logger';
 import { getCredentialEncryptionKey } from '../lib/secrets';
-import { createNodeBackendDNSRecord } from './dns';
 import { signCurrentNodeCallbackToken } from './jwt';
 import {
   durableAllocationMayHaveCreated,
-  type DurableNodeAllocation,
   NodeAllocationUncertainError,
   recoverNodeAllocation,
   summarizeProvisioningFailure,
@@ -25,6 +23,7 @@ import {
   assertNodeAllocationPlanCurrent,
   type NodeAllocationPlanRole,
 } from './node-allocation-validation';
+import { recordedDockerMode, resolveNewNodeDockerMode } from './node-docker-mode';
 import { createNodeProviderVm } from './node-provider-create-attempt';
 import {
   buildNodeProviderLabels,
@@ -39,14 +38,28 @@ import {
   d1WriteChanged,
   isProviderCreateRejectedBeforeVmIdentity,
   providerIdentityRecordPredicate,
-  truncateNodeErrorMessage,
 } from './node-provisioning-predicates';
 import {
-  cleanupCreatedVmAfterProvisioningRace,
-  deleteCreatedProviderVmDirectly,
-} from './node-provisioning-race-cleanup';
+  createBackendDns,
+  type CreatedNodeVm,
+  publishAwaitingIp,
+  publishRunning,
+  revokeCreatedVmIfAuthorityChanged,
+} from './node-provisioning-publish';
+import { cleanupCreatedVmAfterProvisioningRace } from './node-provisioning-race-cleanup';
 export { resolveHetznerBaseImageOverride } from './node-provisioning-image';
 import { prepareNodeTunnelIngress } from './node-provisioning-ingress';
+import {
+  type DeploymentProvisionContext,
+  provisionAuthorityProjectId,
+  type ProvisionNodeOptions,
+  type ProvisionTaskContext,
+} from './node-provisioning-types';
+export type {
+  DeploymentProvisionContext,
+  ProvisionNodeOptions,
+  ProvisionTaskContext,
+} from './node-provisioning-types';
 import { recordRejectedAllocationAbsence } from './node-rejection-proof';
 import { resolveNewManagedNodeTransport } from './node-transport-default';
 import { nodeTransportExtension } from './node-transport-extension';
@@ -61,57 +74,6 @@ import {
   assertNativePlanConcrete,
   observedHardwareDbValues,
 } from './runtime-allocation';
-import { deleteNodeResourcesStrict } from './strict-node-deletion';
-
-/** Optional task context for cloud-init (enables message reporter on VM). */
-export interface ProvisionTaskContext {
-  projectId: string;
-  chatSessionId: string;
-  taskId: string;
-  taskMode?: TaskMode;
-}
-
-/** Deployment node context for cloud-init (sets role=deployment + environmentId). */
-export interface DeploymentProvisionContext {
-  environmentId: string;
-  projectId?: string | null;
-}
-
-export interface ProvisionNodeOptions {
-  /**
-   * When true, re-throw provider failures (preserving `ProviderError.category` and
-   * `providerCode`) instead of silently writing a `status:'error'` node row and
-   * returning. The TaskRunner size-fallback descent loop sets this so it can branch
-   * on the error category (capacity → descend; anything else → fail fast).
-   *
-   * On a `transient_capacity` failure this also DELETES the failed node row before
-   * throwing, so failed size attempts leave no orphaned `error` rows. Non-capacity
-   * failures keep the existing `status:'error'` row before re-throwing.
-   *
-   * Legacy callers omit this and retain the original swallow-and-record behavior.
-   */
-  rethrowProviderError?: boolean;
-  /** Persist caller recovery intent before removing a proven pre-identity rejection. */
-  beforeRejectedNodeDelete?: () => Promise<void>;
-  /** Durable direct allocation owner: retries reconcile this nonce, never repeat an uncertain POST. */
-  durableAllocation?: DurableNodeAllocation;
-  /** Explicit lifecycle cancellation for provider work; detached HTTP callers omit this. */
-  signal?: AbortSignal;
-  /** Fail-closed recovery-authority check at the provider allocation boundary. */
-  assertExternalMutationAuthority?: () => Promise<void>;
-  /** Project context used for placement-authority checks when no taskContext exists. */
-  authorityProjectId?: string | null;
-}
-
-function provisionAuthorityProjectId(
-  taskContext: ProvisionTaskContext | undefined,
-  options: ProvisionNodeOptions | undefined,
-  deploymentContext: DeploymentProvisionContext | undefined
-): string | null {
-  return (
-    taskContext?.projectId ?? options?.authorityProjectId ?? deploymentContext?.projectId ?? null
-  );
-}
 
 export async function provisionNode(
   nodeId: string,
@@ -179,10 +141,14 @@ export async function provisionNode(
     // A resumed allocation keeps the transport its (possibly already created) VM was
     // booted with; only a new incarnation reads the installation's current choice.
     let transport = node.transport === 'vm-public-dns' ? null : node.transport;
+    // The Docker mode follows the same rule as the transport.
+    let dockerMode = recordedDockerMode(node.dockerMode);
     if (!resuming) {
       const { id, userId, runtime, nodeClass, nodeRole } = node;
       const newNode = { id, userId, runtime, nodeClass, nodeRole };
       transport = await resolveNewManagedNodeTransport(env, newNode, options?.signal);
+      const role = deploymentContext ? 'deployment' : nodeRole;
+      dockerMode = await resolveNewNodeDockerMode(env, { ...newNode, nodeRole: role });
     }
     if (!resuming)
       await assertNodeAllocationPlanCurrent(
@@ -240,6 +206,9 @@ export async function provisionNode(
             node.placementCredentialFingerprint,
           runtimeIncarnationId: provisioningRuntimeIncarnationId,
           transport: transport ?? 'vm-public-dns',
+          dockerMode, // a new VM: the previous one's report says nothing about it
+          dockerModeApplied: null,
+          dockerModeProblem: null,
           tunnelId: null,
           tunnelName: null,
           cleanupRetirementSourcesJson: null,
@@ -283,6 +252,7 @@ export async function provisionNode(
       deploymentContext,
       tunnel,
       renderCloudInit: ingress.renderCloudInit,
+      dockerMode,
     });
 
     if (!validateCloudInitSize(cloudInit)) {
@@ -442,51 +412,23 @@ export async function provisionNode(
       });
       throw new Error('Node lifecycle changed before provider identity could be recorded');
     }
-    try {
-      if (['destroying', 'deleted', 'stopped'].includes(node.status))
-        throw new Error('Node allocation was cancelled');
-      await assertNodeAllocationPlanCurrent(
-        env,
-        node.id,
-        node.userId,
-        authorityProjectId,
-        authorityRole
-      );
-      await options?.assertExternalMutationAuthority?.();
-    } catch (authorityErr) {
-      log.error('node_provisioning.authority_revoked_after_create', {
-        nodeId: node.id,
-        providerInstanceId: vm.id,
-        ...serializeError(authorityErr),
-      });
-      try {
-        await deleteNodeResourcesStrict(node.id, node.userId, env, {
-          cleanupDns: false,
-          providerRequestContext: publishContext,
-          expectedRuntime: {
-            userId: node.userId,
-            runtime: node.runtime,
-            providerInstanceId: vm.id,
-            runtimeIncarnationId: provisioningRuntimeIncarnationId,
-          },
-        });
-      } catch (cleanupErr) {
-        log.error('node_provisioning.authority_revoked_cleanup_failed', {
-          nodeId: node.id,
-          providerInstanceId: vm.id,
-          ...serializeError(cleanupErr),
-        });
-        await deleteCreatedProviderVmDirectly({
-          env,
-          runtimeIncarnationId: provisioningRuntimeIncarnationId,
-          provider,
-          providerInstanceId: vm.id,
-          nodeId: node.id,
-          providerContext: publishContext,
-        });
-      }
-      throw authorityErr;
-    }
+    const created: CreatedNodeVm = {
+      db,
+      env,
+      node,
+      vm,
+      provider,
+      providerResult,
+      attributionUserId,
+      attributionProjectId,
+      runtimeIncarnationId: provisioningRuntimeIncarnationId,
+      publishContext,
+    };
+    await revokeCreatedVmIfAuthorityChanged(created, {
+      projectId: authorityProjectId,
+      role: authorityRole,
+      assertExternalMutationAuthority: options?.assertExternalMutationAuthority,
+    });
 
     // Scaleway allocates IPs asynchronously after boot — vm.ip will be empty.
     // Store the provider instance ID and mark as pending-ip; heartbeat backfill
@@ -500,100 +442,16 @@ export async function provisionNode(
         nodeId: node.id,
         providerInstanceId: vm.id,
       });
-      const awaitingIpUpdate = await db
-        .update(schema.nodes)
-        .set({
-          cloudProvider: providerResult.providerName,
-          credentialSource: providerResult.credentialSource,
-          credentialAttributionUserId: attributionUserId,
-          credentialAttributionProjectId:
-            providerResult.credentialSource === 'project' ? attributionProjectId : null,
-          credentialAttributionSource: providerResult.credentialSource,
-          providerInstanceId: vm.id,
-          ...observedHardwareDbValues(vm),
-          runtimeTerminationConfirmedAt: null,
-          status: 'creating',
-          errorMessage: 'Awaiting IP allocation — will be set on first heartbeat',
-          updatedAt: new Date().toISOString(),
-          cleanupBlockedSince: null,
-          cleanupBlockedReason: null,
-          cleanupBlockedAlertedAt: null,
-        })
-        .where(creatingProvisioningPredicate(node, provisioningRuntimeIncarnationId, vm.id))
-        .run();
-      if (!d1WriteChanged(awaitingIpUpdate)) {
-        await cleanupCreatedVmAfterProvisioningRace({
-          node,
-          env,
-          provider,
-          providerInstanceId: vm.id,
-          runtimeIncarnationId: provisioningRuntimeIncarnationId,
-          providerContext: publishContext,
-        });
-        throw new Error('Node lifecycle changed before pending-IP state could be published');
-      }
+      await publishAwaitingIp(created);
       throwIfProviderRequestAborted(publishContext);
       return { allocationConfirmed: true };
     }
 
-    let backendDnsRecordId: string | null = null;
-    let dnsErrorMessage: string | null = null;
-    if (!tunnelIngress) {
-      try {
-        backendDnsRecordId = durable
-          ? await createNodeBackendDNSRecord(node.id, vm.ip, env, providerContext?.signal, true)
-          : await createNodeBackendDNSRecord(node.id, vm.ip, env);
-      } catch (dnsErr) {
-        // The DNS create stays on the attempt's deadline: a lost response is cut and adopted
-        // exactly on replay (createNodeBackendDNSRecord recoverExisting). Tunnel nodes skip it.
-        throwIfProviderRequestAborted(providerContext);
-        log.error('node_provisioning.dns_record_failed', {
-          nodeId: node.id,
-          ...serializeError(dnsErr),
-        });
-        dnsErrorMessage = dnsErr instanceof Error ? dnsErr.message : String(dnsErr);
-      }
-    }
-
+    const dns = tunnelIngress
+      ? { backendDnsRecordId: null, dnsErrorMessage: null }
+      : await createBackendDns(created, !!durable, providerContext);
     throwIfProviderRequestAborted(publishContext);
-    const finalUpdate = await db
-      .update(schema.nodes)
-      .set({
-        cloudProvider: providerResult.providerName,
-        credentialSource: providerResult.credentialSource,
-        credentialAttributionUserId: attributionUserId,
-        credentialAttributionProjectId:
-          providerResult.credentialSource === 'project' ? attributionProjectId : null,
-        credentialAttributionSource: providerResult.credentialSource,
-        providerInstanceId: vm.id,
-        ...observedHardwareDbValues(vm),
-        runtimeTerminationConfirmedAt: null,
-        ipAddress: vm.ip || null,
-        backendDnsRecordId,
-        status: dnsErrorMessage ? 'error' : 'running',
-        healthStatus: dnsErrorMessage ? 'unhealthy' : 'stale',
-        errorMessage: dnsErrorMessage
-          ? truncateNodeErrorMessage(`Backend DNS record creation failed: ${dnsErrorMessage}`)
-          : null,
-        updatedAt: new Date().toISOString(),
-        cleanupBlockedSince: null,
-        cleanupBlockedReason: null,
-        cleanupBlockedAlertedAt: null,
-      })
-      .where(creatingProvisioningPredicate(node, provisioningRuntimeIncarnationId, vm.id))
-      .run();
-    if (!d1WriteChanged(finalUpdate)) {
-      await cleanupCreatedVmAfterProvisioningRace({
-        node,
-        env,
-        provider,
-        providerInstanceId: vm.id,
-        runtimeIncarnationId: provisioningRuntimeIncarnationId,
-        backendDnsRecordId,
-        providerContext: publishContext,
-      });
-      throw new Error('Node lifecycle changed before running state could be published');
-    }
+    await publishRunning(created, dns);
     throwIfProviderRequestAborted(publishContext);
     return { allocationConfirmed: true };
   } catch (err) {
