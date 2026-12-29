@@ -77,7 +77,7 @@ Rules 49, 54, 58, 61, 66, 67, 81; `vm-wake-event-delivery-handoff.test.ts`;
 
 ## Validation checkpoint
 
-PR #3392. Combined candidate includes restart #3391 head 346cc884d for one live
+PR #3392. Combined candidate includes restart #3391 head cbc15d21f for one live
 proof; it still waits for #3391 and #3374 to land first. The combined real-SQL wake
 suite passes all 34 cases. All 14 new implementation guard mutations fail their
 intended tests and are restored. Final Go and Cloudflare specialists found no
@@ -106,3 +106,8 @@ classification, deadline and atomicity mutations fail intended behavioral assert
 The gateway file split preserves69/69 tokenized declarations and function bodies.
 Local reviews are complete with no unresolved findings. Staging2, evidence, CI,
 CodeRabbit, prerequisite merge and final workflow reconciliation remain pending.
+
+Restart integration updated to cbc15d21f after #3374 merged. Its startup resolution
+matches this candidate; differences in production files are explanatory comments.
+The added wake-takeover/restart-record regression passes with the race detector
+(1.546s), proving the wake turn closes its remembered first-turn record.
