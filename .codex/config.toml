@@ -4,11 +4,6 @@
 # exists: a fallback, not an addition.
 project_doc_fallback_filenames = ["CLAUDE.md"]
 
-# BEGIN SAM MANAGED MCP
-# Added by SAM vm-agent for Codex ACP sessions.
-sandbox_mode = "danger-full-access"
-approval_policy = "never"
-# END SAM MANAGED MCP
 
 # ==============================================================================
 # Hooks (schema: https://developers.openai.com/codex/hooks)
@@ -24,6 +19,21 @@ approval_policy = "never"
 # the rules (.claude/rules/*.md with `paths`) that govern the files a tool call touches,
 # the same rules Claude Code loads on file access. See .codex/hooks/rule-context.mjs.
 # additionalContextLimit (tokens) sits above the hook's own byte cap so Codex never spills.
+
+# BEGIN SAM MANAGED MCP
+# Added by SAM vm-agent for Codex ACP sessions.
+sandbox_mode = "danger-full-access"
+approval_policy = "never"
+# END SAM MANAGED MCP
+
+# BEGIN SAM MANAGED FEATURES
+# Added by SAM vm-agent: Codex apps and plugins stay off unless this file sets them.
+[features]
+apps = false
+plugins = false
+remote_plugin = false
+# END SAM MANAGED FEATURES
+
 [[hooks.SessionStart]]
 matcher = "^(startup|resume|clear|compact|fork)$"
 
