@@ -98,7 +98,14 @@ func newConfinementFixture(t *testing.T, runtime confinementRuntime) confinement
 			t.Skipf("%s is required: %v", bin, err)
 		}
 	}
-	root := t.TempDir()
+	// The working tree sits in a folder of its own, as on a Mac (chats/<n>/work), so a test can
+	// replace a folder above it. The temporary directory is resolved: the agent is told a path
+	// with no link in it.
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, "chat")
 	repo := filepath.Join(root, "repo")
 	outside := filepath.Join(root, "outside")
 	for _, dir := range []string{filepath.Join(repo, "sub"), filepath.Join(repo, "vendor", "lib", ".git"), outside} {
@@ -161,6 +168,10 @@ func newConfinementFixture(t *testing.T, runtime confinementRuntime) confinement
 		FileRawTimeout:       10 * time.Second,
 		FileDownloadTimeout:  10 * time.Second,
 		FileDownloadMaxBytes: 1 << 20,
+		// Uploads, for the path-operand tests in file_path_operand_test.go.
+		FileUploadMaxBytes:      1 << 20,
+		FileUploadBatchMaxBytes: 1 << 20,
+		FileUploadTimeout:       10 * time.Second,
 	}
 	workspace := &WorkspaceRuntime{
 		ID:               confinementWorkspaceID,
@@ -192,6 +203,7 @@ func newConfinementFixture(t *testing.T, runtime confinementRuntime) confinement
 		sessionManager:  sm,
 		workspaces:      map[string]*WorkspaceRuntime{confinementWorkspaceID: workspace},
 		workspaceEvents: map[string][]EventRecord{},
+		worktreeCache:   map[string]cachedWorktreeList{},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /workspaces/{workspaceId}/git/status", s.handleGitStatus)
@@ -201,6 +213,7 @@ func newConfinementFixture(t *testing.T, runtime confinementRuntime) confinement
 	mux.HandleFunc("GET /workspaces/{workspaceId}/files/find", s.handleFileFind)
 	mux.HandleFunc("GET /workspaces/{workspaceId}/files/raw", s.handleFileRaw)
 	mux.HandleFunc("GET /workspaces/{workspaceId}/files/download", s.handleFileDownload)
+	mux.HandleFunc("POST /workspaces/{workspaceId}/files/upload", s.handleFileUpload)
 	fixture.handler = mux
 	return fixture
 }
@@ -337,6 +350,39 @@ func TestConfinedReadsRefuseEveryPathOutOfTheWorkingTree(t *testing.T) {
 					t.Fatalf("listing %q: status %d, want 404: %s", path, rec.Code, bodyOf(t, rec))
 				}
 			})
+		}
+	})
+}
+
+// A symlink inside the working tree that points into .git, to a file or to the directory, is
+// refused like a direct .git path: the check applies to the resolved target, not the name asked
+// for. A symlink to an ordinary file in the tree still reads.
+func TestConfinedReadsRefuseASymlinkIntoGit(t *testing.T) {
+	forEachConfinementRuntime(t, func(t *testing.T, f confinementFixture) {
+		for target, name := range map[string]string{
+			".git/sam-test-marker":   "git-file-link",
+			".git":                   "git-dir-link",
+			"vendor/lib/.git/config": "nested-git-link",
+		} {
+			if err := os.Symlink(target, filepath.Join(f.repo, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, endpoint := range []string{"files/raw", "files/download", "git/file"} {
+			for _, path := range []string{"git-file-link", "git-dir-link/sam-test-marker", "nested-git-link"} {
+				rec := f.get(t, endpoint, confined(map[string]string{"path": path}))
+				if body := bodyOf(t, rec); rec.Code != http.StatusNotFound || strings.Contains(body, "inside .git") {
+					t.Errorf("%s %q: status %d, want 404 without content: %s", endpoint, path, rec.Code, body)
+				}
+			}
+		}
+		if rec := f.get(t, "files/list", confined(map[string]string{"path": "git-dir-link"})); rec.Code != http.StatusNotFound {
+			t.Errorf("listing git-dir-link: status %d, want 404: %s", rec.Code, bodyOf(t, rec))
+		}
+		// Control: a link that stays inside the tree, outside .git, still reads.
+		rec := f.get(t, "files/raw", confined(map[string]string{"path": "inside-link"}))
+		if body := bodyOf(t, rec); rec.Code != http.StatusOK || !strings.Contains(body, "inside") {
+			t.Fatalf("files/raw inside-link: %d %s", rec.Code, body)
 		}
 	})
 }

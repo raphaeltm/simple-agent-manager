@@ -591,7 +591,7 @@ lifecycleRoutes.post('/:id/ready', async (c) => {
 lifecycleRoutes.post('/:id/provisioning-failed', async (c) => {
   const workspaceId = c.req.param('id');
   const db = drizzle(c.env.DATABASE, { schema });
-  await verifyWorkspaceCallbackAuth(c, workspaceId);
+  const callbackGeneration = await verifyWorkspaceCallbackAuth(c, workspaceId);
 
   const body = await parseOptionalBody(c.req.raw, WorkspaceErrorSchema, {});
   const providedMessage = typeof body.errorMessage === 'string' ? body.errorMessage.trim() : '';
@@ -601,7 +601,8 @@ lifecycleRoutes.post('/:id/provisioning-failed', async (c) => {
     c.env,
     workspaceId,
     'provisioning_failed',
-    WORKSPACE_CALLBACK_PROVISIONING_FAILURE_STATUSES
+    WORKSPACE_CALLBACK_PROVISIONING_FAILURE_STATUSES,
+    callbackGeneration
   );
 
   // An error callback retry still performs an exact CAS. This keeps DO

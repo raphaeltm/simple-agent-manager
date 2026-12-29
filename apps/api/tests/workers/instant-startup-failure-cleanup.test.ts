@@ -592,6 +592,9 @@ describe('Instant fresh startup failure callback', () => {
                   }
                   return target.proxyHttp(request);
                 };
+              // This runtime has no SAM tools record, like an object from before that feature; its
+              // agent answers the capability question without the internal address.
+              if (property === 'proxyHttpNoWake') return async () => Response.json({});
               const value = Reflect.get(target, property);
               return typeof value === 'function'
                 ? (...args: unknown[]) => Reflect.apply(value, target, args)

@@ -13,11 +13,16 @@ import {
 import { commitContainerWakeFromSleep } from '../services/container-wake-commit';
 import { loadInstantRestoreWorkspace } from '../services/instant-restore-workspace';
 import {
+  capabilityAdvertisesSamToolsLocalAddress,
+  isInstantSamToolsLocalAddressSwitchEnabled,
+} from '../services/instant-sam-tools-local-address';
+import {
   instantFailedRestoreStart,
   instantRecoveryPointStart,
   instantTranscriptFallbackStart,
 } from '../services/instant-transcript-fallback';
 import { signCallbackToken, signNodeCallbackToken, signNodeManagementToken } from '../services/jwt';
+import { getNodeAgentBackgroundRequestTimeoutMs } from '../services/node-agent';
 import {
   findSessionRecoverySourceTaskGuardRefusal,
   SessionRecoveryAuthorityRevokedError,
@@ -40,6 +45,7 @@ import {
 } from './vm-agent-container-active-work';
 import { loadLiveAgentResumeAuthority } from './vm-agent-container-agent-resume';
 import { startWithBootstrapRetry } from './vm-agent-container-bootstrap';
+import { vmAgentAnswers } from './vm-agent-container-health';
 import {
   inspectStoredVmAgentContainerLifecycle,
   type VmAgentContainerLifecycleInspection,
@@ -78,6 +84,14 @@ import {
   runtimeRecoveryResponse as recoveryResponse,
   runtimeResultResponse as resultResponse,
 } from './vm-agent-container-runtime';
+import {
+  handleSamToolsOutboundForContainer,
+  hasSamToolsAuth,
+  recordSamToolsAuth,
+  resetSamToolsAuth,
+  SAM_TOOLS_AUTH_KEY,
+  samToolsLoopbackFrom,
+} from './vm-agent-container-sam-tools-forward';
 import {
   assertStartupSleepAdmission,
   type StartupSleepStopInput,
@@ -175,6 +189,7 @@ export class VmAgentContainer extends Container<Env> {
       await this.ctx.storage.delete(ACTIVE_WORK_KEY);
       await this.ctx.storage.delete(RECOVERY_STATE_KEY);
       await this.ctx.storage.delete(SOURCE_TASK_WAKE_GUARD_KEY);
+      await this.ctx.storage.delete(SAM_TOOLS_AUTH_KEY);
       await this.clearKeepaliveSchedule();
 
       try {
@@ -403,16 +418,35 @@ export class VmAgentContainer extends Container<Env> {
     return this.ensureAwake();
   }
 
+  /**
+   * A caller stopped waiting for its request. Its limit says how long that caller could wait, not
+   * whether the container is alive, so ask the vm-agent before retiring a runtime that may only be
+   * busy. The request itself keeps running, and the caller gets its own timeout error.
+   */
   async markRequestInterrupted(input: {
     method: string;
     errorName: string;
   }): Promise<VmAgentContainerRecoveryResult> {
+    let answers = false;
     const mutating = !['GET', 'HEAD', 'OPTIONS'].includes(input.method.toUpperCase());
     const state = await this.beginUnexpectedRecovery({
       trigger: 'request',
       cause: { kind: 'transport_interrupted', errorName: input.errorName },
       promptDisposition: mutating ? 'manual_retry' : 'none',
+      unless: async () => {
+        answers = await vmAgentAnswers(
+          this.ctx.container,
+          this.defaultPort,
+          getNodeAgentBackgroundRequestTimeoutMs(this.env)
+        );
+        if (answers) return true;
+        // Sleep does not take the lifecycle lock, so it can begin while the agent is asked.
+        // As in onStop and onError, a container put to sleep has nothing to recover.
+        const status = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
+        return status === 'sleeping' || status === 'sleep-preparing';
+      },
     });
+    if (answers) return { ok: true, status: 'running' };
     if (!state) {
       const status = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
       if (status === 'stopped' || status === 'stopping') {
@@ -487,6 +521,7 @@ export class VmAgentContainer extends Container<Env> {
       await this.ctx.storage.put('lifecycleStatus', 'stopping' satisfies LifecycleStatus);
       await this.ctx.storage.delete(RECOVERY_STATE_KEY);
       await this.ctx.storage.delete(SOURCE_TASK_WAKE_GUARD_KEY);
+      await this.ctx.storage.delete(SAM_TOOLS_AUTH_KEY);
     });
     await this.destroy();
   }
@@ -514,6 +549,52 @@ export class VmAgentContainer extends Container<Env> {
 
   async renewActiveWorkKeepalive(): Promise<void> {
     await renewActiveWork(this.activeWorkRuntime());
+  }
+
+  /**
+   * Record the real SAM tools token of a session SAM is about to create in this container, so the
+   * outbound interception handler can attach it without the token ever entering the container.
+   * Called by the control plane; a wake records its own fresh token (`resetSamToolsAuth`).
+   */
+  async recordSamToolsAuth(agentSessionId: string, token: string): Promise<void> {
+    await recordSamToolsAuth(this.ctx.storage, agentSessionId, token);
+  }
+
+  /** Whether this container's sessions already reach SAM's tools through the internal address. */
+  async holdsSamToolsAuth(): Promise<boolean> {
+    return hasSamToolsAuth(this.ctx.storage);
+  }
+
+  /**
+   * Handle an intercepted Instant SAM tools request (`http://sam-tools.internal/s/<id>/mcp`):
+   * validate the address's session id against those recorded for this container, attach the
+   * token, and forward to the real control-plane MCP surface. See
+   * `vm-agent-container-sam-tools-forward.ts`.
+   */
+  async handleSamToolsOutbound(request: Request): Promise<Response> {
+    const startedAt = Date.now();
+    const result = await handleSamToolsOutboundForContainer(
+      request,
+      this.ctx.storage,
+      this.env.BASE_DOMAIN,
+      samToolsLoopbackFrom(this.ctx.exports)
+    );
+    // Identifiers only: never the token, headers or body.
+    const fields = {
+      containerId: this.ctx.id.toString(),
+      containerName: this.ctx.id.name ?? null,
+      outcome: result.outcome,
+      requestedSessionId: result.requestedSessionId,
+      method: request.method,
+      status: result.response.status,
+      headersMs: Date.now() - startedAt,
+    };
+    if (result.outcome === 'forwarded') {
+      log.info('sam_tools.outbound_forwarded', fields);
+    } else {
+      log.warn('sam_tools.outbound_refused', fields);
+    }
+    return result.response;
   }
 
   override async onStart(): Promise<void> {
@@ -851,6 +932,8 @@ export class VmAgentContainer extends Container<Env> {
     trigger: RuntimeRecoveryTrigger;
     cause: RuntimeRecoveryCause;
     promptDisposition: RuntimeRecoveryState['promptDisposition'];
+    /** Asked under the lifecycle lock, once no recovery is known to be in progress. */
+    unless?: () => Promise<boolean>;
   }): Promise<RuntimeRecoveryState | null> {
     return this.withLifecycleLock(async () => {
       const lifecycle = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
@@ -874,6 +957,7 @@ export class VmAgentContainer extends Container<Env> {
         }
         return existing;
       }
+      if (await input.unless?.()) return null;
 
       const config = await this.ctx.storage.get<VmAgentContainerLaunchConfig>('launchConfig');
       if (!config) return null;
@@ -946,6 +1030,10 @@ export class VmAgentContainer extends Container<Env> {
     }
     if (!context) return this.degradeRecovery(recovery, 'unexpected');
     const target = toRuntimeRecoveryTarget(config, context);
+    // Read before the start: SAM already sent the internal address to a container that is still
+    // running with a recorded token. A new container has to say itself that it takes one.
+    const runningOnInternalAddress =
+      this.ctx.container?.running === true && (await hasSamToolsAuth(this.ctx.storage));
 
     try {
       // The generations persistRuntimeRecovering rotated for this runtime: the previous
@@ -1003,7 +1091,15 @@ export class VmAgentContainer extends Container<Env> {
       if (!capabilityResponse.ok) {
         return this.degradeRecovery(restoring, 'restore_http', target, capabilityResponse.status);
       }
-      assertSessionRuntimeContractCapability(await capabilityResponse.json());
+      const capabilities = await capabilityResponse.json();
+      assertSessionRuntimeContractCapability(capabilities);
+      // Wake the SAM tools through the token-less internal address only when the kill switch is on
+      // AND this live container (which may predate the capability during a rollout) advertises it,
+      // or was already sent it before this recovery. Both halves are re-evaluated here against this
+      // exact container, never assumed from a deploy.
+      const samToolsInternalAddress =
+        (runningOnInternalAddress || capabilityAdvertisesSamToolsLocalAddress(capabilities)) &&
+        (await isInstantSamToolsLocalAddressSwitchEnabled(this.env));
       await this.assertSourceTaskGuard(sourceTaskGuard);
       const restoreWorkspace = await loadInstantRestoreWorkspace(this.env, {
         workspaceId: config.workspaceId,
@@ -1044,7 +1140,18 @@ export class VmAgentContainer extends Container<Env> {
         agentSessionId: context.agentSessionId,
         runtimeContract: context.runtimeContract,
         callbackGeneration: context.workspaceCallbackGeneration,
+        samToolsInternalAddress,
       });
+      // Record the fresh token to this container's own DO storage BEFORE the agent session is
+      // created, so the outbound interception handler can attach it to the token-less internal
+      // address the moment the woken agent makes its first SAM tools call. The real token never
+      // enters the container.
+      await resetSamToolsAuth(
+        this.ctx.storage,
+        samToolsInternalAddress
+          ? { agentSessionId: context.agentSessionId, token: restoreMcp.token }
+          : null
+      );
       // A fresh Instant process has no session MCP map or SQLite credentials.
       // Reuse authenticated session creation without starting a new agent context.
       await this.assertSourceTaskGuard(sourceTaskGuard);

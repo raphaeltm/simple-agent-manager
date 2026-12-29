@@ -356,44 +356,68 @@ export async function checkMcpRateLimit(
   const now = Math.floor(Date.now() / 1000);
   const windowStart = Math.floor(now / windowSeconds) * windowSeconds;
   const resetAt = windowStart + windowSeconds;
-  // Pin the window before awaiting shared configuration. A request that saw no
-  // future activation can never resume in a different, DO-owned window.
-  const activation = await readStorageActivation(env.DATABASE);
-  if (activation && activation.windowSeconds !== windowSeconds)
-    throw new Error('MCP rate window differs from shared activation');
-  const cutover = activation?.rateCutoverAt ?? null;
-  if (cutover !== null && windowStart >= cutover) {
-    if (!env.MCP_RATE_COUNTER) throw new Error('MCP_RATE_COUNTER binding required after cutover');
-    const stub = env.MCP_RATE_COUNTER.get(
-      env.MCP_RATE_COUNTER.idFromName(taskId)
-    ) as DurableObjectStub<McpRateCounter>;
-    return stub.consume(windowStart, resetAt, limit);
+  // Every failure below refuses the call with a 500. Record which step failed and
+  // for whom, so "every tool call fails" is diagnosable from stored logs alone.
+  let stage: 'activation_read' | 'durable_counter' | 'kv_counter' = 'activation_read';
+  let rateCutoverAt: number | null = null;
+  try {
+    return await consumeMcpRate();
+  } catch (err) {
+    log.error('mcp.rate_limit_check_failed', {
+      rateLimitKey: taskId,
+      stage,
+      windowStart,
+      windowSeconds,
+      rateCutoverAt,
+      action: 'refused_500',
+      error: err instanceof Error ? err.message : String(err),
+    });
+    throw err;
   }
-  const key = `ratelimit:mcp:${taskId}:${windowStart}`;
 
-  const existing = await kv.get<{ count: number; windowStart: number }>(key, 'json');
+  async function consumeMcpRate(): ReturnType<typeof checkMcpRateLimit> {
+    // Pin the window before awaiting shared configuration. A request that saw no
+    // future activation can never resume in a different, DO-owned window.
+    const activation = await readStorageActivation(env.DATABASE);
+    if (activation && activation.windowSeconds !== windowSeconds)
+      throw new Error('MCP rate window differs from shared activation');
+    const cutover = activation?.rateCutoverAt ?? null;
+    rateCutoverAt = cutover;
+    if (cutover !== null && windowStart >= cutover) {
+      stage = 'durable_counter';
+      if (!env.MCP_RATE_COUNTER) throw new Error('MCP_RATE_COUNTER binding required after cutover');
+      const stub = env.MCP_RATE_COUNTER.get(
+        env.MCP_RATE_COUNTER.idFromName(taskId)
+      ) as DurableObjectStub<McpRateCounter>;
+      return stub.consume(windowStart, resetAt, limit);
+    }
+    stage = 'kv_counter';
+    const key = `ratelimit:mcp:${taskId}:${windowStart}`;
 
-  if (!existing || existing.windowStart !== windowStart) {
-    await kv.put(key, JSON.stringify({ count: 1, windowStart }), {
+    const existing = await kv.get<{ count: number; windowStart: number }>(key, 'json');
+
+    if (!existing || existing.windowStart !== windowStart) {
+      await kv.put(key, JSON.stringify({ count: 1, windowStart }), {
+        expirationTtl: windowSeconds + 60,
+      });
+      return { allowed: true, remaining: limit - 1, resetAt };
+    }
+
+    const newCount = existing.count + 1;
+    const allowed = newCount <= limit;
+    const remaining = Math.max(0, limit - newCount);
+
+    await kv.put(key, JSON.stringify({ count: newCount, windowStart }), {
       expirationTtl: windowSeconds + 60,
     });
-    return { allowed: true, remaining: limit - 1, resetAt };
+
+    if (!allowed) {
+      const retryAfter = Math.max(1, resetAt - now);
+      return { allowed: false, remaining: 0, resetAt, retryAfter };
+    }
+
+    return { allowed: true, remaining, resetAt };
   }
-
-  const newCount = existing.count + 1;
-  const allowed = newCount <= limit;
-  const remaining = Math.max(0, limit - newCount);
-
-  await kv.put(key, JSON.stringify({ count: newCount, windowStart }), {
-    expirationTtl: windowSeconds + 60,
-  });
-
-  if (!allowed) {
-    const retryAfter = Math.max(1, resetAt - now);
-    return { allowed: false, remaining: 0, resetAt, retryAfter };
-  }
-
-  return { allowed: true, remaining, resetAt };
 }
 
 // ─── Auth ─────────────────────────────────────────────────────────────────────
