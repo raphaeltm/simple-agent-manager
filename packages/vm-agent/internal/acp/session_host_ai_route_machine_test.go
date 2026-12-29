@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -243,6 +244,11 @@ func (f *machineFixture) assertRouted(t *testing.T, err error, c machineCase) {
 	env := f.lastStartup(t).envVars
 	if strings.Contains(f.agentView(t), fixtureCallbackToken) {
 		t.Fatal("the agent process holds the workspace credential")
+	}
+	// The route is a loopback address, which a proxy the person configured could not reach.
+	exempt := strings.Split(envValue(env, "NO_PROXY"), ",")
+	if !slices.Contains(exempt, "127.0.0.1") || !slices.Contains(exempt, "localhost") {
+		t.Fatalf("a routed start does not exempt loopback from a proxy: NO_PROXY=%q", envValue(env, "NO_PROXY"))
 	}
 	client := &http.Client{Timeout: 10 * time.Second}
 	if c.renews {
