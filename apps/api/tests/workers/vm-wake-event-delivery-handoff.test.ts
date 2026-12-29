@@ -817,6 +817,25 @@ describe('failed restore recovery instructions through every wake producer', () 
     }
   );
 
+  it.each(['peer', 'schedule', 'event', 'person'] as const)(
+    'also warns %s when no files from the last sleep can be recovered',
+    async (kind) => {
+      const run = async (f: DeliveryFixture) => {
+        const { alarm, vm } = await wakeToHeldRestore(f, kind !== 'peer', false);
+        vm.releaseRestore();
+        await alarm;
+        expect(vm.starts()).toHaveLength(1);
+        const instructions = vm.starts()[0]!.body!.injectedInstructions;
+        expect(instructions).toContain('The last sleep saved no files');
+        expect(instructions).toContain('recover_saved_files');
+        expect(instructions).toContain('cannot recover files that were never saved');
+      };
+      if (kind === 'peer') await withEventWakes(run);
+      else if (kind === 'person') await withHumanFollowup(run);
+      else await withAutomatedWake(kind, run);
+    }
+  );
+
   it('adds no failed-restore instructions when the same peer wake restores successfully', async () => {
     await withEventWakes(async (f) => {
       const { alarm, vm } = await wakeToHeldRestore(f);

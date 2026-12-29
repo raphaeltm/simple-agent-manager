@@ -222,9 +222,7 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		host.ConfigureAcpInteractions(body.AcpInteractions)
-		if host.Status() != acp.HostPrompting {
-			host.SetNextPromptNote(body.InjectedInstructions, true)
-		}
+		host.SetNextPromptNote(body.InjectedInstructions, true)
 		observer := s.promptReceiptObserver(workspaceID, sessionID, body.DeliveryID)
 		go s.startAgentWithPromptObserved(host, workspaceID, sessionID, body.AgentType,
 			body.InitialPrompt, "", body.MessageID, observer, startFingerprint)
@@ -240,9 +238,7 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 	// Publish before asynchronous selection can make the host ready. A queued wake message
 	// can win admission before the bootstrap prompt; it must receive these instructions too.
 	// In particular this carries failedRestoreAgentInstructions from the existing API path.
-	if host.Status() != acp.HostPrompting {
-		host.SetNextPromptNote(body.InjectedInstructions, true)
-	}
+	host.SetNextPromptNote(body.InjectedInstructions, true)
 	go s.startAgentWithPrompt(host, workspaceID, sessionID, body.AgentType, body.InitialPrompt, "", startFingerprint)
 
 	writeJSON(w, http.StatusAccepted, map[string]interface{}{

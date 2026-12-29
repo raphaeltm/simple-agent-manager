@@ -15,12 +15,20 @@ type pendingPromptNote struct {
 // gets no prompt of its own, so this is how it learns something about its restored machine. The
 // note is not shown in the chat. Startup instructions also accompany slash commands; optional
 // machine notes retain the default of waiting until after a slash command.
-func (h *SessionHost) SetNextPromptNote(note string, includeCommands ...bool) {
+func (h *SessionHost) SetNextPromptNote(note string, startup ...bool) {
 	if strings.TrimSpace(note) == "" {
 		return
 	}
+	startupInstructions := len(startup) > 0 && startup[0]
+	h.promptMu.Lock()
+	defer h.promptMu.Unlock()
+	// Serialize this check with beginPrompt. A duplicate start must not rearm the note
+	// after the accepted prompt consumes it, before HostPrompting is published.
+	if startupInstructions && h.promptInFlight {
+		return
+	}
 	// A repeated start must not replace the machine warning already awaiting a prompt.
-	pending := &pendingPromptNote{text: note, includeCommands: len(includeCommands) > 0 && includeCommands[0]}
+	pending := &pendingPromptNote{text: note, includeCommands: startupInstructions}
 	h.nextPromptNote.CompareAndSwap(nil, pending)
 }
 

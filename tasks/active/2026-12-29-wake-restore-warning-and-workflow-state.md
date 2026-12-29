@@ -38,18 +38,24 @@ introduces another concurrent state owner.
 
 ## Checklist and acceptance
 
-- [ ] State A1 cause with evidence, or explicitly undetermined; run main's download regression.
-- [ ] Reproduce warning loss through the real entry point; fix the existing path.
-- [ ] Test peer, schedule, event and human wake inputs plus successful-restore control.
-- [ ] Reproduce the report-storage defect and file its separate backlog cause.
-- [ ] Make `.do-state.md` visible to ordinary snapshot staging and keep commit guard effective.
-- [ ] Remove force-add from the snapshot test and prove ignored `.tmp/` stays excluded.
-- [ ] Update repeated guidance, including sleep limits and `.tmp/` loss.
-- [ ] Run context-budget and relevant quality checks; local specialist review.
+- [x] State A1 cause with evidence, or explicitly undetermined; run main's download regression.
+- [x] Reproduce warning loss through the real entry point; fix the existing path.
+- [x] Test peer, schedule, event and human wake inputs plus successful-restore control.
+- [x] Reproduce the report-storage defect and file its separate backlog cause.
+- [x] Make `.do-state.md` visible to ordinary snapshot staging and keep commit guard effective.
+- [x] Remove force-add from the snapshot test and prove ignored `.tmp/` stays excluded.
+- [x] Update repeated guidance, including sleep limits and `.tmp/` loss.
+- [x] Run context-budget and relevant quality checks; local specialist review.
 - [ ] Staging failed-restore peer wake, recover files, annotated MP4 and cleanup.
-- [ ] PR links on both ideas; leave completion until shipped; post-release checks in PR.
+- [x] PR links on both ideas; leave completion until shipped; post-release checks in PR.
 
 ## Evidence
 
 No raw logs, diagnostics, environment values or transcript content belong in this public file.
 Current staging2 reservation starts 2026-12-29 13:27 UTC; reconcile before use.
+
+Local evidence: 9 Workers producer cases (four wake sources with kept and unrecoverable saves,
+plus a successful restore); 32 real kept-save integration tests; native legacy/versioned startup
+and receipt-refusal cases pass with the race detector. Six focused mutations are discriminated,
+including consumption before status publication. Go and test reviewers' findings are addressed;
+documentation review passes. Full repository checks are running; staging remains merge-blocking.

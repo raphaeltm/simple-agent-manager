@@ -87,23 +87,27 @@ func (b *wakeReadyBarrier) ReportInfo(message, _, _ string, _ map[string]interfa
 
 func TestFailedWakeInstructionsReachTheFirstAcceptedPrompt(t *testing.T) {
 	for _, wake := range []string{"peer message", "schedule", "event", "person"} {
-		t.Run(wake, func(t *testing.T) { testWakeFirstPrompt(t, wake, false) })
+		t.Run(wake, func(t *testing.T) { testWakeFirstPrompt(t, wake, false, false) })
 	}
 }
 
+func TestFailedWakeInstructionsThroughVersionedStart(t *testing.T) {
+	testWakeFirstPrompt(t, "peer message", false, true)
+}
+
 func TestSuccessfulWakeAddsNoFailureInstructions(t *testing.T) {
-	testWakeFirstPrompt(t, "person", true)
+	testWakeFirstPrompt(t, "person", true, false)
 }
 
 func TestFailedWakeInstructionsSurviveARefusedReceiptClaim(t *testing.T) {
-	testWakeFirstPrompt(t, "claim refused", false)
+	testWakeFirstPrompt(t, "claim refused", false, false)
 }
 
 func TestFailedWakeInstructionsAlsoAccompanyAHumanCommand(t *testing.T) {
-	testWakeFirstPrompt(t, "/status", false)
+	testWakeFirstPrompt(t, "/status", false, false)
 }
 
-func testWakeFirstPrompt(t *testing.T, wake string, restored bool) {
+func testWakeFirstPrompt(t *testing.T, wake string, restored, versioned bool) {
 	t.Helper()
 	modelPrompts := make(chan json.RawMessage, 4)
 	releaseModel := make(chan struct{})
@@ -132,6 +136,9 @@ func testWakeFirstPrompt(t *testing.T, wake string, restored bool) {
 	}})
 	s := f.server
 	var receiptDB *sql.DB
+	if versioned {
+		initializeEvictionTestStore(t, s)
+	}
 	if wake == "claim refused" {
 		path := initializeEvictionTestStore(t, s)
 		var err error
@@ -140,6 +147,9 @@ func testWakeFirstPrompt(t *testing.T, wake string, restored bool) {
 			t.Fatal(err)
 		}
 		defer receiptDB.Close()
+		if _, err = receiptDB.Exec(`PRAGMA busy_timeout = 5000`); err != nil {
+			t.Fatal(err)
+		}
 		if _, err = receiptDB.Exec(`CREATE TRIGGER refuse_claim BEFORE UPDATE OF state ON prompt_delivery_receipts WHEN NEW.state = 'in_flight' BEGIN SELECT RAISE(FAIL, 'test claim refusal'); END`); err != nil {
 			t.Fatal(err)
 		}
@@ -174,7 +184,11 @@ func testWakeFirstPrompt(t *testing.T, wake string, restored bool) {
 		unblock := func() { once.Do(func() { close(barrier.release) }) }
 		t.Cleanup(unblock)
 		// The API generation of this block is covered through the real TaskRunner wake tests.
-		response = nodeManagementPOST(t, s, s.handleStartAgentSession, "workspace-1", "agent-1", "/workspaces/workspace-1/agent-sessions/agent-1/start", map[string]any{"agentType": "openai-codex", "initialPrompt": "Read the saved transcript and continue.", "injectedInstructions": "Files from this chat's last sleep are missing. Call recover_saved_files before continuing work that depended on them.", "settingsResolved": true})
+		start := map[string]any{"agentType": "openai-codex", "initialPrompt": "Read the saved transcript and continue.", "injectedInstructions": "Files from this chat's last sleep are missing. Call recover_saved_files before continuing work that depended on them.", "settingsResolved": true}
+		if versioned {
+			start["protocolVersion"], start["deliveryId"] = 1, "bootstrap"
+		}
+		response = nodeManagementPOST(t, s, s.handleStartAgentSession, "workspace-1", "agent-1", "/workspaces/workspace-1/agent-sessions/agent-1/start", start)
 		if response.Code != http.StatusAccepted {
 			t.Fatalf("start=%d %s", response.Code, response.Body)
 		}
@@ -219,13 +233,7 @@ func testWakeFirstPrompt(t *testing.T, wake string, restored bool) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("accepted prompt never reached the native harness")
 	}
-	if !restored {
-		// A legacy retry during the winning prompt must not arm the warning again.
-		retry := nodeManagementPOST(t, s, s.handleStartAgentSession, "workspace-1", "agent-1", "/workspaces/workspace-1/agent-sessions/agent-1/start", map[string]any{"agentType": "openai-codex", "initialPrompt": "Read the saved transcript and continue.", "injectedInstructions": "Files from this chat's last sleep are missing. Call recover_saved_files before continuing work that depended on them.", "settingsResolved": true})
-		if retry.Code != http.StatusAccepted {
-			t.Fatalf("start retry=%d", retry.Code)
-		}
-	}
+
 	release()
 	s.sessionHostMu.Lock()
 	host := s.sessionHosts["workspace-1:agent-1"]
@@ -243,5 +251,6 @@ func testWakeFirstPrompt(t *testing.T, wake string, restored bool) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("second prompt never reached the harness")
 	}
+	waitUntil(t, func() bool { return host.Status() == acp.HostReady }, "second prompt completion")
 	s.shutdownReporter("workspace-1")
 }

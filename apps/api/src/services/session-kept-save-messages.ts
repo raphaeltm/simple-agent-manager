@@ -99,12 +99,18 @@ export function failedRestoreNotice(report: FailedRestoreReport): string {
   }
 }
 
-/** Extra instructions for the fresh agent; null when there is nothing it can recover. */
+/** Tell the fresh agent about missing files even when this particular save is unrecoverable. */
 export function failedRestoreAgentInstructions(report: FailedRestoreReport): string | null {
   if (report.kind === 'limit_reached') {
     return `Not all files from this chat's last sleep were restored. Earlier saves can be recovered with \`${RECOVER_SAVED_FILES_TOOL}\`; call it without a saveId to list them.`;
   }
-  if (report.kind !== 'kept') return null;
+  if (report.kind === 'files_restored') return null;
+  if (report.kind !== 'kept') {
+    return [
+      failedRestoreNotice(report),
+      `Call \`${RECOVER_SAVED_FILES_TOOL}\` without a saveId to check for earlier retained saves before redoing work. It cannot recover files that were never saved or are no longer in storage. Do not claim that missing files have been restored.`,
+    ].join('\n\n');
+  }
   return [
     `Files from this chat's last sleep are missing from this workspace. ${missingFilesSentence(report.save)}`,
     `The save is kept until ${keptUntil(report.save)} with saveId \`${report.save.id}\`. Call \`${RECOVER_SAVED_FILES_TOOL}\` with that saveId to put it in a separate folder; it does not change your checkout. Recover it before you redo or continue work that depended on those files, or when the person asks. Then compare it with the checkout, bring over what is still needed, and tell the person what you recovered. Do not say the files were restored until you have done that.`,

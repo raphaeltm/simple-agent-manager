@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func nativeNotePrompts(server *promptRetryFakeAgent) []string {
@@ -16,6 +17,52 @@ func nativeNotePrompts(server *promptRetryFakeAgent) []string {
 		result[i] = string(request)
 	}
 	return result
+}
+
+func TestEmptyPromptSetupLeavesRoomForTheFirstRealNote(t *testing.T) {
+	for _, empty := range []string{"", " \n\t"} {
+		t.Run(map[bool]string{true: "empty", false: "whitespace"}[empty == ""], func(t *testing.T) {
+			host, peer := newPromptRetryTestHost(t, promptRetryScript{responses: []promptRetryResponse{{}}})
+			host.SetNextPromptNote(empty, true)
+			host.SetNextPromptNote("first real startup instructions", true)
+			host.HandlePrompt(context.Background(), json.RawMessage(`1`), promptRetryParams(), "control-plane", false)
+			prompts := nativeNotePrompts(peer)
+			if len(prompts) != 1 || !strings.Contains(prompts[0], "first real startup instructions") {
+				t.Fatalf("empty setup suppressed the real instructions: %v", prompts)
+			}
+		})
+	}
+}
+
+func TestDuplicateStartupNoteCannotRearmWhileTheFirstPromptRuns(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	host, peer := newPromptRetryTestHost(t, promptRetryScript{responses: []promptRetryResponse{
+		{beforeReply: func(*promptRetryFakeAgent) { close(entered); <-release }}, {},
+	}})
+	host.SetNextPromptNote("machine warning", true)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		host.HandlePrompt(context.Background(), json.RawMessage(`1`), promptRetryParams(), "control-plane", false)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		close(release)
+		t.Fatal("first prompt never invoked")
+	}
+	host.SetNextPromptNote("duplicate startup warning", true)
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("first prompt did not finish")
+	}
+	host.HandlePrompt(context.Background(), json.RawMessage(`2`), promptRetryParams(), "control-plane", false)
+	prompts := nativeNotePrompts(peer)
+	if len(prompts) != 2 || !strings.Contains(prompts[0], "machine warning") || strings.Contains(prompts[1], "warning") {
+		t.Fatalf("duplicate start rearmed its note: %v", prompts)
+	}
 }
 
 func TestPendingPromptNoteSurvivesAbortAndRepeatedSetup(t *testing.T) {
@@ -52,5 +99,43 @@ func TestOptionalMachineNoteWaitsPastACommandButStartupInstructionsDoNot(t *test
 				t.Fatalf("commands=%t: wrong note delivery: %v", commands, prompts)
 			}
 		})
+	}
+}
+
+// Hold the existing session-state read in Run after consumption, before HostPrompting.
+func TestDuplicateStartupNoteCannotRearmBetweenConsumptionAndStatus(t *testing.T) {
+	host, peer := newPromptRetryTestHost(t, promptRetryScript{responses: []promptRetryResponse{{}, {}}})
+	host.SetNextPromptNote("machine warning", true)
+	accepted, ok := host.AcceptPrompt(context.Background(), json.RawMessage(`1`), promptRetryParams(), "control-plane", false, "first", nil)
+	if !ok {
+		t.Fatal("first prompt not admitted")
+	}
+	host.mu.Lock()
+	done := make(chan struct{})
+	go func() { defer close(done); accepted.Run() }()
+	deadline := time.Now().Add(time.Second)
+	for host.nextPromptNote.Load() != nil && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if host.nextPromptNote.Load() != nil {
+		host.mu.Unlock()
+		t.Fatal("Run did not consume the note")
+	}
+	setup := make(chan struct{})
+	go func() { host.SetNextPromptNote("duplicate startup warning", true); close(setup) }()
+	select {
+	case <-setup:
+	case <-time.After(time.Second):
+		host.mu.Unlock()
+		<-setup
+		<-done
+		t.Fatal("startup setter must use prompt admission, independent of status publication")
+	}
+	host.mu.Unlock()
+	<-done
+	host.HandlePrompt(context.Background(), json.RawMessage(`2`), promptRetryParams(), "control-plane", false)
+	prompts := nativeNotePrompts(peer)
+	if len(prompts) != 2 || !strings.Contains(prompts[0], "machine warning") || strings.Contains(prompts[1], "warning") {
+		t.Fatalf("duplicate setup rearmed note before status publication: %v", prompts)
 	}
 }
