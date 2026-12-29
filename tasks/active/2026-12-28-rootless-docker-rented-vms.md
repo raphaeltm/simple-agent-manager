@@ -144,6 +144,9 @@ Docs
 - [ ] Switch-on node: user daemon up, root daemon stopped, metadata rule present; reboot keeps all
       three and an existing workspace starts
 - [ ] Node teardown and workspace delete leave nothing behind
+- [ ] Restart recovery with the switch on: whichever of this PR and #3351 merges second checks on
+      staging that a running chat resumes after a VM agent restart on a switch-on node (#3351's
+      recovery has only been shown with the switch off)
 
 ### Later slices (tracked here, not in this PR)
 
@@ -213,7 +216,7 @@ GCP n2d-standard-2, project `agent-restart-lab`, fresh nodes only.
   reported `rootless`. The same restart with the switch off behaved the same way.
 - In both modes the chat did not resume after the restart: a prompt queued afterwards was never
   answered, and the task later failed with `task_agent_host_stopped`. Existing behaviour, not caused
-  by this change: `tasks/backlog/2026-12-29-chat-does-not-resume-after-vm-agent-restart.md`.
+  by this change; PR #3351 (`tasks/active/2026-12-28-vm-agent-restart-ends-running-chats.md`) fixes it.
 - Cleanup read back in D1: switch off, 0 live nodes, both workspaces deleted.
 
 Still not tested on this build: containment probes; Hetzner functional rows (booked on `staging`
