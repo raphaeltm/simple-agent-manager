@@ -91,6 +91,7 @@ export async function failTask(
   if (
     state.config.resumeSnapshotChatSessionId &&
     state.config.recoveryAttemptId &&
+    !state.wakeFailureAuthorityRevoked &&
     (await returnFailedWakeToSleep(rc.env.DATABASE, {
       taskId: state.taskId,
       projectId: state.projectId,

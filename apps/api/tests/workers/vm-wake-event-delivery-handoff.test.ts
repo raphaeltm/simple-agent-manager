@@ -1222,6 +1222,35 @@ describe('VM wake handoff with its own queued event delivery', () => {
     }
   );
 
+  it('clears a prior refusal only for a new authorized wake claim, which can re-sleep on another temporary error', async () => {
+    await withHumanFollowup(async (f) => {
+      const first = await wakeToHeldRestore(f, true, { temporaryRestoreFailure: 'exhausted' });
+      first.vm.releaseRestore();
+      await first.alarm;
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
+      const previousAttempt = (await runnerState(f.b.taskId))!.config.recoveryAttemptId;
+      // A retained runner can contain a previous positive refusal. A newly authorized claim
+      // replaces that failure intent, while replay of its own attempt must keep the intent.
+      await runInDurableObject(taskRunner(f.b.taskId), async (instance) => {
+        const state = (await instance.ctx.storage.get<TaskRunnerState>('state'))!;
+        state.wakeFailureAuthorityRevoked = true;
+        state.wakeFailureMessage = 'Session recovery authority was revoked';
+        await instance.ctx.storage.put('state', state);
+      });
+      const next = await wakeToHeldRestore(f, true, {
+        temporaryRestoreFailure: 'exhausted',
+        workspaceId: `w3-${f.b.taskId}`,
+      });
+      expect((await runnerState(f.b.taskId))!.config.recoveryAttemptId).not.toBe(previousAttempt);
+      next.vm.releaseRestore();
+      await next.alarm;
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
+      expect((await runnerState(f.b.taskId))!.wakeFailureAuthorityRevoked).toBeUndefined();
+      expect(await inboxRow(f)).toMatchObject({ delivery_state: 'retry_wait' });
+      expect(next.vm.prompts()).toHaveLength(0);
+    });
+  });
+
   it.each([
     { status: 503, body: { status: 'temporary_failure', reason: 'other' } },
     { status: 503, body: { status: 'other', reason: 'agent_credential_unavailable' } },
@@ -1235,6 +1264,44 @@ describe('VM wake handoff with its own queued event delivery', () => {
       expect(await runnerState(f.b.taskId)).toMatchObject({ completed: false, retryCount: 1 });
       expect(await batchState(f)).toBe('pending');
       expect(vm.prompts()).toHaveLength(0);
+    });
+  });
+
+  it('stops a restored wake when a concurrent owner makes its final handoff CAS lose', async () => {
+    await withEventWakes(async (f) => {
+      const database = env.DATABASE;
+      const { alarm, vm } = await wakeToHeldRestore(f);
+      let changedOwner = false;
+      await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
+        (instance as unknown as { env: Env }).env.DATABASE = new Proxy(database, {
+          get(target, property) {
+            if (property === 'batch')
+              return async (statements: D1PreparedStatement[]) => {
+                if (!changedOwner) {
+                  changedOwner = true;
+                  await target
+                    .prepare("UPDATE tasks SET status = 'queued' WHERE id = ?")
+                    .bind(f.b.taskId)
+                    .run();
+                }
+                return target.batch(statements);
+              };
+            const value = Reflect.get(target, property, target) as unknown;
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        });
+      });
+      vm.releaseRestore();
+      await alarm;
+      expect(changedOwner).toBe(true);
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'failed' });
+      expect(await runnerState(f.b.taskId)).toMatchObject({
+        wakeFailureAuthorityRevoked: true,
+        completed: true,
+      });
+      expect(await snapshotClaim(f.b.sessionId)).toMatchObject({ recovery_status: 'failed' });
+      expect(vm.prompts()).toHaveLength(0);
+      expect(vm.stops()).toHaveLength(1);
     });
   });
 
@@ -1649,41 +1716,71 @@ describe('VM wake handoff with its own queued event delivery', () => {
     });
   });
 
-  it('still aborts the handoff when the event subscription is genuinely revoked', async () => {
-    await withEventWakes(async (f) => {
-      const warn = vi.spyOn(console, 'warn');
-      const { alarm, vm } = await wakeToHeldRestore(f);
-      await sqlRows(
-        f.stub,
-        "UPDATE project_event_subscriptions SET lifecycle_state = 'cancelled' WHERE id = ?",
-        f.subscriptionId
-      );
+  it.each(['direct', 'cleanup replay'] as const)(
+    'still aborts the handoff when the event subscription is genuinely revoked (%s)',
+    async (mode) => {
+      await withEventWakes(async (f) => {
+        const warn = vi.spyOn(console, 'warn');
+        const { alarm, vm } = await wakeToHeldRestore(f);
+        await sqlRows(
+          f.stub,
+          "UPDATE project_event_subscriptions SET lifecycle_state = 'cancelled' WHERE id = ?",
+          f.subscriptionId
+        );
 
-      vm.releaseRestore();
-      await alarm;
-      expect(authorityRevocations(warn)).toContainEqual(
-        expect.objectContaining({
-          check: 'project_event_wake_authority',
-          site: 'task_runner.assert_recovery_authority',
-          taskId: f.b.taskId,
-          projectEventBatchId: f.deliveryId,
-          projectEventSubscriptionId: f.subscriptionId,
-        })
-      );
-      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
-      const failure = await env.DATABASE.prepare(
-        `SELECT reason FROM task_status_events
-          WHERE task_id = ? AND to_status = 'sleeping' ORDER BY created_at DESC LIMIT 1`
-      )
-        .bind(f.b.taskId)
-        .first<{ reason: string }>();
-      expect(failure?.reason).toBe(
-        'Wake attempt failed; saved conversation retained: Session recovery authority was revoked'
-      );
-      expect(vm.stops()).toHaveLength(1);
-      expect(vm.prompts()).toEqual([]);
-    });
-  });
+        if (mode === 'cleanup replay') {
+          await env.DATABASE.prepare(
+            `CREATE TRIGGER reject_test_authority_failure
+          BEFORE UPDATE OF status ON tasks WHEN NEW.status = 'failed'
+          BEGIN SELECT RAISE(ABORT, 'controlled authority cleanup interruption'); END`
+          ).run();
+        }
+        vm.releaseRestore();
+        if (mode === 'cleanup replay') {
+          try {
+            await expect(alarm).rejects.toThrow('controlled authority cleanup interruption');
+            expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'delegated' });
+            expect(await runnerState(f.b.taskId)).toMatchObject({
+              wakeFailureMessage: 'Session recovery authority was revoked',
+              wakeFailureAuthorityRevoked: true,
+            });
+          } finally {
+            await env.DATABASE.prepare('DROP TRIGGER reject_test_authority_failure').run();
+          }
+          await evictDurableObject(taskRunner(f.b.taskId));
+          await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
+            pauseAlarms(instance.ctx.storage);
+            return instance.alarm();
+          });
+        } else {
+          await alarm;
+        }
+        expect(authorityRevocations(warn)).toContainEqual(
+          expect.objectContaining({
+            check: 'project_event_wake_authority',
+            site: 'task_runner.assert_recovery_authority',
+            taskId: f.b.taskId,
+            projectEventBatchId: f.deliveryId,
+            projectEventSubscriptionId: f.subscriptionId,
+          })
+        );
+        expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'failed' });
+        const failure = await env.DATABASE.prepare(
+          `SELECT reason FROM task_status_events
+          WHERE task_id = ? AND to_status = 'failed' ORDER BY created_at DESC LIMIT 1`
+        )
+          .bind(f.b.taskId)
+          .first<{ reason: string }>();
+        expect(failure?.reason).toBe('Session recovery authority was revoked');
+        expect(await runnerState(f.b.taskId)).toMatchObject({
+          wakeFailureAuthorityRevoked: true,
+          completed: true,
+        });
+        expect(vm.stops()).toHaveLength(1);
+        expect(vm.prompts()).toEqual([]);
+      });
+    }
+  );
 });
 
 describe('event wake authority while a VM wake is live', () => {

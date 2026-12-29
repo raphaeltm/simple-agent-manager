@@ -111,3 +111,16 @@ Restart integration updated to cbc15d21f after #3374 merged. Its startup resolut
 matches this candidate; differences in production files are explanatory comments.
 The added wake-takeover/restart-record regression passes with the race detector
 (1.546s), proving the wake turn closes its remembered first-turn record.
+
+CI reconciliation found two older Workers fixtures that treated restore completion as
+handoff completion, and one permanent eviction refusal that became eligible to
+re-sleep while the retained markers remained. The refusal now uses the existing
+named authority error (with its original message) and persists a no-re-sleep intent
+with failure cleanup. A fresh authorized claim resets that intent; replay of the
+same claim keeps it. Real SQL controls abort the failed-task write, evict the DO,
+and verify replay still stops the revoked wake. Checkpoint preparation returns409
+until the committed handoff, then a new real checkpoint succeeds. The final affected
+wake suite passes98 cases and eight eviction SQL controls; API lint/typecheck pass.
+A final handoff compare-and-set refusal also records positive supersession; a real
+SQL interleaving proves it stops the old wake. All six added authority guard
+mutations fail their intended assertions and are restored (34 total mutations).

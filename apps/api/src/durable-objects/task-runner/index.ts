@@ -255,6 +255,7 @@ export class TaskRunner extends DurableObject<Env> {
         lastD1Step: null,
         // Failure replay belongs to the previous attempt, not this fresh claim.
         wakeFailureMessage: undefined,
+        wakeFailureAuthorityRevoked: undefined,
         // A new wake is a new placement episode; replay of the same attempt returned above.
         rejectedAutoProvisionedNodeId: undefined,
         workspacePlacementRejections: 0,
@@ -506,6 +507,10 @@ export class TaskRunner extends DurableObject<Env> {
           backoffMs: backoff,
         });
       } else {
+        // Keep a positive authority refusal distinct from an exhausted temporary wake.
+        if (err instanceof SessionRecoveryAuthorityRevokedError) {
+          state.wakeFailureAuthorityRevoked = true;
+        }
         // Permanent failure or retry budget exhausted
         await failTask(state, errorMessage, rc);
       }
