@@ -48,7 +48,8 @@ func (l Layout) updateResult() string { return filepath.Join(l.State(), "tool-up
 
 // toolKeeper knows the tools of this machine's owner, and updates one when they ask for it.
 type toolKeeper struct {
-	host hostTools
+	layout Layout
+	host   hostTools
 	// start and running are about the unit that does an update. A test sets its own.
 	start   func(ctx context.Context, layout Layout, tool string) error
 	running func(ctx context.Context) bool
@@ -59,9 +60,18 @@ type toolKeeper struct {
 	lastRead time.Time
 }
 
-func newToolKeeper() *toolKeeper {
-	return &toolKeeper{host: newHostTools(), start: startToolUpdate, running: toolUpdateRuns, every: toolWatchInterval}
+func newToolKeeper(layout Layout) *toolKeeper {
+	k := &toolKeeper{layout: layout, host: newHostTools(), start: startToolUpdate, running: toolUpdateRuns, every: toolWatchInterval}
+	if k.host.system == "darwin" {
+		k.start = func(_ context.Context, layout Layout, tool string) error { return startApart(layout, tool) }
+		k.running = func(context.Context) bool { return runsApart(layout) }
+	}
+	return k
 }
+
+// holdsChats says whether new chats wait until an update has ended. On Linux they cannot start without
+// Docker. On a Mac they can, and switching it on may take many minutes.
+func (k *toolKeeper) holdsChats() bool { return k.host.system != "darwin" }
 
 // startToolUpdate runs the update apart from this service. An update of SAM, or a restart of the
 // service, would otherwise stop the package manager in the middle of its work. When the machine shuts
@@ -84,15 +94,25 @@ func updateTool(ctx context.Context, layout Layout, host hostTools, tool string)
 	if update == nil {
 		return fmt.Errorf("SAM has no update for %q on this machine", tool)
 	}
-	result := update(host, ctx)
+	result := update(host, ctx, layout)
 	if ctx.Err() != nil && result.Status == toolFailed {
 		result.Problem, result.Packages = problemInterrupted, nil
 	}
 	return writeJSONFile(layout.updateResult(), result)
 }
 
-// report returns the tools of this machine, or nil if they are not known. It asks them once in a while.
+// report returns the tools of this machine, or nil if they are not known.
 func (k *toolKeeper) report(ctx context.Context) []toolReport {
+	tools := k.ownersTools(ctx)
+	if k.host.system != "darwin" || tools == nil {
+		return tools
+	}
+	// Looked up each time, which costs nothing: the owner may have used the command.
+	return append([]toolReport{macDocker{k.layout}.report()}, tools...)
+}
+
+// ownersTools asks the tools once in a while.
+func (k *toolKeeper) ownersTools(ctx context.Context) []toolReport {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if time.Since(k.lastRead) < toolReportInterval {
@@ -261,6 +281,9 @@ func (m *slotManager) resumeToolUpdate(ctx context.Context) {
 // finishToolUpdate waits until the update has ended, lets workspaces start again, and tells SAM.
 func (m *slotManager) finishToolUpdate(ctx context.Context, record updateRecord, release func()) {
 	defer release()
+	if !m.tools.holdsChats() {
+		release()
+	}
 	for record.Result == nil {
 		if !m.tools.running(ctx) {
 			record.Result = m.readToolResult(ctx)
