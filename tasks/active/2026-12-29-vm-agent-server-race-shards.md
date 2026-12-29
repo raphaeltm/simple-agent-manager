@@ -17,8 +17,10 @@ against go test's default 10-minute limit for one package run. A run of PR #3366
   10.7 s, TestSaveOnPushedBranchDoesNotNeedTheGitHost 8.0 s, TestGitHostFailureDuringWakeLeavesTheSaveRecoverable
   7.2 s, TestHibernateSessionSnapshotCompletesWhenHomeOverflowsBudget 7.0 s,
   TestWakeDownloadsASaveThatTakesLongerThanACallbackMay 6.5 s. Together 175 s (30%).
-- No two or three tests dominate. The two at a volume limit (the first two, 74 s together, 13%)
-  are the only ones like #3359's moved test. The remaining 70% is a tail of about 1060 tests.
+- No two or three tests dominate. The first two run at a volume limit like #3359's moved test
+  (74 s together, 13%); a few smaller budget tests are similar. Moving the top two leaves about
+  515 s (86% of the limit); moving all ten slowest still leaves about 414 s (69%). The rest is a
+  tail of about 1060 tests.
 - Two local failures (TestSnapshotClaudeInstallDoesNotConsumeStateBudget,
   TestSnapshotCaptureSkipsRegenerableHomeCaches) come from this workspace's own Codex hooks in the
   home folder and pass on CI. Not part of this change.
@@ -33,13 +35,18 @@ behind a check that fails if a test is in no shard or in both.
 
 ## Checklist
 
-- [x] `scripts/ci/vm-agent-race-shards.sh` (`others`, `check`, `shard <n>`), using go test's own
-      matcher (`go test -list`) for the check
-- [x] ci.yml: four steps replace `go test -race ./...`; path filter includes the script
+- [x] `scripts/ci/vm-agent-race-shards.sh` (`others`, `check`, `shards`), using go test's own
+      matcher (`go test -list`) for the check; `shards` runs every pattern in the list, one go test
+      run each, and goes on after a failing shard (validator H1: no hardcoded shard steps)
+- [x] ci.yml: three steps replace `go test -race ./...`, the later two with `if: !cancelled()` so
+      one CI round reports every failure; path filter includes the script
+- [x] go-specialist LOWs: test names with non-ASCII letters are checked (`TestÉclair` is listed as
+      in no shard); benchmarks are not listed, since the race run never ran them
 - [x] Check fails on a controlled gap (`Test_shardGap`, `Test0ShardGap` listed as in no shard),
-      on overlapping patterns (`^Test[A-N]` lists `TestNewGitHubCLIInstallSupersedesWithoutOverlap`
-      as in both) and on a compile error; passes on the real package (492 + 576 = 1068)
-- [ ] CI on the branch: shard durations, test counts, job duration
+      on overlapping patterns (`^Test[A-N]` lists all 41 `TestN*` tests as in both) and on a
+      compile error; passes on the real package (492 + 576 = 1068)
+- [x] `shards` with a deliberately failing first shard runs the second and exits 1
+- [ ] CI on the branch: shard durations (not `(cached)`), test counts, measured job duration
 - [ ] Before/after numbers in the PR
 
 ## Throughput (rule 81)
@@ -48,4 +55,5 @@ Before: one run of 585-600 s against 600 s (0-2.5% margin). After: two runs of a
 so roughly 300 s against 600 s (about 50% margin each). At the current tail growth a shard nears
 the limit only after the package roughly doubles; the script's comment says to add a shard or move
 a boundary letter then. The job grows by the other packages' slowest run (~110 s), because they
-no longer overlap internal/server; the job limit stays 25 min.
+no longer overlap internal/server; the measured job duration replaces this estimate once CI
+runs. The job limit stays 25 min.

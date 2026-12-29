@@ -4,12 +4,13 @@
 # internal/server alone took 585-600 s under -race on CI (2026-12-29), against go test's default
 # 10-minute timeout for one package run. Each shard is its own go test run with its own timeout.
 #
-#   others        race tests for every package except internal/server
-#   check         fail unless every internal/server test is in exactly one shard
-#   shard <n>     race tests for internal/server shard n (0-based)
+#   others   race tests for every package except internal/server
+#   check    fail unless every internal/server test is in exactly one shard
+#   shards   race tests for internal/server, one go test run per shard, every shard in `shards`
 #
-# A test whose name matches no shard pattern would run nowhere, so `check` must pass before the
-# shards run. When a shard nears the timeout, add a shard or move a boundary letter.
+# A test whose name matches no shard pattern would run nowhere, so `check` must pass. `shards`
+# runs every pattern in the list, so adding a pattern needs no workflow change. When a shard
+# nears the timeout, add a pattern (for example split ^Test[A-M] into ^Test[A-F] and ^Test[G-M]).
 set -euo pipefail
 
 readonly split_package='./internal/server'
@@ -17,12 +18,13 @@ readonly shards=('^Test[A-M]' '^Test[N-Z]')
 
 cd "$(dirname "$0")/../../packages/vm-agent"
 
-# Top-level test, example, fuzz and benchmark names in the split package matching $1, using
-# go test's own matcher. The -race build shares its cache with the shard runs.
+# Top-level test, example and fuzz names in the split package matching $1, using go test's own
+# matcher; the -race build shares its cache with the shard runs. Benchmarks are left out: the race
+# run never ran them. Names may hold any letters, so a non-ASCII name is checked like the rest.
 list_tests() {
   local output
   output=$(go test -race -list "$1" "$split_package") || return 1
-  grep -E '^[A-Za-z_][A-Za-z0-9_]*$' <<<"$output" || true
+  grep -E '^(Test|Example|Fuzz)[^[:space:]]*$' <<<"$output" || true
 }
 
 case "${1:-}" in
@@ -76,16 +78,18 @@ case "${1:-}" in
     echo "$split_package: $total tests listed"
     exit "$failed"
     ;;
-  shard)
-    index="${2:-}"
-    if [[ ! "$index" =~ ^[0-9]+$ ]] || (( index >= ${#shards[@]} )); then
-      echo "usage: $0 shard <0-$(( ${#shards[@]} - 1 ))>" >&2
-      exit 2
-    fi
-    go test -race "$split_package" -run "${shards[$index]}"
+  shards)
+    failed=0
+    for index in "${!shards[@]}"; do
+      echo "== shard $((index + 1)) of ${#shards[@]}: ${shards[$index]}"
+      if ! go test -race "$split_package" -run "${shards[$index]}"; then
+        failed=1
+      fi
+    done
+    exit "$failed"
     ;;
   *)
-    echo "usage: $0 others | check | shard <n>" >&2
+    echo "usage: $0 others | check | shards" >&2
     exit 2
     ;;
 esac

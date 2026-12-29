@@ -1315,7 +1315,7 @@ jobs:
     # Observed: ~10m35s without reproducibility; slow checkout adds 3m36s.
     # The 2 GiB capture/restore proof adds ~2m25s plus a normal-build compile; 25m
     # leaves headroom for that volume check and runner variance. Sharding the internal/server
-    # race run stops it overlapping the other packages, adding about their slowest (~2m).
+    # race run stops it overlapping the other packages, which adds their run time to the job.
     timeout-minutes: 25
     runs-on: ubuntu-latest
     steps:
@@ -1335,19 +1335,19 @@ jobs:
         run: sudo install -d -o "$(id -u)" -g "$(id -g)" /workspaces
 
       # internal/server alone reached 585-600 s under -race (2026-12-29), at go test's default
-      # 10-minute limit for one package run. It runs as two shards split by test name, each its
-      # own go test run; the check fails if a test would be in no shard or in both.
+      # 10-minute limit for one package run. It runs in shards split by test name, each its own
+      # go test run; the check fails if a test would be in no shard or in both. Each step runs
+      # after an earlier failure too, so one CI round reports every failing package.
       - name: Run VM Agent tests (all packages but internal/server)
         run: scripts/ci/vm-agent-race-shards.sh others
 
       - name: Check every internal/server test is in exactly one race shard
+        if: ${{ !cancelled() }}
         run: scripts/ci/vm-agent-race-shards.sh check
 
-      - name: Run internal/server race tests, shard 1 of 2 (Test A-M)
-        run: scripts/ci/vm-agent-race-shards.sh shard 0
-
-      - name: Run internal/server race tests, shard 2 of 2 (Test N-Z)
-        run: scripts/ci/vm-agent-race-shards.sh shard 1
+      - name: Run internal/server race tests in shards
+        if: ${{ !cancelled() }}
+        run: scripts/ci/vm-agent-race-shards.sh shards
 
       # Match the production codec's throughput at the 2 GiB input limit. Smaller writer,
       # cancellation and error interleavings remain in the race suite above.
