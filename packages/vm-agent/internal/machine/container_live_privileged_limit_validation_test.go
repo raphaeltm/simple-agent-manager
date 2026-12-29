@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestPrivilegedSysfsLimitValidator(t *testing.T) {
+func TestRealDockerPrivilegedSysfsLimitValidator(t *testing.T) {
 	const refusal = `OCI runtime create failed: runc create failed: error mounting "sysfs" to rootfs at "/sys": mount src=sysfs, dst=/sys, dstFd=/proc/thread-self/fd/15, flags=MS_NOSUID|MS_NODEV|MS_NOEXEC: operation not permitted`
 	state := func(fields map[string]any) string {
 		bytes, err := json.Marshal(fields)

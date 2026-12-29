@@ -36,11 +36,13 @@ func measuresUsage(t *testing.T, r *rig, id string, in func(id, script string) (
 		_, err := in(id, "test -f /tmp/sam-usage-ready")
 		return err == nil
 	})
+	ready := ask()
 	time.Sleep(4 * time.Second)
 	busy := ask()
 	memory := (int64(*busy.MemoryWorkingSet) - int64(*idle.MemoryWorkingSet)) >> 20
-	processor := time.Duration(busy.CPUUsageUsec-idle.CPUUsageUsec) * time.Microsecond
-	t.Logf("idle %d MB in %d processes; a program of 300 MB that ran for 4 s added %d MB and %s", *idle.MemoryWorkingSet>>20, idle.PidsCurrent, memory, processor)
+	allocationCPU := time.Duration(ready.CPUUsageUsec-idle.CPUUsageUsec) * time.Microsecond
+	processor := time.Duration(busy.CPUUsageUsec-ready.CPUUsageUsec) * time.Microsecond
+	t.Logf("idle %d MB in %d processes; allocation/readiness used %s CPU; a resident program of 300 MB observed for 4 s added %d MB and used %s CPU", *idle.MemoryWorkingSet>>20, idle.PidsCurrent, allocationCPU, memory, processor)
 	// Perl copies the text once, so it may hold it twice.
 	if memory < 280 || memory > 700 || processor < 2*time.Second || processor > 6*time.Second {
 		t.Error("that is not what it used")
