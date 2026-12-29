@@ -54,8 +54,8 @@ carry these calls the same way.
       The slot agent also keeps it in `<slot>/state/state.db`, encrypted with a key derived from the
       slot secret
 - [ ] A renewal of the kept credential's generation with a later expiry is kept even when the
-      presented copy differs; an older or other generation is refused
-      (`TestMacKeptCredentialFollowsRenewalsOfItsGeneration`)
+      presented copy differs, as is one of the run the slot was last restarted with; any other
+      generation is refused (`TestMacKeptCredentialFollowsRenewalsOfItsGeneration`)
 - [ ] A restart replaces the kept credential only for a run that is not older than the recorded one
       (`TestMacRestartKeepsOnlyANewerRunsToken`)
 - [ ] Concurrent grants share one key, and a listener reopened during a grant keeps it

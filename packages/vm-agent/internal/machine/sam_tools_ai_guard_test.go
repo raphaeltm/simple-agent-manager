@@ -23,6 +23,17 @@ func workspaceToken(t *testing.T, workspace, generation string, exp float64) str
 	return "eyJhbGciOiJSUzI1NiJ9." + base64.RawURLEncoding.EncodeToString(payload) + ".sig"
 }
 
+// nodeScopedToken is workspaceToken with the node scope.
+func nodeScopedToken(t *testing.T, workspace, generation string, exp float64) string {
+	t.Helper()
+	claims := map[string]any{"workspace": workspace, "scope": "node", "exp": exp, "cgen": generation}
+	payload, err := json.Marshal(claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "eyJhbGciOiJSUzI1NiJ9." + base64.RawURLEncoding.EncodeToString(payload) + ".sig"
+}
+
 // sends is the credential a model call through the chat's route reaches SAM with.
 func (r *aiRig) sends(t *testing.T, grant samtools.MachineRouteGrant) string {
 	t.Helper()
@@ -122,6 +133,34 @@ func TestMacKeptCredentialFollowsRenewalsOfItsGeneration(t *testing.T) {
 		r.renew(t, kept, next)
 		if got := r.sends(t, grant); got != "Bearer "+next {
 			t.Fatal("control: a renewal presenting the kept copy was not kept")
+		}
+	})
+	t.Run("a slot restarted before the service kept restart tokens", func(t *testing.T) {
+		r := newAIRig(t)
+		grant := r.modelRoute(t, "S1")
+		// The record holds the run SAM restarted the slot with, but still the creation token.
+		created := workspaceToken(t, "WS1", "gen-created", 1000)
+		if err := r.slots.change("WS1", func(s *Slot) {
+			s.Generation = secondRun
+			s.CallbackToken = created
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for name, answer := range map[string]string{
+			"neither generation":  workspaceToken(t, "WS1", firstRun, 9000),
+			"another workspace":   workspaceToken(t, "WS2", secondRun, 9000),
+			"an earlier expiry":   workspaceToken(t, "WS1", secondRun, 500),
+			"the run, node scope": nodeScopedToken(t, "WS1", secondRun, 9000),
+		} {
+			r.renew(t, workspaceToken(t, "WS1", secondRun, 1500), answer)
+			if got := r.sends(t, grant); got != "Bearer "+created {
+				t.Fatalf("refused case %q replaced the kept copy", name)
+			}
+		}
+		renewed := workspaceToken(t, "WS1", secondRun, 3000)
+		r.renew(t, workspaceToken(t, "WS1", secondRun, 2000), renewed)
+		if got := r.sends(t, grant); got != "Bearer "+renewed {
+			t.Fatal("a renewal of the run the slot was restarted with was not kept")
 		}
 	})
 }
