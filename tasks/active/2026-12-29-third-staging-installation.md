@@ -58,13 +58,26 @@ domains belong in this task, commits or the PR.
 - [x] Update concise staging guidance and the full reference, including GCP pool/identity selection.
 - [x] Coordinate with the separate workload-identity smoke/authentication change and use its contract (PR #3389).
 - [ ] Add the actual third registry entry and smoke target only after its domain/service exist.
-- [ ] Run focused tests, relevant quality gates and local specialist reviews.
-- [ ] Open one support PR, with all pending owner/runtime gates accurately recorded.
+- [x] Run focused tests, relevant quality gates and local specialist reviews.
+- [x] Open one support PR, with all pending owner/runtime gates accurately recorded (#3390).
 
-Remaining work includes agent validation/PR delivery and the explicit owner/runtime gates, not
-completion claims. No real third
-service has been registered yet, no staging settings have changed, and no test resources exist.
+Remaining work includes integration of the predecessor PRs, final CI and the explicit owner/runtime
+gates. No real third service has been registered yet, no staging settings have changed, and no
+test resources exist.
 The support PR depends on #3389 for workload-identity smoke; its docs describe that final contract.
+
+## Local validation
+
+- Repository lint: 22 tasks passed; one existing web hook warning. Typecheck: 36 tasks passed.
+- Repository tests: 39 tasks passed. API: 1,300 files and 20,801 tests passed, with existing skips.
+- Repository build: 18 tasks passed, including the updated public sign-in guide.
+- Engine: 93 tests passed. Service CLI: 21 passed. Focused quality: 32 passed, one existing skip.
+- Deployment hardening: 73 passed, including the real shell trust preservation/deletion controls.
+- The new fresh-staging trust regression failed before the fix. The third-name video scenario
+  failed with each original two-name consumer separately, then passed with the changes restored.
+- Deploy TypeScript, changed-file ESLint, secret-readback, context budget, formatting, preflight
+  and specialist-review evidence checks passed. All local reviewers completed; documentation
+  findings were corrected and reviewed again. The full task remains incomplete pending live proof.
 
 ## Acceptance criteria
 
