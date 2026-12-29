@@ -28,6 +28,7 @@ import {
   getDeliveryCapabilities,
   httpStatus,
   lookupDeliveryReceipt,
+  isMissingActiveAgentSession,
   runSideEffectGuard,
 } from './vm-prompt-delivery-runtime-queries';
 import { mayWakeChat, refuseOutdatedSleepQuestion } from './vm-prompt-delivery-sleep-question';
@@ -46,14 +47,6 @@ export type { VmPromptDeliverySourceTaskGuard, VmPromptDeliveryTarget };
 export type { VmPromptDeliveryAdapter, VmPromptDeliveryAdapterInput };
 
 const log = createModuleLogger('vm_prompt_delivery_adapter');
-
-function isMissingActiveAgentSession(error: unknown): boolean {
-  return (
-    error instanceof NodeAgentHttpError &&
-    error.statusCode === 404 &&
-    error.responseBody.toLowerCase().includes('no active agent session found')
-  );
-}
 
 export class DefaultVmPromptDeliveryAdapter implements VmPromptDeliveryAdapter {
   constructor(private readonly env: Env) {}
