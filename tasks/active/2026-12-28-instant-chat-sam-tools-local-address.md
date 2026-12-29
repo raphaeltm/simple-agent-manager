@@ -126,8 +126,12 @@ agent receives only a token-less local address.
 Notes:
 
 - Token lifetime: the token idles out after 8 hours unused and ends 24 hours after it was issued.
-  Nothing renews it for Instant; a wake issues a new one. A chat awake for longer gets the API's 401
-  until it sleeps and wakes. Same limit as the direct configuration. Covered by a unit test only.
+  Nothing renews it for Instant, on main as here; a wake issues a new one. In a chat awake for longer
+  each call fails with the reason and what to do (`SAM_TOOLS_SIGN_IN_ENDED`), and the Durable Object
+  logs `sign_in_refused`. This replaces the warning the VM agent recorded, which it can no longer
+  give because it does not hold the token. Covered by a test with the real MCP client, not live.
+- Just after a deploy a running container's Durable Object still runs the earlier Worker version. An
+  added session then uses the answer of the container's agent (`olderObjectHoldsNone`).
 - Triggers and schedules start a rented-VM chat even with an Instant profile (item 1 of
   `tasks/backlog/2026-11-16-staging2-observations-during-inbox-e.md`), so an Instant chat started
   that way cannot be shown. A dispatched task with nobody in the chat uses the same launch code.
@@ -159,8 +163,24 @@ Notes:
     with only `accept`, `content-type`, `mcp-protocol-version` and SAM's own `authorization`.
   - The setting-off control chat made no call to the host.
   - OPEN: the exact token comparison over command lines, environments and files returned in no chat.
-    The test script stalled inside the container, cause not proven. By shape only, the VM agent's
+    The test script stalled inside the container, cause not proven (settled in the 02:44Z run below). By shape only, the VM agent's
     store held a stand-in and no real token in every setting-on chat, and a real token in the control.
   - The VM agent also tried to renew the stand-in (`mcp-token/renew`, 404). Calls kept working. Fixed:
     the agent no longer asks SAM to renew an internal-address entry.
   - Found on the way: `tasks/backlog/2026-12-29-instant-stop-hangs-behind-recovery-start.md`.
+- 2026-12-29 02:44-03:18Z, `staging2`, commit 932c6b2ac: token search, idle sleep and wake proven.
+  - The exact token comparison ran to the end over all nine places in both setting-on chats and found
+    nothing. In the setting-off control the same search found the token.
+  - Idle sleep, then the next prompt: a new container, and its first SAM tools call answered 200
+    unattended. An Instant chat started as a dispatched task, with nobody in it, also worked.
+  - NOT shown: the Durable Object rebuild (after the redeploy the object was still on the earlier
+    version when it was called), and the benchmark (time ran out).
+  - A requested sleep twice failed with 409 or 500, and one chat could not be prompted afterwards. Neither
+    path is touched by this branch. Causes, reproduced on main's code:
+    `tasks/backlog/2026-07-21-instant-container-request-timeout-cancellation.md` and
+    `tasks/backlog/2026-12-29-instant-recovery-refuses-prompts-as-dead-target.md`.
+  - Three earlier request timeouts (01:00Z and 01:23Z) were chat stops during a running turn: SAM waits
+    5 s for the stop, and the agent gives a running process 5 s to exit.
+  - Save times on both staging installations, 22 to 29 December: grouped by the container's distance
+    from the database, this branch's saves take as long as other builds' (near p50 3460 and 3487 ms,
+    middle 5553 and 5696 ms, far 11026 and 10896 ms).
