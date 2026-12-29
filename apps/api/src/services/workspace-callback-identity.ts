@@ -43,3 +43,24 @@ export function sameWorkspaceCallbackIdentity(
     current.callbackGeneration === expected.callbackGeneration
   );
 }
+
+/** Node statuses that the node's own ready call moves to `running`: a first start, and a wake. */
+const NODE_STATUSES_BEFORE_READY: ReadonlySet<string | null> = new Set(['creating', 'recovery']);
+
+/**
+ * The same comparison, except that the node may have reported ready since `expected` was read. That
+ * is one runtime starting, not another runtime: a replacement has another `nodeId` or
+ * `callbackGeneration`, and both are still compared. Only for a request that a runtime makes while
+ * it starts.
+ */
+export function sameWorkspaceCallbackIdentityWhileStarting(
+  current: WorkspaceCallbackIdentitySnapshot,
+  expected: WorkspaceCallbackIdentitySnapshot
+): boolean {
+  const becameReady =
+    NODE_STATUSES_BEFORE_READY.has(expected.nodeStatus) && current.nodeStatus === 'running';
+  return sameWorkspaceCallbackIdentity(
+    current,
+    becameReady ? { ...expected, nodeStatus: current.nodeStatus } : expected
+  );
+}
