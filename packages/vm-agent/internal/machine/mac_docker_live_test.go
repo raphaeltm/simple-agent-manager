@@ -131,8 +131,23 @@ func TestDockerOnARealMac(t *testing.T) {
 	if err := writeJSONFile(layout.Identity(), r.id); err != nil {
 		t.Fatal(err)
 	}
+	// The service loads rules for each chat's SAM tools. This command does not know them, and leaves them.
+	theirs := func() string {
+		rules, err := output(ctx, "/sbin/pfctl", "-a", samToolsAnchor(), "-s", "rules")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rules
+	}
+	if err := loadPF(ctx, samToolsAnchor(), "block drop quick on lo0 proto tcp from any to any port 18999\n"); err != nil {
+		t.Fatal(err)
+	}
+	before := theirs()
 	if err := dockerCommand(ctx, layout, []string{"on", "--cpus", "4", "--memory", "4"}); err != nil {
 		t.Fatal(err)
+	}
+	if now := theirs(); before == "" || now != before {
+		t.Errorf("the rules for SAM tools were %q, and now are %q", before, now)
 	}
 	t.Logf("Docker is on after %s", time.Since(began).Round(time.Second))
 	late := start("LATE")

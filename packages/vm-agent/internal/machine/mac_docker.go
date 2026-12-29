@@ -1,6 +1,7 @@
 package machine
 
-// Docker for the chats of a Mac, if the Mac's owner switches it on with `machine docker on`.
+// Docker for the chats of a Mac, if the Mac's owner switches it on: with `machine docker on`, or on the
+// machine's page (mac_docker_switch.go).
 //
 // Containers need Linux, so there is one virtual Linux machine for the whole Mac. Colima runs it as a
 // hidden user of its own, without administrator rights and with nobody signed in. All chats share it:
@@ -145,10 +146,6 @@ func dockerCommand(ctx context.Context, layout Layout, args []string) error {
 	if _, err := layout.loadIdentity(); err != nil {
 		return fmt.Errorf("this machine is not registered with SAM: %w", err)
 	}
-	info, err := collectFacts()
-	if err != nil {
-		return err
-	}
 	return d.locked(func() error {
 		if d.on() {
 			var before dockerSettings
@@ -157,12 +154,21 @@ func dockerCommand(ctx context.Context, layout Layout, args []string) error {
 			}
 			chosen = chosen.or(before)
 		}
-		settings, err := chosen.complete(info.VCPU, info.MemoryMB/1024)
-		if err != nil {
-			return err
-		}
-		return d.switchOn(ctx, settings)
+		return d.choose(ctx, chosen)
 	})
+}
+
+// choose switches Docker on with what the owner chose, and the usual sizes for the rest.
+func (d macDocker) choose(ctx context.Context, chosen dockerSettings) error {
+	info, err := collectFacts()
+	if err != nil {
+		return err
+	}
+	settings, err := chosen.complete(info.VCPU, info.MemoryMB/1024)
+	if err != nil {
+		return err
+	}
+	return d.switchOn(ctx, settings)
 }
 
 // or keeps what the owner chose earlier and did not name now.
@@ -206,12 +212,12 @@ func (d macDocker) switchOn(ctx context.Context, settings dockerSettings) error 
 	}
 	step := timer()
 	if err := d.install(ctx); err != nil {
-		return fmt.Errorf("fetch Docker: %w", err)
+		return fmt.Errorf("%w: %w", errDockerDownload, err)
 	}
 	step("programs for Docker ready")
 	// This closes the cloud metadata network to Docker's user too. SAM's service did it when it started,
-	// unless an earlier version runs.
-	if _, err := newAccountLauncher(ctx, d.layout); err != nil {
+	// unless an earlier version runs. What else the service put into the packet filter stays.
+	if err := errors.Join(loadOwnRules(ctx), command(ctx, "/sbin/pfctl", "-E")); err != nil {
 		return err
 	}
 	if err := (accountLauncher{layout: d.layout}).createAccount(ctx, dockerNumber, noHome); err != nil {
@@ -340,7 +346,7 @@ func (d macDocker) prepareFolders(ctx context.Context) error {
 		return err
 	}
 	// The same entry again would be a second one.
-	return errors.Join(command(ctx, "/bin/chmod", "-N", d.layout.Chats()),
+	return errors.Join(os.MkdirAll(d.layout.Chats(), 0o711), command(ctx, "/bin/chmod", "-N", d.layout.Chats()),
 		command(ctx, "/bin/chmod", "+a", "user:"+accountName(dockerNumber)+" allow "+aclPass, d.layout.Chats()))
 }
 
@@ -412,7 +418,7 @@ func (d macDocker) renew(ctx context.Context) error {
 		}
 	}
 	if err := d.install(ctx); err != nil {
-		return fmt.Errorf("fetch Docker: %w", err)
+		return fmt.Errorf("%w: %w", errDockerDownload, err)
 	}
 	d.deleteOldTools(ctx)
 	return renewDefinition(d.service(), d.definition(settings))
