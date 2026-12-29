@@ -403,14 +403,15 @@ func trimLog(path string) {
 // and once more after the processes, when nothing of the user is left to register a new one. Each
 // round ends when emptyLooks lists in a row, a pause apart, hold none of the user's processes: a
 // process that forks and ends at once can be missing from one list, and fewer looks make that likelier.
-// It takes at most killTimeout, plus bootoutTimeout for each of launchd's stops.
+// It takes at most killTimeout plus bootoutTimeout for each of launchd's two stops, so the sweeps
+// keep killTimeout however long launchd takes.
 func (a accountLauncher) kill(ctx context.Context, number int) error {
 	id := firstUserID + number
-	deadline, cancel := context.WithTimeout(ctx, killTimeout)
+	deadline, cancel := context.WithTimeout(ctx, killTimeout+2*bootoutTimeout)
 	defer cancel()
 	for range 2 {
 		// launchd may wait for a job that ignores the signal to stop, so this has a bound of its own.
-		stop, stopped := context.WithTimeout(ctx, bootoutTimeout)
+		stop, stopped := context.WithTimeout(deadline, bootoutTimeout)
 		_ = bootOut(stop, id)
 		stopped()
 		if err := a.endProcesses(deadline, number); err != nil {
