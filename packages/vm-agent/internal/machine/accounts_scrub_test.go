@@ -557,14 +557,57 @@ func TestFindTellsALeftoverFromACheckThatCouldNotLook(t *testing.T) {
 	}
 }
 
-func TestMountsOfAUserAreFound(t *testing.T) {
-	listing := `/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)
-/dev/disk5s1 on /private/tmp/a b/mnt (hfs, local, nodev, nosuid, noowners, nobrowse, mounted by _samws4)
-/dev/disk6s1 on /private/tmp/c (hfs, local, nodev, nosuid, noowners, nobrowse, mounted by _samws40)
-/dev/disk7s1 on /Volumes/Owner (apfs, local, nodev, nosuid, journaled, noowners, mounted by owner)
-`
-	if got, want := mountsBy(listing, "_samws4"), []string{"/private/tmp/a b/mnt"}; !slices.Equal(got, want) {
-		t.Errorf("found %q, want %q", got, want)
+func TestAMountIsUnmountedByItsDeviceWhateverItsName(t *testing.T) {
+	// A chat names its mount points. Root must never pass such a name to a tool, where a line break, a
+	// leading dash or a space could become another argument or an option.
+	hostile := []string{"/private/tmp/a\nz on -A (q, mounted by _samws7)\nb", "-A", "/private/tmp/a b/-f", "--", "/private/tmp/x\x00y"}
+	var mounts []mounted
+	for i, point := range hostile {
+		mounts = append(mounts, mounted{point: point, from: fmt.Sprintf("/dev/disk%ds1", 5+i)})
+	}
+	mounts = append(mounts,
+		mounted{point: "/private/tmp/share", from: "//guest@-A/share"},
+		mounted{point: "/private/tmp/odd", from: "/dev/disk5s1\n-A"},
+		mounted{point: "/private/tmp/dash", from: "-A"},
+	)
+	var ran [][]string
+	wasList, wasRun := listMounts, hostRun
+	t.Cleanup(func() { listMounts, hostRun = wasList, wasRun })
+	listMounts = func(uid int) ([]mounted, error) {
+		if uid != firstUserID+4 {
+			t.Errorf("listed the mounts of %d", uid)
+		}
+		return mounts, nil
+	}
+	hostRun = func(_ context.Context, name string, args ...string) error {
+		ran = append(ran, append([]string{name}, args...))
+		return nil
+	}
+	err := unmount(t.Context(), firstUserID+4)
+	var want [][]string
+	for i := range hostile {
+		want = append(want, []string{"/usr/sbin/diskutil", "unmount", "force", fmt.Sprintf("/dev/disk%ds1", 5+i)})
+	}
+	if !slices.EqualFunc(ran, want, slices.Equal) {
+		t.Errorf("ran %q, want %q", ran, want)
+	}
+	// The three mounts that are not from a disk are left, and say so: the check then finds them.
+	if err == nil || strings.Count(err.Error(), "is left") != 3 {
+		t.Errorf("unmount says %v", err)
+	}
+}
+
+func TestAMountWithAHostileNameIsFoundForItsUserOnly(t *testing.T) {
+	none := exec.Command("/bin/sh", "-c", "exit 1").Run()
+	l, _ := onAMac(t)
+	check := onTheCheck{pgrepErr: none, mounts: map[int][]mounted{firstUserID + 3: {{point: "a\nz on -A (q, mounted by _samws7)\nb", from: "/dev/disk5s1"}}}}
+	check.use(t)
+	if err := (macJanitor{}).leftovers(t.Context(), l, 7); err != nil {
+		t.Errorf("number 7 is held by the mount of number 3: %v", err)
+	}
+	err := macJanitor{}.leftovers(t.Context(), l, 3)
+	if !isLeftover(err) || !strings.Contains(err.Error(), `"a\nz on -A`) {
+		t.Errorf("the mount of number 3 is not found as it is: %v", err)
 	}
 }
 
@@ -578,22 +621,22 @@ func TestTheCheckLooksRightInsideTheSharedFolders(t *testing.T) {
 
 // onTheCheck gives the real check fake answers from the Mac's tools.
 type onTheCheck struct {
-	processes, ipcs, mounts, files string
-	pgrepErr                       error
+	processes, ipcs, files string
+	mounts                 map[int][]mounted // by user id
+	pgrepErr               error
 }
 
 func (c *onTheCheck) use(t *testing.T) {
 	t.Helper()
-	was, wasFind := hostOutput, findShared
-	t.Cleanup(func() { hostOutput, findShared = was, wasFind })
+	was, wasFind, wasList := hostOutput, findShared, listMounts
+	t.Cleanup(func() { hostOutput, findShared, listMounts = was, wasFind, wasList })
+	listMounts = func(uid int) ([]mounted, error) { return c.mounts[uid], nil }
 	hostOutput = func(_ context.Context, name string, _ ...string) (string, error) {
 		switch name {
 		case "/usr/bin/pgrep":
 			return c.processes, c.pgrepErr
 		case "/usr/bin/ipcs":
 			return c.ipcs, nil
-		case "/sbin/mount":
-			return c.mounts, nil
 		}
 		return "", fmt.Errorf("unexpected %s", name)
 	}
@@ -616,7 +659,8 @@ func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
 		{name: "pgrep broke", check: onTheCheck{pgrepErr: broken}, blind: true},
 		{name: "a semaphore it made", check: onTheCheck{pgrepErr: none, ipcs: ipcsHeader + "s  65539 0x1 --ra-------  owner staff _samws2 staff 1 no-entry 10:01:05\n"}, found: true},
 		{name: "a semaphore another chat gave it", check: onTheCheck{pgrepErr: none, ipcs: ipcsHeader + "s  65539 0x1 --ra-------  _samws2 staff _samws5 staff 1 no-entry 10:01:05\n"}},
-		{name: "a disk image it mounted", check: onTheCheck{pgrepErr: none, mounts: "/dev/disk5s1 on /private/tmp/m (hfs, local, nodev, nosuid, noowners, nobrowse, mounted by _samws2)\n"}, found: true},
+		{name: "a disk image it mounted", check: onTheCheck{pgrepErr: none, mounts: map[int][]mounted{firstUserID + 2: {{point: "/private/tmp/m", from: "/dev/disk5s1"}}}}, found: true},
+		{name: "a disk image another user mounted", check: onTheCheck{pgrepErr: none, mounts: map[int][]mounted{firstUserID + 5: {{point: "/private/tmp/m", from: "/dev/disk5s1"}}}}},
 		{name: "an entry on SAM's folder", check: onTheCheck{pgrepErr: none}, entry: true, found: true},
 		{name: "a file in a shared folder", check: onTheCheck{pgrepErr: none, files: "/private/tmp/x\n"}, found: true},
 	} {

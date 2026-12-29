@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,10 +37,13 @@ var (
 // janitor clears and checks what a user can leave outside its folder; tests replace it.
 var janitor accountJanitor = macJanitor{}
 
-// hostOutput runs the Mac's tools for the check (ipcs, mount, pgrep), and findShared its find; tests
-// replace them.
+// hostOutput runs the Mac's tools for the check (ipcs, pgrep), hostRun those of the clear (ipcrm,
+// diskutil), listMounts asks the kernel for a user's mounts, and findShared runs find; tests replace
+// them.
 var (
 	hostOutput = output
+	hostRun    = command
+	listMounts = mountsOf
 	findShared = func(ctx context.Context, args []string) (string, string, error) {
 		var complaints strings.Builder
 		find := exec.CommandContext(ctx, "/usr/bin/find", args...)
@@ -227,24 +231,30 @@ func ipcObjects(listing string, number int) (made, given []ipcObject) {
 	return made, given
 }
 
-// mountsBy lists where the user mounted something, such as a disk image: mount ends each of its lines
-// with "mounted by <user>)". find does not look inside other file systems.
-func mountsBy(listing, name string) []string {
-	var points []string
-	for line := range strings.Lines(listing) {
-		line = strings.TrimSpace(line)
-		rest, ok := strings.CutSuffix(line, ", mounted by "+name+")")
-		if !ok {
+// mounted is a file system a user mounted, such as a disk image: where, and from what.
+type mounted struct{ point, from string }
+
+// diskDevice matches the device of a disk image or other disk, which the kernel names. A chat names
+// its mount points, so a mount is unmounted by its device, never by where it is: a chat could swap a
+// folder on the way to a mount point for a link to another disk.
+var diskDevice = regexp.MustCompile(`^/dev/disk[0-9]+(s[0-9]+)*$`)
+
+// unmount force-unmounts what the user mounted from a disk. A mount from anything else, such as a
+// share, is left: the check finds it, and the number goes to no other chat.
+func unmount(ctx context.Context, id int) error {
+	mounts, err := listMounts(id)
+	if err != nil {
+		return err
+	}
+	var failed error
+	for _, m := range mounts {
+		if !diskDevice.MatchString(m.from) {
+			failed = errors.Join(failed, fmt.Errorf("a mount on %q is not from a disk, and is left", m.point))
 			continue
 		}
-		if open := strings.LastIndex(rest, " ("); open > 0 {
-			rest = rest[:open]
-		}
-		if _, point, ok := strings.Cut(rest, " on "); ok {
-			points = append(points, point)
-		}
+		failed = errors.Join(failed, hostRun(ctx, "/usr/sbin/diskutil", "unmount", "force", m.from))
 	}
-	return points
+	return failed
 }
 
 // clear ends the user, then deletes its jobs for cron and at, launchd's records of it, its mailbox,
@@ -265,16 +275,10 @@ func (macJanitor) clear(ctx context.Context, a accountLauncher, number int) erro
 	} else {
 		made, given := ipcObjects(listing, number)
 		for _, object := range append(made, given...) {
-			failed = errors.Join(failed, command(ctx, "/usr/bin/ipcrm", "-"+object.kind, object.id))
+			failed = errors.Join(failed, hostRun(ctx, "/usr/bin/ipcrm", "-"+object.kind, object.id))
 		}
 	}
-	if listing, err := hostOutput(ctx, "/sbin/mount"); err != nil {
-		failed = errors.Join(failed, err)
-	} else {
-		for _, point := range mountsBy(listing, name) {
-			failed = errors.Join(failed, command(ctx, "/sbin/umount", "-f", point))
-		}
-	}
+	failed = errors.Join(failed, unmount(ctx, id))
 	return errors.Join(failed, a.clearAccount(ctx, number))
 }
 
@@ -316,11 +320,12 @@ func (macJanitor) leftovers(ctx context.Context, a accountLauncher, number int) 
 	if made, _ := ipcObjects(listing, number); len(made) > 0 {
 		return leftover{fmt.Sprintf("%s still has shared memory, a message queue or semaphores (%s %s)", name, made[0].kind, made[0].id)}
 	}
-	if listing, err = hostOutput(ctx, "/sbin/mount"); err != nil {
+	mounts, err := listMounts(id)
+	if err != nil {
 		return err
 	}
-	if points := mountsBy(listing, name); len(points) > 0 {
-		return leftover{fmt.Sprintf("%s still has something mounted on %s", name, points[0])}
+	if len(mounts) > 0 {
+		return leftover{fmt.Sprintf("%s still has something mounted on %q", name, mounts[0].point)}
 	}
 	for _, path := range []string{a.layout.Chats(), a.layout.BrokerSocket()} {
 		users, err := a.access().entries.List(ctx, path)
