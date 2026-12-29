@@ -278,7 +278,7 @@ type promptStartInfo struct {
 }
 
 func (h *SessionHost) preparePromptRequest(params json.RawMessage, viewerID string, reqID json.RawMessage, trustedSource bool) (preparedPromptRequest, bool) {
-	acpConn, sessionID := h.currentACPSession()
+	acpConn, sessionID, stateCheck := h.currentACPSession()
 	if acpConn == nil || sessionID == acpsdk.SessionId("") {
 		slog.Warn("Prompt request received but no ACP session active")
 		h.reportLifecycle("warn", "Prompt received but no ACP session active", nil)
@@ -304,7 +304,7 @@ func (h *SessionHost) preparePromptRequest(params json.RawMessage, viewerID stri
 		stripInjectedOriginMarker(blocks)
 	}
 	return preparedPromptRequest{
-		stateCheck:       h.agentStateCheckSnapshot(),
+		stateCheck:       stateCheck,
 		acpConn:          acpConn,
 		sessionID:        sessionID,
 		blocks:           blocks,
@@ -313,10 +313,10 @@ func (h *SessionHost) preparePromptRequest(params json.RawMessage, viewerID stri
 	}, true
 }
 
-func (h *SessionHost) currentACPSession() (*acpsdk.ClientSideConnection, acpsdk.SessionId) {
+func (h *SessionHost) currentACPSession() (*acpsdk.ClientSideConnection, acpsdk.SessionId, *agentStateCheck) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	return h.acpConn, h.sessionID
+	return h.acpConn, h.sessionID, h.stateCheck
 }
 
 func parsePromptBlocks(params json.RawMessage) ([]acpsdk.ContentBlock, string, string, error) {

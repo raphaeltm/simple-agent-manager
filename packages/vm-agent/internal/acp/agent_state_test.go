@@ -20,7 +20,7 @@ func TestAgentStateStartupAndPrompt(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Fatal("Node is required for Claude adapter tests")
 	}
-	for _, scenario := range []string{"fresh", "denied-startup", "denied-prompt", "denied-during-prompt", "override"} {
+	for _, scenario := range []string{"fresh", "denied-startup", "file-at-projects", "denied-prompt", "denied-during-prompt", "override"} {
 		t.Run(scenario, func(t *testing.T) { exerciseAgentStatePath(t, "", scenario) })
 	}
 }
@@ -66,6 +66,14 @@ func exerciseAgentStatePath(t *testing.T, containerID, scenario string) {
 	if scenario == "denied-startup" {
 		deny()
 	}
+	if scenario == "file-at-projects" {
+		mkdir()
+		if containerID != "" {
+			stateDocker(t, containerID, "node", "touch", filepath.Join(root, "projects"))
+		} else if err := os.WriteFile(filepath.Join(root, "projects"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	reporter := &recordingErrorReporter{}
 	host := newTestSessionHost(t)
 	defer host.Stop()
@@ -87,11 +95,27 @@ func exerciseAgentStatePath(t *testing.T, containerID, scenario string) {
 		return process, nil
 	}
 	err := host.startSelectedAgent(context.Background(), "claude-code", &agentCredential{credential: "synthetic-key", credentialKind: "api-key"}, nil, "", false)
-	if scenario == "denied-startup" {
+	if scenario == "denied-startup" || scenario == "file-at-projects" {
 		if err == nil || starts.Load() != 0 {
 			t.Fatalf("denied state started an agent: error=%v starts=%d", err, starts.Load())
 		}
-		assertAgentStateFailure(t, err, reporter, "startup")
+		category := "permission_denied"
+		if scenario == "file-at-projects" {
+			category = "not_directory"
+		}
+		assertAgentStateFailure(t, err, reporter, "startup", category)
+		if host.StateDirectoryFailure() == nil {
+			t.Fatal("startup callback lost state diagnosis")
+		}
+		// A later selection can fail before process startup (credential lookup).
+		// Enter through SelectAgent and prove the prior diagnosis is retired.
+		unavailable := newAgentKeyServer(t, 100)
+		host.config.ControlPlaneURL = unavailable.URL
+		host.config.HTTPClient = unavailable.Client()
+		host.SelectAgent(context.Background(), "claude-code")
+		if host.StateDirectoryFailure() != nil {
+			t.Fatal("credential failure reused a previous state diagnosis")
+		}
 		return
 	}
 	if err != nil || host.Status() != HostReady || starts.Load() != 1 {
@@ -120,20 +144,23 @@ func exerciseAgentStatePath(t *testing.T, containerID, scenario string) {
 		t.Fatalf("Prompt RPC count=%d want %d", server.promptCalls.Load(), wantCalls)
 	}
 	if strings.HasPrefix(scenario, "denied-") {
-		assertAgentStateFailure(t, terminal, reporter, "prompt")
+		assertAgentStateFailure(t, terminal, reporter, "prompt", "permission_denied")
 	} else if terminal != nil {
 		t.Fatalf("normal prompt failed: %v", terminal)
 	}
 }
 
-func assertAgentStateFailure(t *testing.T, err error, reporter *recordingErrorReporter, phase string) {
+func assertAgentStateFailure(t *testing.T, err error, reporter *recordingErrorReporter, phase, category string) {
 	t.Helper()
 	var stateErr *agentStateError
 	if !errors.As(err, &stateErr) {
 		t.Fatalf("error=%v, want structured agent state failure", err)
 	}
-	if stateErr.phase != phase || stateErr.category != "permission_denied" || !strings.Contains(stateErr.folder, "/projects") {
+	if stateErr.phase != phase || stateErr.category != category || !strings.Contains(stateErr.folder, "/projects") {
 		t.Fatalf("wrong bounded state failure: %v", err)
+	}
+	if got := ClassifyPromptError(err); got != stateErr.Error() {
+		t.Fatalf("task callback classification=%q", got)
 	}
 	found := false
 	for _, report := range reporter.reports {

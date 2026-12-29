@@ -25,6 +25,7 @@ func (h *SessionHost) startAgentForCrashRecovery(ctx context.Context, agentType 
 }
 
 func (h *SessionHost) startAgentWithSessionMode(ctx context.Context, agentType string, cred *agentCredential, settings *agentSettingsPayload, previousAcpSessionID string, requireLoadSession bool) error {
+	h.stateFailure.Store(nil)
 	if h.preservationFenced {
 		return fmt.Errorf("agent startup is fenced for workspace preservation")
 	}

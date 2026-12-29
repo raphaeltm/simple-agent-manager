@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
@@ -14,20 +15,82 @@ import (
 // /home/node/.claude/settings.json leaves .claude at 0755, and Claude cannot
 // create projects later during compaction. System destinations still need root.
 // Existing ownership and modes are deliberately not repaired here.
-func writeProjectRuntimeFile(ctx context.Context, cfg *config.Config, containerID, workDir, path, content string) error {
+type runtimeFileLocations struct {
+	home  string
+	state map[string]string // fixed environment name -> effective absolute path
+}
+
+func resolveRuntimeFileLocations(ctx context.Context, cfg *config.Config, containerID string, envVars []ProjectRuntimeEnvVar) (runtimeFileLocations, error) {
+	// This is the same non-secret overlay ACP applies at launch, not merely the
+	// image environment. Resolve once per batch, never per file. These are the
+	// supported state-root overrides also enumerated by snapshot restore.
 	args := []string{"exec"}
 	if cfg.ContainerUser != "" {
 		args = append(args, "-u", cfg.ContainerUser)
 	}
-	args = append(args, containerID, "sh", "-c", `printf '%s' "$HOME"`)
+	args = append(args, containerID, "sh", "-c", `printf '%s\000%s\000%s\000%s' "$HOME" "$CLAUDE_CONFIG_DIR" "$CODEX_HOME" "$XDG_DATA_HOME"`)
 	output, err := exec.CommandContext(ctx, "docker", args...).Output()
 	if err != nil {
-		return fmt.Errorf("resolve runtime file home: %w", err)
+		return runtimeFileLocations{}, fmt.Errorf("resolve runtime file locations: %w", err)
 	}
-	home := filepath.Clean(string(output))
+	values := strings.Split(string(output), "\x00")
+	names := []string{"HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_DATA_HOME"}
+	if len(values) != len(names) {
+		return runtimeFileLocations{}, fmt.Errorf("resolve runtime file locations: invalid response")
+	}
+	locations := make(map[string]string, len(names))
+	for index, key := range names {
+		locations[key] = values[index]
+	}
+	for _, env := range envVars {
+		key := strings.TrimSpace(env.Key)
+		if _, relevant := locations[key]; relevant {
+			if env.IsSecret {
+				return runtimeFileLocations{}, fmt.Errorf("resolve runtime file locations: protected state path is unsupported")
+			}
+			locations[key] = env.Value
+		}
+	}
+	home, err := validateRuntimeFileHome(locations["HOME"])
+	if err != nil {
+		return runtimeFileLocations{}, err
+	}
+	delete(locations, "HOME")
+	for key, value := range locations {
+		if value == "" {
+			delete(locations, key)
+			continue
+		}
+		if !filepath.IsAbs(value) || filepath.Clean(value) == "/" {
+			return runtimeFileLocations{}, fmt.Errorf("resolve runtime file locations: invalid state directory")
+		}
+		locations[key] = filepath.Clean(value)
+	}
+	return runtimeFileLocations{home: home, state: locations}, nil
+}
+
+func validateRuntimeFileHome(value string) (string, error) {
+	home := filepath.Clean(value)
 	if !filepath.IsAbs(home) || home == "/" {
-		return fmt.Errorf("resolve runtime file home: invalid home directory")
+		return "", fmt.Errorf("resolve runtime file home: invalid home directory")
 	}
+	return home, nil
+}
+
+// Exit codes are a private protocol of this script, not parsed stderr. Parent
+// checks run as the selected writer, including when an older image has already
+// left a root-owned state folder. Never repair its mode or ownership.
+const runtimeFileWriteScript = `parent=$1
+while [ ! -e "$parent" ]; do parent=$(dirname "$parent"); done
+[ -d "$parent" ] || exit 74
+[ -w "$parent" ] && [ -x "$parent" ] || exit 73
+if [ -e "$2" ] && [ ! -w "$2" ]; then exit 73; fi
+mkdir -p "$1" || exit 75
+cat > "$2" || exit 75
+`
+
+func writeProjectRuntimeFile(ctx context.Context, cfg *config.Config, containerID, workDir string, locations runtimeFileLocations, path, content string) error {
+	home := locations.home
 	target := path
 	if strings.HasPrefix(path, "~/") {
 		target = filepath.Join(home, strings.TrimPrefix(path, "~/"))
@@ -35,14 +98,32 @@ func writeProjectRuntimeFile(ctx context.Context, cfg *config.Config, containerI
 		target = filepath.Join(workDir, path)
 	}
 	user := "root"
-	script := `mkdir -p "$1" && cat > "$2"`
-	if strings.HasPrefix(target, home+"/") {
+	script := runtimeFileWriteScript
+	folder := "runtime-file-parent"
+	inHome := strings.HasPrefix(target, home+"/")
+	for _, name := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_DATA_HOME"} {
+		if root := locations.state[name]; root != "" && strings.HasPrefix(target, root+"/") {
+			folder = name
+			break
+		}
+	}
+	if inHome || folder != "runtime-file-parent" {
 		user = cfg.ContainerUser
 		// Only new files/directories are restricted. Never loosen a saved mode or
 		// recursively change HOME; old unwriteable state is diagnosed at startup.
 		script = "umask 077; " + script
+		if inHome {
+			folder = "HOME/runtime-file-parent"
+		}
+		rel := strings.TrimPrefix(target, home+"/")
+		for _, root := range []string{".claude", ".codex", ".gemini", ".vibe", ".config/opencode", ".local/share/opencode", ".local/share/amp"} {
+			if strings.HasPrefix(rel, root+"/") {
+				folder = "HOME/" + root
+				break
+			}
+		}
 	}
-	args = []string{"exec", "-i"}
+	args := []string{"exec", "-i"}
 	if user != "" {
 		args = append(args, "-u", user)
 	}
@@ -50,7 +131,17 @@ func writeProjectRuntimeFile(ctx context.Context, cfg *config.Config, containerI
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Stdin = strings.NewReader(content)
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("write project runtime file: %w", err)
+		category := "write_failed"
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			switch exit.ExitCode() {
+			case 73:
+				category = "permission_denied"
+			case 74:
+				category = "not_directory"
+			}
+		}
+		return fmt.Errorf("runtime_file_write_failed: phase=runtime_files folder=%s category=%s", folder, category)
 	}
 	return nil
 }

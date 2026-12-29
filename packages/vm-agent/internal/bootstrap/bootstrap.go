@@ -2944,6 +2944,10 @@ func ensureProjectRuntimeAssets(
 		if baseDir == "" {
 			return fmt.Errorf("container workdir is required to inject project runtime files")
 		}
+		locations, homeErr := resolveRuntimeFileLocations(ctx, cfg, containerID, envVars)
+		if homeErr != nil {
+			return homeErr
+		}
 
 		for _, file := range files {
 			normalizedPath, normalizeErr := normalizeProjectRuntimeFilePath(file.Path)
@@ -2951,7 +2955,7 @@ func ensureProjectRuntimeAssets(
 				return normalizeErr
 			}
 
-			if err := writeProjectRuntimeFile(ctx, cfg, containerID, baseDir, normalizedPath, file.Content); err != nil {
+			if err := writeProjectRuntimeFile(ctx, cfg, containerID, baseDir, locations, normalizedPath, file.Content); err != nil {
 				return err
 			}
 		}

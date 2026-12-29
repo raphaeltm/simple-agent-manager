@@ -16,17 +16,28 @@ import (
 // the configured user. A root mkdir under HOME used to make the latter fail.
 func TestIntegration_RuntimeFilesLeaveAgentStateWritable(t *testing.T) {
 	requireDockerAvailable(t)
-	for _, path := range []string{"/home/node/.claude/settings.json", "~/.claude/settings.json", "/home/node/.codex/config.toml"} {
-		t.Run(path, func(t *testing.T) {
+	for _, tc := range []struct{ path, home string }{
+		{"/home/node/.claude/settings.json", "/home/node"},
+		{"~/.claude/settings.json", "/home/node"},
+		{"/home/node/.codex/config.toml", "/home/node"},
+		{"/home/node/custom/.claude/settings.json", "/home/node/custom"},
+		{"~/.claude/settings.json", "/home/node/custom"},
+	} {
+		t.Run(tc.home+tc.path, func(t *testing.T) {
+			path := tc.path
 			label := "/state-files-" + strings.NewReplacer("/", "-", "~", "home").Replace(path)
 			id := mustStartContainer(t, config.DefaultDevcontainerImage, "devcontainer.local_folder", label)
 			cfg := &config.Config{ContainerLabelKey: "devcontainer.local_folder", ContainerLabelValue: label, ContainerUser: "node", ContainerWorkDir: "/tmp"}
-			if err := ensureProjectRuntimeAssets(context.Background(), cfg, nil, []ProjectRuntimeFile{{Path: path, Content: "synthetic"}}); err != nil {
+			if tc.home != "/home/node" {
+				stateFixtureDocker(t, id, "node", "mkdir", "-p", tc.home)
+			}
+			env := []ProjectRuntimeEnvVar{{Key: " HOME ", Value: tc.home}}
+			if err := ensureProjectRuntimeAssets(context.Background(), cfg, env, []ProjectRuntimeFile{{Path: path, Content: "synthetic"}}); err != nil {
 				t.Fatal(err)
 			}
-			root := "/home/node/.claude"
+			root := tc.home + "/.claude"
 			if strings.Contains(path, ".codex") {
-				root = "/home/node/.codex"
+				root = tc.home + "/.codex"
 			}
 			// Node's exception is intentionally discarded: assertions report only the
 			// operation and category, never an injected file's content.
@@ -35,5 +46,70 @@ func TestIntegration_RuntimeFilesLeaveAgentStateWritable(t *testing.T) {
 				t.Fatalf("non-root state write after runtime injection failed: %v (output bytes=%d)", err, len(out))
 			}
 		})
+	}
+}
+
+func TestIntegration_RuntimeFilesRespectStateRootOverrides(t *testing.T) {
+	requireDockerAvailable(t)
+	for _, key := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_DATA_HOME"} {
+		for _, source := range []string{"image", "runtime-overlay"} {
+			t.Run(key+"/"+source, func(t *testing.T) {
+				const root = "/tmp/agent-state-override"
+				label := "/state-override-" + key + "-" + source
+				var extra []string
+				var env []ProjectRuntimeEnvVar
+				if source == "image" {
+					extra = []string{"-e", key + "=" + root}
+				} else {
+					env = []ProjectRuntimeEnvVar{{Key: " " + key + " ", Value: root}}
+				}
+				id := mustStartContainer(t, config.DefaultDevcontainerImage, "devcontainer.local_folder", label, extra...)
+				cfg := &config.Config{ContainerLabelKey: "devcontainer.local_folder", ContainerLabelValue: label, ContainerUser: "node", ContainerWorkDir: "/tmp"}
+				if err := ensureProjectRuntimeAssets(context.Background(), cfg, env, []ProjectRuntimeFile{{Path: root + "/settings.json", Content: "synthetic"}}); err != nil {
+					t.Fatal(err)
+				}
+				if err := exec.Command("docker", "exec", "-u", "node", id, "node", "-e", `const fs=require('fs');const p=process.argv[1];if(fs.statSync(p).uid!==process.getuid()||(fs.statSync(p).mode&0o777)!==0o700)process.exit(2);fs.mkdirSync(p+'/projects',{mode:0o700});fs.writeFileSync(p+'/projects/write-test','synthetic',{mode:0o600});`, root).Run(); err != nil {
+					t.Fatalf("state override is not user-owned and writable: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestIntegration_RuntimeFilesDiagnoseExistingDeniedState(t *testing.T) {
+	requireDockerAvailable(t)
+	id := mustStartContainer(t, config.DefaultDevcontainerImage, "devcontainer.local_folder", "/denied-runtime-file")
+	stateFixtureDocker(t, id, "root", "mkdir", "-p", "/home/node/.claude")
+	cfg := &config.Config{ContainerLabelKey: "devcontainer.local_folder", ContainerLabelValue: "/denied-runtime-file", ContainerUser: "node", ContainerWorkDir: "/tmp"}
+	err := ensureProjectRuntimeAssets(context.Background(), cfg, nil, []ProjectRuntimeFile{{Path: "~/.claude/settings.json", Content: "private-content-canary"}})
+	want := "runtime_file_write_failed: phase=runtime_files folder=HOME/.claude category=permission_denied"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error=%v, want bounded phase/folder/category", err)
+	}
+	// This is detection only. The older folder must keep its root owner and mode.
+	out, err := exec.Command("docker", "exec", id, "stat", "-c", "%u:%a", "/home/node/.claude").Output()
+	if err != nil || strings.TrimSpace(string(out)) != "0:755" {
+		t.Fatal("existing ownership or mode changed")
+	}
+}
+
+func TestIntegration_RuntimeSystemFileStillUsesRoot(t *testing.T) {
+	requireDockerAvailable(t)
+	id := mustStartContainer(t, config.DefaultDevcontainerImage, "devcontainer.local_folder", "/system-runtime-file")
+	cfg := &config.Config{ContainerLabelKey: "devcontainer.local_folder", ContainerLabelValue: "/system-runtime-file", ContainerUser: "node", ContainerWorkDir: "/tmp"}
+	if err := ensureProjectRuntimeAssets(context.Background(), cfg, nil, []ProjectRuntimeFile{{Path: "/etc/sam/control", Content: "synthetic"}}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("docker", "exec", id, "stat", "-c", "%u", "/etc/sam/control").Output()
+	if err != nil || strings.TrimSpace(string(out)) != "0" {
+		t.Fatal("system file lost its root writer")
+	}
+}
+
+func stateFixtureDocker(t *testing.T, id, user string, args ...string) {
+	t.Helper()
+	command := append([]string{"exec", "-u", user, id}, args...)
+	if err := exec.Command("docker", command...).Run(); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -379,6 +379,26 @@ still sets up the server finishes that first, or is ended after 90 seconds.
 If the agent ends while it clones a repository, the next build of that workspace clones again
 (`packages/vm-agent/internal/bootstrap/bootstrap.go:ensureRepositoryReady`).
 
+### Coding-agent state directories
+
+On rented VMs, injected runtime files under the configured container user's home are written as
+that user. This includes home-relative paths and a non-secret `HOME` override from the runtime
+environment. System files still use the root writer. Existing owners and modes are not changed.
+
+Before Claude starts or receives a prompt, SAM checks that it can create a private directory and
+file in `${CLAUDE_CONFIG_DIR:-~/.claude}/projects`, using the agent's effective user and environment.
+It checks again after a prompt error, so a permission change during compaction is diagnosed too.
+The temporary entries are removed. A failure reports `agent_state_unwritable`, its phase (`startup`
+or `prompt`), a logical folder name and a filesystem category such as `permission_denied` or
+`not_directory`. It includes no file contents, environment values or raw stderr. If an injected
+runtime file encounters an already unwritable folder first, the bounded error instead names the
+`runtime_files` phase. SAM does not recursively change home-folder permissions to repair it.
+
+This check is shared by rented VMs, Instant, and workspaces on people's own Linux machines and
+Macs. Other harnesses do not write Claude's projects directory. A check that cannot run is
+reported as `agent_state_check_unavailable` at startup; it does not establish a denied folder and
+does not refuse the launch. The existing ACP initialization timeout bounds each check.
+
 ### Private state files
 
 At every start, just before the state store opens, the agent tightens its state folder, the

@@ -31,8 +31,12 @@ func (s *Server) makeTaskCompletionCallbackForSession(
 			ordinary(stopReason, promptErr)
 			return
 		}
+		reason := "Agent failed to start"
+		if diagnosis := acp.ClassifyPromptError(promptErr); diagnosis != "" {
+			reason += ": " + diagnosis
+		}
 		s.postTaskCallback(callbackURL, taskID, s.callbackTokenForWorkspace(workspaceID), map[string]interface{}{
-			"toStatus": "failed", "reason": "Agent failed to start",
+			"toStatus": "failed", "reason": reason,
 			"errorMessage":          agentStartupFailedStopReason,
 			"startupAgentSessionId": agentSessionID,
 		})

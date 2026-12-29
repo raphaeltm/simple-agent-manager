@@ -17,27 +17,52 @@ Claude can fail during compaction when its state directory cannot be written. SA
 
 Level 2 transition table; reuse process/restore ownership, no new concurrent protocol or authority.
 
-| State/event | Actor/precondition | Result/invariant |
-| --- | --- | --- |
-| Fresh injection | Bootstrap, configured user HOME | User owns new home folders; system files retain system writer |
-| Startup | SessionHost, effective user/env | Writable Claude projects passes; known denied folder fails safely before agent starts |
-| Prompt | Accepted prompt with captured process configuration | Recheck writability; safely classify a mid-prompt denial without raw stderr |
-| Sleep/wake | Existing capture and exact restore | Saved modes/content survive; non-root user can write afterwards |
-| Probe unavailable | Missing executable/transport | Unknown is distinct from proven permission denial |
+| State/event       | Actor/precondition                                  | Result/invariant                                                                      |
+| ----------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Fresh injection   | Bootstrap, configured user HOME                     | User owns new home folders; system files retain system writer                         |
+| Startup           | SessionHost, effective user/env                     | Writable Claude projects passes; known denied folder fails safely before agent starts |
+| Prompt            | Accepted prompt with captured process configuration | Recheck writability; safely classify a mid-prompt denial without raw stderr           |
+| Sleep/wake        | Existing capture and exact restore                  | Saved modes/content survive; non-root user can write afterwards                       |
+| Probe unavailable | Missing executable/transport                        | Unknown is distinct from proven permission denial                                     |
 
 ## Checklist
 
-- [ ] Complete writer and root-exec inventory; fresh and restored non-root baseline.
-- [ ] Fix runtime-file HOME writer, with no blanket home chown/chmod or permission loosening.
-- [ ] Early bounded state failure on real startup/prompt path, phase/folder/category only.
+- [x] Complete writer and root-exec inventory; fresh and restored non-root baseline.
+- [x] Fix runtime-file HOME writer, with no blanket home chown/chmod or permission loosening.
+- [x] Early bounded state failure on real startup/prompt path, phase/folder/category only.
 - [ ] Regression tests fail before fix; normal fresh and capture/restore/write controls pass.
-- [ ] Enumerate agents and runtimes sharing path, exercise container and standalone.
+- [x] Enumerate agents and runtimes sharing path, exercise container and standalone.
 - [ ] Relevant Go test/race/vet/build and repository checks; document exact totals and limits.
 - [ ] Update public VM-agent reference; specialist review including task completion.
 - [ ] Reserve staging once deployable; installation-service deployment; new VM/new agent heartbeat.
 - [ ] Real Claude manual compact, sleep/wake, compact again; delete resources and release slot promptly.
 - [ ] Reviewed annotated MP4 in Library, linked in PR; CI and CodeRabbit request/wait; merge and main CI.
-- [ ] Link PR on original idea; leave idea open until shipped and postrelease check passes.
+- [x] Link PR on original idea; leave idea open until shipped and postrelease check passes.
+
+## Writer inventory and runtime coverage
+
+| Writer/boundary                                                                                | Finding and handling                                                                                                                                                                                                                                                                                                                                                     |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Generated default devcontainer config (`bootstrap.go:writeDefaultDevcontainerConfigForMode`)   | No Claude mount or state mkdir. The default image's root exec has `/root` HOME; a non-root session uses its own HOME. Fresh non-root default-image writes passed.                                                                                                                                                                                                        |
+| Repository devcontainer image, features, post-create/post-start                                | Repository-defined hooks can create state and modes. SAM's post-create runs Claude installation/MCP commands; post-start starts Happy. No blanket permission repair is safe for arbitrary repository configuration. Startup checks the actual user/environment.                                                                                                          |
+| Adapter/global tool installation (`agent_install.go`, `agent_copy_specs.go`, `gateway.go`)     | Root exec installs global tools; shared-copy preparation uses a temporary HOME. Claude credentials use environment injection, not a root-created auth folder. Root process-cleanup execs only inspect/signal processes.                                                                                                                                                  |
+| SAM MCP and settings (`session_host_agent_config.go`, `session_host_sam_tools.go`, handshake)  | Claude MCP configuration is sent over ACP; model/effort settings are environment values. No Claude-folder mkdir in these helpers. Codex/Vibe have their own user-targeted config writers.                                                                                                                                                                                |
+| Runtime assets (`bootstrap.go:ensureProjectRuntimeAssets`)                                     | Reproduced root-owned HOME/state parent. Fixed at this writer for effective HOME and configured `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_DATA_HOME`, including container and runtime overlay values. New user files/directories are private. System files retain the root writer. Old denied folders produce a bounded runtime-files error without changing modes/owners. |
+| Snapshot capture/restore (`session_snapshot_container.go`, `session_snapshot_home_restore.go`) | Real default-image capture and restore as uid 1000 passed, then writes to all harness directories passed. Capture, validation, exact extraction and credential exclusions are unchanged.                                                                                                                                                                                 |
+| Other root bootstrap execs                                                                     | Apt/global tools, `/etc` SAM env and git helper/configuration, and `/workspaces` ownership; none is a Claude HOME-state repair.                                                                                                                                                                                                                                          |
+| #3366 host files                                                                               | `statefiles` applies to the host persistence folder, databases and spools. Does not touch container HOME. Unchanged.                                                                                                                                                                                                                                                     |
+
+Rented VM Docker execution and standalone execution use the same SessionHost startup/prompt checks. Instant and own Linux/Mac workspaces use the standalone launcher, as their process user. Claude writes the projects tree; Codex, Gemini, Antigravity, OpenCode, Amp and Vibe do not, so they do not get a Claude-specific probe. The runtime-file ownership fix covers all their configured HOME/state roots on rented VMs; standalone file injection already writes as its process user. Snapshot controls exercise every directory in `snapshotHarnessPaths` on both paths and on real Docker.
+
+## Validation progress
+
+- Production root-writer regression failed before implementation for absolute Claude/Codex paths and home-relative Claude injection; passes after the fix.
+- Standalone and real-Docker startup/prompt controls pass, including permission loss during a prompt, custom root, an existing file at `projects`, and retirement of an old state diagnosis before a failed credential retry.
+- HTTP start endpoint → runtime-assets HTTP → SessionHost → ACP permission loss → task-status HTTP callback passes. Fresh startup keeps the existing `agent_start_failed` lifecycle code and carries the bounded diagnosis in its reason; other startup/prompt task failures retain the safe state diagnosis in `errorMessage`.
+- Full hibernate/wake controls and production Docker HOME archiver/download/validate/extract/write controls pass. Saved private modes and synthetic conversation bytes are retained.
+- Focused race checks, Go vet, Go build, diff whitespace and optional-field analyzer pass. Full Go suite and docs build are running; remaining mutation controls/reviews/staging are pending, not waived.
+- Draft PR: https://github.com/raphaeltm/simple-agent-manager/pull/3378. Initial task-file-only direct-main push was rejected by the required status check; the record is in the PR branch instead.
+- Staging reserved on 2026-12-29; current estimated turn 15:06 UTC, durable wake registered. No test VM has been provisioned yet.
 
 ## Acceptance and release follow-up
 

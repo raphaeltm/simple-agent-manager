@@ -11,7 +11,7 @@ import (
 )
 
 func TestIntegration_AgentStateStartupAndPrompt(t *testing.T) {
-	for _, scenario := range []string{"fresh", "denied-startup", "denied-prompt", "denied-during-prompt", "override"} {
+	for _, scenario := range []string{"fresh", "denied-startup", "file-at-projects", "denied-prompt", "denied-during-prompt", "override"} {
 		t.Run(scenario, func(t *testing.T) {
 			out, err := exec.Command("docker", "run", "-d", config.DefaultDevcontainerImage, "sleep", "infinity").Output()
 			if err != nil {

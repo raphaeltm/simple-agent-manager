@@ -43,7 +43,7 @@ try {
  fs.writeFileSync(path.join(temporary,'probe'),'',{flag:'wx',mode:0o600});
  process.stdout.write('ok');
 } catch(e) {
- const codes={EACCES:'permission_denied',EPERM:'permission_denied',EROFS:'read_only',ENOTDIR:'not_directory',ENOSPC:'no_space',EDQUOT:'quota_exceeded'};
+ const codes={EACCES:'permission_denied',EPERM:'permission_denied',EROFS:'read_only',ENOTDIR:'not_directory',EEXIST:'not_directory',ENOSPC:'no_space',EDQUOT:'quota_exceeded'};
  process.stdout.write(codes[e.code] || 'unknown');
 } finally {
  if(temporary) {try{fs.unlinkSync(path.join(temporary,'probe'));}catch{} try{fs.rmdirSync(temporary);}catch{}}
@@ -75,7 +75,14 @@ func (h *SessionHost) prepareAgentStateCheck(ctx context.Context, agentType stri
 		}
 	}
 	check := &agentStateCheck{process: cfg, folder: folder, timeout: h.acpPhaseTimeouts().initialize}
-	if err := check.check(ctx, "startup"); err != nil {
+	category := check.result(ctx)
+	if category == "unknown" {
+		h.reportLifecycle("warn", "Agent state directory check unavailable", map[string]interface{}{
+			"error": "agent_state_check_unavailable", "phase": "startup", "folder": folder, "category": "unknown",
+		})
+	}
+	if err := check.failure(category, "startup"); err != nil {
+		h.stateFailure.Store(err)
 		h.reportAgentStateError(err)
 		return err
 	}
@@ -83,17 +90,24 @@ func (h *SessionHost) prepareAgentStateCheck(ctx context.Context, agentType stri
 	return nil
 }
 
-func (h *SessionHost) agentStateCheckSnapshot() *agentStateCheck {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return h.stateCheck
+// StateDirectoryFailure returns only SAM's bounded filesystem diagnosis, never
+// an adapter error or stderr. Startup callbacks otherwise lose the typed cause.
+func (h *SessionHost) StateDirectoryFailure() error {
+	if err := h.stateFailure.Load(); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (c *agentStateCheck) check(ctx context.Context, phase string) *agentStateError {
 	if c == nil {
 		return nil
 	}
-	switch category := c.result(ctx); category {
+	return c.failure(c.result(ctx), phase)
+}
+
+func (c *agentStateCheck) failure(category, phase string) *agentStateError {
+	switch category {
 	case "permission_denied", "read_only", "not_directory", "no_space", "quota_exceeded":
 		return &agentStateError{phase: phase, folder: c.folder, category: category}
 	default:

@@ -237,7 +237,8 @@ type SessionHost struct {
 	// Always nil in production.
 	processExitObservedHook func(agentProcess)
 	checkpointRollover      *checkpointRolloverEpisode
-	stateCheck              *agentStateCheck // h.mu; immutable per-process probe configuration
+	stateCheck              *agentStateCheck                // h.mu; immutable per-process probe configuration
+	stateFailure            atomic.Pointer[agentStateError] // safe startup diagnostic, also read by the server
 
 	// replaySuppressed is set while an ACP LoadSession is in flight. LoadSession
 	// makes the agent replay the entire transcript as session/update

@@ -262,7 +262,9 @@ func TestSamToolsProxy_ContainerChangedDuringOpenClosesTheListener(t *testing.T)
 				t.Fatal("relay guard does not name the retry's listener")
 			}
 			for _, r := range f.reporter.reports {
-				if r.level == "warn" {
+				// This fixture has no real container filesystem. An independent
+				// state-check warning must not be mistaken for a proxy fallback.
+				if r.level == "warn" && strings.HasPrefix(r.message, "SAM tools proxy") {
 					t.Fatalf("a start proxied on retry reported %+v", r)
 				}
 			}
