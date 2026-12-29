@@ -63,19 +63,20 @@ type restartActivity struct {
 	promptStartedAt *int64
 }
 
-func (s *Server) sendRestartReport(m rememberedSession, activity restartActivity, report agentRestartReport) (int, error) {
+func (s *Server) sendRestartReport(m rememberedSession, activity restartActivity, report agentRestartReport) (int, string, error) {
 	return s.sendChatActivity(m, activity, &report)
 }
 
 // sendChatActivity reports what a chat's agent is doing, with how the chat is coming back if report
-// is set.
-func (s *Server) sendChatActivity(m rememberedSession, activity restartActivity, report *agentRestartReport) (int, error) {
+// is set. For an answer that is not a success it also returns what SAM said, shortened and with
+// anything that looks like a credential removed, for the log.
+func (s *Server) sendChatActivity(m rememberedSession, activity restartActivity, report *agentRestartReport) (int, string, error) {
 	if m.ProjectID == "" || s.acpConfig.ControlPlaneURL == "" {
-		return http.StatusNoContent, nil // nobody to tell
+		return http.StatusNoContent, "", nil // nobody to tell
 	}
 	payload, err := json.Marshal(restartReportBody{Activity: activity.activity, PromptStartedAt: activity.promptStartedAt, NodeID: s.acpConfig.NodeID, AgentType: m.AgentType, AgentRestart: report})
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	timeout := s.acpConfig.ActivityReportTimeout
 	if timeout <= 0 {
@@ -86,17 +87,20 @@ func (s *Server) sendChatActivity(m rememberedSession, activity restartActivity,
 	target := fmt.Sprintf("%s/api/projects/%s/acp-sessions/%s/activity", strings.TrimRight(s.acpConfig.ControlPlaneURL, "/"), url.PathEscape(m.ProjectID), url.PathEscape(m.SessionID))
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(payload))
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	request.Header.Set("Authorization", "Bearer "+s.callbackTokenForWorkspace(m.WorkspaceID))
 	request.Header.Set("Content-Type", "application/json")
 	response, err := s.controlPlaneHTTPClient(timeout).Do(request)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	defer func() { _ = response.Body.Close() }()
-	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
-	return response.StatusCode, nil
+	body, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
+	if response.StatusCode < 300 {
+		return response.StatusCode, "", nil
+	}
+	return response.StatusCode, truncateSnapshotText(diagredact.Text(strings.TrimSpace(string(body))), maxRestartErrorLength), nil
 }
 
 // noteRestart is for what SAM can do without: the next report says more.
@@ -104,8 +108,8 @@ func (s *Server) noteRestart(m rememberedSession, report agentRestartReport) {
 	if !s.fullRestartRecovery() {
 		return
 	}
-	if status, err := s.sendRestartReport(m, restartActivity{activity: "recovering"}, report); err != nil || status >= 300 {
-		slog.Warn("SAM not told about a chat after a restart", "sessionId", m.SessionID, "attempt", report.Attempt, "status", status, "error", err)
+	if status, answer, err := s.sendRestartReport(m, restartActivity{activity: "recovering"}, report); err != nil || status >= 300 {
+		slog.Warn("SAM not told about a chat after a restart", "sessionId", m.SessionID, "attempt", report.Attempt, "status", status, "response", answer, "error", err)
 	}
 }
 
@@ -117,8 +121,8 @@ func (s *Server) noteReturnEnded(m rememberedSession) {
 	if !s.fullRestartRecovery() {
 		return
 	}
-	if status, err := s.sendChatActivity(m, restartActivity{activity: "idle"}, nil); err != nil || status >= 300 {
-		slog.Warn("SAM not told that a chat is no longer coming back", "sessionId", m.SessionID, "status", status, "error", err)
+	if status, answer, err := s.sendChatActivity(m, restartActivity{activity: "idle"}, nil); err != nil || status >= 300 {
+		slog.Warn("SAM not told that a chat is no longer coming back", "sessionId", m.SessionID, "status", status, "response", answer, "error", err)
 	}
 }
 
@@ -136,11 +140,11 @@ func (s *Server) confirmRestart(name string, m rememberedSession, report agentRe
 	}
 	delay := sessionResumeDelay
 	for try := 1; ; try, delay = try+1, min(2*delay, maxRestartReportDelay) {
-		status, err := s.sendRestartReport(m, restartReportActivity(host), report)
+		status, answer, err := s.sendRestartReport(m, restartReportActivity(host), report)
 		retry := err != nil || status >= 500 || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status == http.StatusUnauthorized
 		if !retry {
 			if status >= 300 {
-				slog.Warn("SAM refused the report about a chat after a restart", "sessionId", m.SessionID, "status", status)
+				slog.Warn("SAM refused the report about a chat after a restart", "sessionId", m.SessionID, "status", status, "response", answer)
 			}
 			s.changeRememberedSession(m.SessionID, func(remembered *rememberedSession) bool {
 				if remembered.UnreportedCutOff != report.CutOffTurn || report.CutOffTurn == 0 {
@@ -152,11 +156,11 @@ func (s *Server) confirmRestart(name string, m rememberedSession, report agentRe
 			return
 		}
 		if try >= restartReportTries {
-			slog.Error("SAM was not told how a chat came back", "sessionId", m.SessionID, "tries", try, "status", status)
+			slog.Error("SAM was not told how a chat came back", "sessionId", m.SessionID, "tries", try, "status", status, "response", answer, "error", err)
 			s.appendNodeEvent(m.WorkspaceID, "error", "agent_session.restart_unreported", "SAM was not told how a chat came back after a restart of the VM agent", map[string]interface{}{"sessionId": m.SessionID, "tries": try, "status": status})
 			return
 		}
-		slog.Warn("SAM not told yet how a chat came back", "sessionId", m.SessionID, "status", status, "error", err)
+		slog.Warn("SAM not told yet how a chat came back", "sessionId", m.SessionID, "status", status, "response", answer, "error", err)
 		select {
 		case <-s.done:
 			return

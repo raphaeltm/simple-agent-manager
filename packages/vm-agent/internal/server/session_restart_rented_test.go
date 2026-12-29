@@ -42,6 +42,7 @@ type rentedVM struct {
 	unknown      int                  // then refuses the agent's token for this many of them
 	refuseGiveUp bool                 // answers "try later" to every report that a chat was given up
 	reports      []string             // each settling report received, refused or not, in order
+	refusalBody  string               // what SAM says with each refusal
 }
 
 // settledActivity is the activity a settling report travelled with.
@@ -93,9 +94,11 @@ func newRentedVM(t *testing.T) *rentedVM {
 				vm.settled = append(vm.settled, *report.AgentRestart)
 				vm.settledAs = append(vm.settledAs, settledActivity{report.Activity, report.PromptStartedAt})
 			}
+			body := vm.refusalBody
 			vm.mu.Unlock()
 			if refusal != 0 {
 				w.WriteHeader(refusal)
+				_, _ = w.Write([]byte(body))
 				return
 			}
 		}
