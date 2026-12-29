@@ -1,5 +1,7 @@
 # Recover GitHub webhook configuration reads
 
+Implementation and local validation are complete. Installation-service staging, annotated evidence, ready-PR review/CI and merge remain explicit workflow gates in PR #3361. Production release and the post-release error-list check belong to Raphaël; the source idea remains open.
+
 ## Problem and evidence
 
 Transient settings/secret read deadlines reject signed GitHub deliveries before intake. Private production evidence: idea 01M6DR8GW83CQQE7XETJPFQQFD, weekly report 2026-12-28 C4. No infrastructure cause has been established; no raw diagnostics are retained here.
@@ -24,9 +26,9 @@ Behavioral route tests plus transition table; reuse unchanged delivery-ID unique
 - [x] Preserve signature refusal, freshness, rotation/invalidation, no duplicate event/PR/intake rows.
 - [x] Signed real-route tests: deadline, transient, persistent, invalid signature; demonstrate intended failures on old code.
 - [x] Inspect session lookup cluster; include only a small directly shared fix, otherwise link a follow-up idea.
-- [ ] Count cold/warm/retry round trips in PR; validate local checks and specialist reviews.
+- [x] Count cold/warm/retry round trips in PR; validate local checks and specialist reviews.
 - [ ] Installation-service staging verification, visible SAM effect, safe failure path, annotated MP4.
-- [ ] Link PR on source idea; leave idea open until shipped; PR records post-release error-list check. Never deploy production.
+- [x] Link PR on source idea; leave idea open until shipped; PR records post-release error-list check. Never deploy production.
 
 ## Implementation and evidence
 
@@ -36,9 +38,11 @@ Behavioral route tests plus transition table; reuse unchanged delivery-ID unique
 
 Real Workers tests inject transport failures/deadlines under correctly signed HTTP requests and verify durable PR, ProjectData and trigger-inbox outcomes plus redelivery deduplication. Added persistent diagnostic canaries, bad signature after recovery, configured single-attempt, longer existing flight, auto-config/cache-off and late-commit barriers. Initial five-case original-route proof: five intended failures; final original-route/helper proof refreshed before PR.
 
-Session cluster: the existing BetterAuth adapter already retries native transient lookups. Its exhausted cause survives BetterAuth's APIError, but the outer deadline handler excluded it and returned 500. The narrow `read-auth-session.ts` change recognizes that cause, stops when the shared lookup budget is spent, and emits the existing sanitized AUTH_UNAVAILABLE 503. Two real authenticated-route cases: one failure recovers; persistent failure uses exactly two lookups. Persistent baseline reproduced 500, fixed version passes.
+Session cluster: the existing BetterAuth adapter already retries native transient lookups. Its exhausted cause survives BetterAuth's APIError, but the outer deadline handler excluded it and returned 500. A marker set only at the lookup read boundary lets `read-auth-session.ts` recognize that cause, stop when the shared lookup budget is spent, and emit the existing sanitized AUTH_UNAVAILABLE 503. Real authenticated-route cases cover one failure recovering and persistent failure using exactly two lookups. Persistent baseline reproduced 500, fixed version passes. Refresh-write controls with one/two lookup attempts retain 500 and execute once; writes receive no new retries.
 
-Validation: initial repository lint/typecheck pass; targeted auth/config 58/58; independent cache/retry 29/29. Full lint/build and API/Workers suites tracked in the PR and local state. A concurrent root test run hit an unrelated UI test timeout; isolated acp-client rerun passed all 601 tests.
+Validation: root lint (22 tasks), typecheck (36 tasks) and build (18 tasks) pass; final API 20,587 passed, zero failed and eight existing skips across 1,295 files; remaining repository suite 37 Turbo tasks pass, including web 6,239/6,239 tests across 472 files. Initial concurrent root runs hit existing 5s test timeouts; isolated acp-client 601/601 and the bounded single-worker remaining-package rerun passed. Targeted auth/config 58/58, final cache/retry 30/30, full-suite followup 70/70, independent security/session 47/47, signed real Workers 40/40. Five intended tests fail with both original route and retry helper restored; fixed 40-case matrix passes. No baseline source swaps overlapped the final runs. Shared-flight fixture now preserves elapsed fake time when dropping timers, avoiding an artificial 10ms clock rewind; 14/14 pass. Sonar reanalysis has zero new issues/hotspots. Local specialist reviews pass; full results and remaining gates are in https://github.com/raphaeltm/simple-agent-manager/pull/3361.
+
+Foreground one-project opened-PR I/O at durable inbox completion: 14 D1 + 1 ProjectData RPC cold, 7 D1 + 1 RPC warm (unchanged normal path); cache-disabled 15 D1 + 1 RPC cold, 14 D1 + 1 RPC thereafter due to policy snapshot. For P projects: 10 + 5P total cold and 3 + 5P warm, before conditional previous-head cleanup. One delivery per request, 9s response ceiling: a serial lane returns about 1/9 = 0.11 outcomes/s, without guaranteed successful-intake throughput. One 5s deadline leaves 4s for recovery/verification/persistence; persistent deadlines accept zero and return 503 by 9s. Native attempts share the existing configurable maximum 5; tests inject 9 failures. No batch cap or retry schedule was added.
 
 Staging: primary installation has the webhook-secret binding and audit secret; secondary has neither. Primary reserved for 2026-12-29 07:48 UTC with a durable wake. Signed delivery proof, safe failure recording and annotated MP4 remain merge-blocking.
 
