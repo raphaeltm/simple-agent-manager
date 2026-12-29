@@ -26,9 +26,8 @@ export const ACTIVATION_WINDOW_SECONDS = 60;
 export function assertMcpRateWindowMatchesActivation(
   vars: Readonly<Record<string, unknown>> | undefined
 ): void {
-  const raw = vars?.[MCP_RATE_LIMIT_WINDOW_VAR];
   const effective = parsePositiveInt(
-    raw === undefined || raw === null ? undefined : String(raw),
+    workerVarText(vars?.[MCP_RATE_LIMIT_WINDOW_VAR]),
     ACTIVATION_WINDOW_SECONDS
   );
   if (effective === ACTIVATION_WINDOW_SECONDS) return;
@@ -36,6 +35,24 @@ export function assertMcpRateWindowMatchesActivation(
     `${MCP_RATE_LIMIT_WINDOW_VAR}=${effective} differs from the ${ACTIVATION_WINDOW_SECONDS}-second ` +
       'window in the reliability storage activation record (migration 0288), which cannot be ' +
       'changed. Every SAM tool call would fail. Remove the variable (or set it to ' +
+      `${ACTIVATION_WINDOW_SECONDS}) and deploy again.`
+  );
+}
+
+/**
+ * The text a Worker plain-text binding would carry for a var value. Wrangler writes scalar
+ * `[vars]` values as their text; a structured value is not a plain-text binding the Worker's
+ * parser reads, so it is refused rather than turned into "[object Object]".
+ */
+function workerVarText(raw: unknown): string | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw === 'string') return raw;
+  if (typeof raw === 'number' || typeof raw === 'boolean' || typeof raw === 'bigint') {
+    return String(raw);
+  }
+  throw new Error(
+    `${MCP_RATE_LIMIT_WINDOW_VAR} must be a number of seconds, not a structured value. Remove the ` +
+      'variable (the Worker then uses ' +
       `${ACTIVATION_WINDOW_SECONDS}) and deploy again.`
   );
 }

@@ -34,6 +34,20 @@ describe('assertMcpRateWindowMatchesActivation', () => {
     }
   });
 
+  it('reads a numeric var as the Worker reads its text, and refuses a structured value', () => {
+    expect(() =>
+      assertMcpRateWindowMatchesActivation({ MCP_RATE_LIMIT_WINDOW_SECONDS: 60 })
+    ).not.toThrow();
+    expect(() =>
+      assertMcpRateWindowMatchesActivation({ MCP_RATE_LIMIT_WINDOW_SECONDS: 30 })
+    ).toThrow(/MCP_RATE_LIMIT_WINDOW_SECONDS=30 differs/);
+    for (const value of [{ seconds: 30 }, ['30']]) {
+      expect(() =>
+        assertMcpRateWindowMatchesActivation({ MCP_RATE_LIMIT_WINDOW_SECONDS: value })
+      ).toThrow(/must be a number of seconds, not a structured value/);
+    }
+  });
+
   it('matches the window migration 0288 writes and aligns its cutover to', () => {
     // Strip comments: only the executed SQL counts.
     const sql = readFileSync(MIGRATION, 'utf-8')
