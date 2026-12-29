@@ -128,3 +128,11 @@ describe('SAM tools forward through the runtime’s own loopback binding', () =>
     expect(await owner.json()).toMatchObject({ headers: { authorization: 'Bearer token-v' } });
   });
 });
+
+// Just after a deploy a running container's object still runs the earlier Worker version.
+it('recognises the runtime’s own error for an object from before the internal address', async () => {
+  expect(await (await call('older', '/older')).json()).toEqual({
+    missing: true,
+    otherFailure: false,
+  });
+});

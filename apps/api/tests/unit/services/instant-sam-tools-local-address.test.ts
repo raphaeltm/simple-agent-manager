@@ -96,7 +96,9 @@ describe('resolveInstantSamToolsLocalAddress', () => {
   it('added session: an object from before this feature leaves the answer to its container', async () => {
     vi.mocked(resolveAdminSetting).mockResolvedValue(true);
     const older = () =>
-      Promise.reject(new TypeError('The RPC receiver does not implement "holdsSamToolsAuth".'));
+      Promise.reject(
+        new TypeError('The RPC receiver does not implement the method "holdsSamToolsAuth".')
+      );
     for (const samToolsLocalAddress of [false, true]) {
       vi.mocked(nodeAgentRequest).mockResolvedValue({ samToolsLocalAddress });
       await expect(

@@ -72,13 +72,15 @@ function samToolsNotFound(): Response {
 }
 
 /**
- * What the coding agent reads when SAM no longer accepts the chat's own token. Nothing renews an
- * Instant chat's token while it is awake; a wake issues a new one.
+ * What the coding agent reads when SAM no longer accepts the chat's own token. Mostly that is its
+ * hard lifetime: nothing renews an Instant chat's token while it is awake, and a wake issues a new
+ * one. SAM refuses it too when the user lost access.
  */
 export const SAM_TOOLS_SIGN_IN_ENDED =
-  "SAM tools stopped working in this chat: the chat's SAM tools sign-in has expired or was ended. " +
-  'Nothing in the container can renew it. Tell the user to put this chat to sleep and wake it, ' +
-  'which gives it a new sign-in.';
+  "SAM tools stopped working in this chat: SAM no longer accepts the chat's sign-in. It expires " +
+  'when a chat stays awake for a long time, and nothing in the container can renew it. Tell the ' +
+  'user to put this chat to sleep and wake it, which gives it a new sign-in. If that does not ' +
+  'help, their access to this project may have ended.';
 
 /**
  * Record one session's SAM tools auth beside those of the container's other sessions, replacing

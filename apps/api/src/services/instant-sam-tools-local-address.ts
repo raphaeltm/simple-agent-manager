@@ -29,7 +29,10 @@ import { log } from '../lib/logger';
 import { maybeJsonRecord } from '../lib/runtime-validation';
 import { resolveAdminSetting } from './admin-settings-resolution';
 import { nodeAgentRequest } from './node-agent';
-import { SAM_TOOLS_LOCAL_ADDRESS_CAPABILITY } from './sam-tools-internal-address';
+import {
+  isMissingSamToolsRecordMethod,
+  SAM_TOOLS_LOCAL_ADDRESS_CAPABILITY,
+} from './sam-tools-internal-address';
 
 export interface InstantSamToolsLocalAddressProbe {
   nodeId: string;
@@ -72,13 +75,12 @@ export async function isInstantSamToolsLocalAddressSwitchEnabled(env: Env): Prom
 
 /**
  * For minutes after a deploy a running container's Durable Object still runs the Worker version it
- * started with. One from before this feature has no such method, so it recorded no token, and its
- * container's agent then answers for itself. Any other failure stays a failure.
+ * started with. One from before this feature cannot answer whether it holds a token, so its
+ * container's agent answers instead. An agent that knows the internal address says so, and then
+ * recording the token fails too: such a container never gets the token. Any other failure stays one.
  */
-function olderObjectHoldsNone(error: unknown): false {
-  if (error instanceof Error && error.message.includes('does not implement "holdsSamToolsAuth"')) {
-    return false;
-  }
+function olderObjectCannotAnswer(error: unknown): false {
+  if (isMissingSamToolsRecordMethod(error)) return false;
   throw error;
 }
 
@@ -98,7 +100,7 @@ export async function resolveInstantSamToolsLocalAddress(
   }
 
   try {
-    if (await probe.containerHoldsAuth?.().catch(olderObjectHoldsNone)) return true;
+    if (await probe.containerHoldsAuth?.().catch(olderObjectCannotAnswer)) return true;
     const capabilities = await nodeAgentRequest(
       probe.nodeId,
       env,

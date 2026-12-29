@@ -105,3 +105,13 @@ export function parseSamToolsInternalRequest(rawUrl: string): ParsedSamToolsInte
   }
   return { agentSessionId, upstreamPath: `${matchedUpstreamPath}${url.search}` };
 }
+
+/**
+ * Whether a `holdsSamToolsAuth` call failed because the Durable Object's class has no such method:
+ * it runs a Worker version from before the internal address. The runtime gives this error no code,
+ * only text naming the method (`tests/workers/sam-tools-loopback-workerd.test.ts` holds it to the
+ * real runtime's text).
+ */
+export function isMissingSamToolsRecordMethod(error: unknown): boolean {
+  return error instanceof Error && /does not implement .*"holdsSamToolsAuth"/.test(error.message);
+}

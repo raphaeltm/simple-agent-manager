@@ -11,6 +11,7 @@ import {
   recordSamToolsAuth,
   samToolsLoopbackFrom,
 } from '../../../src/durable-objects/vm-agent-container-sam-tools-forward';
+import { isMissingSamToolsRecordMethod } from '../../../src/services/sam-tools-internal-address';
 
 interface TestEnv {
   FORWARDER: DurableObjectNamespace<SamToolsForwarder>;
@@ -19,6 +20,10 @@ interface TestEnv {
 export class SamToolsForwarder extends DurableObject<TestEnv> {
   async record(agentSessionId: string, token: string): Promise<void> {
     await recordSamToolsAuth(this.ctx.storage, agentSessionId, token);
+  }
+
+  async fails(): Promise<void> {
+    throw new Error('object unavailable');
   }
 
   async outbound(request: Request): Promise<Response> {
@@ -50,6 +55,19 @@ export default {
       const { session, token } = await request.json<{ session: string; token: string }>();
       await container.record(session, token);
       return new Response(null, { status: 204 });
+    }
+    if (url.pathname === '/older') {
+      // This class has no `holdsSamToolsAuth`, like an object from before the internal address.
+      const older = container as unknown as Record<
+        'holdsSamToolsAuth' | 'fails',
+        () => Promise<unknown>
+      >;
+      const recognised = (call: Promise<unknown>) =>
+        call.then(() => 'answered', isMissingSamToolsRecordMethod);
+      return Response.json({
+        missing: await recognised(older.holdsSamToolsAuth()),
+        otherFailure: await recognised(older.fails()),
+      });
     }
     // The address the container called, as Cloudflare's interception would hand it over.
     const intercepted = new Request(`http://sam-tools.internal${url.pathname}`, request);

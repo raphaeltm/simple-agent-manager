@@ -131,7 +131,7 @@ Notes:
   logs `sign_in_refused`. This replaces the warning the VM agent recorded, which it can no longer
   give because it does not hold the token. Covered by a test with the real MCP client, not live.
 - Just after a deploy a running container's Durable Object still runs the earlier Worker version. An
-  added session then uses the answer of the container's agent (`olderObjectHoldsNone`).
+  added session then uses the answer of the container's agent (`olderObjectCannotAnswer`).
 - Triggers and schedules start a rented-VM chat even with an Instant profile (item 1 of
   `tasks/backlog/2026-11-16-staging2-observations-during-inbox-e.md`), so an Instant chat started
   that way cannot be shown. A dispatched task with nobody in the chat uses the same launch code.
