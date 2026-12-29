@@ -787,6 +787,12 @@ export {
   restoreAgentSessionOnNode,
 } from './node-agent-session-snapshots';
 
+/** How to signal an agent session, and what the signal may do to an Instant container. */
+type AgentSessionSignalOptions = Pick<
+  NodeAgentRequestOptions,
+  'requestTimeoutMs' | 'noWakeContainer' | 'recoverContainerOnTimeout'
+>;
+
 /**
  * Cancel a running prompt on an agent session.
  * Returns { success, status } instead of throwing on non-2xx responses,
@@ -798,7 +804,7 @@ export async function cancelAgentSessionOnNode(
   sessionId: string,
   env: Env,
   userId: string,
-  options?: { requestTimeoutMs?: number }
+  options?: AgentSessionSignalOptions
 ): Promise<{ success: boolean; status: number }> {
   try {
     await nodeAgentRequest(
@@ -809,7 +815,7 @@ export async function cancelAgentSessionOnNode(
         method: 'POST',
         userId,
         workspaceId,
-        requestTimeoutMs: options?.requestTimeoutMs,
+        ...options,
       }
     );
     await markVmAgentContainerActiveWorkEndedBestEffort(env, nodeId, 'cancel_agent_session');
@@ -836,7 +842,7 @@ export async function stopAgentSessionOnNode(
   sessionId: string,
   env: Env,
   userId: string,
-  options?: { requestTimeoutMs?: number }
+  options?: AgentSessionSignalOptions
 ): Promise<unknown> {
   try {
     return await nodeAgentRequest(
@@ -847,7 +853,7 @@ export async function stopAgentSessionOnNode(
         method: 'POST',
         userId,
         workspaceId,
-        requestTimeoutMs: options?.requestTimeoutMs,
+        ...options,
       }
     );
   } finally {

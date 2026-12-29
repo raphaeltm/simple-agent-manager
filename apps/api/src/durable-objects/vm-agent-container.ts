@@ -156,6 +156,8 @@ export class VmAgentContainer extends Container<Env> {
   private wakeChain: Promise<unknown> = Promise.resolve();
   private lifecycleChain: Promise<unknown> = Promise.resolve();
   private guardedSdkStart = false;
+  /** Set while a wake starts its container. An explicit stop or delete ends that start. */
+  private wakeStart: AbortController | null = null;
 
   constructor(ctx: DurableObjectState<Record<string, never>>, env: Env) {
     super(ctx, env);
@@ -450,6 +452,7 @@ export class VmAgentContainer extends Container<Env> {
 
   async stopForUser(): Promise<void> {
     await this.markActiveWorkEnded('user_stop');
+    this.wakeStart?.abort();
     await this.withLifecycleLock(async () => {
       await this.ctx.storage.put('lifecycleStatus', 'stopping' satisfies LifecycleStatus);
       await this.ctx.storage.delete(RECOVERY_STATE_KEY);
@@ -504,6 +507,7 @@ export class VmAgentContainer extends Container<Env> {
 
   async destroyForUser(): Promise<void> {
     await this.markActiveWorkEnded('user_destroy');
+    this.wakeStart?.abort();
     await this.withLifecycleLock(async () => {
       await this.ctx.storage.put('lifecycleStatus', 'stopping' satisfies LifecycleStatus);
       await this.ctx.storage.delete(RECOVERY_STATE_KEY);
@@ -970,6 +974,7 @@ export class VmAgentContainer extends Container<Env> {
     }
     if (!context) return this.degradeRecovery(recovery, 'unexpected');
     const target = toRuntimeRecoveryTarget(config, context);
+    const restoring = { ...recovery, phase: 'restoring' as const, updatedAt: Date.now() };
 
     try {
       // The generations persistRuntimeRecovering rotated for this runtime: the previous
@@ -978,10 +983,21 @@ export class VmAgentContainer extends Container<Env> {
         callbackGeneration: context.nodeCallbackGeneration,
       });
       await this.assertSourceTaskGuard(sourceTaskGuard);
-      await this.withLifecycleLock(async () => {
+      // The start holds the lifecycle lock, for minutes when a container accepts connections and
+      // never answers. Stop and delete need that lock, so they end the start first.
+      const start = new AbortController();
+      this.wakeStart = start;
+      const started = await this.withLifecycleLock(async () => {
         await assertStartupSleepAdmission(this.ctx.storage);
-        await this.startRuntime(config, { nodeCallbackToken });
+        const lifecycle = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
+        if (lifecycle === 'stopping' || lifecycle === 'stopped') return false;
+        start.signal.throwIfAborted();
+        await this.startRuntime(config, { nodeCallbackToken }, start.signal);
+        await this.ctx.storage.put(RECOVERY_STATE_KEY, restoring);
+        await this.ctx.storage.put('lifecycleStatus', 'restoring' satisfies LifecycleStatus);
+        return true;
       });
+      if (!started) return stoppedRecoveryResult();
     } catch (error) {
       if (error instanceof SessionRecoveryAuthorityRevokedError) throw error;
       log.warn('vm_agent_container_recovery_launch_failed', {
@@ -990,11 +1006,9 @@ export class VmAgentContainer extends Container<Env> {
         errorName: error instanceof Error ? error.name : 'unknown',
       });
       return this.degradeRecovery(recovery, 'launch', target);
+    } finally {
+      this.wakeStart = null;
     }
-
-    const restoring = { ...recovery, phase: 'restoring' as const, updatedAt: Date.now() };
-    await this.ctx.storage.put(RECOVERY_STATE_KEY, restoring);
-    await this.ctx.storage.put('lifecycleStatus', 'restoring' satisfies LifecycleStatus);
 
     let restoreMcp: Awaited<ReturnType<typeof prepareSessionRestoreMcp>> | undefined;
     let retainRestoreMcp = false;
@@ -1367,7 +1381,8 @@ export class VmAgentContainer extends Container<Env> {
 
   private async startRuntime(
     config: VmAgentContainerLaunchConfig,
-    secrets: VmAgentContainerLaunchSecrets
+    secrets: VmAgentContainerLaunchSecrets,
+    abort?: AbortSignal
   ): Promise<void> {
     await this.startConfiguredContainer({
       ports: config.vmAgentPort,
@@ -1422,7 +1437,10 @@ export class VmAgentContainer extends Container<Env> {
           runtime: 'cf-container',
         },
       },
-      cancellationOptions: { portReadyTimeoutMS: this.getRuntimeSettings().portReadyTimeoutMs },
+      cancellationOptions: {
+        portReadyTimeoutMS: this.getRuntimeSettings().portReadyTimeoutMs,
+        ...(abort ? { abort } : {}),
+      },
     });
   }
 

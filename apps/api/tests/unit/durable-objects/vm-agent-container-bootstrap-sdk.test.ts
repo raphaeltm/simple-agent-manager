@@ -15,7 +15,7 @@ import type { Env } from '../../../src/env';
 
 const roots: string[] = [];
 afterEach(() => roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })));
-function fixture(recover: boolean) {
+function fixture(recover: boolean, neverAnswers = false) {
   const root = mkdtempSync(join(tmpdir(), 'bootstrap-sdk-'));
   roots.push(root);
   const bin = join(root, 'vm-agent');
@@ -26,6 +26,7 @@ function fixture(recover: boolean) {
   const values = new Map<string, unknown>();
   let monitor = new Promise<void>(() => {});
   const statuses: number[] = [];
+  const asked = vi.fn();
   const physical = {
     running: false,
     start: vi.fn(() => {
@@ -54,9 +55,13 @@ function fixture(recover: boolean) {
     }),
     monitor: () => monitor,
     getTcpPort: () => ({
-      fetch: async () => {
+      fetch: async (_url: string, init?: { signal?: AbortSignal }) => {
         if (!physical.running) throw new Error('container is not listening');
-        return new Response('ok');
+        if (!neverAnswers) return new Response('ok');
+        asked();
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('ping aborted')));
+        });
       },
     }),
   };
@@ -86,24 +91,30 @@ function fixture(recover: boolean) {
     ctx as unknown as DurableObjectState<Record<string, never>>,
     {} as Env
   );
+  const config = {
+    nodeId: 'n',
+    workspaceId: 'w',
+    projectId: 'p',
+    chatSessionId: 's',
+    repository: 'owner/repo',
+    branch: 'main',
+    workspaceDir: '/workspaces/repo',
+    controlPlaneUrl: 'https://api.example.com',
+    vmAgentPort: 8080,
+  };
   const launch = async () => {
     await Promise.all(boot.splice(0));
-    return instance.launch(
-      {
-        nodeId: 'n',
-        workspaceId: 'w',
-        projectId: 'p',
-        chatSessionId: 's',
-        repository: 'owner/repo',
-        branch: 'main',
-        workspaceDir: '/workspaces/repo',
-        controlPlaneUrl: 'https://api.example.com',
-        vmAgentPort: 8080,
-      },
-      { nodeCallbackToken: 'private' }
-    );
+    return instance.launch(config, { nodeCallbackToken: 'private' });
   };
-  return { launch, physical, statuses, values };
+  /** The step a wake uses to start its container. Its callers need a database, so call it directly. */
+  const start = async (abort: AbortSignal) => {
+    await Promise.all(boot.splice(0));
+    const wakeStep = instance as unknown as {
+      startRuntime: (c: typeof config, s: object, abort: AbortSignal) => Promise<void>;
+    };
+    return wakeStep.startRuntime(config, { nodeCallbackToken: 'private' }, abort);
+  };
+  return { launch, start, asked, physical, statuses, values };
 }
 describe('bootstrap shell → platform exit → installed SDK → launch outcome', () => {
   it('restarts the same stopped container once before accepting its ready port', async () => {
@@ -118,10 +129,30 @@ describe('bootstrap shell → platform exit → installed SDK → launch outcome
     const error = await f.launch().catch((err: Error) => err);
     expect(error).toBeInstanceOf(Error);
     expect(classifyFailure((error as Error).message)).toMatchObject({
-      code: 'provisioning', label: 'Instant startup failed',
+      code: 'provisioning',
+      label: 'Instant startup failed',
       explanation: expect.stringContaining('baked_artifact_missing'),
     });
     expect(f.statuses).toEqual([78, 78]);
     expect(f.values.get('lifecycleStatus')).toBe('error');
+  });
+});
+
+describe('a wake whose container accepts connections and never answers', () => {
+  it('ends when the start is aborted, and is not started again', async () => {
+    const f = fixture(true, true);
+    f.physical.running = true;
+    const stop = new AbortController();
+    const outcome = f.start(stop.signal).then(
+      () => 'started',
+      (error: Error) => error.message
+    );
+    await vi.waitFor(() => expect(f.asked).toHaveBeenCalled());
+    const startsBefore = f.physical.start.mock.calls.length;
+
+    stop.abort();
+
+    expect(await outcome).toBe('Container request aborted.');
+    expect(f.physical.start).toHaveBeenCalledTimes(startsBefore);
   });
 });

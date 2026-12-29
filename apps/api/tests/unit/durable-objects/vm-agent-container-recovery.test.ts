@@ -883,9 +883,11 @@ describe('VmAgentContainer snapshot recovery state machine', () => {
     expect(timeout).toHaveBeenCalledWith(90001);
 
     expect(result).toEqual({ ok: true, status: 'running' });
-    expect(fake.startRuntime).toHaveBeenCalledWith(launchConfig, {
-      nodeCallbackToken: 'fresh-node-token',
-    });
+    expect(fake.startRuntime).toHaveBeenCalledWith(
+      launchConfig,
+      { nodeCallbackToken: 'fresh-node-token' },
+      expect.any(AbortSignal)
+    );
     const capabilityRequest = fake.containerFetch.mock.calls[0]?.[0] as Request;
     expect(capabilityRequest.method).toBe('GET');
     expect(new URL(capabilityRequest.url).pathname).toBe(
