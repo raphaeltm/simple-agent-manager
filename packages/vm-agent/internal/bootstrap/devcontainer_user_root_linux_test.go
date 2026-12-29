@@ -76,6 +76,10 @@ func (r rootlessRun) read(t *testing.T, name string) string {
 type rootlessOptions struct {
 	failDefault bool // the default image fails too
 	lockfile    bool // the repository has a committed Features lockfile
+	noConfig    bool // the repository has no devcontainer configuration: the lightweight path
+	// credentialOnly starts the repository with no volume, so the agent writes only a
+	// credential-helper override for the CLI.
+	credentialOnly bool
 }
 
 func runRootlessRepository(t *testing.T, opts rootlessOptions) rootlessRun {
@@ -144,9 +148,11 @@ exit 0
 	if err := os.MkdirAll(filepath.Join(workspaceDir, ".devcontainer"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(workspaceDir, ".devcontainer", "devcontainer.json"),
-		[]byte(`{"image":"node:20","initializeCommand":"touch .env"}`), 0o644); err != nil {
-		t.Fatal(err)
+	if !opts.noConfig {
+		if err := os.WriteFile(filepath.Join(workspaceDir, ".devcontainer", "devcontainer.json"),
+			[]byte(`{"image":"node:20","initializeCommand":"touch .env"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if opts.lockfile {
 		if err := os.WriteFile(filepath.Join(workspaceDir, ".devcontainer", "devcontainer-lock.json"), []byte("{}\n"), 0o644); err != nil {
@@ -169,7 +175,11 @@ exit 0
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	_, err := ensureDevcontainerReady(ctx, cfg, "sam-ws-test", "", "", nil, reporter)
+	volumeName, credHelperHostPath := "sam-ws-test", ""
+	if opts.credentialOnly {
+		volumeName, credHelperHostPath = "", "/var/lib/sam/git-credential-helper"
+	}
+	_, err := ensureDevcontainerReady(ctx, cfg, volumeName, credHelperHostPath, "", nil, reporter)
 	buildErr, _ := os.ReadFile(filepath.Join(workspaceDir, ".devcontainer-build-error.log"))
 	return rootlessRun{err: err, record: record, bootLog: captured, buildErr: string(buildErr)}
 }
@@ -409,5 +419,119 @@ func TestRootlessNode_LockfileWritingIsOffUnlessTheRepositoryHasOne(t *testing.T
 	}
 	if !strings.Contains(fallback, "--no-lockfile") {
 		t.Errorf("the default image's build must not write a lockfile: %s", fallback)
+	}
+}
+
+// A repository with no devcontainer configuration starts the default image on the lightweight
+// path. That up runs as the Docker user too, and never tries to write a Features lockfile into
+// the root-owned clone.
+func TestRootlessNode_LightweightPathRunsAsTheDockerUserWithoutALockfile(t *testing.T) {
+	nobody := requireRootForDevcontainerUser(t)
+	run := runRootlessRepository(t, rootlessOptions{noConfig: true})
+	if run.err != nil {
+		t.Fatalf("ensureDevcontainerReady: %v", run.err)
+	}
+	calls := strings.Split(strings.TrimSpace(run.read(t, "calls.log")), "\n")
+	ups := 0
+	for _, line := range calls {
+		fields := strings.Fields(line)
+		if fields[len(fields)-1] == "up" {
+			ups++
+		}
+		if fields[0] != "uid="+nobody.Uid {
+			t.Errorf("devcontainer CLI ran as %s, want uid=%s: %q", fields[0], nobody.Uid, line)
+		}
+	}
+	if ups != 1 {
+		t.Fatalf("liveness: want exactly one up on the lightweight path; calls:\n%s", strings.Join(calls, "\n"))
+	}
+	upArgs := strings.TrimSpace(run.read(t, "up-args.log"))
+	if !strings.Contains(upArgs, "default-devcontainer") {
+		t.Errorf("the lightweight up should start the default image: %s", upArgs)
+	}
+	if !strings.Contains(upArgs, "--no-lockfile") {
+		t.Errorf("the lightweight up must not write a lockfile into the clone: %s", upArgs)
+	}
+	if run.bootLog.has("devcontainer_cli_user") {
+		t.Errorf("no initializeCommand ran, so the Docker-user notice should not show; entries: %v", run.bootLog.entries)
+	}
+}
+
+// Without a volume the agent passes only a credential-helper override, written by root in the
+// shared temp folder. The Docker user's CLI must be able to read it.
+func TestRootlessNode_CredentialOnlyOverrideIsReadableByTheDockerUser(t *testing.T) {
+	requireRootForDevcontainerUser(t)
+	run := runRootlessRepository(t, rootlessOptions{credentialOnly: true})
+	if !strings.Contains(run.read(t, "up-args.log"), "--override-config") {
+		t.Fatalf("liveness: the repository build should carry the credential override; up:\n%s", run.read(t, "up-args.log"))
+	}
+	if got := strings.TrimSpace(run.read(t, "override")); got != "readable" {
+		t.Errorf("the Docker user could not read the credential override: %s", got)
+	}
+}
+
+// When the restored cache cannot be given to the Docker user (here a folder above it is closed),
+// the repository is built without it, once, instead of failing a build on the cache.
+func TestRootlessNode_CacheTheDockerUserCannotReachIsLeftOut(t *testing.T) {
+	requireRootForDevcontainerUser(t)
+	n := newCacheNode(t, `echo c1 > "$STATE/running"; echo c1 > "$STATE/created"`)
+	n.cfg.Docker = config.DockerConfig{Mode: config.DockerModeRootless, RootlessUser: "nobody"}
+	t.Setenv("DOCKER_HOST", "unix:///run/user/65534/docker.sock")
+	openTempTree(t, n.state, 0o777)
+	openTempTree(t, n.cfg.WorkspaceDir, 0o755)
+	openTempTree(t, filepath.Dir(n.cfg.DefaultDevcontainerConfigPath), 0o755)
+	for _, dir := range filepath.SplitList(os.Getenv("PATH"))[:1] {
+		openTempTree(t, dir, 0o755)
+	}
+	if err := os.Chmod(filepath.Join(n.cfg.WorkspaceDir, ".devcontainer.json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Close the folder that holds the cache; the openings above reach only their own paths.
+	if err := os.Chmod(filepath.Dir(n.cacheDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if recovery, _ := n.prepare(t, nil); recovery {
+		t.Fatal("the workspace fell back to the default image")
+	}
+	if got := fmt.Sprint(n.builds(t)); got != "[false]" {
+		t.Fatalf("builds with the stored image = %s, want one build without it", got)
+	}
+}
+
+// A link in a granted tree is refused, not followed: chmod would otherwise open the file it
+// points to.
+func TestGrantToDevcontainerUser_RefusesALinkAndLeavesItsTargetAlone(t *testing.T) {
+	requireRootForDevcontainerUser(t)
+	cfg := &config.Config{Docker: config.DockerConfig{Mode: config.DockerModeRootless, RootlessUser: "nobody"}}
+	target := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(target, []byte("root only"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	granted := filepath.Join(t.TempDir(), "cache")
+	if err := os.Mkdir(granted, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(granted, "a-file"), []byte("layer"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(granted, "link")); err != nil {
+		t.Fatal(err)
+	}
+
+	err := grantToDevcontainerUser(cfg, granted)
+	if err == nil || !strings.Contains(err.Error(), "not a regular file or directory") {
+		t.Fatalf("want the link refused, got %v", err)
+	}
+	info, statErr := os.Stat(target)
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("the link's target became %v; it must stay 0600", info.Mode().Perm())
+	}
+	// Liveness: the walk did reach the folder before the link.
+	if dir, _ := os.Stat(granted); dir.Mode().Perm() != 0o750 {
+		t.Errorf("granted folder mode %v, want 0750", dir.Mode().Perm())
 	}
 }
