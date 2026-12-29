@@ -201,7 +201,7 @@ machine still needs keeping; a red line on the machine says why. If a machine st
 see [A node won't go away](/docs/guides/session-troubleshooting/#a-node-wont-go-away).
 
 Chats that were open on a removed machine end, and each says why. Sleeping chats go on from their backup if
-another machine is available, for up to seven days.
+another machine is available, for up to seven days by default.
 
 ## Machine sizing
 

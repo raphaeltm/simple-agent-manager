@@ -85,14 +85,8 @@ func newAccountLauncher(ctx context.Context, layout Layout) (launcher, error) {
 	if err := errors.Join(os.MkdirAll(layout.Chats(), 0o711), os.Chmod(layout.Chats(), 0o711)); err != nil {
 		return nil, err
 	}
-	// A cloud host's metadata service hands out that host's credentials to anything that asks.
-	rule := fmt.Sprintf("block return out quick from any to %s user %d >< %d\n", metadataNetwork, firstUserID-1, firstUserID+dockerNumber+1)
-	filter := exec.CommandContext(ctx, "/sbin/pfctl", "-a", filterAnchor, "-f", "-")
-	filter.Stdin = strings.NewReader(rule)
-	if out, err := filter.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("close the metadata network to workspaces: %w: %s", err, strings.TrimSpace(string(out)))
-	}
-	return accountLauncher{layout}, command(ctx, "/sbin/pfctl", "-E")
+	// The metadata network, and the SAM tools ports of each chat (accounts_sam_tools.go).
+	return accountLauncher{layout}, loadFilter(ctx, layout)
 }
 
 func accountName(number int) string { return accountPrefix + strconv.Itoa(number) }
@@ -150,15 +144,18 @@ func (a accountLauncher) claim(slotDir string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	docker := macDocker{a.layout}
-	for number := range accountLimit {
-		if taken[number] || foreign(number) || docker.mayHold(number) {
-			continue
-		}
-		folder := filepath.Join(a.layout.Chats(), strconv.Itoa(number))
-		return number, errors.Join(os.MkdirAll(folder, 0o700), os.Symlink(folder, slotDir))
+	number := freeNumber(taken, macDocker{a.layout}.mayHold)
+	if number < 0 {
+		return 0, errors.New("this Mac has no room for another workspace")
 	}
-	return 0, errors.New("this Mac has no room for another workspace")
+	folder := filepath.Join(a.layout.Chats(), strconv.Itoa(number))
+	if err := errors.Join(os.MkdirAll(folder, 0o700), os.Symlink(folder, slotDir)); err != nil {
+		return 0, err
+	}
+	// The block's rules, before its account runs anything. If they cannot be loaded, the
+	// workspace still starts, without SAM tools, and the reason is recorded (GuardSamTools).
+	reloadSamToolsRulesLocked(context.Background(), a.layout)
+	return number, nil
 }
 
 // taken are the numbers that chats have. The caller holds numbering.

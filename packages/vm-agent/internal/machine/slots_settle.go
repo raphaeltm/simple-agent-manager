@@ -57,17 +57,10 @@ func (m *slotManager) adopt() error {
 // have been removed while it was off.
 func (m *slotManager) keep(ctx context.Context) {
 	// Running slots outlived the previous service, but their chats' SAM tools listeners did not.
-	// Reopening them needs no word from SAM.
-	for _, slot := range m.list() {
-		busy := m.busyLock(slot.WorkspaceID)
-		if !slot.HandedOver || slot.Deleting || slot.Failure != "" || !busy.TryLock() {
-			continue // settle checks it again
-		}
-		if err := m.ensureSamTools(ctx, slot.WorkspaceID); err != nil {
-			slog.Warn("machine: SAM tools listeners of a running slot not reopened yet", "workspaceId", slot.WorkspaceID, "error", err)
-		}
-		busy.Unlock()
-	}
+	// Reopening them needs no word from SAM, and neither do the checks that keep them safe.
+	m.reopenSamTools(ctx)
+	watched := m.startSamToolsWatch(ctx)
+	defer func() { <-watched }()
 	select {
 	case <-m.answered:
 	case <-time.After(firstAnswerTimeout):

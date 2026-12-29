@@ -378,8 +378,10 @@ func TestServiceOnARealMac(t *testing.T) {
 	if err != nil || strings.Contains(names, accountPrefix) || slotProcess() != "" {
 		t.Errorf("uninstalled: users or processes are left (%v)", err)
 	}
-	if rules, err := output(ctx, "/sbin/pfctl", "-a", filterAnchor, "-s", "rules"); err != nil || rules != "" {
-		t.Errorf("uninstalled: packet filter rules are left: %q %v", rules, err)
+	for _, anchor := range []string{filterAnchor, samToolsAnchor()} {
+		if rules, err := output(ctx, "/sbin/pfctl", "-a", anchor, "-s", "rules"); err != nil || rules != "" {
+			t.Errorf("uninstalled: packet filter rules are left in %s: %q %v", anchor, rules, err)
+		}
 	}
 }
 
