@@ -36,7 +36,12 @@ properties:
   refuse, before migrations, a window other than 60 in the generated Worker vars
   (`generateApiWorkerEnv`), in self-host's celld config and `secrets.env`, and in self-host's
   sealed secrets (`resolveSealedSecrets`, which names `--unset` for a value an older bundle still
-  holds); see `scripts/deploy/mcp-rate-window-guard.ts`. The guard does not check a Cloudflare
+  holds); see `scripts/deploy/mcp-rate-window-guard.ts`. A never-activated installation whose
+  running Worker uses another window is exposed between migration 0288 and the Worker switch (both
+  deploy paths migrate first), so the refusal tells the operator to redeploy the current version
+  with the window removed before updating. Neither staging installation sets the variable
+  (2026-12-29, Worker settings API), and it has no GitHub Environment override; only a
+  self-host `secrets.env` or a fork's `wrangler.toml` can set it. The guard does not check a Cloudflare
   Worker secret of that name set by hand: a deploy can see the name but not the value, and a secret
   set to 60 is harmless. No deploy path creates one, and on 2026-12-29 none existed on `staging`,
   `staging2` or production. An operator who set one must remove it or set it to 60. An installation published by hand with

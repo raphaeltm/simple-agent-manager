@@ -1061,6 +1061,12 @@ changed. A Worker running any other window would fail every SAM tool call, so a 
 `MCP_RATE_LIMIT_WINDOW_SECONDS` to anything but `60` stops before its migrations with an error
 saying how to remove it. Leave it unset. `MCP_RATE_LIMIT` can still be changed freely.
 
+If your installation set `MCP_RATE_LIMIT_WINDOW_SECONDS` to another value before this update, remove
+it (or set it to `60`) and redeploy the version you already run, then update. Updating straight
+away also works, but every deploy applies its migrations before it publishes the new Worker, so the
+Worker still running the old window refuses every SAM tool call (with a 500) between those two
+steps, and for longer if the deploy fails between them.
+
 ### The SAM tools limit is enforced exactly
 
 Each task may make `MCP_RATE_LIMIT` SAM tool calls (120 by default) in each 60-second window. A

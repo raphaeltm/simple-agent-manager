@@ -32,6 +32,11 @@ describe('assertMcpRateWindowMatchesActivation', () => {
         assertMcpRateWindowMatchesActivation({ MCP_RATE_LIMIT_WINDOW_SECONDS: value })
       ).toThrow(new RegExp(`MCP_RATE_LIMIT_WINDOW_SECONDS=${value} differs`));
     }
+    // The running Worker is exposed between the migration and the Worker switch, so the
+    // refusal must name the order that avoids it (normalize the running version first).
+    expect(() =>
+      assertMcpRateWindowMatchesActivation({ MCP_RATE_LIMIT_WINDOW_SECONDS: '30' })
+    ).toThrow(/Worker running now uses 30 seconds, first redeploy the version you run now/);
   });
 
   it('reads a numeric var as the Worker reads its text, and refuses a structured value', () => {

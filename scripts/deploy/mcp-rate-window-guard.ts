@@ -31,11 +31,18 @@ export function assertMcpRateWindowMatchesActivation(
     ACTIVATION_WINDOW_SECONDS
   );
   if (effective === ACTIVATION_WINDOW_SECONDS) return;
+  // A Worker already running this window also fails every call once migration 0288 writes the
+  // record, until the new Worker is published: both deploy paths migrate before they publish
+  // (installer-engine.ts `migrations` before `publish-application`; self-host deploy.ts). The
+  // refusal therefore names the order that never exposes it.
   throw new Error(
     `${MCP_RATE_LIMIT_WINDOW_VAR}=${effective} differs from the ${ACTIVATION_WINDOW_SECONDS}-second ` +
-      'window in the reliability storage activation record (migration 0288), which cannot be ' +
-      'changed. Every SAM tool call would fail. Remove the variable (or set it to ' +
-      `${ACTIVATION_WINDOW_SECONDS}) and deploy again.`
+      'window that migration 0288 writes into the reliability storage activation record, which ' +
+      'cannot be changed afterwards. Every SAM tool call would fail. Remove the variable (or set ' +
+      `it to ${ACTIVATION_WINDOW_SECONDS}). If the Worker running now uses ${effective} seconds, ` +
+      'first redeploy the version you run now with that change, then deploy this update: a Worker ' +
+      'still running another window refuses every SAM tool call from the moment the migration ' +
+      'applies until the new Worker is published.'
   );
 }
 
