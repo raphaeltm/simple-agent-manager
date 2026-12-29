@@ -452,7 +452,6 @@ export class VmAgentContainer extends Container<Env> {
 
   async stopForUser(): Promise<void> {
     await this.markActiveWorkEnded('user_stop');
-    this.wakeStart?.abort();
     await this.withLifecycleLock(async () => {
       await this.ctx.storage.put('lifecycleStatus', 'stopping' satisfies LifecycleStatus);
       await this.ctx.storage.delete(RECOVERY_STATE_KEY);
@@ -984,14 +983,13 @@ export class VmAgentContainer extends Container<Env> {
       });
       await this.assertSourceTaskGuard(sourceTaskGuard);
       // The start holds the lifecycle lock, for minutes when a container accepts connections and
-      // never answers. Stop and delete need that lock, so they end the start first.
+      // never answers. Ending the chat needs that lock, so it ends the start first.
       const start = new AbortController();
       this.wakeStart = start;
       const started = await this.withLifecycleLock(async () => {
         await assertStartupSleepAdmission(this.ctx.storage);
         const lifecycle = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
         if (lifecycle === 'stopping' || lifecycle === 'stopped') return false;
-        start.signal.throwIfAborted();
         await this.startRuntime(config, { nodeCallbackToken }, start.signal);
         await this.ctx.storage.put(RECOVERY_STATE_KEY, restoring);
         await this.ctx.storage.put('lifecycleStatus', 'restoring' satisfies LifecycleStatus);
@@ -1000,11 +998,17 @@ export class VmAgentContainer extends Container<Env> {
       if (!started) return stoppedRecoveryResult();
     } catch (error) {
       if (error instanceof SessionRecoveryAuthorityRevokedError) throw error;
-      log.warn('vm_agent_container_recovery_launch_failed', {
-        nodeId: config.nodeId,
-        workspaceId: config.workspaceId,
-        errorName: error instanceof Error ? error.name : 'unknown',
-      });
+      const ended = this.wakeStart?.signal.aborted === true;
+      log.warn(
+        ended
+          ? 'vm_agent_container_recovery_launch_ended_by_teardown'
+          : 'vm_agent_container_recovery_launch_failed',
+        {
+          nodeId: config.nodeId,
+          workspaceId: config.workspaceId,
+          errorName: error instanceof Error ? error.name : 'unknown',
+        }
+      );
       return this.degradeRecovery(recovery, 'launch', target);
     } finally {
       this.wakeStart = null;

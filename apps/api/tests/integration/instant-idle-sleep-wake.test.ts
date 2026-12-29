@@ -2278,8 +2278,46 @@ describe('Instant session wake after idle sleep', () => {
       beforeEach(async () => {
         env.NODE_AGENT_BACKGROUND_REQUEST_TIMEOUT_MS = String(LIMIT_MS);
         vmAgent.hung = true;
+      });
+
+      async function goToRecovery(): Promise<void> {
         await container.markRequestInterrupted({ method: 'POST', errorName: 'request_timeout' });
         expect(runtimeRows()).toMatchObject({ node: { status: 'recovery' } });
+      }
+
+      it('the signals of a stop start no recovery', async () => {
+        const recovery = vi.spyOn(container, 'markRequestInterrupted');
+
+        expect(await answerWithin(() => postChatAction('stop'), 3_000)).toBe(200);
+
+        // The agent was asked, gave no answer, and nothing tried to bring it back.
+        expect(vmAgent.requests.map((request) => request.path)).toContain(`${AGENT_PATH}/cancel`);
+        expect(recovery).not.toHaveBeenCalled();
+        expect(vmAgent.waits).toBe(0);
+        expect(runtimeRows()).toMatchObject(ARCHIVED_RUNTIME);
+      });
+
+      it('a start that was about to begin does not bring the container back', async () => {
+        await goToRecovery();
+        let begin!: () => void;
+        const held = new Promise<void>((resolve) => {
+          begin = resolve;
+        });
+        const beforeStart = vi
+          .spyOn(
+            container as unknown as { assertSourceTaskGuard(): Promise<void> },
+            'assertSourceTaskGuard'
+          )
+          .mockImplementationOnce(() => held);
+        const wake = container.resumeRuntime();
+        await vi.waitFor(() => expect(beforeStart).toHaveBeenCalled());
+
+        await container.destroyForUser();
+        begin();
+
+        expect(await wake).toMatchObject({ ok: false, status: 'stopped' });
+        expect(vmAgent.starts).toBe(0);
+        expect(vmAgent.running).toBe(false);
       });
 
       const REQUESTS: [string, () => Promise<Response>][] = [
@@ -2292,6 +2330,7 @@ describe('Instant session wake after idle sleep', () => {
       ];
 
       it.each(REQUESTS)('%s ends the chat without restarting the container', async (_name, end) => {
+        await goToRecovery();
         expect(await answerWithin(end, 3_000)).toBe(200);
 
         expect(vmAgent.waits).toBe(0);
@@ -2300,6 +2339,7 @@ describe('Instant session wake after idle sleep', () => {
       });
 
       it.each(REQUESTS)('%s ends a restart in progress, for good', async (_name, end) => {
+        await goToRecovery();
         const wake = container.resumeRuntime();
         await vi.waitFor(() => expect(vmAgent.waits).toBe(1));
 

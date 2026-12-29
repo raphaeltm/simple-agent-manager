@@ -39,13 +39,22 @@ container that the stop was about to remove.
 
 ## Change
 
-- Stop and destroy end the start in progress before they wait for the lock (`wakeStart`). The start
-  sees it and does not begin again.
-- The stop signals of a stop neither start nor recover a container
+- Destroying the container, which every way to end a chat does, ends the start in progress before it
+  waits for the lock (`wakeStart`). The start does not begin again.
+- The signals of the chat's stop neither start nor recover a container
   (`noWakeContainer`, `recoverContainerOnTimeout: false` in `signalAgentStopBestEffort`,
   `chat-stop.ts`).
 
 Nothing else changes: a recovery that nobody ends runs as before.
+
+Not covered here:
+
+- The first start of a new chat waits in the same way:
+  `tasks/backlog/2026-12-29-instant-first-start-cannot-be-ended.md`
+- Stopping a subtask signals its agent on other paths, which can still wait for a recovery:
+  `tasks/backlog/2026-12-29-subtask-stop-waits-for-instant-recovery.md`
+- SAM never replaces a container that is there but frozen, when nobody ends the chat:
+  `tasks/backlog/2026-12-29-instant-recovery-never-replaces-a-frozen-container.md`
 
 ## Acceptance Criteria
 
@@ -54,7 +63,8 @@ Nothing else changes: a recovery that nobody ends runs as before.
       (`instant-idle-sleep-wake.test.ts`, "while its container does not answer")
 - [x] The container library itself ends its wait when told to
       (`vm-agent-container-bootstrap-sdk.test.ts`)
-- [x] A stop signal without an answer starts no recovery
+- [x] A stop signal without an answer starts no recovery (same test file)
+- [x] A start that was about to begin when the chat ended does not bring the container back (same file)
 - [ ] Measured again on the test installation with the fix
 
 ## Post-mortem
@@ -64,7 +74,7 @@ Nothing else changes: a recovery that nobody ends runs as before.
 **Class of bug.** A request to end something waits in the same queue as the work it should end.
 
 **Why it was not caught.** Tests replaced the container library's start with one that finishes at
-once. No test had a container that is there and does not answer.
+once, so no test had a start that waits for a container that does not answer.
 
-**Prevention.** The stand-in container can now hang, ignores the normal end signal while it does, and
-makes a start wait like the library. One test runs the library itself.
+**Prevention.** While the stand-in container hangs, it now ignores the normal end signal, and a start
+waits for it like the library. One test runs the library itself.
