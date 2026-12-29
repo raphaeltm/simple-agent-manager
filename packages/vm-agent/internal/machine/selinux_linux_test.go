@@ -67,7 +67,7 @@ func TestSELinuxRestoreFailureDoesNotReuseItsThread(t *testing.T) {
 	for range 100 {
 		seen := make(chan int, 1)
 		go func() { runtime.LockOSThread(); current := syscall.Gettid(); runtime.UnlockOSThread(); seen <- current }()
-		if got := <-seen; got == tid {
+		if <-seen == tid {
 			t.Fatal("unrelated work reused the thread with an un-restored socket context")
 		}
 	}

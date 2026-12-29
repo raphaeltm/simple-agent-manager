@@ -109,32 +109,32 @@ func listenForSlots(path string) (net.Listener, error) {
 	return listenForSlotsWith(path, net.Listen)
 }
 
-func listenForSlotsWith(path string, listen func(string, string) (net.Listener, error)) (net.Listener, error) {
+func listenForSlotsWith(path string, listen func(string, string) (net.Listener, error)) (listener net.Listener, err error) {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	listener, err := listen("unix", path)
+	listener, err = listen("unix", path)
 	if err != nil {
 		return nil, err
 	}
-	if err := prepareSlotSocket(path); err != nil {
-		_ = listener.Close()
-		return nil, err
-	}
-	return listener, nil
-}
-
-func prepareSlotSocket(path string) error {
+	opened := listener
+	defer func() {
+		if err != nil {
+			_ = opened.Close()
+			listener = nil
+		}
+	}()
+	// Keep the existing platform-specific permissions; only setup-error cleanup changes here.
 	if runtime.GOOS == "darwin" { // each slot is another user
-		return os.Chmod(path, 0o666)
+		return listener, os.Chmod(path, 0o666)
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
-		return err
+		return nil, err
 	}
-	if os.Geteuid() != 0 { // a test: slots are this same user
-		return nil
+	if os.Geteuid() != 0 {
+		return listener, nil
 	}
-	return os.Chown(path, slotUserID, slotUserID)
+	return listener, os.Chown(path, slotUserID, slotUserID)
 }
 
 // keepTunnel runs the connector and starts it again whenever it ends. cloudflared reconnects by

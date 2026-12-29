@@ -20,10 +20,32 @@ import (
 // adds an AppArmor profile to the machine it runs on while it runs:
 //
 //	sudo env PATH="$PATH" go test -tags integration ./internal/machine -run RealDocker -v
+
+type containerProof struct {
+	t             *testing.T
+	ctx           context.Context
+	layout        Layout
+	l             launcher
+	r             *rig
+	brokered      chan string
+	outside       string
+	sentinel      string
+	outsideLabels map[string]string
+}
+
 func TestContainersOnRealDocker(t *testing.T) {
-	if os.Geteuid() != 0 {
-		t.Fatal("run this as root")
-	}
+	p := newContainerProof(t)
+	p.startSlots()
+	p.checkUsage()
+	p.checkIsolation()
+	p.checkSecretAndBroker()
+	p.checkRestart()
+	p.checkSleepWake()
+	p.checkMachineRemoval()
+}
+
+func requireLiveSELinuxMode(t *testing.T) {
+	t.Helper()
 	if expected := os.Getenv("SAM_TEST_SELINUX"); expected != "" {
 		enabled, err := dockerUsesSELinux(context.Background())
 		if err != nil {
@@ -42,8 +64,29 @@ func TestContainersOnRealDocker(t *testing.T) {
 			t.Fatal("SAM_TEST_SELINUX must be enforcing or absent")
 		}
 	}
+}
+
+func assertLauncherSELinuxMode(t *testing.T, l launcher) {
+	t.Helper()
+	if expected := os.Getenv("SAM_TEST_SELINUX"); expected != "" {
+		if got := l.(containerLauncher).selinux; got != (expected == "enforcing") {
+			t.Fatal("launcher did not retain the required Docker SELinux mode")
+		}
+	}
+}
+
+func newContainerProof(t *testing.T) *containerProof {
+	t.Helper()
+	if os.Geteuid() != 0 {
+		t.Fatal("run this as root")
+	}
+	// This integration owns its disposable host; it must never remove a registered machine's chats.
+	if _, err := os.Stat((Layout{Root: DefaultRoot}).Identity()); !os.IsNotExist(err) {
+		t.Fatal("use an unregistered disposable host for this integration")
+	}
+	requireLiveSELinuxMode(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
+	t.Cleanup(cancel)
 	root, err := os.MkdirTemp("/opt", "sam-test-")
 	if err != nil {
 		t.Fatal(err)
@@ -65,30 +108,24 @@ func TestContainersOnRealDocker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		for _, kind := range [][]string{{"ps", "--all"}, {"volume", "ls"}, {"network", "ls"}} {
-			left, err := output(context.Background(), "docker", append(kind, "--quiet", "--filter", "label="+machineLabel)...)
-			if err != nil || left != "" {
-				t.Errorf("left behind in docker %s: %q %v", kind[0], left, err)
-			}
-		}
-	})
-	r := newRigAt(t, l, layout)
-	listener, err := listenForLauncher(l, layout.BrokerSocket())
-	if err != nil {
-		t.Fatal(err)
-	}
-	brokered := make(chan string, 100)
-	go func() {
-		_ = http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			select {
-			case brokered <- req.URL.Path:
-			default:
-			}
-			r.broker.ServeHTTP(w, req)
-		}))
-	}()
+	assertLauncherSELinuxMode(t, l)
 
+	r := newRigAt(t, l, layout)
+	brokered := liveProofBroker(t, l, layout, r)
+	t.Cleanup(func() {
+		cleanup, cancelCleanup := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancelCleanup()
+		if err := l.RemoveAll(cleanup); err != nil {
+			t.Error(err)
+		}
+		assertLiveDockerClean(t, cleanup)
+	})
+
+	return &containerProof{t: t, ctx: ctx, layout: layout, l: l, r: r, brokered: brokered}
+}
+
+func (p *containerProof) makeSentinel() {
+	t, l := p.t, p.l
 	outside, err := os.MkdirTemp("/opt", "sam-external-sentinel-")
 	if err != nil {
 		t.Fatal(err)
@@ -108,40 +145,61 @@ func TestContainersOnRealDocker(t *testing.T) {
 			outsideLabels[target] = before
 		}
 	}
+
+	p.outside, p.sentinel, p.outsideLabels = outside, sentinel, outsideLabels
+}
+
+func (p *containerProof) startSlots() {
+	p.makeSentinel()
 	levels := map[string]bool{}
 	for _, id := range []string{"LIVE1", "LIVE2"} {
-		slot, _, err := r.slots.allocate(createRequest{WorkspaceID: id, ProjectID: "P"})
-		if err != nil {
-			t.Fatal(err)
+		p.startSlot(id)
+		p.checkPair(id, levels)
+		if content, err := os.ReadFile(p.sentinel); err != nil || string(content) != "outside SAM" {
+			p.t.Fatal("external sentinel changed")
 		}
-		if err := os.Symlink(outside, filepath.Join(layout.SlotDir(id), "external-sentinel")); err != nil {
-			t.Fatal(err)
-		}
-		began := time.Now()
-		if err := r.slots.start(ctx, slot); err != nil {
-			logs, _ := output(ctx, "docker", "logs", slotContainer(id))
-			t.Fatalf("%v\n%s", err, logs)
-		}
-		if err := r.slots.change(id, handedOver); err != nil {
-			t.Fatal(err)
-		}
-		t.Logf("%s answers after %s", id, time.Since(began).Round(time.Millisecond))
-		if l.(containerLauncher).selinux {
-			level := liveSELinuxPair(t, ctx, id)
-			if levels[level] {
-				t.Fatal("different workspaces share their private SELinux categories")
-			}
-			levels[level] = true
-			assertOutsideLabels(t, outsideLabels)
-		}
-		if content, err := os.ReadFile(sentinel); err != nil || string(content) != "outside SAM" {
-			t.Fatal("external sentinel changed")
-		}
+	}
+}
 
+func (p *containerProof) startSlot(id string) {
+	t, ctx, layout, r := p.t, p.ctx, p.layout, p.r
+	slot, _, err := r.slots.allocate(createRequest{WorkspaceID: id, ProjectID: "P"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	in := func(id, script string) (string, error) {
-		return output(ctx, "docker", "exec", slotContainer(id), "bash", "-c", "cd "+filepath.Join(slotInside, "work")+" && "+script)
+	if err := os.Symlink(p.outside, filepath.Join(layout.SlotDir(id), "external-sentinel")); err != nil {
+		t.Fatal(err)
 	}
+	began := time.Now()
+	if err := r.slots.start(ctx, slot); err != nil {
+		logs, _ := output(ctx, "docker", "logs", slotContainer(id))
+		t.Fatalf("%v\n%s", err, logs)
+	}
+	if err := r.slots.change(id, handedOver); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%s answers after %s", id, time.Since(began).Round(time.Millisecond))
+}
+
+func (p *containerProof) checkPair(id string, seen map[string]bool) {
+	if !p.l.(containerLauncher).selinux {
+		return
+	}
+	level := liveSELinuxPair(p.t, p.ctx, id)
+	if seen[level] {
+		p.t.Fatal("different workspaces share their private SELinux categories")
+	}
+	seen[level] = true
+	assertOutsideLabels(p.t, p.outsideLabels)
+}
+
+func (p *containerProof) in(id, script string) (string, error) {
+	return output(p.ctx, "docker", "exec", slotContainer(id), "bash", "-c", "cd "+filepath.Join(slotInside, "work")+" && "+script)
+}
+
+func (p *containerProof) checkUsage() {
+	t, ctx, r := p.t, p.ctx, p.r
+	in := p.in
 	eventually(t, "the workspace's own Docker answers", func() bool { _, err := in("LIVE1", "docker version"); return err == nil })
 
 	measuresUsage(t, r, "LIVE1", in)
@@ -158,6 +216,10 @@ func TestContainersOnRealDocker(t *testing.T) {
 		t.Error(err)
 	}
 
+}
+func (p *containerProof) checkIsolation() {
+	t, ctx, layout, l := p.t, p.ctx, p.layout, p.l
+	in := p.in
 	otherIP, err := output(ctx, "docker", "inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", slotContainer("LIVE2"))
 	if err != nil || otherIP == "" {
 		t.Fatal(otherIP, err)
@@ -197,6 +259,11 @@ func TestContainersOnRealDocker(t *testing.T) {
 			}
 		})
 	}
+}
+func (p *containerProof) checkSecretAndBroker() {
+	t, ctx, r := p.t, p.ctx, p.r
+
+	brokered := p.brokered
 	// No process the chat could read, and no file in the workspace, holds the slot secret's value.
 	// The probe gets the value on its input, so it is in no environment or argument list while the
 	// scan runs; the scan skips its own shell, which docker exec gave the container's environment,
@@ -223,30 +290,31 @@ echo "${#secret} $(grep -cF -- "$secret" /tmp/scan) $(grep -cx SAM_PROBE=1 /tmp/
 		t.Error("the agent never reached the broker")
 	}
 
-	// The broker tells SAM a slot is shielded (the marker SAM renews an own machine's MCP token
-	// with) only when its secret has been kept from the chat since the slot was created. A slot
-	// from an earlier agent (Docker's --init as process 1) has no such record, which clearing it
-	// stands for; its restart below does not change that, and only the new slot that continues it
-	// gets the marker.
-	shielded := func(id string) bool {
-		path := "/api/workspaces/" + id + "/mcp-token/renew"
-		body := map[string]string{"nodeId": r.id.NodeID, "nodeToken": r.slots.get(id).Secret, "mcpToken": "mcp-" + id}
-		if got := call(r.broker, "POST", "/slots/"+id+path, "workspace-token", nil, body).Code; got != http.StatusOK {
-			t.Errorf("renewal for %s was not passed on: %d", id, got)
-		}
-		calls := r.sam.calls(path)
-		return len(calls) > 0 && strings.Contains(calls[len(calls)-1].body, `"slotSecretShielded":true`)
+}
+func (p *containerProof) shielded(id string) bool {
+	t, r := p.t, p.r
+	path := "/api/workspaces/" + id + "/mcp-token/renew"
+	body := map[string]string{"nodeId": r.id.NodeID, "nodeToken": r.slots.get(id).Secret, "mcpToken": "mcp-" + id}
+	if got := call(r.broker, "POST", "/slots/"+id+path, "workspace-token", nil, body).Code; got != http.StatusOK {
+		t.Errorf("renewal for %s was not passed on: %d", id, got)
 	}
+	calls := r.sam.calls(path)
+	return len(calls) > 0 && strings.Contains(calls[len(calls)-1].body, `"slotSecretShielded":true`)
+}
+func (p *containerProof) checkRestart() {
+	t, ctx, r := p.t, p.ctx, p.r
+	in := p.in
+
 	if !r.slots.get("LIVE1").SecretShielded {
 		t.Error("a container slot is not recorded as keeping its secret from the chat")
 	}
-	if !shielded("LIVE1") {
+	if !p.shielded("LIVE1") {
 		t.Error("SAM was not told a container slot is shielded")
 	}
 	if err := r.slots.change("LIVE1", func(s *Slot) { s.SecretShielded = false }); err != nil {
 		t.Fatal(err)
 	}
-	if shielded("LIVE1") {
+	if p.shielded("LIVE1") {
 		t.Error("SAM was told a slot from an earlier agent is shielded")
 	}
 
@@ -259,9 +327,13 @@ echo "${#secret} $(grep -cF -- "$secret" /tmp/scan) $(grep -cx SAM_PROBE=1 /tmp/
 		got, err := in("LIVE1", "cat a && docker images -q alpine | wc -l && (curl -s -m 3 http://169.254.169.254/ || echo closed)")
 		return err == nil && got == "hi\n1\nclosed"
 	})
-	if shielded("LIVE1") {
+	if p.shielded("LIVE1") {
 		t.Error("a restart made SAM count the earlier slot as shielded")
 	}
+}
+func (p *containerProof) checkSleepWake() {
+	t, ctx, layout, r := p.t, p.ctx, p.layout, p.r
+	in := p.in
 	// Asleep, and awake under a new id: the same folder, the same path, and nothing of Docker stays.
 	if err := errors.Join(r.slots.markDeleting("LIVE1", "", true), r.slots.remove(ctx, "LIVE1")); err != nil {
 		t.Fatal(err)
@@ -288,7 +360,7 @@ echo "${#secret} $(grep -cF -- "$secret" /tmp/scan) $(grep -cx SAM_PROBE=1 /tmp/
 	if got, err := in("LIVE3", "cat a && pwd && touch new && echo $WORKSPACE_FILES_KEPT"); err != nil || got != "hi\n/workspaces/work\ntrue" {
 		t.Errorf("the woken workspace: %q %v", got, err)
 	}
-	if !shielded("LIVE3") {
+	if !p.shielded("LIVE3") {
 		t.Error("SAM was not told the new slot that continues the earlier one is shielded")
 	}
 	if err := r.slots.remove(ctx, "LIVE3"); err != nil {
@@ -302,6 +374,12 @@ echo "${#secret} $(grep -cF -- "$secret" /tmp/scan) $(grep -cx SAM_PROBE=1 /tmp/
 		t.Errorf("deleting one workspace disturbed another: %v", err)
 	}
 
+}
+func (p *containerProof) checkMachineRemoval() {
+	t, ctx, l, r := p.t, p.ctx, p.l, p.r
+	in := p.in
+
+	outsideLabels := p.outsideLabels
 	// SAM no longer knows this machine: nothing of a workspace runs, until SAM knows it again.
 	if _, err := in("LIVE2", "echo hi > kept"); err != nil {
 		t.Fatal(err)
@@ -334,9 +412,6 @@ echo "${#secret} $(grep -cF -- "$secret" /tmp/scan) $(grep -cx SAM_PROBE=1 /tmp/
 		_ = liveSELinuxPair(t, ctx, "LIVE2")
 		assertOutsideLabels(t, outsideLabels)
 	}
-	if err := l.RemoveAll(ctx); err != nil {
-		t.Error(err)
-	}
 }
 
 func liveSELinuxPair(t *testing.T, ctx context.Context, id string) string {
@@ -364,4 +439,35 @@ func assertOutsideLabels(t *testing.T, before map[string]string) {
 			t.Fatalf("relabel changed an outside target label: %q %v", after, err)
 		}
 	}
+}
+
+func assertLiveDockerClean(t *testing.T, ctx context.Context) {
+	t.Helper()
+	for _, kind := range [][]string{{"ps", "--all"}, {"volume", "ls"}, {"network", "ls"}} {
+		left, err := output(ctx, "docker", append(kind, "--quiet", "--filter", "label="+machineLabel)...)
+		if err != nil || left != "" {
+			t.Errorf("left behind in docker %s: %q %v", kind[0], left, err)
+		}
+	}
+}
+
+func liveProofBroker(t *testing.T, l launcher, layout Layout, r *rig) chan string {
+	t.Helper()
+	listener, err := listenForLauncher(l, layout.BrokerSocket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	brokered := make(chan string, 100)
+	go func() {
+		_ = http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			select {
+			case brokered <- req.URL.Path:
+			default:
+			}
+			r.broker.ServeHTTP(w, req)
+		}))
+	}()
+
+	t.Cleanup(func() { _ = listener.Close() })
+	return brokered
 }
