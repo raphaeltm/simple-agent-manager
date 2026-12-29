@@ -12,11 +12,14 @@ import (
 	"strconv"
 	"syscall"
 	"testing"
+	"time"
 
 	_ "modernc.org/sqlite"
 
 	"github.com/workspace/vm-agent/internal/config"
+	"github.com/workspace/vm-agent/internal/eventstore"
 	"github.com/workspace/vm-agent/internal/persistence"
+	"github.com/workspace/vm-agent/internal/resourcemon"
 )
 
 // These tests read files as another account, which needs root. CI runs them as root in VM Agent
@@ -69,8 +72,9 @@ func runAsNobody(t *testing.T, u *user.User, argv ...string) bool {
 }
 
 // startAgentStores does what an agent start does with the state folder: open the state store
-// (openServerPersistence, which secures the folder first) and a chat's message database
-// (openSQLiteDB), and write to both so SQLite keeps its side files.
+// (openServerPersistence, which secures the folder first), the event and metrics stores (as
+// server.New opens them, after the folder is secured) and a chat's message database
+// (openSQLiteDB), and write to them so SQLite keeps its side files.
 func startAgentStores(t *testing.T, dir string) (*persistence.Store, *sql.DB, string) {
 	t.Helper()
 	cfg := &config.Config{
@@ -86,6 +90,20 @@ func startAgentStores(t *testing.T, dir string) (*persistence.Store, *sql.DB, st
 	if err := store.UpsertWorkspaceMetadata(persistence.WorkspaceMetadata{WorkspaceID: "ws-1", Repository: "o/r"}); err != nil {
 		t.Fatalf("write state store: %v", err)
 	}
+	events, err := eventstore.New(filepath.Join(dir, "events.db"))
+	if err != nil {
+		t.Fatalf("open event store: %v", err)
+	}
+	t.Cleanup(func() { _ = events.Close() })
+	events.Append(eventstore.EventRecord{ID: "e1", Type: "probe", Level: "info", Message: "x", CreatedAt: time.Now().UTC().Format(time.RFC3339)})
+	if got, err := events.ListByTypePrefix("probe", 0); err != nil || len(got) != 1 {
+		t.Fatalf("agent cannot read its event store: %v %v", got, err)
+	}
+	metrics, err := resourcemon.New(filepath.Join(dir, "metrics.db"), time.Hour)
+	if err != nil {
+		t.Fatalf("open metrics store: %v", err)
+	}
+	t.Cleanup(func() { _ = metrics.Close() })
 	msgPath := messageReporterDBPath(cfg.PersistenceDBPath, "ws-1")
 	msgDB, err := openSQLiteDB(msgPath)
 	if err != nil {
@@ -100,7 +118,10 @@ func startAgentStores(t *testing.T, dir string) (*persistence.Store, *sql.DB, st
 
 func assertPrivateToAgent(t *testing.T, nobody *user.User, dir, msgPath string) {
 	t.Helper()
-	files := []string{"state.db", "state.db-wal", "state.db-shm", filepath.Base(msgPath), filepath.Base(msgPath) + "-wal", filepath.Base(msgPath) + "-shm"}
+	files := []string{filepath.Base(msgPath), filepath.Base(msgPath) + "-wal", filepath.Base(msgPath) + "-shm"}
+	for _, db := range []string{"state.db", "events.db", "metrics.db"} {
+		files = append(files, db, db+"-wal", db+"-shm")
+	}
 	for _, name := range files {
 		path := filepath.Join(dir, name)
 		if _, err := os.Lstat(path); err != nil {
@@ -160,7 +181,7 @@ func TestStateFiles_RestartOverLooseFilesMakesThemPrivate(t *testing.T) {
 	nobody := stateFilesNobody(t)
 	dir := stateFolder(t)
 	msgPath := messageReporterDBPath(filepath.Join(dir, "state.db"), "ws-1")
-	for _, path := range []string{filepath.Join(dir, "state.db"), msgPath} {
+	for _, path := range []string{filepath.Join(dir, "state.db"), filepath.Join(dir, "events.db"), filepath.Join(dir, "metrics.db"), msgPath} {
 		cmd := exec.Command(os.Args[0], "-test.run", "^TestStateFilesOldAgentHelper$")
 		cmd.Env = append(os.Environ(), oldAgentEnv+"="+path)
 		err := cmd.Run()
@@ -197,5 +218,14 @@ func TestStateFiles_RestartOverLooseFilesMakesThemPrivate(t *testing.T) {
 	var v string
 	if err := msgDB.QueryRow(`SELECT v FROM old`).Scan(&v); err != nil || v != "kept" {
 		t.Fatalf("agent lost what its message database held: %q %v", v, err)
+	}
+	stateDB, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "state.db")+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stateDB.Close()
+	v = ""
+	if err := stateDB.QueryRow(`SELECT v FROM old`).Scan(&v); err != nil || v != "kept" {
+		t.Fatalf("agent lost what its state database held: %q %v", v, err)
 	}
 }

@@ -392,13 +392,16 @@ in `packages/vm-agent/internal/statefiles/statefiles.go`):
 - The resource-history and diagnostic spool folders (`RESOURCE_HISTORY_SPOOL_DIR`,
   `ERROR_REPORT_SPOOL_DIR`) become private with everything in them.
 
-It never adds a permission, follows no links, and refuses a shared folder such as `/tmp`, for the
-state folder and the spool folders alike. Other
+It never adds a permission, follows no links, and refuses a sticky folder such as `/tmp` or the
+root folder, for the state folder and the spool folders alike. Other
 folders inside, such as the devcontainer image cache, keep their own modes. Each SQLite database
 is created at mode `0600` before it is first opened, and SQLite gives the side files it creates
 later (`-wal`, `-shm`) the same mode (`PrepareSQLite` in the same file). The agent logs the
-resulting modes at start ("Agent state file modes"), without reading any file. A file it cannot
-change is logged as an error and the agent starts anyway.
+resulting modes at start ("Agent state file modes"), without reading any file. A file the start
+sweep cannot change is logged as an error and the sweep goes on. A database that cannot be made
+private when it is opened is not opened: for the state store that stops the agent's start; the
+event and metrics stores log the error and the agent runs without that database, as for any
+open error.
 
 ### Durable workspace credential encryption
 
