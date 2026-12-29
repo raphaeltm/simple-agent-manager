@@ -274,8 +274,8 @@ describe('"never ran": SonarCloud had its chance and posted nothing', () => {
 });
 
 const VULN = [
-  { key: 'AaLARsj01zgZ-uHyrrEe', rule: 'go:S5542' },
-  { key: 'AaLARs2y1zgZ-uHyrrEf', rule: 'go:S2612' },
+  { key: 'ISSUE-ONE', rule: 'go:S5542' },
+  { key: 'ISSUE-TWO', rule: 'go:S2612' },
 ];
 const securityRed = (lines: string[], sonar: GitHubState['sonar'] = {}): GitHubState => ({
   runs: [failedRun()],
@@ -290,8 +290,8 @@ const securityRed = (lines: string[], sonar: GitHubState['sonar'] = {}): GitHubS
   },
 });
 const COND = 'new_security_rating: both findings are test fixtures, explained on each line below';
-const ISSUE1 = 'AaLARsj01zgZ-uHyrrEe: the cipher here only decodes a public test vector, no secret';
-const ISSUE2 = 'AaLARs2y1zgZ-uHyrrEf: the file mode is 0600 and set by umask before this call';
+const ISSUE1 = 'ISSUE-ONE: the cipher here only decodes a public test vector, no secret';
+const ISSUE2 = 'ISSUE-TWO: the file mode is 0600 and set by umask before this call';
 
 describe('"finding incorrect": every failed condition and finding needs its own reason', () => {
   it('accepts when the condition and each finding have their own reasoned line', async () => {
@@ -301,29 +301,29 @@ describe('"finding incorrect": every failed condition and finding needs its own 
       '"finding incorrect" exception written by simple-agent-manager'
     );
     // The whole text is shown, quoted, for the reader to judge.
-    expect(result.output).toContain('>     AaLARsj01zgZ-uHyrrEe: the cipher here only decodes');
+    expect(result.output).toContain('>     ISSUE-ONE: the cipher here only decodes');
     // An accepted exception does not tell the reader to fix and push.
     expect(result.output).not.toContain('Fix the findings');
   });
 
   it('one line may name several findings with one cause; each key still appears once', async () => {
     const shared =
-      'AaLARsj01zgZ-uHyrrEe, `AaLARs2y1zgZ-uHyrrEf`: both are the same generated fixture table, copied twice';
+      'ISSUE-ONE, `ISSUE-TWO`: both are the same generated fixture table, copied twice';
     accepted(await runGate(securityRed([COND, shared])));
     // A key named on two lines is refused, even with different reasons.
     ignoredBecause(
       await runGate(securityRed([COND, shared, ISSUE1])),
-      'each key must appear on one line only; named again: AaLARsj01zgZ-uHyrrEe'
+      'each key must appear on one line only; named again: ISSUE-ONE'
     );
     // A shared line does not cover a finding it does not name.
-    const partial = 'AaLARsj01zgZ-uHyrrEe, ISSUE-X: these two share a cause explained right here';
-    ignoredBecause(await runGate(securityRed([COND, partial])), 'AaLARs2y1zgZ-uHyrrEf');
+    const partial = 'ISSUE-ONE, ISSUE-X: these two share a cause explained right here';
+    ignoredBecause(await runGate(securityRed([COND, partial])), 'ISSUE-TWO');
   });
 
   it('a line names keys only when every name before its colon is a key', async () => {
     const prose =
-      'AaLARs2y1zgZ-uHyrrEf, and the other one: both come from one generated fixture table';
-    ignoredBecause(await runGate(securityRed([COND, ISSUE1, prose])), 'AaLARs2y1zgZ-uHyrrEf');
+      'ISSUE-TWO, and the other one: both come from one generated fixture table';
+    ignoredBecause(await runGate(securityRed([COND, ISSUE1, prose])), 'ISSUE-TWO');
   });
 
   it('a link in the comment is not read as a line naming a key', async () => {
@@ -338,7 +338,7 @@ describe('"finding incorrect": every failed condition and finding needs its own 
 
   it('a rule key does not stand in for the findings of that rule', async () => {
     const rule = 'go:S2612: every use of this rule here sets 0600 under the process umask';
-    ignoredBecause(await runGate(securityRed([COND, ISSUE1, rule])), 'AaLARs2y1zgZ-uHyrrEf');
+    ignoredBecause(await runGate(securityRed([COND, ISSUE1, rule])), 'ISSUE-TWO');
   });
 
   it('refuses a failed rating with no findings returned behind it', async () => {
@@ -380,7 +380,7 @@ describe('"finding incorrect": every failed condition and finding needs its own 
     const result = await runGate(securityRed([COND]));
     ignoredBecause(
       result,
-      'AaLARsj01zgZ-uHyrrEe (rule go:S5542), AaLARs2y1zgZ-uHyrrEf (rule go:S2612)'
+      'ISSUE-ONE (rule go:S5542), ISSUE-TWO (rule go:S2612)'
     );
   });
 
@@ -390,17 +390,17 @@ describe('"finding incorrect": every failed condition and finding needs its own 
 
   it('a reason shorter than the minimum does not count', async () => {
     const result = await runGate(
-      securityRed([COND, ISSUE1, 'AaLARs2y1zgZ-uHyrrEf: false positive'])
+      securityRed([COND, ISSUE1, 'ISSUE-TWO: false positive'])
     );
-    ignoredBecause(result, 'AaLARs2y1zgZ-uHyrrEf');
+    ignoredBecause(result, 'ISSUE-TWO');
   });
 
   it('the same reason copied to every line does not pass', async () => {
     const same = 'these are all false positives in generated test fixture code';
     const lines = [
       `new_security_rating: ${same}`,
-      `AaLARsj01zgZ-uHyrrEe: ${same}`,
-      `AaLARs2y1zgZ-uHyrrEf: ${same}`,
+      `ISSUE-ONE: ${same}`,
+      `ISSUE-TWO: ${same}`,
     ];
     ignoredBecause(await runGate(securityRed(lines)), 'same reason');
   });
