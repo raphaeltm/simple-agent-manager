@@ -133,6 +133,8 @@ repository in the middle of a merge or rebase is not saved.
 
 A chat on [your own machine](/docs/guides/own-machines/#when-a-chat-sleeps) also keeps its repository and home
 folder there, with what a save leaves out, for 7 days by default or until the disk is nearly full.
+If that machine is off or full, the chat can go on from its save on another one. What the save left out is then gone
+as soon as the chat falls asleep there.
 
 The rest of this section has the details. A snapshot captures:
 

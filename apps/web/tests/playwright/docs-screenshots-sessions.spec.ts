@@ -16,7 +16,12 @@
  */
 import { expect, type Page, type Route, test } from '@playwright/test';
 
-import { makeMockUser, seedTheme } from './audit-helpers';
+import {
+  assertNoClippedOverflow,
+  assertNoOverflow,
+  makeMockUser,
+  seedTheme,
+} from './audit-helpers';
 import { expandScrollContainers } from './automation-audit-helpers';
 import { docsShot, opaqueBackdrop } from './docs-shot';
 import { buildResourceScenario } from './resource-timeline-scenarios';
@@ -671,6 +676,8 @@ test('docs: session resources drawer zoomed to 15 minutes', async ({ page }) => 
   await drawer.getByText(/active over 27h/).scrollIntoViewIfNeeded();
   await opaqueBackdrop(page);
   await page.mouse.move(2, 2);
+  await assertNoOverflow(page);
+  await assertNoClippedOverflow(page);
   await docsShot(page, 'session-resources-zoomed', drawer);
 });
 
@@ -715,6 +722,8 @@ test('docs: destinations the project contacted for the first time today', async 
   await expect(drawer.getByRole('link', { name: 'This chat' })).toBeVisible();
   await opaqueBackdrop(page);
   await page.mouse.move(2, 2);
+  await assertNoOverflow(page);
+  await assertNoClippedOverflow(page);
   await docsShot(page, 'project-network', drawer);
 });
 

@@ -100,9 +100,9 @@ interrupt a turn: check the agent's last action before you restart it. The VM ag
 `NETWORK_AUDIT_HEADER_TIMEOUT` (`10s`), `NETWORK_AUDIT_CONNECT_TIMEOUT` (`30s`) and
 `NETWORK_AUDIT_REPORT_INTERVAL` (`5s`, for open tunnels).
 
-A machine that is offline keeps its uploads until it can send them. They share the disk space of the resource
-history and are the first to go when it runs short. Preview counts need a VM agent that
-matches the deployed release; older ones keep serving previews without counting them.
+A machine that is offline keeps its uploads until it can send them, but drops those that are seven days old by
+then. They share the disk space of the resource history and are the first to go when it runs short. Preview
+counts need a VM agent that matches the deployed release; older ones keep serving previews without counting them.
 :::
 
 ## Where resource history exists — and where it doesn't

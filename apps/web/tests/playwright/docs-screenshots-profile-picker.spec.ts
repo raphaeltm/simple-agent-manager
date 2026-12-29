@@ -16,7 +16,12 @@ import { expect, type Page, type Route, test } from '@playwright/test';
 import type { CCProfileAttachmentItem } from '@simple-agent-manager/shared';
 
 import { accountRows, mergeRows } from '../unit/components/accounts/fixtures';
-import { makeMockUser, seedTheme } from './audit-helpers';
+import {
+  assertNoClippedOverflow,
+  assertNoOverflow,
+  makeMockUser,
+  seedTheme,
+} from './audit-helpers';
 import { credentialUsage as usage, limitWindow } from './credential-limit-fixtures';
 import { docsShot, opaqueBackdrop } from './docs-shot';
 
@@ -368,5 +373,7 @@ test('docs: Chat options ask for a Mac', async ({ page }) => {
     .getAttribute('aria-controls');
   const options = page.locator(`[id="${panelId}"]`);
   await page.mouse.move(2, 2);
+  await assertNoOverflow(page);
+  await assertNoClippedOverflow(page);
   await docsShot(page, 'chat-options-required-os', options);
 });

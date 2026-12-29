@@ -214,7 +214,7 @@ A few things you may notice:
 - **No longer in the library**: someone deleted the file. **Not available to you**: your access does not reach
   it.
 - **A plus sign** (**3 of 9+**, or **3+** at the paperclip): there are more files than SAM has read. **Show more of the
-  conversation** reads further. The paperclip's list holds at most 100 files (`inbox.itemFilesMax`).
+  conversation** reads further. The paperclip's list holds 100 files by default (`inbox.itemFilesMax`).
 - **No arrow beside a file**: you can see the item but not its chat.
 - **A link where you expect a picture**: only files from the project's own Library are shown inside the text. SAM never
   loads a picture from another website here.
