@@ -105,47 +105,61 @@ func guardFilter(ctx context.Context, probe int, numbers []int, sys filterSystem
 	if probe < samToolsProbePort() || probe >= samToolsProbePort()+samToolsProbeCount {
 		return fmt.Errorf("%w: none of the check's own ports %s is held", errFilterMissing, probePorts())
 	}
-	if err := ownerReaches(ctx, probe, sys); err != nil {
+	ownerTries, err := ownerReaches(ctx, probe, sys)
+	if err != nil {
 		return err
 	}
-	switch refused, err := sys.connection(ctx, probeOutsider, probe); {
-	case err != nil:
-		return fmt.Errorf("%w: the check could not run: %v", errFilterMissing, err)
-	case !refused:
-		return fmt.Errorf("%w: another user reached port %d", errFilterMissing, probe)
+	// When the owner needed more than one try, connections are being refused for some other reason
+	// too, so one refused outsider proves less: then every one of several tries must be refused.
+	outsiderTries := 1
+	if ownerTries > 1 {
+		outsiderTries = samToolsOutsiderTriesUnderLoad
+	}
+	for range outsiderTries {
+		switch refused, err := sys.connection(ctx, probeOutsider, probe); {
+		case err != nil:
+			return fmt.Errorf("%w: the check could not run: %v", errFilterMissing, err)
+		case !refused:
+			return fmt.Errorf("%w: another user reached port %d", errFilterMissing, probe)
+		}
 	}
 	return nil
 }
 
 // The owner's test connection only shows that the test can run: a refused outsider means nothing
-// when every connection is refused. A refused owner connection is the filter refusing more, never
-// less, and under a heavy load of connections on loopback some of them are refused. So it is
-// tried again, for up to samToolsOwnerRetryWindow, before the check fails and closes every chat's
-// listeners; a filter that keeps refusing the owner still fails it. The outsider's connection is not
-// tried again: one that is let through fails the check at once.
+// when every connection is refused. A refused owner connection means connections are refused more,
+// never less, and under a heavy load of connections on loopback some of them are refused. So it is
+// tried again, every samToolsOwnerRetryPause for up to samToolsOwnerRetryWindow, before the check
+// fails and closes every chat's listeners; a filter that keeps refusing the owner still fails it.
+// An outsider connection that is let through fails the check at once.
 var (
 	samToolsOwnerRetryWindow = 3 * time.Second
 	samToolsOwnerRetryPause  = 100 * time.Millisecond
+	// samToolsOutsiderTriesUnderLoad is how many outsider connections must all be refused when the
+	// owner needed more than one try.
+	samToolsOutsiderTriesUnderLoad = 3
 )
 
-// ownerReaches says whether the check's own user reaches the guard's port, trying again while it is
-// refused until samToolsOwnerRetryWindow or ctx ends. A test that could not run is not tried again.
-func ownerReaches(ctx context.Context, probe int, sys filterSystem) error {
+// ownerReaches says whether the check's own user reaches the guard's port, and in how many tries,
+// trying again while it is refused until samToolsOwnerRetryWindow or ctx ends. A test that could not
+// run is not tried again.
+func ownerReaches(ctx context.Context, probe int, sys filterSystem) (int, error) {
 	started := time.Now()
 	for tries := 1; ; tries++ {
 		refused, err := sys.connection(ctx, probeOwner, probe)
 		if err != nil {
-			return fmt.Errorf("%w: the check could not run: %v", errFilterMissing, err)
+			return tries, fmt.Errorf("%w: the check could not run: %v", errFilterMissing, err)
 		}
 		if !refused {
-			return nil
+			return tries, nil
 		}
 		if time.Since(started)+samToolsOwnerRetryPause < samToolsOwnerRetryWindow {
 			pause(ctx, samToolsOwnerRetryPause)
+			if ctx.Err() == nil {
+				continue
+			}
 		}
-		if time.Since(started)+samToolsOwnerRetryPause >= samToolsOwnerRetryWindow || ctx.Err() != nil {
-			return fmt.Errorf("%w: the check's own user could not reach port %d (%d tries in %s)", errFilterMissing, probe, tries, time.Since(started).Round(time.Millisecond))
-		}
+		return tries, fmt.Errorf("%w: the check's own user could not reach port %d (%d tries in %s)", errFilterMissing, probe, tries, time.Since(started).Round(time.Millisecond))
 	}
 }
 

@@ -159,10 +159,11 @@ func TestTheFilterCheckPassesOnlyWhenTheRulesAreInForce(t *testing.T) {
 	}
 }
 
-// Under a heavy load of connections on loopback the filter refuses some of the owner's test
-// connections (measured on a Mac, 3 of 6). One refused try must not close every chat's listeners, a
-// filter that keeps refusing the owner must, and an outsider let through fails the check at once.
-func TestTheFilterCheckTriesTheOwnerAgainButNotTheOutsider(t *testing.T) {
+// Under a heavy load of connections on loopback some of the owner's test connections are refused
+// (measured on a Mac, 3 of 6). One refused try must not close every chat's listeners, a filter that
+// keeps refusing the owner must, and an outsider let through fails the check at once. When the owner
+// needed more than one try, every one of several outsider tries must be refused.
+func TestTheFilterCheckTriesTheOwnerAgainAndTheOutsiderMoreUnderLoad(t *testing.T) {
 	shortOwnerRetry(t, 2*time.Second, time.Millisecond)
 	refusedFirst := func(n int) func() (bool, error) {
 		calls := 0
@@ -173,21 +174,34 @@ func TestTheFilterCheckTriesTheOwnerAgainButNotTheOutsider(t *testing.T) {
 	if err := guardFilter(t.Context(), samToolsProbePort(), []int{0, 3}, f); err != nil {
 		t.Fatalf("an owner connection refused three times, then let through, failed the check: %v", err)
 	}
-	if want := []int{probeOwner, probeOwner, probeOwner, probeOwner, probeOutsider}; fmt.Sprint(f.users) != fmt.Sprint(want) {
+	o, x := probeOwner, probeOutsider
+	if want := []int{o, o, o, o, x, x, x}; fmt.Sprint(f.users) != fmt.Sprint(want) {
 		t.Errorf("tested as users %v, want %v", f.users, want)
 	}
 
+	// After owner retries, an outsider let through on any of its tries fails the check, at once.
+	f = inForce()
+	f.owner = refusedFirst(1)
+	f.outsider = func() func() (bool, error) {
+		calls := 0
+		return func() (bool, error) { calls++; return calls < 3, nil }
+	}()
+	if err := guardFilter(t.Context(), samToolsProbePort(), []int{0, 3}, f); !errors.Is(err, errFilterMissing) || !strings.Contains(err.Error(), "another user reached") {
+		t.Fatalf("an outsider let through on its third try passed the check: %v", err)
+	}
 	f = inForce()
 	f.owner = refusedFirst(1)
 	f.outsider = func() (bool, error) { return false, nil }
 	if err := guardFilter(t.Context(), samToolsProbePort(), []int{0, 3}, f); !errors.Is(err, errFilterMissing) {
 		t.Fatalf("an outsider let through passed the check: %v", err)
 	}
-	if outsiders := strings.Count(fmt.Sprint(f.users), fmt.Sprint(probeOutsider)); outsiders != 1 {
-		t.Errorf("the outsider was tried %d times, not once", outsiders)
+	if outsiders := strings.Count(fmt.Sprint(f.users), fmt.Sprint(x)); outsiders != 1 {
+		t.Errorf("the outsider was tried %d times after it got through, not once", outsiders)
 	}
 
-	shortOwnerRetry(t, 60*time.Millisecond, 10*time.Millisecond)
+	// An owner refused every time fails within the window, paced: no more tries than the window
+	// holds pauses.
+	shortOwnerRetry(t, 100*time.Millisecond, 10*time.Millisecond)
 	f = inForce()
 	f.owner = func() (bool, error) { return true, nil }
 	started := time.Now()
@@ -198,8 +212,8 @@ func TestTheFilterCheckTriesTheOwnerAgainButNotTheOutsider(t *testing.T) {
 	if took := time.Since(started); took > time.Second {
 		t.Errorf("the check took %s, past its retry window", took)
 	}
-	if tries := len(f.users); tries < 2 {
-		t.Errorf("the owner was tried %d times", tries)
+	if tries := len(f.users); tries < 2 || tries > 11 {
+		t.Errorf("the owner was tried %d times in a 100 ms window at 10 ms", tries)
 	}
 
 	// A test that could not run is not an answer, and is not tried again.
@@ -209,14 +223,18 @@ func TestTheFilterCheckTriesTheOwnerAgainButNotTheOutsider(t *testing.T) {
 		t.Fatalf("a broken owner test: %v after %d tries", err, len(f.users))
 	}
 
-	// The check's own deadline ends the tries too.
-	shortOwnerRetry(t, time.Hour, 10*time.Millisecond)
+	// The check's own deadline ends the tries before the window does.
+	shortOwnerRetry(t, 5*time.Second, 10*time.Millisecond)
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	f = inForce()
 	f.owner = func() (bool, error) { return true, nil }
+	started = time.Now()
 	if err := guardFilter(ctx, samToolsProbePort(), []int{0, 3}, f); !errors.Is(err, errFilterMissing) {
 		t.Fatalf("an owner refused until the deadline passed the check: %v", err)
+	}
+	if took := time.Since(started); took > time.Second {
+		t.Errorf("the check ran %s past its 50 ms deadline", took)
 	}
 }
 

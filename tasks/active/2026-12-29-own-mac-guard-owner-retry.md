@@ -31,7 +31,9 @@ owner connection means the filter refuses more, never less.
 
 - [x] Owner connection tried again while refused, for up to `samToolsOwnerRetryWindow` (3 s, pause
       100 ms), bounded by the check's own deadline; a test that cannot run fails at once.
-- [x] Outsider connection unchanged: tried once, a connection that gets through fails at once.
+- [x] Outsider connection: tried once, or 3 times (every one must be refused) when the owner needed
+      more than one try, so the retry does not make a single load-refused outsider count as proof;
+      a connection that gets through fails at once.
 - [x] Tests: owner refused three times then connecting passes; always refused fails within the
       window; outsider let through fails and is tried once; broken owner test fails after one try;
       the check's deadline ends the tries. Removing the retry turns the first case red.
@@ -39,6 +41,8 @@ owner connection means the filter refuses more, never less.
 - [x] Review: tries paced to the end of the window; shipped defaults tested to fit inside one check;
       wording narrowed to what was measured; the guard code moved to `accounts_sam_tools_guard.go`
       (file size rule).
+- [x] Go review: loop exits after its last pause (no tries back to back); tests bound the tries to
+      the window and the run time to the check's deadline; each guard proven red when removed.
 - [ ] Live on a Mac under the same load: listeners stay open; with the rules removed the guard
       still closes them at once. Also measure whether a chat's own calls to its listener are refused
       under that load (the user-visible half; this PR does not change it).
@@ -48,4 +52,6 @@ owner connection means the filter refuses more, never less.
 - Under loopback load that refuses some owner connections, the guard does not close the listeners.
 - Rules removed, or an outsider let through, still close every listener at the next check.
 - Worst case: a check where the owner is always refused takes up to about 3 s plus one try longer
-  than before (inside the 10 s check bound) and then fails as before.
+  than before (inside the 10 s check bound) and then fails as before. Checks run one at a time
+  (`guardMu`), so while the owner keeps being refused, each queued check (chat starts waiting to open
+  listeners) pays that window in turn.
