@@ -50,6 +50,7 @@ export type WarmNodeClaimRefusalReason =
 export type TaskRunnerWarmRefusalReason =
   | 'not_authoritative'
   | 'agent_version_incompatible'
+  | 'docker_mode_refused'
   | 'insufficient_resources'
   | 'selection_unresolved'
   | 'startup_backlog'

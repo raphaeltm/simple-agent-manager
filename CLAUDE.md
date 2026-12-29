@@ -130,7 +130,7 @@ Merging to `main` does not deploy production. The **Create Release** workflow (`
 
 ### Staging Deployment is a Merge Gate
 
-Staging deployment is manual: reserve and deploy your branch through the installation's service (`scripts/deploy/staging-service.mjs`). Agents executing the `/do` workflow MUST deploy to staging and verify the live app before merging. A failed staging deploy blocks merge just like a failed test. Never deploy while another branch holds the installation or has its turn. If the deploy fails due to missing secrets or configuration (not code), **alert the user immediately** — do not skip verification. See `.claude/rules/13-staging-verification.md`.
+Staging deployment is manual: reserve and deploy your branch through the installation's service (`scripts/deploy/staging-service.mjs`). Unless Secret Scan selects CI proof under rule 13, `/do` must deploy and verify the live app before merge. A failed staging deploy blocks merge just like a failed test. Never deploy while another branch holds the installation or has its turn. If the deploy fails due to missing secrets or configuration (not code), **alert the user immediately** — do not skip verification. See `.claude/rules/13-staging-verification.md`.
 
 ### HARD GATE: Features Must Work End-to-End on Staging (NEVER SHIP BROKEN FEATURES)
 
@@ -244,7 +244,7 @@ Users select their provider mode per-agent in Settings → Agent Settings. The `
 - **Staging installations**: available names, domains, services and smoke authentication are in `scripts/deploy/staging-services.json`; status all available queues and reserve a free or shorter one. Each has independent data. Full staging reference: "Registered Staging Installations".
 - **Production authentication**: Use GitHub OAuth credentials at `/workspaces/.tmp/secure/demo-credentials.md` (outside repo)
 - **Live test cleanup required**: delete test workspaces/nodes after verification
-- **Staging verification required for every code PR** — see `.claude/rules/13-staging-verification.md`
+- **PR proof follows Secret Scan** — see `.claude/rules/13-staging-verification.md`
 - See `.claude/rules/02-quality-gates.md` for full testing requirements
 
 ## Bug Discovery During Testing

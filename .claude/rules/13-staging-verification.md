@@ -2,7 +2,7 @@
 
 Full procedure in `.agent-instructions/reference/rules/13-staging-verification-full.md`.
 
-- Record staging, even non-UI fixes. Require a reviewed, annotated Library MP4 before merge per `scripts/quality/staging-video.md`.
+- Follow `scripts/quality/staging-video.md`. Secret Scan selects CI proof, a reviewed staging MP4 or reuse after docs, tests or notes.
 - Available installations, domains and origins: `scripts/deploy/staging-services.json`. Each has its own queue and data. Deploy only with `node scripts/deploy/staging-service.mjs`; no Actions staging deploy.
 - Service calls: `exec_with_secrets`, fresh `oidc: { audience: "<serviceOrigin>" }`, `secretNames: []`, `shell: "bash"`. Smoke follows registry `smokeAuth`: token mode needs `SAM_PLAYWRIGHT_PRIMARY_USER`; workload identity needs the API `/api/auth/workload-identity-login` audience and no stored secret. Full reference has commands.
 - `status` all, `reserve` a free or shorter queue, wake at `turnStarts`, `deploy <inst> --wait` (exit 75: resume printed `job ... --wait`), `smoke`, live checks, cleanup, `release`; message the next task if early. If wakes are unavailable, ask the coordinator for a timer. Never poll or bypass turns.

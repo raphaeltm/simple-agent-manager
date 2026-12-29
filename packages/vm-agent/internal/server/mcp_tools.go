@@ -309,7 +309,7 @@ func (s *Server) workspacePortAnswers(ctx context.Context, workspaceID string, p
 	// The address is on this machine. The link must not get lost with a slow answer.
 	ctx, cancel := context.WithTimeout(ctx, s.config.MCPShortCommandTimeout/5)
 	defer cancel()
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	conn, err := s.dialWorkspace(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
 		return false
 	}

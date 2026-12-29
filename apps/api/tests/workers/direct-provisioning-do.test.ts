@@ -1,7 +1,7 @@
 // FILE SIZE EXCEPTION: Real HTTP/DO/SQL provisioning fixtures and lifecycle regression matrix.
 /** Registered HTTP -> real NodeLifecycle RPC/alarm/storage -> provider HTTP -> migrated D1. */
 import { makeSignature } from 'better-auth/crypto';
-import { env, runInDurableObject } from 'cloudflare:test';
+import { env, runInDurableObject, SELF } from 'cloudflare:test';
 import { drizzle } from 'drizzle-orm/d1';
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -31,6 +31,7 @@ import { updateAdminSettings } from '../../src/services/admin-settings';
 import { findAdminSetting } from '../../src/services/admin-settings-registry';
 import { clearCapacityCatalogCache } from '../../src/services/default-capacity-source-credentials';
 import { encrypt } from '../../src/services/encryption';
+import { signNodeCallbackToken } from '../../src/services/jwt';
 import { getSession } from '../../src/services/project-data';
 import {
   attemptWorkspaceDeletion,
@@ -75,6 +76,8 @@ async function setup(
     attemptDeadlineMs?: number;
     requestTimeoutMs?: number;
     tunnelBudgetMs?: number;
+    /** Turn the `vmWorkspaces.rootlessDocker` switch on for this fixture's new machine. */
+    rootlessDocker?: boolean;
   } = {}
 ) {
   const { attemptDeadlineMs } = options;
@@ -257,6 +260,18 @@ async function setup(
     env: testEnv,
     owner: { userId, projectId },
   });
+  if (options.rootlessDocker) {
+    await updateAdminSettings(testEnv, {
+      actorUserId: userId,
+      changes: [{ name: 'vmWorkspaces.rootlessDocker', value: true }],
+    });
+    fixtureCleanups.push(async () => {
+      await updateAdminSettings(testEnv, {
+        actorUserId: userId,
+        changes: [{ name: 'vmWorkspaces.rootlessDocker', value: false }],
+      });
+    });
+  }
   if (attemptDeadlineMs !== undefined || options.tunnelBudgetMs !== undefined) {
     await updateAdminSettings(testEnv, {
       actorUserId: userId,
@@ -1421,6 +1436,60 @@ describe('durable direct workspace allocation', () => {
         .bind(f.workspaceId)
         .first()
     ).toEqual({ dispatched_at: expect.any(String) });
+  });
+});
+
+describe('durable direct workspace allocation on a rootless Docker machine', () => {
+  it('waits for the agent to report its Docker mode, then dispatches on the next attempt', async () => {
+    const f = await setup(false, false, false, undefined, { rootlessDocker: true });
+    f.release();
+    if ((await f.intent())?.attempts === 0) await f.tick();
+    await f.drainAttempts();
+    const workspace = await env.DATABASE.prepare(
+      'SELECT w.node_id AS nodeId, w.status, w.dispatched_at AS dispatchedAt, n.docker_mode AS dockerMode FROM workspaces w JOIN nodes n ON n.id = w.node_id WHERE w.id = ?'
+    )
+      .bind(f.workspaceId)
+      .first<{ nodeId: string; status: string; dispatchedAt: string | null; dockerMode: string }>();
+    // The agent answers /health before its first report: no dispatch, the attempt is retried.
+    expect(workspace).toMatchObject({
+      status: 'creating',
+      dispatchedAt: null,
+      dockerMode: 'rootless',
+    });
+    expect(await f.intent()).toMatchObject({
+      status: 'pending',
+      lastError: 'Node has not reported which Docker daemon it runs',
+    });
+    expect(f.dispatches).toHaveLength(0);
+
+    // The real heartbeat route records the agent's report.
+    const jwt = await signNodeCallbackToken(workspace!.nodeId, env as unknown as Env, {
+      callbackGeneration: null,
+    });
+    const heartbeat = await SELF.fetch(
+      `https://api.test.example.com/api/nodes/${workspace!.nodeId}/heartbeat`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          metrics: { cpuLoadAvg1: 0, memoryPercent: 15, diskPercent: 20 },
+          dockerMode: 'rootless',
+          dockerModeProblem: '',
+        }),
+      }
+    );
+    expect(heartbeat.status, await heartbeat.text()).toBe(200);
+
+    await f.tick();
+    await f.drainAttempts();
+    expect((await f.intent())?.status).toBe('complete');
+    expect(f.creates).toHaveLength(1);
+    expect(f.dispatches).toHaveLength(1);
+    expect(
+      await env.DATABASE.prepare('SELECT status, dispatched_at FROM workspaces WHERE id = ?')
+        .bind(f.workspaceId)
+        .first()
+    ).toEqual({ status: 'creating', dispatched_at: expect.any(String) });
   });
 });
 

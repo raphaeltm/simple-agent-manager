@@ -133,7 +133,7 @@ curl -s -b "session=<cookie>" \
 tar xzf debug.tar.gz
 ```
 
-Contents: `cloud-init.log`, `cloud-init-output.log`, `journald-full.log` (50k lines), `vm-agent.log`, `docker-logs.json`, `docker-ps.txt`, `docker-inspect-all.json`, `system-info.json`, `events-*.db`, `metrics-*.db`, `provisioning-timings.txt`, `boot-events.json`, `dmesg.log`, `syslog.log`, `iptables.txt`, `network.txt`, `disk-usage.txt`, `processes.txt`, `manifest.json`.
+Contents: `cloud-init.log`, `cloud-init-output.log`, `journald-full.log` (50k lines), `vm-agent.log`, `docker-logs.json`, `docker-ps.txt`, `docker-inspect-all.json`, `system-info.json`, `events-*.db`, `metrics-*.db`, `provisioning-timings.txt`, `boot-events.json`, `dmesg.log`, `syslog.log`, `iptables.txt`, `network.txt`, `disk-usage.txt`, `processes.txt`, `manifest.json`. A node created for the user-owned Docker daemon adds `rootless-docker-report.json`, `rootless-docker-status.txt`, `rootless-docker-units.txt`, `rootless-docker-journal.log`, `rootless-docker-firewall.txt`, `rootless-docker-firewall6.txt` and `rootless-docker-disk.txt`; its `docker-*` files come from that daemon.
 
 **Always download the debug package before SSHing into a VM.** It has everything you'd get from 15+ separate SSH commands.
 
