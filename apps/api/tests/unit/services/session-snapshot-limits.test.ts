@@ -5,7 +5,10 @@ import type { Env } from '../../../src/env';
 import { buildSleepInstruction } from '../../../src/routes/mcp/sleep-instructions';
 import { updateAdminSettings } from '../../../src/services/admin-settings';
 import { findAdminSetting } from '../../../src/services/admin-settings-registry';
-import { __resetAdminSettingsCacheForTest } from '../../../src/services/admin-settings-resolution';
+import {
+  __resetAdminSettingsCacheForTest,
+  readAdminSettings,
+} from '../../../src/services/admin-settings-resolution';
 import { installBoxObjectUrlSigner } from '../../../src/services/r2-s3-client';
 import {
   resolveSessionSnapshotConfig,
@@ -322,6 +325,97 @@ describe('sleep save limits', () => {
       jsonBodyMaxBytes: 256 * 1024,
       r2Prefix: 'saves',
     });
+  });
+});
+
+describe('what Admin → Settings shows before an admin saves a value', () => {
+  /** One setting as `GET /api/admin/settings` lists it. */
+  async function shown(name: string) {
+    const view = await readAdminSettings(env, { fresh: true });
+    const setting = view.settings.find((item) => item.name === name);
+    if (!setting) throw new Error(name + ' is not listed');
+    return { value: setting.value, source: setting.source, configured: setting.configured };
+  }
+
+  it('shows the older size variable in megabytes, which is the limit that applies', async () => {
+    freshEnv({ SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: String(300 * MB) });
+    expect(await shown('sessionSnapshots.saveMaxMb')).toEqual({
+      value: 300,
+      source: 'environment',
+      configured: true,
+    });
+    expect((await resolveSessionSnapshotLimits(env)).totalBudgetBytes).toBe(300 * MB);
+
+    // Control: without the variable the page shows the default, and the default applies.
+    freshEnv();
+    expect(await shown('sessionSnapshots.saveMaxMb')).toEqual({
+      value: 1024,
+      source: 'default',
+      configured: false,
+    });
+    expect((await resolveSessionSnapshotLimits(env)).totalBudgetBytes).toBe(GB);
+  });
+
+  it('shows a variable outside the range of the setting, because it still applies', async () => {
+    // 64 MB and 400 days cannot be saved as settings, and both are what the installation runs.
+    freshEnv({
+      SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: String(64 * MB),
+      SESSION_SNAPSHOT_TTL_DAYS: '400',
+    });
+    expect(await shown('sessionSnapshots.saveMaxMb')).toMatchObject({
+      value: 64,
+      source: 'environment',
+    });
+    expect(await shown('sessionSnapshots.keepDays')).toMatchObject({
+      value: 400,
+      source: 'environment',
+    });
+    expect(await resolveSessionSnapshotLimits(env)).toMatchObject({
+      totalBudgetBytes: 64 * MB,
+      ttlDays: 400,
+    });
+  });
+
+  it('rounds a size that is not a whole number of megabytes down', async () => {
+    freshEnv({ SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: String(300 * MB + 5) });
+    expect(await shown('sessionSnapshots.saveMaxMb')).toMatchObject({ value: 300 });
+
+    // Under one megabyte shows as 0, which is nearer the truth than the default.
+    freshEnv({ SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: '1234' });
+    expect(await shown('sessionSnapshots.saveMaxMb')).toMatchObject({
+      value: 0,
+      source: 'environment',
+    });
+  });
+
+  it.each(['0', '-5', 'many'])(
+    'shows the default when the variable is %s, as the default then applies',
+    async (raw) => {
+      freshEnv({ SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: raw, SESSION_SNAPSHOT_TTL_DAYS: raw });
+      expect(await shown('sessionSnapshots.saveMaxMb')).toMatchObject({
+        value: 1024,
+        source: 'default',
+      });
+      expect(await shown('sessionSnapshots.keepDays')).toMatchObject({
+        value: 7,
+        source: 'default',
+      });
+      expect(await resolveSessionSnapshotLimits(env)).toMatchObject({
+        totalBudgetBytes: GB,
+        ttlDays: 7,
+      });
+    }
+  );
+
+  it('shows a saved value in place of the variable', async () => {
+    freshEnv({ SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: String(300 * MB) });
+    await save([{ name: 'sessionSnapshots.saveMaxMb', value: 512 }]);
+    expect(await shown('sessionSnapshots.saveMaxMb')).toEqual({
+      value: 512,
+      source: 'database',
+      configured: true,
+    });
+    expect((await resolveSessionSnapshotLimits(env)).totalBudgetBytes).toBe(512 * MB);
   });
 });
 

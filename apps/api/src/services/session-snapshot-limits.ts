@@ -20,6 +20,7 @@ import { resolveAdminSettingDetails } from './admin-settings-resolution';
 import {
   DEFAULT_SESSION_SNAPSHOT_SAVE_MAX_MB,
   DEFAULT_SESSION_SNAPSHOT_TTL_DAYS,
+  legacySessionSnapshotSaveMaxBytes,
   MAX_SESSION_SNAPSHOT_TTL_DAYS,
   type SessionSnapshotSettingName,
 } from './admin-settings-session-snapshot-definitions';
@@ -100,10 +101,8 @@ export async function resolveSessionSnapshotLimits(env: Env): Promise<SessionSna
   const configuredBudgetBytes =
     saveMax.read && saveMax.value !== undefined
       ? saveMax.value * BYTES_PER_MB
-      : parsePositiveInt(
-          env.SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES,
-          DEFAULT_SESSION_SNAPSHOT_SAVE_MAX_MB * BYTES_PER_MB
-        );
+      : (legacySessionSnapshotSaveMaxBytes(env.SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES) ??
+        DEFAULT_SESSION_SNAPSHOT_SAVE_MAX_MB * BYTES_PER_MB);
   // A self-hosted box without its own store key takes each artifact as one request to the box,
   // which has a fixed size limit. A save limit above it could never be uploaded.
   const totalBudgetBytes = Math.min(
@@ -121,6 +120,25 @@ export async function resolveSessionSnapshotLimits(env: Env): Promise<SessionSna
       totalBudgetBytes
     ),
   };
+}
+
+/**
+ * The most bytes the artifacts of one capture may take: the limit `prepare` gave the agent for
+ * that capture. A capture can run for minutes, and Workers each hold the settings for up to a
+ * minute, so the limit read now can differ from the one the agent packed for; a save that fit
+ * its limit must not be refused at upload. The recorded value was resolved by this Worker, never
+ * supplied by the agent. A capture prepared before the limit was recorded has none, and is
+ * checked against the limit as it is now.
+ */
+export async function resolveSessionSnapshotCaptureBudgetBytes(
+  env: Env,
+  capture: Pick<schema.SessionSnapshot, 'captureBudgetBytes'>
+): Promise<number> {
+  const recorded = capture.captureBudgetBytes;
+  if (typeof recorded === 'number' && Number.isSafeInteger(recorded) && recorded > 0) {
+    return recorded;
+  }
+  return (await resolveSessionSnapshotLimits(env)).totalBudgetBytes;
 }
 
 /** The whole snapshot config a VM agent receives from `prepare`. */

@@ -71,14 +71,19 @@ Three things are wrong:
 
 Measured in the incident: capture about 29 MB/s, upload about 25 MB/s (250 MB in 8.7 s and 10.5 s).
 
-| Save size       | Capture + upload at measured speed | Slowest speed that still fits                                    |
-| --------------- | ---------------------------------- | ---------------------------------------------------------------- |
-| 1 GiB (default) | about 1.5 min                      | 1.2 MiB/s for the 15 min bound, 3.4 MiB/s for the 300 s eviction |
-| 2 GiB (maximum) | about 3 min                        | 2.3 MiB/s for the 15 min bound, 6.8 MiB/s for the 300 s eviction |
+Capture and upload run one after the other inside the same deadline, so the slowest speed that
+still fits is `2 × size ÷ deadline` when both phases run at that speed. Both deadlines are assumed
+to cover both phases; for the 300 s eviction that is the conservative reading.
 
-The admin maximum is 2048 MB as a margin, not a break point: at the measured speed 2 GiB moves in
-about 85 s, well inside the 300 s eviction capture and most of the 120 s an Instant wake has for
-launch plus restore. A missed eviction deadline keeps the earlier checkpoint.
+| Save size       | Capture + upload at measured speed | Slowest speed, for each phase, that still fits                    |
+| --------------- | ---------------------------------- | ----------------------------------------------------------------- |
+| 1 GiB (default) | about 1.3 min (35 s + 41 s)        | 2.3 MiB/s for the 15 min bound, 6.8 MiB/s for the 300 s eviction  |
+| 2 GiB (maximum) | about 2.6 min (71 s + 82 s)        | 4.6 MiB/s for the 15 min bound, 13.7 MiB/s for the 300 s eviction |
+
+The admin maximum is 2048 MB as a margin, not a break point: at the measured speeds 2 GiB takes
+about 155 s to save, inside the 300 s eviction capture, and about 85 s to download, most of the
+120 s an Instant wake has for launch plus restore. A missed eviction deadline keeps the earlier
+checkpoint.
 
 Restore has no measurement above 40 MB. Staging must measure a wake of a save larger than
 256 MiB on a VM and on Instant, against the 15 min and 120 s bounds.
@@ -157,11 +162,15 @@ Tests:
       stops only when no bytes arrive for one idle window (`streamMatchesHash`), with a
       slow-but-steady test next to the existing stalled test.
 - [x] Docs, comments, rule 78 and the product changes page are updated in the same PR.
-- [ ] PR text says: old agents get the larger limit from `prepare` and `restore` without an agent
+- [x] PR text says: old agents get the larger limit from `prepare` and `restore` without an agent
       change, keep the 30 s restore download until replaced, and this agent change rotates the
       fleet once (finding 14, rule 54).
 
-Staging (real machines, final head; findings 3 and 13 and the restore measurement above):
+Staging (real machines, final head; findings 3 and 13 and the restore measurement above). These
+four run after the last commit of this branch, because the recording must be of the merged head
+and a later commit would need a new one. Their results are not ticked here: they are in PR #3347
+under "Staging Verification Evidence" and its video, and the PR does not merge unless all four
+pass.
 
 - [ ] S1. VM chat: a save close to 1 GiB after compression completes with no setting saved, and
       the chat wakes with the same files (checksum). Capture and wake times recorded against the
@@ -209,9 +218,8 @@ and rule 78 if its text names the fixed budget.
 - `SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES=1GiB` parses as 1 byte (`parsePositiveInt` uses
   `Number.parseInt`). This is unchanged from main; an admin can now override it with a saved
   setting. Left as it is.
-- Until a value is saved, the `saveMaxMb` card shows 1,024 (default) even when the byte variable
-  sets another size, because the variable is in bytes and the setting in MB. Documented in the
-  admin settings guide.
+- Until a value is saved, the `saveMaxMb` card showed 1,024 (default) even when the byte variable
+  set another size. Changed in review round 3 below.
 
 - Review round 2 decisions. A valid large save is refused while the size setting cannot be read
   and this isolate never read it: the limit is then unknown, and the agent retries the save. The
@@ -220,6 +228,25 @@ and rule 78 if its text names the fixed budget.
 - Review round 2 found that the retention fallback also fired in two test fixtures that had no
   settings table, which showed the fallback read "cannot be read" where production reads "nothing
   saved". The fixtures now have the table.
+
+- Review round 3 (CodeRabbit on PR #3347), all fixed in this branch:
+  - [x] A capture that was running when the size setting changed was checked against the new
+        value at upload and completion, so a save that fit the limit it was given could be
+        refused (an admin lowering the size, or two Workers holding different values for up to a
+        minute after a raise). `prepare` now records the limit it gave
+        (`session_snapshots.capture_budget_bytes`, migration 0286, additive) and the three
+        checks use it (`resolveSessionSnapshotCaptureBudgetBytes`). A capture with no recorded
+        limit is checked against the current setting, as before. Only `prepare` creates a capture
+        generation, and both of its writes record the limit; the writers that clear the
+        generation leave no capture for an upload to match.
+  - [x] Admin → Settings showed the default while `SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES` decided.
+        The card now shows the variable in megabytes, from the same reading the limit uses
+        (`legacySessionSnapshotSaveMaxBytes`), and `keepDays` shows a variable above 365 too.
+  - [x] Docs: the small-file share is 4 MiB at the 1 GiB default, not 1 MiB; the self-hosting
+        guide says a chat already asleep keeps its expiry date.
+  - [x] The throughput table counted one phase. It now counts capture and upload.
+  - Each new guard was reverted once; the route, real-database and settings tests named for it
+    went red and nothing else did (seven reverts).
 
 ## References
 

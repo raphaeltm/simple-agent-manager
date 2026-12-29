@@ -663,6 +663,57 @@ describe('workspaces session snapshot callback routes', () => {
       expect((await complete(env, 256 * MIB - 3, 3)).status).toBe(200);
     });
 
+    /** The capture row as `prepare` left it when the save limit was `budgetMb`. */
+    function capturePreparedUnder(budgetMb: number | null): void {
+      (drizzle as any).mockReturnValue(
+        makeDb(workspace, {
+          generation: 'generation-1',
+          authorizedHomeBytes: 4,
+          authorizedHomeSha256: HOME_SHA256,
+          authorizedWipBytes: 3,
+          authorizedWipSha256: WIP_SHA256,
+          captureBudgetBytes: budgetMb === null ? null : budgetMb * MIB,
+        })
+      );
+    }
+
+    it('keeps the limit a capture was given when an admin lowers the size while it runs', async () => {
+      // The agent was told 1024 MB and packed 300 MiB. The admin saved 256 MB meanwhile.
+      const env = await installation(256);
+      capturePreparedUnder(1024);
+      expect((await uploadLink(env, 300 * MIB)).status).toBe(200);
+      expect((await relayedUpload(env, 300 * MIB)).status).toBe(200);
+      expect((await complete(env, 300 * MIB, 3)).status).toBe(200);
+      expect(mocks.completeSessionSnapshot).toHaveBeenCalledTimes(1);
+
+      // The limit it was given is still a limit.
+      expect((await uploadLink(env, GIB + 1)).status).toBe(400);
+      expect((await relayedUpload(env, GIB + 1)).status).toBe(400);
+      expect((await complete(env, GIB - 2, 3)).status).toBe(400);
+      expect(mocks.completeSessionSnapshot).toHaveBeenCalledTimes(1);
+
+      // Control: a capture with no recorded limit is held to the setting as it is now.
+      capturePreparedUnder(null);
+      expect((await uploadLink(env, 300 * MIB)).status).toBe(400);
+      expect((await relayedUpload(env, 300 * MIB)).status).toBe(400);
+      expect((await complete(env, 300 * MIB, 3)).status).toBe(400);
+      expect(mocks.completeSessionSnapshot).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not widen a running capture when an admin raises the size', async () => {
+      // The agent was told 256 MB. A later 2048 MB applies from the next capture.
+      const env = await installation(2048);
+      capturePreparedUnder(256);
+      expect((await uploadLink(env, 300 * MIB)).status).toBe(400);
+      expect((await relayedUpload(env, 300 * MIB)).status).toBe(400);
+      expect((await complete(env, 300 * MIB, 3)).status).toBe(400);
+      expect(mocks.completeSessionSnapshot).not.toHaveBeenCalled();
+
+      expect((await uploadLink(env, 256 * MIB)).status).toBe(200);
+      expect((await relayedUpload(env, 256 * MIB)).status).toBe(200);
+      expect((await complete(env, 256 * MIB - 3, 3)).status).toBe(200);
+    });
+
     it('lets a saved size win over the older variable', async () => {
       const env = { ...(await installation(512)), SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: '1024' };
       expect((await uploadLink(env as Env, 300 * MIB)).status).toBe(200);

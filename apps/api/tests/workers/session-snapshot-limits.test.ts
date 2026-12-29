@@ -5,12 +5,14 @@
  * callbacks run.
  */
 import { env } from 'cloudflare:test';
+import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import * as schema from '../../src/db/schema';
 import type { Env } from '../../src/env';
 import { invalidateAdminSettings, updateAdminSettings } from '../../src/services/admin-settings';
+import { resolveSessionSnapshotCaptureBudgetBytes } from '../../src/services/session-snapshot-limits';
 import { sessionSnapshotRestoreResponse } from '../../src/services/session-snapshot-restore-response';
 import {
   completeSessionSnapshot,
@@ -211,6 +213,51 @@ describe('sleep save size and retention settings', () => {
       totalBudgetBytes: 512 * MB,
     });
     expectDaysFromNow(await storedExpiry(second.chatSessionId), 10);
+  });
+});
+
+describe('a capture that is running when the save size changes', () => {
+  async function captureRow(chatSessionId: string) {
+    const row = await drizzle(env.DATABASE, { schema })
+      .select()
+      .from(schema.sessionSnapshots)
+      .where(eq(schema.sessionSnapshots.chatSessionId, chatSessionId))
+      .get();
+    if (!row) throw new Error('snapshot row is missing');
+    return row;
+  }
+
+  it('keeps the limit it was prepared with, and the next capture gets the new one', async () => {
+    const testEnv = bindings();
+    const chat = await seedSleepingChat();
+    // First capture of the chat: `prepare` inserts the row.
+    const { db, prepared } = await saveChat(testEnv, chat);
+    expect(prepared.config.totalBudgetBytes).toBe(1024 * MB);
+
+    await saveSettings(testEnv, chat.userId, [{ name: 'sessionSnapshots.saveMaxMb', value: 256 }]);
+
+    const first = await captureRow(chat.chatSessionId);
+    expect(first.captureBudgetBytes).toBe(1024 * MB);
+    expect(await resolveSessionSnapshotCaptureBudgetBytes(testEnv, first)).toBe(1024 * MB);
+    // Control: a capture with no recorded limit gets the setting as it is now.
+    expect(
+      await resolveSessionSnapshotCaptureBudgetBytes(testEnv, { captureBudgetBytes: null })
+    ).toBe(256 * MB);
+
+    // Next capture of the same chat: `prepare` updates the row of a complete save.
+    const next = await prepareSessionSnapshot(db, testEnv, {
+      workspaceId: chat.workspaceId,
+      nodeId: chat.nodeId,
+      projectId: null,
+      userId: chat.userId,
+      chatSessionId: chat.chatSessionId,
+      agentSessionId: chat.agentSessionId,
+      runtime: 'vm',
+    });
+    expect(next.config.totalBudgetBytes).toBe(256 * MB);
+    const second = await captureRow(chat.chatSessionId);
+    expect(second.captureGeneration).toBe(next.generation);
+    expect(second.captureBudgetBytes).toBe(256 * MB);
   });
 });
 

@@ -12,7 +12,7 @@ import {
   sessionSnapshotDirectUploadAvailable,
 } from '../../services/session-snapshot-direct-upload';
 import { reportSessionSnapshotCaptureFailure } from '../../services/session-snapshot-failure-report';
-import { resolveSessionSnapshotLimits } from '../../services/session-snapshot-limits';
+import { resolveSessionSnapshotCaptureBudgetBytes } from '../../services/session-snapshot-limits';
 import { sessionSnapshotRestoreResponse } from '../../services/session-snapshot-restore-response';
 import {
   ensureSessionSnapshotUploadRelay,
@@ -164,7 +164,10 @@ sessionSnapshotRoutes.post('/:id/session-snapshot/artifacts/:artifact/upload-url
     workspace.nodeId
   );
   const capture = await db
-    .select({ generation: schema.sessionSnapshots.captureGeneration })
+    .select({
+      generation: schema.sessionSnapshots.captureGeneration,
+      captureBudgetBytes: schema.sessionSnapshots.captureBudgetBytes,
+    })
     .from(schema.sessionSnapshots)
     .where(eq(schema.sessionSnapshots.chatSessionId, chatSessionId))
     .get();
@@ -177,7 +180,7 @@ sessionSnapshotRoutes.post('/:id/session-snapshot/artifacts/:artifact/upload-url
     typeof sizeBytes !== 'number' ||
     !Number.isSafeInteger(sizeBytes) ||
     sizeBytes < 0 ||
-    sizeBytes > (await resolveSessionSnapshotLimits(c.env)).totalBudgetBytes
+    sizeBytes > (await resolveSessionSnapshotCaptureBudgetBytes(c.env, capture))
   ) {
     throw errors.badRequest('Snapshot artifact size is invalid');
   }
@@ -215,22 +218,25 @@ sessionSnapshotRoutes.put('/:id/session-snapshot/artifacts/:artifact', async (c)
   const { artifact, chatSessionId, generation, db } = await requireSnapshotArtifactTarget(c);
   const contentLength = c.req.header('content-length');
   if (!contentLength) throw errors.badRequest('Snapshot artifact Content-Length is required');
-  {
-    const parsed = Number.parseInt(contentLength, 10);
-    if (!Number.isFinite(parsed) || parsed < 0) throw errors.badRequest('Invalid Content-Length');
-    if (parsed > (await resolveSessionSnapshotLimits(c.env)).totalBudgetBytes) {
-      throw errors.badRequest('Snapshot artifact exceeds configured total budget');
-    }
+  const declaredBytes = Number.parseInt(contentLength, 10);
+  if (!Number.isFinite(declaredBytes) || declaredBytes < 0) {
+    throw errors.badRequest('Invalid Content-Length');
   }
   if (!c.req.raw.body) throw errors.badRequest('Snapshot artifact body is required');
 
   const capture = await db
-    .select({ generation: schema.sessionSnapshots.captureGeneration })
+    .select({
+      generation: schema.sessionSnapshots.captureGeneration,
+      captureBudgetBytes: schema.sessionSnapshots.captureBudgetBytes,
+    })
     .from(schema.sessionSnapshots)
     .where(eq(schema.sessionSnapshots.chatSessionId, chatSessionId))
     .get();
   if (!capture || capture.generation !== generation) {
     throw errors.conflict('Snapshot capture generation is no longer current');
+  }
+  if (declaredBytes > (await resolveSessionSnapshotCaptureBudgetBytes(c.env, capture))) {
+    throw errors.badRequest('Snapshot artifact exceeds configured total budget');
   }
   const sha256 = c.req.header('x-sam-content-sha256')?.trim().toLowerCase();
   if (!sha256 || !SHA256_HEX.test(sha256)) {

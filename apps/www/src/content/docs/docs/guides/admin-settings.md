@@ -537,7 +537,9 @@ When a chat sleeps, SAM compresses the files outside the repository before savin
 copy is limited by `sessionSnapshots.saveMaxMb`: the megabytes one save can take for everything
 together (the agent's session state, the files outside the repository and the unpublished
 repository work). The default is 1,024 (1 GiB); admins can set a whole number from 256 to 2,048. A
-change applies from the next save, and a save made under a larger limit still wakes. A self-hosted
+change applies from the next save: a save that is being made when you change it keeps the limit it
+started with (`resolveSessionSnapshotCaptureBudgetBytes`), and a save made under a larger limit
+still wakes. A self-hosted
 box without its own store key can upload at most 1 GiB at a time. Its limit never goes above 1,024,
 whatever you set.
 
@@ -546,9 +548,10 @@ deleted and the chat ends as Expired. The default is 7; admins can set a whole n
 the date it got. Until an admin saves a value, the older variables `SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES`
 and `SESSION_SNAPSHOT_TTL_DAYS` still apply where they are set
 (`resolveSessionSnapshotLimits` in `apps/api/src/services/session-snapshot-limits.ts`). Until you
-save a value, the `saveMaxMb` card shows 1,024 (**Source: default**), even if the variable sets
-another size. A `SESSION_SNAPSHOT_TTL_DAYS` above 365 also still applies, although the `keepDays`
-card then shows 7.
+save a value, each card shows the variable that applies (**Source: environment**), also when it is
+outside the range you could save. The size variable is in bytes and the card shows it in megabytes,
+rounded down (`legacyEnvironmentValue` in
+`apps/api/src/services/admin-settings-session-snapshot-definitions.ts`).
 
 `sessionSnapshots.uncompressedMaxMb` limits how many megabytes of those files one save can hold
 before compression, which is also the most a wake writes back to disk. The default is 2,048; admins can set a whole number from
