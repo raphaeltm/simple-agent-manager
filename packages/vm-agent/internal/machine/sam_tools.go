@@ -63,6 +63,8 @@ type SlotSamTools struct {
 	// Stopped: the chat was stopped. Its listener stays closed until the chat resumes from the slot's
 	// own copy of the address (resumeSessionTools) or is started again with a new delivery.
 	Stopped bool `json:"stopped,omitempty"`
+	// AIRoute is the chat's local AI route (sam_tools_ai.go), kept across deliveries like StandIn.
+	AIRoute SlotAIRoute `json:"aiRoute,omitzero"`
 }
 
 // activeSamTools are the chats whose listeners should be open.
@@ -356,7 +358,7 @@ func (m *slotManager) openSessionTools(ctx context.Context, workspaceID, session
 	// The stand-in and port stay; the token is settled when the entry is written, since a renewal or
 	// rotation may store a newer one while the listener opens.
 	recorded := slot.SamTools[sessionID]
-	chat := SlotSamTools{Endpoint: entry.URL, Token: entry.Token, Delivered: deliveryOf(entry.Token), StandIn: recorded.StandIn}
+	chat := SlotSamTools{Endpoint: entry.URL, Token: entry.Token, Delivered: deliveryOf(entry.Token), StandIn: recorded.StandIn, AIRoute: recorded.AIRoute}
 	if chat.StandIn == "" {
 		if chat.StandIn, err = m.samTools.newSecret(); err != nil {
 			return "", "", err

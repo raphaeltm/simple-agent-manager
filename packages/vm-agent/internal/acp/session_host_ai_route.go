@@ -85,9 +85,10 @@ func (u aiRouteUse) directReport() string {
 //   - the operator turned the route off (SAM_AI_PROXY_LOCAL_ENABLED=false). The switch is temporary;
 //     removing it is tracked by tasks/backlog/2026-12-28-remove-ai-proxy-local-switch.md (rule 42).
 //   - a person's own key or Codex subscription whose route could not be opened (startsDirect).
-//   - no devcontainer: Instant chats and people's own machines, where the coding agent runs as this
-//     process's user and a trusted side outside this process has to hold the credential. Those are
-//     later slices (idea 01MAXAHEFM7GTP8V7VBYKQZ26A).
+//   - no devcontainer and no machine service route: Instant chats, and own machines whose service
+//     does not offer the route, where the coding agent runs as this process's user and a trusted side
+//     outside this process has to hold the credential (idea 01MAXAHEFM7GTP8V7VBYKQZ26A). Where the
+//     machine service offers it, openMachineAIRoute asks it instead.
 //
 // It closes any earlier route first. Stopping an agent does that too, but two overlapping selections
 // can start one agent over another without a stop between them.
@@ -97,20 +98,27 @@ func (h *SessionHost) prepareAIRoute(ctx context.Context, containerID, agentType
 	if use == aiRouteUnused {
 		return cred, nil
 	}
+	runtime := "devcontainer"
 	if containerID == "" {
-		h.recordDirectAIKey("info", use, aiRouteRuntimeNotCovered, "standalone", nil)
-		return cred, nil
+		runtime = "standalone"
+		if h.config.SamTools.MachineAIRoute == nil {
+			h.recordDirectAIKey("info", use, aiRouteRuntimeNotCovered, runtime, nil)
+			return cred, nil
+		}
 	}
 	if !h.config.SamTools.AIRoute {
-		h.recordDirectAIKey("warn", use, aiRouteSwitchedOff, "devcontainer", nil)
+		h.recordDirectAIKey("warn", use, aiRouteSwitchedOff, runtime, nil)
 		return cred, nil
+	}
+	if containerID == "" {
+		return h.openMachineAIRoute(ctx, use, cred)
 	}
 	local, reason, err := h.openAIRoute(ctx, containerID, use, cred)
 	switch {
 	case err == nil:
 		return local, nil
 	case !startsDirect(use, reason):
-		return nil, h.refuseAIRoute(use, reason, err)
+		return nil, h.refuseAIRoute(use, reason, "devcontainer", err)
 	default: // temporary: tasks/backlog/2026-12-28-sam-tools-proxy-fail-closed.md (rule 42)
 		h.recordDirectAIKey("warn", use, reason, "devcontainer", err)
 		return cred, nil
@@ -244,7 +252,7 @@ func (h *SessionHost) recordDirectAIKey(level string, use aiRouteUse, reason, ru
 
 // refuseAIRoute records the refusal, closes the listener (no agent will use it) and returns the error
 // the chat shows.
-func (h *SessionHost) refuseAIRoute(use aiRouteUse, reason string, cause error) error {
+func (h *SessionHost) refuseAIRoute(use aiRouteUse, reason, runtime string, cause error) error {
 	report, message := aiRouteRefusedReport, aiRouteRefusalMessage(reason)
 	if use == aiRouteOwnKey {
 		report, message = aiRouteOwnKeyRefuseReport, ownKeyRefusalMessage(reason)
@@ -256,7 +264,7 @@ func (h *SessionHost) refuseAIRoute(use aiRouteUse, reason string, cause error) 
 	h.reportLifecycle("warn", report, map[string]interface{}{
 		"sessionId": h.config.SessionID,
 		"reason":    reason,
-		"runtime":   "devcontainer",
+		"runtime":   runtime,
 		"outcome":   "refused",
 		"detail":    truncateString(cause.Error(), diagnosticErrorMaxBytes),
 	})
@@ -269,6 +277,9 @@ func ownKeyRefusalMessage(reason string) string {
 	if reason == aiRouteEndpointNotSAM {
 		return "SAM did not start the agent, because the address it would use for your custom AI endpoint is not on this installation's own API domain. " +
 			"Ask the person who runs this installation to check its base domain."
+	}
+	if reason == aiRouteMachineUnavailable {
+		return "SAM did not start the agent, because the SAM service on this machine could not connect it to your custom AI endpoint. " + machineRouteAdvice
 	}
 	return "This machine cannot connect the agent to your custom AI endpoint. Start a new chat on a new machine."
 }
@@ -283,6 +294,8 @@ func aiRouteRefusalMessage(reason string) string {
 	case aiRouteEndpointNotHTTPS, aiRouteEndpointNotSAM:
 		return "SAM's AI proxy address is not usable on this installation: it must be an https address on SAM's own API domain. " +
 			"Ask the person who runs this installation to check its base domain." + otherwise
+	case aiRouteMachineUnavailable:
+		return "SAM did not start the agent, because the SAM service on this machine could not connect it to SAM's AI proxy. " + machineRouteAdvice + otherwise
 	case samToolsFallbackNotConfigured, aiRouteCallbackTokenMissing:
 		return "This machine cannot connect the agent to SAM's AI proxy safely. Start a new chat on a new machine." + otherwise
 	default: // the container stopped, restarted or blocked the listener while the agent was starting

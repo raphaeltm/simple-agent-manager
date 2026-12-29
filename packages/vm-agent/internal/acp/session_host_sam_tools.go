@@ -40,6 +40,10 @@ type SamToolsConfig struct {
 	// would sit on the VM's own loopback, reachable by every host process. Empty means it could not
 	// be read, and every start falls back.
 	HostNamespaceID string
+	// MachineAIRoute, set on a person's own machine whose service offers it, asks the machine service
+	// to carry a standalone agent's AI calls or Codex sign-in renewal on the chat's SAM tools listener
+	// (session_host_ai_route_machine.go). Nil leaves standalone starts as they were.
+	MachineAIRoute func(context.Context, samtools.MachineRouteRequest) (samtools.MachineRouteGrant, error)
 }
 
 // Reasons a start fell back to the direct SAM tools configuration. Each names one condition, so

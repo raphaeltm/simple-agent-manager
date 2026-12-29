@@ -10,6 +10,8 @@ import (
 	"net/http"
 	pathpkg "path"
 	"strings"
+
+	"github.com/workspace/vm-agent/internal/samtools"
 )
 
 const (
@@ -70,6 +72,8 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == node+"/ready" || path == node+"/heartbeat":
 		// The machine is one node: the supervisor reports for it.
 		reply(w, http.StatusOK, map[string]string{"status": "running"})
+	case post && path == samtools.MachineRoutePath:
+		b.serveAIRoute(w, r, workspaceID)
 	case r.Method == http.MethodGet && path == "/usage":
 		used, err := b.slots.usage(r.Context(), workspaceID)
 		if err != nil {
@@ -123,7 +127,22 @@ func (b *broker) renewWorkspaceToken(w http.ResponseWriter, r *http.Request, slo
 		return
 	}
 	body, _ = json.Marshal(renewal)
-	b.forward(w, r, path, r.Header.Get("Authorization"), body)
+	if mcpRenewal {
+		b.forward(w, r, path, r.Header.Get("Authorization"), body)
+		return
+	}
+	status, header, answer, err := b.send(r, path, r.Header.Get("Authorization"), body)
+	if err != nil {
+		slog.Warn("machine: broker call not answered", "path", path, "error", err)
+		reply(w, http.StatusBadGateway, map[string]string{"error": "SAM could not be reached"})
+		return
+	}
+	if status == http.StatusOK {
+		b.slots.keepRenewedWorkspaceToken(slot.WorkspaceID, bearer(r), answer)
+	}
+	w.Header().Set("Content-Type", header.Get("Content-Type"))
+	w.WriteHeader(status)
+	_, _ = w.Write(answer)
 }
 
 func readBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, bool) {

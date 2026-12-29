@@ -67,14 +67,19 @@ func (p *Proxy) AIBaseURL(base string) (string, error) {
 // CodexRefreshURL is the address Codex uses in place of SAM's refresh endpoint.
 func (p *Proxy) CodexRefreshURL() string { return strings.TrimSuffix(p.URL(), Path) + CodexRefreshPath }
 
+// CodexRefreshURLAt is CodexRefreshURL with the chat's own path segment, for a listener with
+// Config.AIAdmit, which checks it.
+func (p *Proxy) CodexRefreshURLAt(segment string) string { return p.CodexRefreshURL() + "/" + segment }
+
 func localAIPath(upstreamPath string) string {
 	return strings.ReplaceAll(strings.TrimRight(upstreamPath, "/"), pathCredential, localPathSegment)
 }
 
 // aiTarget resolves an AI call to SAM's address and credential, or to the refusal to answer with.
 // Only calls below the base SAM returned for this chat are forwarded, so a chat on one provider's
-// route cannot use the other's.
-func aiTarget(r *http.Request, upstream Upstream) (forwardTarget, *refusal) {
+// route cannot use the other's. keyChecked: Config.AIAdmit already found the chat's own key on the
+// call, so the fixed stand-in is not looked for.
+func aiTarget(r *http.Request, upstream Upstream, keyChecked bool) (forwardTarget, *refusal) {
 	method, known := aiRoutes[r.URL.Path]
 	if !known || method != r.Method {
 		return forwardTarget{}, &refusal{status: http.StatusNotFound, message: "not found"}
@@ -82,7 +87,7 @@ func aiTarget(r *http.Request, upstream Upstream) (forwardTarget, *refusal) {
 	// Codex chats in one workspace share config.toml, so a chat holding its person's own key can be
 	// pointed at this address for a moment. Its call must fail, not run on SAM's credential and SAM's
 	// bill. An own-key call does not use SAM's credential for its model; SAM took any key there.
-	if !strings.HasPrefix(r.URL.Path, ownKeyPathPrefix) && presentsAnotherKey(r.Header) {
+	if !keyChecked && !strings.HasPrefix(r.URL.Path, ownKeyPathPrefix) && presentsAnotherKey(r.Header) {
 		return forwardTarget{}, &refusal{status: http.StatusUnauthorized, message: "this address is for a chat that uses SAM's AI proxy"}
 	}
 	var base, token string

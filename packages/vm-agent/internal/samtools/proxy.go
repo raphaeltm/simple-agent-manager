@@ -69,6 +69,12 @@ type Config struct {
 	// error refuses it with 401 before anything reaches the control plane, and Admit records why.
 	// Nil admits whatever can reach the listener: on a rented VM the network namespace decides.
 	Admit func(*http.Request) error
+	// AIAdmit, when set, decides in Admit's place whether an AI call or a Codex sign-in renewal may be
+	// forwarded: the call must present the chat's own key, which a listener that several chats can
+	// reach gives each chat (internal/machine/sam_tools_ai.go), instead of the fixed AIStandInKey.
+	// Renewals then come at CodexRefreshPath followed by the chat's own path segment, which Codex,
+	// sending no header there, carries instead. Nil keeps the fixed stand-in and the plain path.
+	AIAdmit func(*http.Request) error
 }
 
 // Proxy is one chat's listener. Close it when the chat's host stops or its container changes.
@@ -133,7 +139,7 @@ func OpenAt(cfg Config, ns ContainerNamespace, port int, upstream Upstream) (*Pr
 	}
 	p := &Proxy{port: port, log: log, listener: listener}
 	p.server = &http.Server{
-		Handler:           p.handler(cfg.Transport, upstream, cfg.AI, cfg.CodexRefresh, cfg.Admit),
+		Handler:           p.handler(cfg, upstream),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 		IdleTimeout:       cfg.IdleTimeout,
 		// No read or write timeout: a tool call may stream for as long as the control plane lets
@@ -167,9 +173,9 @@ func (p *Proxy) Close() error {
 	return err
 }
 
-func (p *Proxy) handler(transport http.RoundTripper, upstream, ai, codexRefresh Upstream, admit func(*http.Request) error) http.Handler {
+func (p *Proxy) handler(cfg Config, upstream Upstream) http.Handler {
 	reverse := &httputil.ReverseProxy{
-		Transport: transport,
+		Transport: cfg.Transport,
 		// -1 flushes every write at once, so a streamed answer reaches the agent as it arrives.
 		// ReverseProxy already does this for text/event-stream; -1 covers any other streamed type.
 		FlushInterval: -1,
@@ -202,7 +208,14 @@ func (p *Proxy) handler(transport http.RoundTripper, upstream, ai, codexRefresh 
 			writeError(w, http.StatusForbidden, message)
 			return
 		}
-		// Every route, the AI and renewal routes included, admits only what Admit admits.
+		ai := strings.HasPrefix(r.URL.Path, aiPathPrefix)
+		renewal := r.URL.Path == CodexRefreshPath || (cfg.AIAdmit != nil && strings.HasPrefix(r.URL.Path, CodexRefreshPath+"/"))
+		// Every route admits only what Admit admits, unless AIAdmit decides for the AI and renewal
+		// routes, whose callers present the chat's own key instead.
+		admit := cfg.Admit
+		if (ai || renewal) && cfg.AIAdmit != nil {
+			admit = cfg.AIAdmit
+		}
 		if admit != nil && admit(r) != nil {
 			writeError(w, http.StatusUnauthorized, "this chat's SAM tools refused the caller")
 			return
@@ -210,10 +223,10 @@ func (p *Proxy) handler(transport http.RoundTripper, upstream, ai, codexRefresh 
 		var target forwardTarget
 		var refused *refusal
 		switch {
-		case strings.HasPrefix(r.URL.Path, aiPathPrefix):
-			target, refused = aiTarget(r, ai)
-		case r.URL.Path == CodexRefreshPath:
-			target, refused = codexRefreshTarget(r, codexRefresh)
+		case ai:
+			target, refused = aiTarget(r, cfg.AI, cfg.AIAdmit != nil)
+		case renewal:
+			target, refused = codexRefreshTarget(r, cfg.CodexRefresh)
 		default:
 			target, refused = samToolsTarget(r, upstream)
 		}

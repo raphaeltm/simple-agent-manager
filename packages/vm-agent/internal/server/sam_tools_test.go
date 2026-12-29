@@ -243,6 +243,44 @@ func TestSamToolsConfigFollowsTheRuntimeAndTheSwitches(t *testing.T) {
 	}
 }
 
+// Only a standalone agent whose machine service offers the route asks it for one; every other agent
+// keeps its starts as they were. The route it asks presents the slot's secret to the broker.
+func TestSamToolsConfigAsksTheMachineServiceOnlyWhenItOffersTheRoute(t *testing.T) {
+	var auth, path string
+	broker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth, path = r.Header.Get("Authorization"), r.URL.Path
+		_, _ = w.Write([]byte(`{"url":"http://127.0.0.1:1/ai/v1","key":"fixture-chat-key"}`))
+	}))
+	defer broker.Close()
+	for _, tc := range []struct {
+		name string
+		cfg  config.Config
+		want bool
+	}{
+		{"own machine offering the route", config.Config{Role: config.RoleStandalone, SlotAIRoute: true}, true},
+		{"standalone without the offer (Instant)", config.Config{Role: config.RoleStandalone}, false},
+		{"rented VM with the variable set", config.Config{SlotAIRoute: true}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.cfg.NodeControlPlaneURL, tc.cfg.CallbackToken, tc.cfg.SlotAIRouteTimeout = broker.URL+"/slots/ws-1", "fixture-slot-secret", time.Second
+			got := samToolsConfig(&tc.cfg).MachineAIRoute
+			if (got != nil) != tc.want {
+				t.Fatalf("MachineAIRoute set = %v, want %v", got != nil, tc.want)
+			}
+			if got == nil {
+				return
+			}
+			grant, err := got(context.Background(), samtools.MachineRouteRequest{SessionID: "chat-1", Use: samtools.MachineRouteModels, Base: "https://api.example.test/ai/v1"})
+			if err != nil || grant.Key != "fixture-chat-key" {
+				t.Fatalf("grant = %+v, %v", grant, err)
+			}
+			if auth != "Bearer fixture-slot-secret" || path != "/slots/ws-1"+samtools.MachineRoutePath {
+				t.Fatalf("broker got %q at %q", auth, path)
+			}
+		})
+	}
+}
+
 // Without its own namespace identity the agent could not tell a host-network container apart, so
 // the real config must carry it, read from this process.
 func TestSamToolsConfigCarriesTheAgentsOwnNamespaceAndTunables(t *testing.T) {

@@ -34,7 +34,15 @@ const (
 	// DefaultSamToolsProxyIdleTimeout (SAM_TOOLS_PROXY_IDLE_TIMEOUT) closes a local keep-alive
 	// connection that has sent no new request for this long. It never ends a request in flight.
 	DefaultSamToolsProxyIdleTimeout = 2 * time.Minute
+	// DefaultSlotAIRouteTimeout (SAM_SLOT_AI_ROUTE_TIMEOUT) bounds asking the machine service for a
+	// chat's local AI route at an agent start on a person's own machine (samtools.RequestMachineRoute).
+	DefaultSlotAIRouteTimeout = 10 * time.Second
 )
+
+// EnvSlotAIRoute is set to "1" by the machine service when it carries the chats' AI calls and Codex
+// sign-in renewal on their SAM tools listeners (internal/machine/sam_tools_ai.go). A standalone
+// agent without it (Instant, a machine service that does not offer the route) starts as before.
+const EnvSlotAIRoute = "SAM_SLOT_AI_ROUTE"
 
 // NewSamToolsProxyTransport returns the transport every SAM tools proxy on this agent shares. It is
 // separate from the control-plane callback transport, whose 10-second response-header timeout suits

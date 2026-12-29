@@ -42,6 +42,10 @@ func (s *server) restartWorkspace(w http.ResponseWriter, r *http.Request) {
 	// The restart retired the chats' tokens with the workspace's previous run. The slot's agent restarts
 	// the chats' agents once it has the call, so the tokens this service keeps are swapped first.
 	if req.CallbackToken != "" {
+		if err := s.slots.keepWorkspaceToken(workspaceID, req.CallbackToken); err != nil {
+			reply(w, http.StatusServiceUnavailable, map[string]string{"error": "restart not recorded: " + err.Error()})
+			return
+		}
 		s.slots.rotateSamTools(r.Context(), workspaceID, req.CallbackToken)
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))

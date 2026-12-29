@@ -23,9 +23,10 @@ const realToken = "sam-mcp-real-token-1"
 // mcpUpstream stands in for SAM's https MCP endpoint and records the bearer of each call.
 type mcpUpstream struct {
 	*httptest.Server
-	mu    sync.Mutex
-	auths []string
-	paths []string
+	mu      sync.Mutex
+	auths   []string
+	paths   []string
+	queries []string
 }
 
 func newMCPUpstream(t *testing.T) *mcpUpstream {
@@ -34,6 +35,7 @@ func newMCPUpstream(t *testing.T) *mcpUpstream {
 		u.mu.Lock()
 		u.auths = append(u.auths, r.Header.Get("Authorization"))
 		u.paths = append(u.paths, r.URL.Path)
+		u.queries = append(u.queries, r.URL.RawQuery)
 		u.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
