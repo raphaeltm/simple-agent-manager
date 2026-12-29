@@ -98,17 +98,25 @@ token. This slice gives own Macs the same design (idea `01MAXAHEFM7GTP8V7VBYKQZ2
       range stays reachable; wildcard listeners of another account on `0.0.0.0` and `[::]` accept
       nothing and the chats still get their blocks; the group requirement proven live with a control;
       27 account processes show no group 6204
-- [ ] Not run live on this head (covered by unit tests): each root forwarding path refusing the SAM
-      tools port (`internal/server/sam_tools_test.go`), and a port taken during a service restart
+- [x] Live re-checks on head `8f77055e7` (staging, Developer mode off): the Mac updated itself from
+      `main`'s release to this head with a chat running; that workspace (started by `main`) kept the
+      direct configuration and a session added after the update took the direct path; in fresh
+      workspaces another account got 000, the chat's own account 401 without its stand-in and 200 with
+      it, `[::1]` and the LAN address were refused; after a service restart the listener was back in
+      4 s with the same results; through the workspace port URL the SAM tools port got 403 and was
+      recorded while a control port got 200, with the block's filter counters unchanged; a new account
+      claimed under load (905,853 attempts, 0 connected)
+- [x] Not run live (covered by tests): a port taken during a service restart
       (`TestAMacChatThatTakesItsPortDuringARestartGetsItsToolsBackByItself`)
-- [ ] Mac left clean (no SAM accounts, files, launch daemon or enrolment)
+- [ ] Mac left clean (no SAM accounts, files, launch daemon or enrolment): after the merge, before
+      the owner's slot ends; confirmed to the owner and the coordinator
 
 ## Acceptance criteria
 
-- [ ] A chat on an own Mac receives a local address and a stand-in; the real token stays with the
+- [x] A chat on an own Mac receives a local address and a stand-in; the real token stays with the
       machine service (unit test + live presence check)
-- [ ] No listener is open while the filter rules are not in force (unit test + live)
-- [ ] Another account cannot reach a chat's listener (live)
-- [ ] A Mac chat's listener serves only that chat's own stand-in (unit test + live control)
-- [ ] A chat that cannot get SAM tools safely starts without them and the reason is recorded (unit test)
-- [ ] Restart and stop/resume keep SAM tools working (unit test + live)
+- [x] No listener is open while the filter rules are not in force (unit test + live)
+- [x] Another account cannot reach a chat's listener (live)
+- [x] A Mac chat's listener serves only that chat's own stand-in (unit test + live control)
+- [x] A chat that cannot get SAM tools safely starts without them and the reason is recorded (unit test)
+- [x] Restart and stop/resume keep SAM tools working (unit test + live)
