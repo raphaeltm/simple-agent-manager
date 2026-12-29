@@ -101,12 +101,19 @@ for files there (`decide(..., withFiles=false)`).
   over by the system (root, wheel, mode `0500 | (old & 0005)`, `takenAwayMode`); the others keep
   the read access they had and lose the right to add or remove names in it. The folder is recorded
   in `state/sweep-taken.json`, and a later pass removes it once the others' files are gone
-  (`tidyTaken`, `removeTakenAway`). Folders deeper than 512 are
-  reached again from their root, one folder at a time.
+  (`tidyTaken`, `removeTakenAway`). A file is opened for writing before its name goes, so a
+  second name made just before cannot keep what it holds. Folders deeper than 512 are
+  reached again from their root, one folder at a time; one deeper than 4,096 is not reached
+  (`sweepDepthLimit`) and the number waits.
+- A folder in which an entry vanished while it was read is read again, at most
+  `sweepRelists` (3) times. A file of a released user that was moved within the walked places
+  makes the pass look again; files of one user moved about hold only that user's number.
 - Checks: after the walk, up to `sweepMaxChecks` (5) rounds look again into every folder changed
   since the round before, including the walk's own changes, and into every folder moved since
   then. A round that removes nothing of the released users ends the pass. After the last round
   the numbers wait (not retired).
+- A pass that runs longer than `sweepPassTimeout` (3 h) stops; its numbers wait and the next
+  pass takes them up.
 - The pass runs in the background to its end; a release's try waits for it at most
   `sweepTryTimeout` (60 s) and is followed after 15 s without counting as a failed try. The walk
   does not start while a step that ends the user's processes failed. The list and the walk run at
@@ -138,7 +145,11 @@ Measured on the test Mac (macOS 27.3, as root, background priority):
 accounts` shows "files of the workspace are still looked for", the phase (walk or check N), the
   places done, the entries seen and when the pass began. Other numbers still go to new chats.
 - N releases at once share one list and one pass. A release that asks while a pass runs waits for
-  the next one: at most two passes, so about 140 min in the worst case.
+  the next one: at most two passes, so about 140 min in the worst case. A pass stopped at
+  `sweepPassTimeout` (3 h) leaves its numbers waiting for the next pass, so a number never goes
+  out on an unfinished pass.
+- Re-reading a folder whose entries moved costs at most 3 more listings of that folder;
+  the depth limit of 4,096 caps the work of one deep chain.
 - A Mac has 1,000 numbers (`accountLimit`). A slow pass holds only the numbers released before it,
   so a Mac runs out of numbers only when all 1,000 are in use or waiting. A new chat is then
   refused at once with "this Mac has no room for another workspace: N of its 1000 accounts belong
@@ -191,7 +202,29 @@ accounts` shows "files of the workspace are still looked for", the phase (walk o
 - Flags are cleared before delete, in shared places and in the chat folder (darwin, as root:
   `TestWhatAUserLockedGoesWithTheWalk`, `TestAChatFolderGoesWithWhatItsUserLocked`); the walk
   runs at background priority (`TestTheSweepThreadReadsAndWritesAtTheLowestPriority`).
+- A chat deleted while it goes to sleep, and a woken workspace whose chat was deleted meanwhile,
+  leave no file behind (`TestAChatDeletedWhileItGoesToSleepLeavesNoFileBehind`,
+  `TestAWokenWorkspaceWhoseChatWasDeletedMeanwhileLeavesNoFileBehind`).
+- A released user's folder that still holds others' files is taken over, for each kind of old
+  mode, and goes once empty (`TestAFolderThatKeepsOthersFilesIsTakenAwayAndGoesOnceEmpty`).
+- Moves during the walk: a release that asked during the list waits for the next one; a deep
+  folder whose way was renamed is looked at in the check; a file renamed within its folder is
+  found; a file renamed at every listing keeps the number waiting; files of one user moved
+  about hold only its number (`TestAReleaseThatAskedDuringTheListWaitsForTheNextOne`,
+  `TestADeepFolderWhoseWayWasRenamedIsLookedAtInTheCheck`,
+  `TestAFileRenamedWithinItsFolderDuringTheWalkIsFound`,
+  `TestAFileRenamedAtEveryListingKeepsTheNumberWaiting`,
+  `TestFilesOfOneUserMovedAboutHoldOnlyItsNumber`).
+- A file given another name just before it goes is empty
+  (`TestAFileGivenAnotherNameJustBeforeItGoesIsEmpty`).
 - Live proof on the test Mac as listed in the checklist below.
+
+## Accepted
+
+- A file moved from one walked folder to another between two check rounds can be missed. The
+  window is narrow and the owner accepted it.
+- A release whose clear step failed retires the number instead of walking it: the number never
+  goes out again, so its files reach no later chat.
 
 ## Checklist (open)
 
@@ -209,6 +242,9 @@ accounts` shows "files of the workspace are still looked for", the phase (walk o
 - [ ] Live: a chat sleeps and wakes with its files and a `git clone --local` copy in /tmp intact;
       after its number is given up, both are gone
 - [ ] Live (as root): a folder of a released user that keeps files of others is root's and closed
+- [ ] Live: delete a chat while it goes to sleep, and delete the old chat as its woken
+      workspace ends; afterwards no file of it anywhere, and the number not handed out before a walk
+- [ ] Live: guarded folders under `chats/N/home/Library` after an Xcode or simulator chat
 - [ ] Task-completion-validator re-review; final full security review on the final diff
 
 ## What the check before a new chat does after a failed release
