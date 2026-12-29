@@ -31,6 +31,9 @@ const dataVolume = "/System/Volumes/Data"
 // inventoryRoot is the volume the open folders are listed on; tests replace it.
 var inventoryRoot = dataVolume
 
+// inventoryListed runs when a list has walked the volume, before it is kept; tests give their own.
+var inventoryListed func()
+
 type sweepInventory struct {
 	mu      sync.Mutex
 	began   time.Time // when the last list that ended began
@@ -106,6 +109,9 @@ func (i *sweepInventory) list(done chan struct{}, walked []string) {
 	}
 	if err == nil && len(walk.blind) > 0 {
 		err = fmt.Errorf("could not look into %d folders, such as %s", len(walk.blind), walk.blind[0])
+	}
+	if inventoryListed != nil {
+		inventoryListed()
 	}
 	i.mu.Lock()
 	defer i.mu.Unlock()

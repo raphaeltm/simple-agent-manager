@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -21,9 +23,9 @@ import (
 // own user (every file a test makes is), and every other number to a user no file has.
 func useSweep(t *testing.T, number int, roots ...string) *fileSweeper {
 	t.Helper()
-	wasFiles, wasRoots, wasUser, wasWalked, wasVolume := files, sweepRoots, sweepUserOf, sweepWalked, inventoryRoot
+	wasFiles, wasRoots, wasUser, wasWalked, wasVolume, wasListed := files, sweepRoots, sweepUserOf, sweepWalked, inventoryRoot, inventoryListed
 	t.Cleanup(func() {
-		files, sweepRoots, sweepUserOf, sweepWalked, inventoryRoot = wasFiles, wasRoots, wasUser, wasWalked, wasVolume
+		files, sweepRoots, sweepUserOf, sweepWalked, inventoryRoot, inventoryListed = wasFiles, wasRoots, wasUser, wasWalked, wasVolume, wasListed
 	})
 	files = newFileSweeper()
 	inventoryRoot = t.TempDir() // an empty volume
@@ -264,6 +266,90 @@ func TestAFileThatCouldNotBeEmptiedKeepsItsName(t *testing.T) {
 	}
 	if tally := walk.tally[uint32(os.Getuid())]; tally == nil || tally.stuckN != 1 {
 		t.Errorf("the file is not stuck: %+v", tally)
+	}
+}
+
+// A folder of a released user that keeps files of others cannot go, so it is given to root and wheel,
+// and nobody may add or remove names in it: the next chat with the number has no folder of its own
+// there. Nobody gains anything: others keep only the reading and entering they had. A later pass
+// removes the folder once the others' files are gone too, so such folders do not pile up.
+func TestAFolderThatKeepsOthersFilesIsTakenAwayAndGoesOnceEmpty(t *testing.T) {
+	wasRoot, wasGroup, wasSkipped := rootUID, rootGID, sweepSkipped
+	t.Cleanup(func() { rootUID, rootGID, sweepSkipped = wasRoot, wasGroup, wasSkipped })
+	rootUID, rootGID = os.Getuid(), os.Getgid() // a test can only give a folder to its own user and group
+	for _, c := range []struct {
+		name      string
+		old, want os.FileMode
+	}{
+		{"open to all, sticky", 0o777 | os.ModeSticky, 0o505},
+		{"readable by all", 0o755, 0o505},
+		{"closed to others", 0o700, 0o500},
+		{"shared with a group", 0o770, 0o500},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, a := chatsLayout(t)
+			root := t.TempDir()
+			sweeper := useSweep(t, 7, root)
+			box := filepath.Join(root, "box")
+			others := filepath.Join(box, "others") // stands in for files the walk must leave: it is left out
+			writeLeft(t, filepath.Join(others, "file"), 0o644)
+			writeLeft(t, filepath.Join(box, "mine"), 0o644)
+			sweepSkipped = []string{others}
+			if groups, _ := os.Getgroups(); c.old&0o070 != 0 {
+				for _, g := range groups {
+					if g != rootGID {
+						_ = os.Lchown(box, -1, g) // the old group must not stay
+						break
+					}
+				}
+			}
+			if err := os.Chmod(box, c.old); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(box, 0o700) })
+
+			if err := sweeper.try(t.Context(), a, 7); err != nil {
+				t.Fatalf("the walk did not end clear: %v", err)
+			}
+			info, err := os.Lstat(box)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := info.Mode() & (os.ModePerm | os.ModeSticky | os.ModeSetuid | os.ModeSetgid); got != c.want {
+				t.Errorf("the folder that keeps files of others has mode %o, want %o", got, c.want)
+			}
+			if st := info.Sys().(*syscall.Stat_t); int(st.Uid) != rootUID || int(st.Gid) != rootGID {
+				t.Errorf("the folder is %d:%d, want %d:%d", st.Uid, st.Gid, rootUID, rootGID)
+			}
+			if !absent(filepath.Join(box, "mine")) || absent(filepath.Join(others, "file")) {
+				t.Error("the walk did not remove the user's file and leave the others'")
+			}
+			if os.Getuid() != 0 {
+				if err := os.WriteFile(filepath.Join(box, "new"), nil, 0o644); err == nil {
+					t.Error("a name could be added to the folder taken away")
+				}
+				if err := os.Rename(others, filepath.Join(box, "moved")); err == nil {
+					t.Error("a name could be moved in the folder taken away")
+				}
+			}
+			if record, _ := os.ReadFile(a.layout.sweepTaken()); !strings.Contains(string(record), box) {
+				t.Fatalf("the folder taken away is not recorded: %q", record)
+			}
+
+			// The others' files go, then the next pass, for another release, removes the empty folder.
+			if err := errors.Join(os.Chmod(box, 0o700), os.RemoveAll(others), os.Chmod(box, c.want)); err != nil {
+				t.Fatal(err)
+			}
+			if err := sweeper.try(t.Context(), a, 8); err != nil {
+				t.Fatalf("the next walk did not end clear: %v", err)
+			}
+			if !absent(box) {
+				t.Error("the empty folder taken away is still there")
+			}
+			if _, err := os.Stat(a.layout.sweepTaken()); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the record still lists folders: %v", err)
+			}
+		})
 	}
 }
 
@@ -518,6 +604,55 @@ func TestTheOpenFoldersAreListedAfterTheReleaseAsked(t *testing.T) {
 	}
 }
 
+// A release that asks while the list of open folders is made waits for the next pass and its list: a
+// folder opened to everybody after the list went past it may hold the files of its user.
+func TestAReleaseThatAskedDuringTheListWaitsForTheNextOne(t *testing.T) {
+	_, a := chatsLayout(t)
+	sweeper := useSweep(t, 7, t.TempDir())
+	me := uint32(os.Getuid())
+	sweepUserOf = func(n int) uint32 {
+		if n == 7 || n == 8 {
+			return me
+		}
+		return 4_000_000_000 + uint32(n)
+	}
+	volume := t.TempDir()
+	inventoryRoot = volume
+	late := filepath.Join(volume, "late")
+	writeLeft(t, filepath.Join(late, "left"), 0o644)
+	if err := os.Chmod(late, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	second := make(chan error, 1)
+	var once atomic.Bool
+	inventoryListed = func() {
+		if !once.CompareAndSwap(false, true) {
+			return
+		}
+		// The list has gone past "late". Release 8 asks, and then its user's folder is opened.
+		go func() { second <- sweeper.try(context.Background(), a, 8) }()
+		eventually(t, "release 8 asked", func() bool {
+			sweeper.mu.Lock()
+			defer sweeper.mu.Unlock()
+			_, asked := sweeper.wanting[8]
+			return asked
+		})
+		if err := os.Chmod(late, 0o777); err != nil {
+			t.Error(err)
+		}
+	}
+
+	if err := sweeper.try(t.Context(), a, 7); err != nil {
+		t.Fatalf("release 7: %v", err)
+	}
+	if err := <-second; err != nil {
+		t.Fatalf("release 8: %v", err)
+	}
+	if !absent(filepath.Join(late, "left")) {
+		t.Error("release 8 ended on a pass whose list began before it asked: its file in a folder opened since is still there")
+	}
+}
+
 // A list that could not be made clears no number, and the next is not begun at once.
 func TestAListThatFailedClearsNothingAndWaitsToTryAgain(t *testing.T) {
 	_, a := chatsLayout(t)
@@ -679,6 +814,115 @@ func TestNoWalkWhileTheUserMayStillRun(t *testing.T) {
 	}
 }
 
+// releasingMac releases a chat's account for real when its workspace is deleted.
+type releasingMac struct{ macLauncher }
+
+func (l releasingMac) Remove(ctx context.Context, workspaceID string) error {
+	if err := l.accounts.Remove(ctx, workspaceID); err != nil {
+		return err
+	}
+	return l.stubLauncher.Remove(ctx, workspaceID)
+}
+
+// While the walk for a released chat runs, its number stays taken: the deleted workspace keeps its
+// record and its link until the release ends, so a new chat gets another number. A restart of the
+// service in the middle loses the walk, and the deletion that the service repeats on its start walks
+// again before the number is free.
+func TestAReleasedNumberStaysTakenWhileItsWalkRunsAndAfterARestart(t *testing.T) {
+	withJanitor(t)
+	a, _ := onAMac(t)
+	if err := os.MkdirAll(a.layout.Slots(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := newRigAt(t, releasingMac{macLauncher{&stubLauncher{servers: map[string]*httptest.Server{}}, a}}, a.layout)
+	r.create(t, "WS1")
+	r.runs(t, "WS1")
+	number, err := a.number(a.layout.SlotDir("WS1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := t.TempDir()
+	useSweep(t, number, shared)
+	left := filepath.Join(shared, "left")
+	writeLeft(t, left, 0o644)
+	wasTry := sweepTryTimeout
+	t.Cleanup(func() { sweepTryTimeout = wasTry })
+	sweepTryTimeout = 200 * time.Millisecond
+	gate := make(chan struct{})
+	letGo := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(letGo)
+	var slowed atomic.Bool
+	sweepWalked = (&walkedLog{then: func(string) {
+		if slowed.CompareAndSwap(false, true) {
+			<-gate // the first walk is slow
+		}
+	}}).hook
+
+	if status := r.remove(t, "WS1"); status == http.StatusOK {
+		t.Fatal("the workspace was deleted while the walk for its files ran")
+	}
+	first := files
+	first.mu.Lock()
+	slow := first.pass
+	first.mu.Unlock()
+	if slow == nil {
+		t.Fatal("no walk runs for the released number")
+	}
+	// The slow walk is let go when the test ends; it must end before the test's settings are put back.
+	t.Cleanup(func() { letGo(); <-slow.done })
+	r.create(t, "WS2")
+	r.runs(t, "WS2")
+	if other, err := a.number(a.layout.SlotDir("WS2")); err != nil || other == number {
+		t.Fatalf("a new chat got number %d (%v) while the walk for number %d ran", other, err, number)
+	}
+
+	// The service restarts: what it knew of the walk is gone. The first walk never ends. The number's
+	// note, which spaces its tries, survives; its next try is due by now.
+	note, waiting := a.layout.waiting(number, time.Now())
+	if !waiting {
+		t.Fatal("the released number has no note that keeps it waiting")
+	}
+	note.LastTry = note.LastTry.Add(-time.Hour)
+	if err := writeNote(a.layout.clearing(number), note); err != nil {
+		t.Fatal(err)
+	}
+	files = newFileSweeper()
+	next := newSlotManager(r.layout, r.slots.cp, r.slots.launcher)
+	if err := next.adopt(); err != nil {
+		t.Fatal(err)
+	}
+	if next.get("WS1") == nil {
+		t.Fatal("the deleted workspace's record did not survive the restart")
+	}
+	next.settle(context.Background())
+	if next.get("WS1") != nil || exists(a.layout.SlotDir("WS1")) {
+		t.Fatal("the deletion was not finished after the restart")
+	}
+	if !absent(left) {
+		t.Error("the number was freed without a walk after the restart")
+	}
+}
+
+// The ended chat's own folder, its home with it, goes when its workspace is deleted (deleteSlotDir,
+// vacate), apart from the walk of the shared places: this release walks nothing.
+func TestAnEndedMacChatsHomeGoesWithItsFolder(t *testing.T) {
+	r := newMacRig(t)
+	r.create(t, "WS1")
+	r.runs(t, "WS1")
+	folder, err := os.Readlink(r.layout.SlotDir("WS1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes := filepath.Join(folder, "home", "notes")
+	writeLeft(t, notes, 0o600)
+	if status := r.remove(t, "WS1"); status != http.StatusOK {
+		t.Fatalf("delete: %d", status)
+	}
+	if !absent(notes) || !absent(folder) {
+		t.Errorf("the ended chat's home is still there: %v, its folder: %v", !absent(notes), !absent(folder))
+	}
+}
+
 // keepingMac records which chats were ended for a sleep.
 type keepingMac struct {
 	macLauncher
@@ -719,5 +963,122 @@ func TestOnlyASleepKeepsTheFilesOfAMacChat(t *testing.T) {
 	}
 	if status := r.remove(t, "WS1"); status != http.StatusOK || !slices.Equal(kept, []string{"WS1", "WS2"}) {
 		t.Errorf("the chat's end kept its files: %d %v", status, kept)
+	}
+}
+
+// sleepingMac ends a Mac chat with the real account launcher, and runs during while a keeping removal
+// is under way, between ending the processes and returning.
+type sleepingMac struct {
+	macLauncher
+	during *func()
+	fulls  *atomic.Int32
+}
+
+func (l sleepingMac) RemoveKeepingFiles(ctx context.Context, workspaceID string) error {
+	if err := l.accounts.RemoveKeepingFiles(ctx, workspaceID); err != nil {
+		return err
+	}
+	if *l.during != nil {
+		(*l.during)()
+	}
+	return l.stubLauncher.Remove(ctx, workspaceID)
+}
+
+func (l sleepingMac) Remove(ctx context.Context, workspaceID string) error {
+	l.fulls.Add(1)
+	if err := l.accounts.Remove(ctx, workspaceID); err != nil {
+		return err
+	}
+	return l.stubLauncher.Remove(ctx, workspaceID)
+}
+
+func sleepingMacRig(t *testing.T) (*rig, accountLauncher, *func(), *atomic.Int32) {
+	t.Helper()
+	withJanitor(t)
+	a, _ := onAMac(t)
+	if err := os.MkdirAll(a.layout.Slots(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	during, fulls := new(func()), new(atomic.Int32)
+	r := newRigAt(t, sleepingMac{macLauncher{&stubLauncher{servers: map[string]*httptest.Server{}}, a}, during, fulls}, a.layout)
+	return r, a, during, fulls
+}
+
+// deletedMeanwhile has SAM delete a workspace while a keeping removal runs, and waits until the
+// deletion was recorded; the deletion itself then waits for the slot's lock.
+func deletedMeanwhile(t *testing.T, r *rig, workspace string, done chan<- int) func() {
+	return func() {
+		go func() { done <- r.remove(t, workspace) }()
+		eventually(t, workspace+" is marked for deletion", func() bool {
+			r.slots.mu.Lock() // get leaves out a sleeping chat's record
+			defer r.slots.mu.Unlock()
+			slot := r.slots.slots[workspace]
+			return slot == nil || (slot.Deleting && !slot.KeepFiles)
+		})
+	}
+}
+
+// A chat that is deleted while it goes to sleep keeps nothing: its files go, and its number only after
+// the walk for its user's files elsewhere.
+func TestAChatDeletedWhileItGoesToSleepLeavesNoFileBehind(t *testing.T) {
+	r, a, during, fulls := sleepingMacRig(t)
+	r.create(t, "WS1")
+	r.runs(t, "WS1")
+	number, err := a.number(a.layout.SlotDir("WS1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := t.TempDir()
+	useSweep(t, number, shared)
+	left := filepath.Join(shared, "left")
+	writeLeft(t, left, 0o644)
+	deleted := make(chan int, 1)
+	*during = deletedMeanwhile(t, r, "WS1", deleted)
+
+	body := deletion("WS1")
+	body["deletionMode"], body["preservationExpiresAt"] = "automatic", time.Now().Add(time.Hour).Format(time.RFC3339Nano)
+	call(r.http, "DELETE", "/workspaces/WS1/physical-deletion", r.sam.management(t, "NODE1", "WS1", "user1"), route("WS1"), body)
+	if status := <-deleted; status != http.StatusOK {
+		t.Fatalf("the deletion: %d", status)
+	}
+	if fulls.Load() == 0 || !absent(left) {
+		t.Errorf("the number was given up without the walk (%d full removals); the file elsewhere is still there: %v", fulls.Load(), !absent(left))
+	}
+	if r.slots.get("WS1") != nil || r.slots.sleeping("WS1") != nil || exists(a.layout.SlotDir("WS1")) {
+		t.Error("the deleted chat kept its record or its files")
+	}
+}
+
+// A woken workspace gives its files back to the chat it woke from when it ends. When SAM deletes that
+// chat meanwhile, nothing takes the files: they go, and the number only after the walk.
+func TestAWokenWorkspaceWhoseChatWasDeletedMeanwhileLeavesNoFileBehind(t *testing.T) {
+	r, a, during, fulls := sleepingMacRig(t)
+	r.asleep(t, "WS1")
+	r.wake(t, "WS2", "WS1", "proj-WS1")
+	r.runs(t, "WS2")
+	number, err := a.number(a.layout.SlotDir("WS2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := t.TempDir()
+	useSweep(t, number, shared)
+	left := filepath.Join(shared, "left")
+	writeLeft(t, left, 0o644)
+	deleted := make(chan int, 1)
+	*during = deletedMeanwhile(t, r, "WS1", deleted)
+
+	if status := r.remove(t, "WS2"); status != http.StatusOK {
+		t.Fatalf("the woken workspace's deletion: %d", status)
+	}
+	if status := <-deleted; status != http.StatusOK {
+		t.Fatalf("the chat's deletion: %d", status)
+	}
+	if fulls.Load() == 0 || !absent(left) {
+		t.Errorf("the number was given up without the walk (%d full removals); the file elsewhere is still there: %v", fulls.Load(), !absent(left))
+	}
+	for _, id := range []string{"WS1", "WS2"} {
+		if r.slots.get(id) != nil || r.slots.sleeping(id) != nil || exists(a.layout.SlotDir(id)) {
+			t.Errorf("%s kept its record or its files", id)
+		}
 	}
 }

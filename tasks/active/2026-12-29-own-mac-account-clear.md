@@ -97,8 +97,11 @@ for files there (`decide(..., withFiles=false)`).
   `accounts_sweeper.go`), through open descriptors, never following a link (`sweepWalk`,
   `accounts_sweep.go`). Each removed file is first closed to all and emptied; flags are cleared
   before delete. A file that could not be closed or emptied keeps its name and the number waits.
-  A folder of the user that keeps files of others is given to root and closed. Folders deeper
-  than 512 are reached again from their root, one folder at a time.
+  A folder of the user that keeps files of others is given to root and closed (mode 0). A live
+  chat therefore loses access to files it put inside another chat's folder when that chat is
+  released. The folder is recorded in `state/sweep-taken.json`, and a later pass removes it once
+  the others' files are gone (`tidyTaken`, `removeTakenAway`). Folders deeper than 512 are
+  reached again from their root, one folder at a time.
 - Checks: after the walk, up to `sweepMaxChecks` (5) rounds look again into every folder changed
   since the round before, including the walk's own changes, and into every folder moved since
   then. A round that removes nothing of the released users ends the pass. After the last round
@@ -111,17 +114,18 @@ for files there (`decide(..., withFiles=false)`).
   (`could not look`). The only exceptions are folders macOS keeps from root itself (the count
   is in `machine accounts` and `state/sweep.json`) and a short fixed list of places left out.
 - A waiting number shows in `machine accounts` with its reason, its state and since when.
-- The home is deleted by the account removal; flags are cleared there as well.
+- The home lives under the chat's own folder `chats/N`, which goes when the workspace is deleted
+  (`deleteSlotDir`, then `vacate` in `layout.go`); flags are cleared there as well.
 
 ## Arithmetic for the walk (rule 81)
 
 Measured on the test Mac (macOS 27.3, as root, background priority):
 
-| What was walked | Entries | Walk | Check round |
-| --- | --- | --- | --- |
-| Shared places, chats, `/private/var/folders` | 9,425 | 0.59 s | 0.24 s |
-| 200k-file test tree (warm) | 200,600 | ~1.4 s (~140k/s) | 0.25-0.39 s |
-| Whole data volume (the list) | 873,161 | 28-34 s (~26k/s) | - |
+| What was walked                              | Entries | Walk             | Check round |
+| -------------------------------------------- | ------- | ---------------- | ----------- |
+| Shared places, chats, `/private/var/folders` | 9,425   | 0.59 s           | 0.24 s      |
+| 200k-file test tree (warm)                   | 200,600 | ~1.4 s (~140k/s) | 0.25-0.39 s |
+| Whole data volume (the list)                 | 873,161 | 28-34 s (~26k/s) | -           |
 
 - Largest tree assumed: a data volume of 50M entries, of which 10M in the walked places (shared
   places, chats, open folders).
@@ -130,10 +134,15 @@ Measured on the test Mac (macOS 27.3, as root, background priority):
   folder again but looks at files only in changed or moved ones: at most the same, so 5 checks
   add at most about 32 min. Worst case from release to a free number: about 32 + 6.5 + 32 = 70 min.
 - A walk that does not finish never frees a number early: the number waits, and `machine
-  accounts` shows "files of the workspace are still looked for", the phase (walk or check N), the
+accounts` shows "files of the workspace are still looked for", the phase (walk or check N), the
   places done, the entries seen and when the pass began. Other numbers still go to new chats.
 - N releases at once share one list and one pass. A release that asks while a pass runs waits for
-  the next one: at most two passes.
+  the next one: at most two passes, so about 140 min in the worst case.
+- A Mac has 1,000 numbers (`accountLimit`). A slow pass holds only the numbers released before it,
+  so a Mac runs out of numbers only when all 1,000 are in use or waiting. A new chat is then
+  refused at once with "this Mac has no room for another workspace: N of its 1000 accounts belong
+  to workspaces, M wait to be cleared and R are retired" (`noRoom`), which SAM shows as the
+  workspace's error.
 
 ## Acceptance criteria
 

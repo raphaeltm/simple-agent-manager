@@ -35,6 +35,10 @@ const (
 	// within the Mac's limit. A folder deeper than that is walked after the rest, reached again from
 	// its root.
 	sweepMaxDepth = 512
+	// sweepRelists bounds how often a folder in which an entry went between listing and looking at it
+	// is listed again in one round. Others make and remove files all the time; a folder in which entries
+	// still go after that is looked at again in the next round.
+	sweepRelists = 3
 	// sweepClockSlack allows for the kernel stamping a change from a clock that lags the one the walk
 	// reads by up to a tick. A folder changed that close before a round began counts as changed, so
 	// the checks of a folder that has just changed repeat for at most this long. Only root can set
@@ -57,8 +61,16 @@ type sweepTally struct {
 	emptied int
 	stuck   []string // what could not be removed, up to sweepStuckLimit
 	stuckN  int
-	// takenAway counts folders of the user that keep files of others: they are root's now, closed.
+	// takenAway counts folders of the user that keep files of others: they are root's now (takenAwayMode).
 	takenAway int
+	// found counts the entries of the user removed in this walk.
+	found int
+}
+
+// sweepParent is the folder a folder was in, and the round that last came upon it there.
+type sweepParent struct {
+	key   inodeKey
+	round int
 }
 
 // sweepWalk walks folders for the files of users, and removes them.
@@ -88,9 +100,15 @@ type sweepWalk struct {
 	changed int      // folders found changed since `since`
 	found   int      // entries of the users it removed
 	entries int
-	// parents holds the folder each folder was in when a round of the same pass last came upon it.
-	parents map[inodeKey]inodeKey
-	deep    []deepFolder
+	// parents holds the folder each folder was in when a round of the same pass last came upon it, and
+	// that round; round is this walk's.
+	parents map[inodeKey]sweepParent
+	round   int
+	// missed counts entries that went between two looks at them however often their folder was listed
+	// again, and deep folders that could not be reached again: this round proves nothing of them.
+	missed int
+	deep   []deepFolder
+	taken  []takenFolder // folders given to root in this walk
 }
 
 func newSweepWalk(users sweepUsers) *sweepWalk {
@@ -171,6 +189,10 @@ func (w *sweepWalk) root(ctx context.Context, root string) error {
 		w.deep = w.deep[:len(w.deep)-1]
 		fd, st, ok := w.reach(root, next)
 		if !ok {
+			// It went, or a folder on the way did. The next round looks at it wherever it is now, and
+			// below it, as at a folder moved there.
+			delete(w.parents, next.key)
+			w.missed++
 			continue
 		}
 		if uint64(st.Dev) != dev {
@@ -193,7 +215,7 @@ type deepFolder struct {
 }
 
 // reach opens a deep folder again from its root, by the names on its path, without following links.
-// One that went or was swapped on the way is left: the folder it was in changed, which a check sees.
+// One that went or was swapped on the way is left to the next round.
 func (w *sweepWalk) reach(root string, f deepFolder) (int, unix.Stat_t, bool) {
 	var st unix.Stat_t
 	rel, err := filepath.Rel(root, f.path)
@@ -231,7 +253,9 @@ func (w *sweepWalk) reach(root string, f deepFolder) (int, unix.Stat_t, bool) {
 }
 
 // dir walks the folder open at fd, and owns fd. full: look at every entry below it, as in the walk,
-// since in a check it is a folder that came here since the round before.
+// since in a check it is a folder that came here since the round before. An entry that went between
+// listing and looking at it may have been moved within the folder: the folder is listed again, at
+// most sweepRelists times.
 func (w *sweepWalk) dir(ctx context.Context, fd int, path string, st *unix.Stat_t, dev uint64, depth int, full bool) error {
 	folder := os.NewFile(uintptr(fd), path)
 	defer folder.Close()
@@ -245,12 +269,38 @@ func (w *sweepWalk) dir(ctx context.Context, fd int, path string, st *unix.Stat_
 	if look && w.looked != nil {
 		w.looked(path)
 	}
+	for listing := 0; ; listing++ {
+		vanished, err := w.list(ctx, folder, fd, path, st, dev, depth, full, look, listing > 0)
+		if err != nil {
+			return err
+		}
+		if !vanished {
+			break
+		}
+		if listing == sweepRelists {
+			w.missed++
+			break
+		}
+		if _, err := folder.Seek(0, io.SeekStart); err != nil {
+			w.couldNotLook(path, st, err)
+			break
+		}
+	}
+	if w.walked != nil {
+		w.walked(path)
+	}
+	return nil
+}
+
+// list goes once through the entries of the folder open at fd, and says whether one went between
+// listing and looking at it. again: a folder this round came upon here already is not gone into twice.
+func (w *sweepWalk) list(ctx context.Context, folder *os.File, fd int, path string, st *unix.Stat_t, dev uint64, depth int, full, look, again bool) (vanished bool, err error) {
 	here := keyOf(st)
 	for {
 		entries, readErr := folder.ReadDir(sweepBatch)
 		for _, entry := range entries {
 			if w.entries++; w.entries%sweepBatch == 0 && ctx.Err() != nil {
-				return ctx.Err()
+				return vanished, ctx.Err()
 			}
 			if !look && !entry.IsDir() {
 				continue // an unchanged folder: only what is below its folders may have changed
@@ -258,7 +308,9 @@ func (w *sweepWalk) dir(ctx context.Context, fd int, path string, st *unix.Stat_
 			name := entry.Name()
 			var es unix.Stat_t
 			if err := unix.Fstatat(fd, name, &es, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-				if !gone(err) {
+				if gone(err) {
+					vanished = true
+				} else {
 					w.couldNotLook(filepath.Join(path, name), nil, err)
 				}
 				continue
@@ -266,7 +318,7 @@ func (w *sweepWalk) dir(ctx context.Context, fd int, path string, st *unix.Stat_
 			child := filepath.Join(path, name)
 			if !isDir(&es) {
 				if look && w.users[es.Uid] && w.remove(fd, child, name, &es) {
-					w.found++
+					w.removedOf(es.Uid)
 				}
 				continue
 			}
@@ -280,60 +332,100 @@ func (w *sweepWalk) dir(ctx context.Context, fd int, path string, st *unix.Stat_
 			// below it: all of it is looked at.
 			moved := full
 			if w.parents != nil {
-				if was, ok := w.parents[keyOf(&es)]; w.verify && (!ok || was != here) {
+				was, ok := w.parents[keyOf(&es)]
+				if again && ok && was == (sweepParent{here, w.round}) {
+					continue // gone into in this listing already
+				}
+				if w.verify && (!ok || was.key != here) {
 					moved = true
 				}
-				w.parents[keyOf(&es)] = here
+				w.parents[keyOf(&es)] = sweepParent{here, w.round}
 			}
 			if depth+1 > sweepMaxDepth {
 				w.deep = append(w.deep, deepFolder{path: child, key: keyOf(&es), parentKey: here, full: moved})
 				continue
 			}
-			if err := w.subdir(ctx, fd, child, name, &es, dev, depth+1, moved); err != nil {
-				return err
+			gotIn, err := w.subdir(ctx, fd, child, name, &es, dev, depth+1, moved)
+			if err != nil {
+				return vanished, err
+			}
+			if !gotIn {
+				vanished = true
+				continue
 			}
 			// A folder of the user goes when it is empty. One that keeps files of others is given to
-			// root and closed, so that the next chat with the number has no folder of its own here.
+			// root, so that the next chat with the number has no folder of its own here.
 			if look && w.users[es.Uid] {
 				if w.unlinkSame(fd, child, name, &es, unix.AT_REMOVEDIR) {
-					w.found++
+					w.removedOf(es.Uid)
 				} else {
 					w.takeAway(fd, child, name, &es)
 				}
 			}
 		}
 		if errors.Is(readErr, io.EOF) || (readErr == nil && len(entries) == 0) {
-			break
+			return vanished, nil
 		}
 		if readErr != nil {
 			w.couldNotLook(path, st, readErr)
-			break
+			return vanished, nil
 		}
 	}
-	if w.walked != nil {
-		w.walked(path)
-	}
-	return nil
 }
 
-func (w *sweepWalk) subdir(ctx context.Context, parent int, path, name string, es *unix.Stat_t, dev uint64, depth int, full bool) error {
+func (w *sweepWalk) removedOf(uid uint32) {
+	w.found++
+	w.of(uid).found++
+}
+
+// subdir walks a folder below, and says whether it got in: one that went or was swapped since it was
+// looked at was not gone into.
+func (w *sweepWalk) subdir(ctx context.Context, parent int, path, name string, es *unix.Stat_t, dev uint64, depth int, full bool) (bool, error) {
 	fd, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if gone(err) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
 		w.couldNotLook(path, es, err)
-		return nil
+		return true, nil
 	}
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil || keyOf(&st) != keyOf(es) {
-		unix.Close(fd) // swapped since it was looked at: its folder changed
-		return nil
+		unix.Close(fd)
+		return false, nil
 	}
-	return w.dir(ctx, fd, path, &st, dev, depth, full)
+	return true, w.dir(ctx, fd, path, &st, dev, depth, full)
 }
 
-// takeAway gives a folder of a user that keeps files of others to root, closed to all.
+// rootUID and rootGID are who a folder taken away from a released user is given to: root and wheel,
+// never the folder's old group, which the next chat on the number could share. Tests give their own.
+var (
+	rootUID = 0
+	rootGID = 0
+)
+
+// takenAwayMode is the mode of a folder taken away: nobody may add or remove names, and nobody gains
+// anything. Others keep the reading and entering they had, so a chat can still reach and change its
+// own files in there; a folder closed to others stays closed.
+func takenAwayMode(old uint32) uint32 {
+	return 0o500 | old&0o005
+}
+
+// isTakenAway says whether a folder has the owner and mode that takeAway gives.
+func isTakenAway(st *unix.Stat_t) bool {
+	mode := uint32(st.Mode) & 0o7777
+	return isDir(st) && int(st.Uid) == rootUID && int(st.Gid) == rootGID && mode == takenAwayMode(mode)
+}
+
+// takenFolder is a folder given to root because it kept files of others. The pass after the one that
+// took it removes it once it is empty, so these do not pile up (removeTakenAway).
+type takenFolder struct {
+	Path string `json:"path"`
+	Dev  uint64 `json:"dev"`
+	Ino  uint64 `json:"ino"`
+}
+
+// takeAway gives a folder of a user that keeps files of others to root (takenAwayMode).
 func (w *sweepWalk) takeAway(parent int, path, name string, es *unix.Stat_t) {
 	fd, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if gone(err) {
@@ -348,15 +440,48 @@ func (w *sweepWalk) takeAway(parent int, path, name string, es *unix.Stat_t) {
 	if err := unix.Fstat(fd, &st); err != nil || keyOf(&st) != keyOf(es) || st.Uid != es.Uid {
 		return // swapped, or already taken away
 	}
-	err = unix.Fchown(fd, 0, 0)
+	err = unix.Fchown(fd, rootUID, rootGID)
 	if err == nil {
-		err = unix.Fchmod(fd, 0)
+		err = unix.Fchmod(fd, takenAwayMode(uint32(st.Mode)&0o7777))
 	}
 	if err != nil {
 		w.stuckAt(es.Uid, path, err)
 		return
 	}
 	w.of(es.Uid).takenAway++
+	w.taken = append(w.taken, takenFolder{Path: path, Dev: uint64(st.Dev), Ino: st.Ino})
+}
+
+// removeTakenAway removes a folder that was taken away, once nothing is left in it, and says whether
+// it is gone or no longer the one taken away, so that it need not be looked at again. It goes to the
+// folder from "/" one name at a time without following links, and checks it is the same folder,
+// still root's with the mode takeAway gave, before it removes it.
+func removeTakenAway(f takenFolder) bool {
+	parent, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false
+	}
+	dir, name := filepath.Split(filepath.Clean(f.Path))
+	for _, step := range strings.Split(strings.Trim(dir, "/"), "/") {
+		if step == "" {
+			continue
+		}
+		next, err := unix.Openat(parent, step, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		unix.Close(parent)
+		if err != nil {
+			return gone(err)
+		}
+		parent = next
+	}
+	defer unix.Close(parent)
+	var st unix.Stat_t
+	if err := unix.Fstatat(parent, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return gone(err)
+	}
+	if keyOf(&st) != (inodeKey{f.Dev, f.Ino}) || !isTakenAway(&st) {
+		return true // not the folder taken away any more
+	}
+	return unix.Unlinkat(parent, name, unix.AT_REMOVEDIR) == nil
 }
 
 // remove takes the name of a file of a user away. A regular file is first closed to all, and emptied

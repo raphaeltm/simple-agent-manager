@@ -25,14 +25,15 @@ import (
 )
 
 const (
-	// sweepTryTimeout bounds how long one try of a release waits for the walk, which goes on without it,
-	// out of containerRemoveTimeout in all: the rest is for the other steps and the check.
-	sweepTryTimeout = time.Minute
 	// sweepRetryPause is how soon a release whose walk got further in its last try is tried again.
 	sweepRetryPause = 15 * time.Second
 	// sweepRecordSkippedLimit bounds how many skipped places the record names.
 	sweepRecordSkippedLimit = 100
 )
+
+// sweepTryTimeout bounds how long one try of a release waits for the walk, which goes on without it,
+// out of containerRemoveTimeout in all: the rest is for the other steps and the check. Tests shorten it.
+var sweepTryTimeout = time.Minute
 
 // sweepMaxChecks bounds the checks after a walk. A check that still comes upon files of the users
 // means someone keeps moving them about; past this many the numbers wait for the next pass. Tests
@@ -115,7 +116,7 @@ type sweepPass struct {
 	layout  Layout
 	walked  func(path string)
 	looked  func(path string)
-	parents map[inodeKey]inodeKey
+	parents map[inodeKey]sweepParent
 	done    chan struct{}
 
 	mu        sync.Mutex // what describe reads while the pass runs; the rest is the pass's own until done
@@ -125,21 +126,31 @@ type sweepPass struct {
 	// again at the folders changed since then.
 	roundStarted, since time.Time
 	changed, found      int
-	tally               map[uint32]*sweepTally
-	blind               []string
-	skipped             map[string]bool
-	entries             int
+	// missed counts what this round could not prove anything of (sweepWalk.missed), and foundBy what it
+	// removed of each user.
+	missed  int
+	foundBy map[uint32]int
+	tally   map[uint32]*sweepTally
+	blind   []string
+	skipped map[string]bool
+	entries int
 	// unsettled: the last check still removed files of the users.
 	unsettled bool
+	taken     []takenFolder
 }
 
-func (s *fileSweeper) newPass(a accountLauncher, now time.Time, open []string) *sweepPass {
+// newPass makes the pass for the releases that asked by since, when the list of open folders it walks
+// began after; a release that asked later waits for the next pass and its list.
+func (s *fileSweeper) newPass(a accountLauncher, now time.Time, open []string, since time.Time) *sweepPass {
 	p := &sweepPass{users: sweepUsers{}, roots: slices.Concat(sweepRoots(a), open), started: now, roundStarted: now, since: now,
-		layout: a.layout, walked: sweepWalked, looked: sweepLooked, parents: map[inodeKey]inodeKey{}, done: make(chan struct{}),
-		tally: map[uint32]*sweepTally{}, skipped: map[string]bool{}}
+		layout: a.layout, walked: sweepWalked, looked: sweepLooked, parents: map[inodeKey]sweepParent{}, done: make(chan struct{}),
+		tally: map[uint32]*sweepTally{}, foundBy: map[uint32]int{}, skipped: map[string]bool{}}
 	for number, asked := range s.wanting {
 		if at, ok := s.cleared[number]; ok && !at.Before(asked) {
 			continue // its release learns that at its next try
+		}
+		if asked.After(since) {
+			continue // a folder opened to everybody after the list began may hold its files
 		}
 		p.numbers = append(p.numbers, number)
 		p.users[sweepUserOf(number)] = true
@@ -182,7 +193,7 @@ func (s *fileSweeper) try(ctx context.Context, a accountLauncher, number int) er
 			}
 			s.mu.Lock()
 			if s.pass == nil {
-				s.pass = s.newPass(a, time.Now(), open)
+				s.pass = s.newPass(a, time.Now(), open, since)
 				go s.pass.run()
 			}
 			continue
@@ -218,9 +229,12 @@ func (s *fileSweeper) settlePass(p *sweepPass) {
 	}
 	for _, number := range p.numbers {
 		t := p.tally[sweepUserOf(number)]
+		// When only files of other users were still moved about, the last check found nothing of this
+		// one, as in a pass that ended on its own.
+		settled := p.unsettled && p.missed == 0 && p.foundBy[sweepUserOf(number)] == 0
 		switch {
-		case waits != "":
-			s.waits[number] = waits // proves nothing: none of them is clear
+		case waits != "" && !settled:
+			s.waits[number] = waits // proves nothing of it
 		case t != nil && t.stuckN > 0:
 			s.stuck[number] = fmt.Sprintf("%d files of the workspace could not be removed, such as %s", t.stuckN, t.stuck[0])
 		default:
@@ -312,11 +326,12 @@ func (s *fileSweeper) forget(number int) {
 func (p *sweepPass) run() {
 	defer close(p.done)
 	_ = throttleThisThread() // a walk at normal priority is slower for the others, not wrong
+	defer p.tidyTaken()
 	for {
 		for _, root := range p.roots {
 			walk := newSweepWalk(p.users)
 			walk.skip, walk.protected, walk.parents = skippedBySweep(), protectedFromSweep, p.parents
-			walk.verify, walk.since, walk.walked, walk.looked = p.round > 0, p.since, p.walked, p.looked
+			walk.verify, walk.since, walk.walked, walk.looked, walk.round = p.round > 0, p.since, p.walked, p.looked, p.round
 			_ = walk.root(context.Background(), root) // only an ended context stops a walk early
 			p.add(walk)
 		}
@@ -326,20 +341,53 @@ func (p *sweepPass) run() {
 		// check that looked into every changed folder and removed nothing of the users ends the pass,
 		// even while others keep changing folders, as they do in /tmp all the time.
 		switch {
-		case p.round > 0 && (p.changed == 0 || p.found == 0):
+		case p.round > 0 && p.missed == 0 && (p.changed == 0 || p.found == 0):
 		case len(p.blind) > 0: // what it could not look into stays unseen in every check
 		case p.round >= sweepMaxChecks:
-			// Files of the users were still being moved about: none of the numbers is clear, and each
-			// waits for the next pass.
+			// Files of the users were still being moved about: the numbers of those users, or all of them
+			// when this round could not prove something, wait for the next pass (settlePass).
 			p.unsettled = true
 		default:
 			p.round, p.since, p.roundStarted = p.round+1, p.roundStarted, time.Now()
-			p.rootsDone, p.changed, p.found = 0, 0, 0
+			p.rootsDone, p.changed, p.found, p.missed, p.foundBy = 0, 0, 0, 0, map[uint32]int{}
 			p.mu.Unlock()
 			continue
 		}
 		p.mu.Unlock()
 		return
+	}
+}
+
+func (l Layout) sweepTaken() string { return filepath.Join(l.State(), "sweep-taken.json") }
+
+// tidyTaken removes the folders earlier passes took away that are empty by now, and records those of
+// this pass, for the next one.
+func (p *sweepPass) tidyTaken() {
+	var earlier, kept []takenFolder
+	if data, err := os.ReadFile(p.layout.sweepTaken()); err == nil {
+		if err := json.Unmarshal(data, &earlier); err != nil {
+			slog.Warn("machine: could not read the folders taken away", "error", err)
+		}
+	}
+	seen := map[takenFolder]bool{}
+	for _, f := range slices.Concat(earlier, p.taken) {
+		if !seen[f] && !removeTakenAway(f) {
+			kept = append(kept, f)
+		}
+		seen[f] = true
+	}
+	var err error
+	if len(kept) == 0 {
+		if err = os.Remove(p.layout.sweepTaken()); errors.Is(err, os.ErrNotExist) {
+			err = nil
+		}
+	} else if data, marshalErr := json.Marshal(kept); marshalErr != nil {
+		err = marshalErr
+	} else if err = os.MkdirAll(p.layout.State(), 0o700); err == nil {
+		err = writePrivate(p.layout.sweepTaken(), data)
+	}
+	if err != nil {
+		slog.Warn("machine: could not record the folders taken away", "error", err)
 	}
 }
 
@@ -357,6 +405,7 @@ func (p *sweepPass) add(walk *sweepWalk) {
 		sum.emptied += t.emptied
 		sum.takenAway += t.takenAway
 		sum.stuckN += t.stuckN
+		p.foundBy[uid] += t.found
 		sum.stuck = append(sum.stuck, t.stuck[:min(len(t.stuck), sweepStuckLimit-len(sum.stuck))]...)
 	}
 	p.blind = append(p.blind, walk.blind...)
@@ -364,7 +413,9 @@ func (p *sweepPass) add(walk *sweepWalk) {
 		p.skipped[path] = true
 	}
 	p.changed += walk.changed
+	p.taken = append(p.taken, walk.taken...)
 	p.found += walk.found
+	p.missed += walk.missed
 	p.entries += walk.entries
 }
 
