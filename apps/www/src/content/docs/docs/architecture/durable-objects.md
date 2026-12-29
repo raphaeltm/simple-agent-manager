@@ -20,6 +20,25 @@ Failed full-snapshot attempts are bounded by a persisted episode (`apps/api/src/
 
 A wake whose restore comes back `degraded` keeps its save. Before the fresh agent starts, `keepSaveAfterFailedRestore()` (`apps/api/src/services/session-kept-saves.ts`) adds a `session_snapshot_kept_saves` row for that snapshot generation, called from `startSamAwareAgentSession()` on a VM and from `instantFailedRestoreStart()` on an Instant chat's last restore attempt. The row references the existing R2 objects; nothing is copied. While it exists, the next completed sleep (`completeSessionSnapshot()`) and the snapshot purge leave those objects alone. `purgeKeptSaves()` deletes them when the row expires or its project or user is gone, and `deleteKeptSavesForChat()` when the chat's owner archives it (`stopChat()`) or closes its task, or when the workspace that made the save is deleted (`deleteSessionSnapshotState()`). The VM agent reports which parts came back in `restoredParts`; an agent that does not is treated as if files may be missing. The `recover_saved_files` MCP tool (`apps/api/src/routes/mcp/kept-save-tools.ts`) sends the save to the chat's current workspace through the existing file-upload endpoint and never returns a storage key or URL.
 
+An expired save can also outlive a chat that woke and then ended before sleeping again.
+`purgeFinishedSnapshotCandidates()` (`apps/api/src/scheduled/finished-session-snapshot-purge.ts`)
+removes that storage without ending a chat or destroying a container. Its selection, claim and
+final deletion require terminal chat evidence, no non-deleted workspace through the current
+chat binding, saved workspace, recovery workspace or session summary, no live linked task, and
+no sleep or wake in progress. A save changed by a capture or wake wins the compare-and-set;
+recent capture progress defers cleanup for the larger of `SESSION_SLEEP_CLAIM_LEASE_MS` and
+`SESSION_SNAPSHOT_UPLOAD_URL_TTL_SECONDS`. Unknown or contradictory states keep the save.
+Unfinished capture generations are held for reconciliation regardless of age. The final D1 batch transfers the completed save’s immutable object keys
+to `session_snapshot_purge_objects` while deleting the snapshot. `purgeSnapshotObjectIntents()`
+(`scheduled/session-snapshot-purge-objects.ts`) claims bounded cleanup work, checks `isSaveKept()`
+for the generation, and retains the intent across interruption or object-store failure.
+It removes the intent only after successful object deletion or confirmed kept-save ownership;
+no successor capture can overwrite that cleanup record. Failed cleanup retries after the
+existing sleep claim lease.
+`runSessionSnapshotPurge()` shares its batch between sleeping and finished chats, reserves half
+for each when both have work, and lends unused capacity to the other. The operational cron
+records the new class in `sessionSnapshotFinishedPurgeDeleted` (`scheduled/handler.ts`). It also records unfinished-capture holds in `sessionSnapshotPurgeHeldCaptures` and nonterminal, unknown or contradictory lifecycle holds in `sessionSnapshotPurgeHeldState`.
+
 Task completion can occur before the final answer finishes streaming. Working activity reports retain the completion sleep intent while releasing any preparing claim. Terminal-session ledger cleanup independently protects the finishing response for the configured `SESSION_SLEEP_AFTER_MS` interval from completion (falling back to the task update time for legacy records), then checks canonical prompt and background-work activity. The D1 session summary follows the authoritative ProjectData session status, so cleanup cannot mark a protected conversation stopped in the UI. Automatic sleep and teardown also measure a completed prompt’s stale interval from the later real-work or task-completion time; an old, long-running prompt cannot become immediately sleep-eligible while its final answer streams. A confirmed idle report still releases the teardown safety gate immediately. Stale activity and absent state expire through these existing bounded intervals. A turn on a still-running task that has persisted no message and made no harness progress for `operations.sessionStaleTurnNoWorkMinutes` (30 minutes by default) no longer blocks sleep either (`classifySessionIdleness()` in `apps/api/src/services/session-idleness.ts`, reason `prompt_turn_stale`), because the VM keeps re-reporting a turn that never returns and the stale-activity probe confirms it as open.
 
 The cleanup cron tears managed VMs down in two phases when the provider deletes through a long-running operation (GCP). The stopped/destroying handoff phases and stranded-node retirement send the delete after a write-ahead record on the node row, and the node stays `destroying`. The first phase of the next cron run, `sweepProviderDeletionConfirmations()` (`apps/api/src/scheduled/node-cleanup/handoff-phases.ts`), writes termination proof only when the provider's own record shows that exact instance deleted (`services/node-provider-deletion.ts`). See [Security](/docs/architecture/security/) for the proof rules.
