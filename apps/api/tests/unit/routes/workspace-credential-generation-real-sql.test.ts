@@ -348,6 +348,51 @@ describe('workspace credential generation across VM restart and rebuild — real
     });
   });
 
+  // null: a runtime from before the column existed; its token and its row have no generation.
+  describe.each(['generation-a', null])('a failure report of generation %s', (generation) => {
+    async function report(replacedWhileRead: boolean): Promise<Response> {
+      sqlite
+        .prepare("UPDATE workspaces SET status = 'creating', callback_generation = ? WHERE id = ?")
+        .run(generation, WORKSPACE_ID);
+      const token = await signCallbackToken(WORKSPACE_ID, env, { callbackGeneration: generation });
+      const body = new ReadableStream<Uint8Array>(
+        {
+          async pull(controller) {
+            if (replacedWhileRead) {
+              await stopIncarnationA();
+              expect((await request('/restart')).status).toBe(200);
+            }
+            controller.enqueue(new TextEncoder().encode('{"errorMessage":"late"}'));
+            controller.close();
+          },
+        },
+        { highWaterMark: 0 }
+      );
+      return app.request(
+        `/api/workspaces/${WORKSPACE_ID}/provisioning-failed`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body,
+          duplex: 'half',
+        } as RequestInit,
+        env
+      );
+    }
+
+    it('does not fail the workspace that B starts in while the report is read', async () => {
+      const response = await report(true);
+      expect(workspaceRow()).toMatchObject({ status: 'creating', errorMessage: null });
+      expect(response.status).toBe(410);
+    });
+
+    it('fails the workspace when its runtime is still the current one', async () => {
+      const response = await report(false);
+      expect(workspaceRow()).toMatchObject({ status: 'error', errorMessage: 'late' });
+      expect(response.status).toBe(200);
+    });
+  });
+
   it('until B starts, A keeps its lifecycle treatment: allowed cleanup callbacks still work', async () => {
     const tokenA = await signCallbackToken(WORKSPACE_ID, env, {
       callbackGeneration: 'generation-a',
