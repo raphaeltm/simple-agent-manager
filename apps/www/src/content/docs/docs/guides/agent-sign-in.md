@@ -116,9 +116,10 @@ Where to set the value:
   API Worker in Cloudflare. Staging-mode deployments and adopted installations preserve that
   Worker secret when no replacement is supplied. This is separate from the service's **Agents**
   trust, which authorizes deployments rather than application sign-in.
-- **SAM's GitHub Actions deployment:** add `AGENT_SIGN_IN_TRUST` as a secret of the GitHub
-  Environment you deploy (for example `staging`), then run the deployment. The deploy copies it
-  to the API Worker. Write the JSON on one line: GitHub masks multi-line secrets line by line.
+- **Legacy GitHub Actions deployments:** for an installation that still uses this path, add
+  `AGENT_SIGN_IN_TRUST` as a secret of its GitHub Environment, then run that installation's
+  deployment. Staging installations use the installation-service path above. The legacy deploy
+  copies the value to the API Worker. Write the JSON on one line: GitHub masks multi-line secrets line by line.
   Ordinary fresh deployments without preservation remove an unspecified Worker value. Secondary
   deployments that preserve owner-set trust require deleting the Worker secret to revoke it.
 - **Local development:** add it to `apps/api/.dev.vars`.

@@ -61,11 +61,9 @@ domains belong in this task, commits or the PR.
 - [x] Run focused tests, relevant quality gates and local specialist reviews.
 - [x] Open one support PR, with all pending owner/runtime gates accurately recorded (#3390).
 
-Remaining work includes integration of the predecessor PRs, final CI and the explicit owner/runtime
-gates. No real third service has been registered yet, no staging settings have changed, and no
-test resources exist.
-Workload-identity smoke from #3389 is merged into this branch through main. The remaining proof
-tooling integration (#3388), actual owner-provisioned third service and runtime gates are pending.
+Remaining work includes final CI and the explicit owner/runtime gates. No real third service has
+been registered yet, no staging settings have changed, and no test resources exist. Workload-identity
+smoke from #3389 and proof tooling from #3388 are integrated through normal merges of main.
 
 Sonar identified the existing receipt gate's multi-line fenced-code regex as a backtracking
 performance issue. The proof PR's owner handed that line to this PR. Replace it with a single
@@ -85,6 +83,9 @@ unclosed, mismatched and trailing-text closer controls reject example-only evide
 - After integrating main with #3389: engine 94 passed, service CLI 23 passed, and all eight native
   smoke-auth cases passed. The other quality suites passed with one existing skip; deploy typecheck,
   instruction context budget and runtime-state checks passed. The merge required no manual resolution.
+- After integrating #3388: 149 proof, receipt and CI-classifier checks passed with one existing skip;
+  ESLint, instruction context budget and runtime-state checks passed. Manual resolutions preserve
+  the upstream proof/reuse rules, registry-derived names and linear fence handling.
 - Deployment hardening: 73 passed, including the real shell trust preservation/deletion controls.
 - The new fresh-staging trust regression failed before the fix. The third-name video scenario
   failed with each original two-name consumer separately, then passed with the changes restored.
