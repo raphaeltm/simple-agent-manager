@@ -103,15 +103,15 @@ func TestSamToolsProxy_InstantInternalAddressReachesTheAgentWithoutAToken(t *tes
 	}
 }
 
-// The exemption is added to what the agent would have had, and names only the address the agent calls:
-// the internal host in an Instant chat, loopback for a loopback stand-in entry (own Linux).
-func TestSamToolsProxy_HostExemptionKeepsConfiguredOnesAndNamesTheCalledHost(t *testing.T) {
+// The exemption is added to what the agent would have had, and only for the internal address: a
+// loopback stand-in entry (own Linux) changes nothing.
+func TestSamToolsProxy_HostExemptionKeepsConfiguredOnesAndIsInstantOnly(t *testing.T) {
 	loopback := "http://127.0.0.1:41234/mcp"
 	for name, tc := range map[string]struct{ url, upper, lower, project, want string }{
 		"adds to both spellings":   {instantSamToolsURL, "a.example", "b.example, a.example", "", "a.example,b.example," + SamToolsInternalHost},
 		"project's own value wins": {instantSamToolsURL, "a.example", "b.example", "c.example", "c.example,b.example," + SamToolsInternalHost},
 		"wildcard stays alone":     {instantSamToolsURL, "*", "", "", "*"},
-		"loopback entry":           {loopback, "a.example", "", "", "a.example,127.0.0.1,localhost"},
+		"loopback entry":           {loopback, "a.example", "", "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("NO_PROXY", tc.upper)
