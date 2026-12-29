@@ -23,7 +23,8 @@ vi.mock('drizzle-orm/d1', () => ({
   drizzle: vi.fn(() => dispatchTaskMocks.db),
 }));
 
-vi.mock('../../../src/services/agent-profiles', () => ({
+vi.mock('../../../src/services/agent-profiles', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/services/agent-profiles')>()),
   resolveAgentProfile: dispatchTaskMocks.resolveAgentProfile,
 }));
 

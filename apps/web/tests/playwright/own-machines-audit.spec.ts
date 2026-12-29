@@ -5,7 +5,7 @@
  */
 import { createHash, createHmac, createPublicKey, verify } from 'node:crypto';
 
-import { expect, type Page, type Route, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 
 import {
   assertNoClippedOverflow,
@@ -14,58 +14,18 @@ import {
   screenshot,
   seedTheme,
 } from './audit-helpers';
-import { makeNode, makeSession, NOW, setupApiMocks } from './nodes-usage-fixtures';
+import { makeNode, makeSession, NOW } from './nodes-usage-fixtures';
+import {
+  LONG_PROJECT,
+  machine,
+  offline,
+  oldDocker,
+  ownNode,
+  setup,
+  toolUpdate,
+} from './own-machines-fixtures';
 
 const LONG_NAME = 'the-old-workstation-under-the-desk-in-the-back-office-of-floor-3';
-const LONG_PROJECT =
-  'Customer portal rewrite with a very long project name that nobody shortened in time';
-const COMMAND =
-  '{ echo SAM_JOIN_CODE=smj_EXAMPLEexampleEXAMPLEexampleEXAMPLEexample; curl -fsSL https://api.sam.example.com/api/machines/install.sh; } | sudo sh';
-
-const ownNode = (overrides: Record<string, unknown> = {}) =>
-  makeNode({
-    id: 'node-own',
-    name: 'Office workstation',
-    nodeClass: 'user-owned',
-    cloudProvider: null,
-    vmLocation: 'own-machine',
-    providerInstanceType: null,
-    providerInstanceVcpuCount: null,
-    providerInstanceMemoryMb: null,
-    providerInstanceDiskGb: null,
-    providerInstancePriceDisplay: null,
-    observedProviderInstanceVcpuCount: 12,
-    observedProviderInstanceMemoryMb: 65536,
-    observedProviderInstanceDiskGb: 931,
-    ipAddress: null,
-    ...overrides,
-  });
-
-const machine = (overrides: Record<string, unknown> = {}) => ({
-  id: 'join-own',
-  nodeId: 'node-own',
-  name: 'Office workstation',
-  poolScope: 'user',
-  projectId: null,
-  projectName: null,
-  codeExpiresAt: null,
-  status: 'running',
-  healthStatus: 'healthy',
-  lastHeartbeatAt: new Date(NOW - 20_000).toISOString(),
-  agentVersion: 'v1',
-  os: 'linux',
-  arch: 'amd64',
-  ...overrides,
-});
-
-const offline = {
-  healthStatus: 'unhealthy',
-  lastHeartbeatAt: new Date(NOW - 3 * 3_600_000).toISOString(),
-};
-
-const oldDocker = {
-  tools: [{ id: 'docker', version: '27.3.1', latest: '29.1.2', old: true, canUpdate: true }],
-};
 const LOCK_CODE = '0123456789ABCDEF';
 const lockSetupId = createHmac('sha256', LOCK_CODE).update('sam-machine-lock-id-v1').digest('hex');
 /** What SAM shows of it. */
@@ -91,136 +51,6 @@ async function addAuthenticator(page: Page): Promise<void> {
       automaticPresenceSimulation: true,
     },
   });
-}
-
-const toolUpdate = (overrides: Record<string, unknown> = {}) => ({
-  id: 'u-1',
-  tool: 'docker',
-  status: 'succeeded',
-  fromVersion: '27.3.1',
-  toVersion: null,
-  problem: null,
-  packages: [],
-  requestedAt: new Date(NOW - 60_000).toISOString(),
-  finishedAt: null,
-  ...overrides,
-});
-
-interface Server {
-  nodes: unknown[];
-  sessions: unknown[];
-  machines: unknown[];
-  registrationEnabled: boolean;
-  toolUpdates: Record<string, unknown>;
-  poolProjects: { id: string; name: string }[];
-  effectiveScope: string;
-  createError?: string;
-  codeSeconds?: number;
-  /** The person used their second factor just now. */
-  proved?: boolean;
-  created: unknown[];
-  changed: unknown[];
-  removed: string[];
-}
-
-async function setup(page: Page, overrides: Partial<Server> = {}): Promise<Server> {
-  const server: Server = {
-    nodes: [],
-    sessions: [makeSession({ nodeId: 'node-own', workspaceId: 'ws-1' })],
-    machines: [],
-    registrationEnabled: true,
-    toolUpdates: { enabled: true, secondFactor: true, waitHours: 24, waitUntil: null },
-    poolProjects: [
-      { id: 'proj-web', name: 'Website' },
-      { id: 'proj-long', name: LONG_PROJECT },
-    ],
-    effectiveScope: 'user',
-    created: [],
-    changed: [],
-    removed: [],
-    ...overrides,
-  };
-  await page.addInitScript(() => {
-    window.localStorage.setItem('sam-onboarding-wizard-dismissed-user-1', 'true');
-  });
-  await setupApiMocks(page, { sessions: server.sessions });
-  const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, json: body });
-  await page.route('**/api/nodes', (route) => json(route, server.nodes));
-  await page.route('**/api/workspaces**', (route) => json(route, []));
-  await page.route('**/api/nodes/node-own**', (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (route.request().method() === 'DELETE') {
-      server.removed.push(path);
-      server.nodes = [];
-      server.machines = [];
-      return json(route, { success: true });
-    }
-    if (path.endsWith('/logs/stream')) return route.abort();
-    if (path.endsWith('/logs')) return json(route, { entries: [], nextCursor: null });
-    if (path.endsWith('/events')) return json(route, { events: [], nextCursor: null });
-    if (path.endsWith('/system-info')) return json(route, { message: 'Unreachable' }, 502);
-    return json(route, server.nodes[0]);
-  });
-  await page.route('**/api/capacity-pools/defaults', (route) =>
-    json(route, {
-      effective: null,
-      defaults: [],
-      policyMutationSupported: true,
-      effectiveSummary: {
-        scope: server.effectiveScope,
-        state: 'configured-ready',
-        strategy: 'pack',
-        exhaustionPolicy: 'fail',
-        availableCandidateCount: 1,
-        nativeOfferings: [],
-      },
-    })
-  );
-  await page.route('**/api/two-factor/challenge', (route) =>
-    json(route, { pending: false, methods: { totp: true, passkey: true, recoveryCode: true } })
-  );
-  await page.route('**/api/two-factor/verify/totp', (route) => {
-    server.proved = true;
-    return json(route, { success: true });
-  });
-  await page.route('**/api/machines**', (route) => {
-    const method = route.request().method();
-    if (method === 'PATCH') {
-      server.changed.push(route.request().postDataJSON());
-      return json(route, { success: true });
-    }
-    if (method === 'POST' && route.request().url().endsWith('/tool-updates')) {
-      if (!server.proved) {
-        const error = 'SECOND_FACTOR_STEP_UP_REQUIRED';
-        return json(route, { error, message: 'Verify your second factor again' }, 403);
-      }
-      server.machines = [
-        machine({ ...oldDocker, toolUpdate: toolUpdate({ status: 'requested' }) }),
-      ];
-      return json(route, { id: 'u-1' }, 202);
-    }
-    if (method === 'POST') {
-      if (server.createError) {
-        return json(route, { error: 'RATE_LIMITED', message: server.createError }, 429);
-      }
-      const body = route.request().postDataJSON() as { name: string };
-      server.created.push(body);
-      server.machines = [
-        machine({ id: 'join-new', nodeId: null, name: body.name, status: null, ...offline }),
-        ...server.machines,
-      ];
-      const expiresAt = new Date(Date.now() + (server.codeSeconds ?? 3600) * 1000).toISOString();
-      return json(route, { id: 'join-new', code: 'x', expiresAt, command: COMMAND }, 201);
-    }
-    return json(route, {
-      machines: server.machines,
-      toolUpdates: server.toolUpdates,
-      registrationEnabled: server.registrationEnabled,
-      maxMachines: 5,
-      poolProjects: server.poolProjects,
-    });
-  });
-  return server;
 }
 
 async function check(page: Page, name: string) {
@@ -354,7 +184,8 @@ for (const viewport of [
     for (const theme of ['dark', 'light'] as const) {
       test(`what its chats use: measured, partly and not yet (${theme})`, async ({ page }) => {
         await seedTheme(page, theme);
-        const collectedAt = new Date(NOW - 20_000).toISOString();
+        // Not NOW, which is when this worker started: the app drops readings after three minutes.
+        const collectedAt = new Date(Date.now() - 20_000).toISOString();
         const chat = (nodeId: string, workspaceId: string, measured: boolean, title: string) =>
           makeSession({
             nodeId,
@@ -366,6 +197,7 @@ for (const viewport of [
               : { series: { start: [], cpuMillis: [], memoryBytes: [] }, historyEndsAt: null }),
           });
         const reports = (...workspaceIds: string[]) => ({
+          lastHeartbeatAt: collectedAt,
           lastMetrics: {
             cpuLoadAvg1: 2.1,
             memoryPercent: 34,

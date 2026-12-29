@@ -1,5 +1,9 @@
 # A message sent while an Instant chat recovers is refused as a dead target
 
+> **Status 2026-12-29:** the refused message is fixed by PR #3362
+> (`tasks/archive/2026-12-29-instant-recovery-message-delivery.md`). Still open: the last section, a
+> recovered chat that is stopped keeps its container slot for minutes.
+
 ## Problem
 
 When an Instant container ends unexpectedly, or a slow request is taken for a lost one, the chat goes

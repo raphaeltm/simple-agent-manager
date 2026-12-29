@@ -127,7 +127,8 @@ agent receives only a token-less local address.
 - [x] sleep + wake under a running chat -> next SAM tools call works unattended
 - [x] container replacement -> next call works. Shown through the resume route the web app uses, not
       unattended: a prompt sent straight after a crash is refused by the known fault on main
-      (`tasks/backlog/2026-12-29-instant-recovery-refuses-prompts-as-dead-target.md`).
+      (`tasks/backlog/2026-12-29-instant-recovery-refuses-prompts-as-dead-target.md`). PR #3362 has since
+      fixed that on main and is merged here; the PR body has the live result with a prompt straight after.
 - [x] Durable Object rebuild while the container runs -> next call works
 - [x] webhook-claim path works under the same address. Shown: SAM itself answered for an unknown claim
       id, so the path and the sign-in work. No real claim was redeemed.
@@ -236,7 +237,7 @@ Notes:
     the other chat's id was still refused (404) and an unregistered host still failed (`ENOTFOUND`).
   - Container ended on purpose, then a prompt at once: refused as `dead_target` before it reached the
     container. That is the known fault on main
-    (`tasks/backlog/2026-12-29-instant-recovery-refuses-prompts-as-dead-target.md`), not fixed here.
+    (`tasks/backlog/2026-12-29-instant-recovery-refuses-prompts-as-dead-target.md`), not fixed here. Main fixed it later in PR #3362.
   - Container ended on purpose, then the resume route the web app uses, then a prompt: resume answered 200
     after 11 s, the container was a new one, its own SAM tools call answered 200, and SAM
     answered on the claim path.
@@ -245,3 +246,4 @@ Notes:
     It is repeated with at most one call a second for each chat.
   - Still to do when this file was archived: the benchmark, and the same checks on the PR's last commit.
     Their results are in the PR body and on the idea.
+  - Found then: `tasks/backlog/2026-12-29-finished-background-command-keeps-instant-chat-awake.md`.
