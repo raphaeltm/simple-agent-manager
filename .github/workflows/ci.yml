@@ -1516,6 +1516,18 @@ jobs:
           SAM_CODEX_ACP_ADAPTER="$(command -v codex-acp)" SAM_CODEX_CLI="$(command -v codex)" \
             go test -race -count=1 -v ./internal/acp -run 'TestShippedClaude|TestShippedCLIs|TestShippedCodexAdapterUses'
 
+      # The agent ships a darwin/arm64 binary for Mac nodes, but every test above runs on Linux,
+      # so a darwin-only compile error in a test file went unseen until 2026-12-29. Vet covers
+      # test files too. Last, so a failure here never skips a test step; it runs after an earlier
+      # failure as well. About 22 s from a cold cache on 8 cores (measured 2026-12-29).
+      - name: Vet VM Agent for darwin/arm64
+        if: ${{ !cancelled() }}
+        working-directory: packages/vm-agent
+        env:
+          GOOS: darwin
+          GOARCH: arm64
+        run: go vet ./...
+
   vm-agent-reproducible-build:
     name: VM Agent Reproducible Build
     needs: [changes]
