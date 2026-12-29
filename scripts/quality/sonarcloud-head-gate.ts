@@ -41,9 +41,10 @@ export type SonarState =
 
 /**
  * Classify the check runs on one commit. Only runs created by the SonarCloud app, with
- * the SonarCloud check name, on the exact head SHA count. The newest run that reached a
- * verdict (success or failure) decides; a newer run without one (cancelled, still
- * running) cannot hide a completed failure. With no verdict at all, the newest run does.
+ * the SonarCloud check name, on the exact head SHA count. The newest run decides, with
+ * one exception: when the newest run that reached a verdict failed, a newer run without a
+ * verdict (cancelled, still running) cannot hide that failure. A success never outranks a
+ * newer run: a re-analysis still running, or one that ended without a verdict, is not green.
  */
 export function classifySonarRuns(
   runs: readonly CheckRun[],
@@ -63,11 +64,11 @@ export function classifySonarRuns(
     (run) =>
       run.status === 'completed' && (run.conclusion === 'success' || run.conclusion === 'failure')
   );
-  if (verdict)
-    return { kind: verdict.conclusion === 'success' ? 'success' : 'failure', run: verdict };
+  if (verdict?.conclusion === 'failure') return { kind: 'failure', run: verdict };
   const run = newestFirst[0];
   if (!run) return { kind: 'missing' };
   if (run.status !== 'completed') return { kind: 'pending', run };
+  if (run.conclusion === 'success') return { kind: 'success', run };
   return { kind: 'not-green', run };
 }
 

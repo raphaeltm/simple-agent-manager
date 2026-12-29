@@ -74,6 +74,21 @@ describe('the 2026-12-29 incident: a red SonarCloud result on the head', () => {
     expect((await runGate({ runs: noVerdict })).state?.kind).toBe('pending');
   });
 
+  it('an older success does not outrank a newer run without a verdict', async () => {
+    for (const [newer, kind] of [
+      [runningRun({ id: 101 }), 'pending'],
+      [sonarRun({ id: 101, conclusion: 'cancelled' }), 'not-green'],
+    ] as const) {
+      const result = await runGate({ runs: [sonarRun({ id: 100 }), newer] });
+      expect(result.state?.kind).toBe(kind);
+      expect(result.exitCode).toBe(1);
+    }
+    // Control: once the re-analysis succeeds, the head is green.
+    expect((await runGate({ runs: [sonarRun({ id: 100 }), sonarRun({ id: 101 })] })).exitCode).toBe(
+      0
+    );
+  });
+
   it('prints the exact command that re-runs this job', async () => {
     const result = await runGate({ runs: [failedRun()] });
     expect(result.output).toContain(`gh run rerun 42 --job ${JOB_ID}`);

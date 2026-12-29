@@ -112,6 +112,43 @@ describe('who may write an exception', () => {
   });
 });
 
+describe('one unreadable author does not cost the other comments', () => {
+  it('a newer comment whose author cannot be read is ignored; an older valid one still counts', async () => {
+    const stranger = comment({
+      login: 'stranger',
+      body: neverRan(),
+      createdAt: '2026-12-29T11:30:00Z',
+    });
+    const result = await runGate(
+      skipped([comment({ ...SAM, body: neverRan() }), stranger], {
+        unreadablePermissions: ['stranger'],
+      }),
+      {},
+      LATE
+    );
+    accepted(result);
+    expect(result.output).toContain("its author's permission could not be read");
+  });
+
+  it('reads each author once, and only for comments that name the head', async () => {
+    const many = Array.from({ length: 5 }, (_, i) =>
+      comment({ login: 'dev', body: neverRan(), createdAt: `2026-12-29T11:1${i}:00Z` })
+    );
+    const elsewhere = comment({
+      login: 'other',
+      body: neverRan('b'.repeat(40)),
+      createdAt: '2026-12-29T11:20:00Z',
+    });
+    const result = await runGate(
+      skipped([...many, elsewhere], { permissions: { dev: 'read', other: 'admin' } }),
+      {},
+      LATE
+    );
+    const reads = result.calls.filter((call) => call.includes('/permission'));
+    expect(reads).toEqual([expect.stringContaining('/collaborators/dev/permission')]);
+  });
+});
+
 describe('an exception belongs to one head commit', () => {
   it('a comment naming the previous head does not count after a push', async () => {
     const result = await runGate(skipped([comment({ ...SAM, body: neverRan(OLDER) })]), {}, LATE);
@@ -179,10 +216,18 @@ describe('an exception belongs to one head commit', () => {
   it('parses a hostile comment from anyone in linear time', async () => {
     const hostile = `SonarCloud exception: ${' '.repeat(60_000)}x\nCommit:${' '.repeat(60_000)}x`;
     const keyed = `a:${' '.repeat(60_000)}b${' '.repeat(60_000)}\na${' '.repeat(60_000)}b\n${'a, '.repeat(30_000)}`;
+    // Each of these took seconds on a backtracking parser (7.8 s and 3.6 s once each).
+    const sp = ' '.repeat(60_000);
+    const shapes = [
+      `${hostile}\n${keyed}`,
+      hostile,
+      `SonarCloud exception: a${sp}b`,
+      `SonarCloud exception: never ran\na: b${sp}c`,
+    ];
     const comments = Array.from({ length: 20 }, (_, i) =>
       comment({
         login: 'stranger',
-        body: i % 2 ? hostile : `${hostile}\n${keyed}`,
+        body: shapes[i % shapes.length]!,
         createdAt: `2026-12-29T11:${String(i).padStart(2, '0')}:00Z`,
       })
     );
@@ -251,6 +296,19 @@ describe('"never ran": SonarCloud had its chance and posted nothing', () => {
       'too early: SonarCloud has had 1 of the 20 minutes'
     );
     accepted(await runGate(cancelled('2026-12-29T11:40:00Z'), {}, LATE));
+  });
+
+  it('is refused when the run start time cannot be read', async () => {
+    const garbled = { runs: [runningRun({ started_at: 'garbage' })], comments: sam };
+    ignoredBecause(await runGate(garbled, {}, LATE), 'cannot read the time garbage');
+    // Control: the same run with a readable start time is accepted after the window.
+    accepted(
+      await runGate(
+        { runs: [runningRun({ started_at: '2026-12-29T11:00:00Z' })], comments: sam },
+        {},
+        LATE
+      )
+    );
   });
 
   it('a cancelled re-run does not hide an earlier failed result on the same head', async () => {
@@ -323,10 +381,38 @@ describe('"finding incorrect": every failed condition and finding needs its own 
     ignoredBecause(await runGate(securityRed([COND, partial])), 'ISSUE-TWO');
   });
 
+  it('a failed condition needs a line of its own, not one shared with its findings', async () => {
+    const blanket =
+      'new_security_rating, ISSUE-ONE, ISSUE-TWO: all of these are false positives, ignore them';
+    ignoredBecause(
+      await runGate(securityRed([blanket])),
+      'a failed condition needs a line of its own, not shared with other keys: new_security_rating'
+    );
+    // Control: the same keys, the condition on its own line and the findings sharing one.
+    const findings =
+      'ISSUE-ONE, ISSUE-TWO: both are the same generated fixture table, copied twice';
+    accepted(await runGate(securityRed([COND, findings])));
+  });
+
+  it('a word of prose repeated before a colon is not a repeated key', async () => {
+    const notes = ['Note: the two findings come from one vendored table', 'Note: see the PR body'];
+    accepted(await runGate(securityRed([COND, ISSUE1, ISSUE2, ...notes])));
+  });
+
   it('a line names keys only when every name before its colon is a key', async () => {
-    const prose =
-      'ISSUE-TWO, and the other one: both come from one generated fixture table';
+    const prose = 'ISSUE-TWO, and the other one: both come from one generated fixture table';
     ignoredBecause(await runGate(securityRed([COND, ISSUE1, prose])), 'ISSUE-TWO');
+  });
+
+  it('a key is followed by a colon and a space; "KEY:reason" does not name it', async () => {
+    const unspaced = 'ISSUE-TWO:the file mode is 0600 and set by umask before this call';
+    ignoredBecause(await runGate(securityRed([COND, ISSUE1, unspaced])), 'ISSUE-TWO');
+    // Control: the same line with the space names the key.
+    accepted(await runGate(securityRed([COND, ISSUE1, unspaced.replace(':', ': ')])));
+  });
+
+  it('a bulleted line names its keys like a plain one', async () => {
+    accepted(await runGate(securityRed([`- ${COND}`, `* ${ISSUE1}`, `- ${ISSUE2}`])));
   });
 
   it('a link in the comment is not read as a line naming a key', async () => {
@@ -381,10 +467,7 @@ describe('"finding incorrect": every failed condition and finding needs its own 
 
   it('a blanket line about the condition alone does not pass', async () => {
     const result = await runGate(securityRed([COND]));
-    ignoredBecause(
-      result,
-      'ISSUE-ONE (rule go:S5542), ISSUE-TWO (rule go:S2612)'
-    );
+    ignoredBecause(result, 'ISSUE-ONE (rule go:S5542), ISSUE-TWO (rule go:S2612)');
   });
 
   it('every failed condition is named, findings alone do not pass', async () => {
@@ -392,19 +475,13 @@ describe('"finding incorrect": every failed condition and finding needs its own 
   });
 
   it('a reason shorter than the minimum does not count', async () => {
-    const result = await runGate(
-      securityRed([COND, ISSUE1, 'ISSUE-TWO: false positive'])
-    );
+    const result = await runGate(securityRed([COND, ISSUE1, 'ISSUE-TWO: false positive']));
     ignoredBecause(result, 'ISSUE-TWO');
   });
 
   it('the same reason copied to every line does not pass', async () => {
     const same = 'these are all false positives in generated test fixture code';
-    const lines = [
-      `new_security_rating: ${same}`,
-      `ISSUE-ONE: ${same}`,
-      `ISSUE-TWO: ${same}`,
-    ];
+    const lines = [`new_security_rating: ${same}`, `ISSUE-ONE: ${same}`, `ISSUE-TWO: ${same}`];
     ignoredBecause(await runGate(securityRed(lines)), 'same reason');
   });
 

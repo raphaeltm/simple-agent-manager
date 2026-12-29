@@ -14,8 +14,8 @@
  *     SonarCloud exception: finding incorrect
  *     Commit: <the full 40-character head SHA>
  *     new_security_rating: <why the failed condition is wrong>
- *     AaLARsj01zgZ-uHyrrEe: <why this finding is wrong>     (each issue key on one line;
- *     AaLARs2y1zgZ-uHyrrEf, AaLARs3a1zgZ-uHyrrEg: <one cause>  several may share a line)
+ *     <issue key>: <why this finding is wrong>              (each issue key on one line;
+ *     <issue key>, <issue key>: <one cause>                 several may share a line)
  *
  * What the job checks mechanically: who wrote it, that nobody else edited it, that it
  * names the exact head, that its case matches SonarCloud's live state, the measured wait
@@ -61,10 +61,13 @@ export interface ParsedException {
   /**
    * Keyed reasons for the "finding incorrect" case: `key -> { reason, line }`. One line
    * may name several keys (`KEY1, KEY2: reason`) when one cause explains them; `line`
-   * identifies it, so the shared reason counts once.
+   * identifies it, so the shared reason counts once; `shared` marks a line naming several.
    */
-  keyed: Map<string, { reason: string; line: number }>;
-  /** Keys named on more than one line. Each key must appear exactly once. */
+  keyed: Map<string, { reason: string; line: number; shared: boolean }>;
+  /**
+   * Names written on more than one line. Only the keys SonarCloud reports must appear once;
+   * a repeated word of prose ("Note:") is not one of them.
+   */
   repeated: string[];
 }
 
@@ -88,7 +91,7 @@ export function parseExceptionComment(body: string): ParsedException | null {
   if (caseText === null) return null;
   let commit: string | null = null;
   let reason: string | null = null;
-  const keyed = new Map<string, { reason: string; line: number }>();
+  const keyed = new Map<string, { reason: string; line: number; shared: boolean }>();
   const repeated: string[] = [];
   for (const [index, raw] of lines.slice(first + 1).entries()) {
     const line = raw.trim();
@@ -107,7 +110,7 @@ export function parseExceptionComment(body: string): ParsedException | null {
     if (entry.keys.some((key) => RESERVED_KEYS.has(key.toLowerCase()))) continue;
     for (const key of entry.keys) {
       if (keyed.has(key)) repeated.push(key);
-      else keyed.set(key, { reason: entry.reason, line: index });
+      else keyed.set(key, { reason: entry.reason, line: index, shared: entry.keys.length > 1 });
     }
   }
   return {
@@ -244,8 +247,23 @@ async function findingIncorrectProblem(
   }
   if (report.conditions.length === 0) return 'SonarCloud lists no failed condition for this PR';
 
-  if (parsed.repeated.length > 0) {
-    return `each key must appear on one line only; named again: ${[...new Set(parsed.repeated)].slice(0, 10).join(', ')}`;
+  const reported = new Set(
+    report.conditions.flatMap((condition) => [
+      condition.metricKey,
+      ...(condition.findings ?? []).map((finding) => finding.key),
+    ])
+  );
+  const repeated = [...new Set(parsed.repeated.filter((key) => reported.has(key)))];
+  if (repeated.length > 0) {
+    return `each key must appear on one line only; named again: ${repeated.slice(0, 10).join(', ')}`;
+  }
+  // A condition's line is about the condition: findings with one cause may share a line,
+  // but a condition named beside other keys would let one sentence cover everything.
+  const sharedConditions = report.conditions
+    .map((condition) => condition.metricKey)
+    .filter((key) => parsed.keyed.get(key)?.shared);
+  if (sharedConditions.length > 0) {
+    return `a failed condition needs a line of its own, not shared with other keys: ${sharedConditions.slice(0, 10).join(', ')}`;
   }
   const missing: string[] = [];
   /** Reasons by line: a line naming several keys gives one reason, counted once. */
@@ -293,6 +311,18 @@ export async function evaluateException(
   context: ExceptionContext
 ): Promise<ExceptionEvaluation> {
   const ignored: ExceptionEvaluation['ignored'] = [];
+  // One permission read per author, however many comments they wrote.
+  const permissions = new Map<string, ReturnType<ExceptionContext['permissionOf']>>();
+  const readPermission = context.permissionOf;
+  const permissionOf: ExceptionContext['permissionOf'] = (login) => {
+    let permission = permissions.get(login);
+    if (!permission) {
+      permission = readPermission(login);
+      permissions.set(login, permission);
+    }
+    return permission;
+  };
+  context = { ...context, permissionOf };
   const ordered = [...comments].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   for (const comment of ordered) {
     const parsed = parseExceptionComment(comment.body);
@@ -323,13 +353,21 @@ async function commentProblem(
   context: ExceptionContext
 ): Promise<string | null> {
   if (comment.isMinimized) return 'the comment is hidden';
-  const author = await authorProblem(comment, context);
-  if (author) return author;
+  // The commit first: it costs no API call, so a stranger's comment for another head
+  // spends none of them.
   if (parsed.commit !== context.headSha) {
     return parsed.commit
       ? `it names commit ${parsed.commit}, not the head ${context.headSha}`
       : 'it has no `Commit: <full head SHA>` line';
   }
+  let author: string | null;
+  try {
+    author = await authorProblem(comment, context);
+  } catch (error) {
+    // One unreadable author refuses that comment only, never the other comments.
+    return `its author's permission could not be read (${error instanceof Error ? error.message : String(error)})`;
+  }
+  if (author) return author;
   if (parsed.caseText === 'never ran') return neverRanProblem(parsed, context);
   if (parsed.caseText === 'finding incorrect') return findingIncorrectProblem(parsed, context);
   return 'its case must be "never ran" or "finding incorrect"';

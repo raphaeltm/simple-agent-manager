@@ -109,7 +109,8 @@ Boundary guidance and sanctioned Valibot patterns are in
 Analysis, a GitHub App (`sonarqubecloud`, app id 12526) that posts the check run `SonarCloud Code
 Analysis`; no workflow produced it before, so a red or absent result never failed CI. The job runs
 on ready PRs after every other job except PR Evidence (the gate's `needs`, minus itself; the gate
-depends on it), reads the newest run from that app on `github.event.pull_request.head.sha` once,
+depends on it), reads that app's runs on `github.event.pull_request.head.sha` once (the newest
+decides; a newer run without a verdict cannot hide a failure),
 and never waits for SonarCloud on a runner. The retry is re-running this one job: its summary
 prints `gh run rerun <run-id> --job <job-id>`, which re-runs the gate too (`--failed` re-runs it
 only when a job it depends on failed, not because it warned). Main pushes are not gated (`deploy.yml`: SonarCloud must not hold
@@ -119,7 +120,7 @@ back a release).
 | ---------------------------------------- | ---------------------------- | -------------------------------------------------------------- |
 | success                                  | none                         | passes                                                         |
 | failure (the newest run with a verdict)  | `SONARCLOUD_GATE_ON_FAILURE` | quality gate failed                                            |
-| another conclusion, no verdict on record | `SONARCLOUD_GATE_ON_FAILURE` | not success                                                    |
+| newest run cancelled, neutral, timed out | `SONARCLOUD_GATE_ON_FAILURE` | did not pass: its result is not success                        |
 | analysis still running                   | `SONARCLOUD_GATE_ON_FAILURE` | still analysing; re-run this job when it finishes              |
 | no run, under 20 min                     | `SONARCLOUD_GATE_ON_MISSING` | not started yet; re-run when it posts                          |
 | no run, 20+ min                          | `SONARCLOUD_GATE_ON_MISSING` | SonarCloud skipped this commit; not a finding against the code |
@@ -146,11 +147,12 @@ permission or an allowed app account (`SONARCLOUD_EXCEPTION_BOTS`, default `simp
 shared by every agent); nobody else edited it; it is not hidden; it names the exact head; "never
 ran" only when SonarCloud produced no verdict: no run 20 minutes after it could start, or a run
 without a result 20 minutes after that run started (a live result always wins); "finding
-incorrect" only on a failed result whose latest SonarCloud analysis is the head, with a line per
-failed condition and every finding, named once by issue or hotspot key (findings with one cause may share a line, `KEY1, KEY2: reason`), behind a rating or hotspot condition (read from
+incorrect" only on a failed result whose latest SonarCloud analysis is the head, with a line of its
+own per failed condition and a line for every finding, named once by issue or hotspot key (findings with one cause may share a line, `KEY1, KEY2: reason`), behind a rating or hotspot condition (read from
 SonarCloud's public API: `project_pull_requests/list`, `qualitygates/project_status`,
 `issues/search`, `hotspots/search`), each reason at least `SONARCLOUD_EXCEPTION_MIN_REASON_CHARS`
-(40) characters, no two lines alike. A condition whose findings the job cannot list is refused rather
+(40) characters ("never ran"'s `Reason:` too), no two lines alike. Prose lines are ignored; only the
+keys SonarCloud reports must appear exactly once. A condition whose findings the job cannot list is refused rather
 than accepted on one line: a metric that is neither mapped to findings nor a coverage or
 duplication metric, a failed rating with no open findings returned, or more than 500 findings.
 Comment lines are parsed in linear time, since anyone can comment. Only the newest 100 PR comments
@@ -175,10 +177,9 @@ Other overrides, all with code defaults: `SONARCLOUD_APP_ID`, `SONARCLOUD_APP_SL
 - Open ready PRs at the time: 6 success, 5 no result, 0 failure.
 
 Both switches ship as `report` (project policy f9ae7f88). Blocking on failure would have stopped
-14 of the last 100 merges, every one an instance of the incident class (a red result merged), but
-a review of the distinct findings behind those 14 judged most of them false positives or hardening
-already done, so most such blocks would end in a "finding incorrect" exception rather than a code
-change. Blocking on a missing result would stop about a quarter of pushes until a "never ran"
+14 of the last 100 merges, every one an instance of the incident class (a red result merged).
+Whether those findings were real was not measured, so how many such blocks would end in a code
+change rather than a "finding incorrect" exception is unknown. Blocking on a missing result would stop about a quarter of pushes until a "never ran"
 exception. Both are the owner's call (idea 01MB12PSTTZ6ZQ5RFVAN1V8SGY). Before blocking on a missing result, note the job has no repository
 guard: a fork without SonarCloud would see every ready PR as missing.
 

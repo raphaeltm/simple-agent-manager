@@ -113,6 +113,8 @@ export interface GitHubState {
   workflowRunCreatedAt?: string;
   comments?: ReturnType<typeof comment>[];
   permissions?: Record<string, string>;
+  /** Logins whose permission read fails with HTTP 500 on every attempt. */
+  unreadablePermissions?: string[];
   /** Number of initial check-run calls that fail with HTTP 502. */
   failingRunCalls?: number;
   /** The jobs listing of the workflow run fails. */
@@ -254,6 +256,7 @@ export function fakeServices(state: GitHubState) {
     const permission = /^\/repos\/o\/r\/collaborators\/([^/]+)\/permission$/.exec(url.pathname);
     if (permission?.[1]) {
       const login = decodeURIComponent(permission[1]);
+      if (state.unreadablePermissions?.includes(login)) return json({ message: 'boom' }, 500);
       return json({ permission: state.permissions?.[login] ?? 'none' });
     }
     return json({ message: 'not found' }, 404);

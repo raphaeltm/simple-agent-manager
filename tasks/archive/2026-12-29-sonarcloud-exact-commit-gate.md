@@ -52,7 +52,8 @@ Coordinator: task 01MAT689Y04HJPDHQ1PPS3RB9H. Do not merge without its OK.
   SonarCloud once, after the rest of the suite, and never sleeps on a runner (coordinator
   request: runners are congested). Re-running this one job is the retry.
 - Reads the check runs on `github.event.pull_request.head.sha` filtered to app id 12526 /
-  slug `sonarqubecloud` / the check name; the newest run decides.
+  slug `sonarqubecloud` / the check name; the newest run decides, except that a newer run
+  without a verdict cannot hide a failure (an older success never outranks a newer run).
 - Two switches in ci.yml: `SONARCLOUD_GATE_ON_FAILURE` (red, other non-success, still
   running) and `SONARCLOUD_GATE_ON_MISSING` (no run started) — `block`|`report`; anything else
   blocks. Shipped report-only pending Raphaël's call (coordinator is asking him: block on red,
@@ -80,7 +81,7 @@ Coordinator: task 01MAT689Y04HJPDHQ1PPS3RB9H. Do not merge without its OK.
 - [x] ci.yml job (needs = gate's needs) + gate `needs`
 - [x] Behavioral tests through the real entry point and fake GitHub and SonarCloud APIs
 - [x] Workflow simulator tests (ready PRs only; after the suite; gate fails when it fails)
-- [x] Discrimination: delete each guard once, confirm its test goes red (33 guards after the redesign)
+- [x] Discrimination: delete each guard once, confirm its test goes red (33 guards after the redesign, then 6 for the review fixes and 4 for the test review; each went red once)
 - [x] Staging reference + PR template + scripts/quality/README.md + /do merge step updated
 - [x] Findings reported to coordinator before any blocking switch
 - [x] Review round 2 (security, tests, task validation, docs, constitution) fixed: marker must be

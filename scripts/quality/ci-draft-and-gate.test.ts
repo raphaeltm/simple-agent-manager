@@ -478,6 +478,15 @@ describe('SonarCloud on PR head', () => {
     expect(['block', 'report']).toContain(step.env?.SONARCLOUD_GATE_ON_MISSING);
   });
 
+  it('installs without running any package lifecycle script', () => {
+    // The job holds a GitHub token; an install script of any dependency would run with it.
+    const installs = loadWorkflow().jobs[id]!.steps!.filter((s) =>
+      /\b(pnpm|npm) (install|ci)\b/.test(s.run ?? '')
+    );
+    expect(installs.length).toBeGreaterThan(0);
+    for (const step of installs) expect(step.run).toContain('--ignore-scripts');
+  });
+
   it('hands the script what it needs: the token, the PR clock, read-only permissions', () => {
     const job = loadWorkflow().jobs[id]!;
     const step = job.steps!.find((s) => s.run === 'pnpm quality:sonarcloud-head')!;
