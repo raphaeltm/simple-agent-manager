@@ -16,6 +16,8 @@ import {
 } from '@simple-agent-manager/shared';
 
 import type { ProjectEventChannelEnv } from '../../durable-objects/project-data/project-event-channels-config';
+import { AppError } from '../../middleware/error';
+import { parseTaskRunOverrides, type TaskRunOverrides } from '../../services/task-run-settings';
 import { INVALID_PARAMS, jsonRpcError, type JsonRpcResponse } from './_helpers';
 import { parseCoordinationChannelParam } from './dispatch-coordination-channel';
 import { parseDispatchRuntime } from './dispatch-instant';
@@ -31,6 +33,7 @@ interface DispatchTaskLimits {
 }
 
 export interface ParsedDispatchTaskParams {
+  runOverrides: TaskRunOverrides;
   description: string;
   vmSize?: VMSize;
   explicitRuntime?: AgentProfileRuntime;
@@ -57,6 +60,14 @@ export function parseDispatchTaskParams(
   limits: DispatchTaskLimits,
   env: ProjectEventChannelEnv = {}
 ): { parsed: ParsedDispatchTaskParams } | { error: JsonRpcResponse } {
+  let runOverrides: TaskRunOverrides;
+  try {
+    runOverrides = parseTaskRunOverrides(params);
+  } catch (error) {
+    if (error instanceof AppError)
+      return { error: jsonRpcError(requestId, INVALID_PARAMS, error.message) };
+    throw error;
+  }
   const description = typeof params.description === 'string' ? params.description.trim() : '';
   if (!description) {
     return {
@@ -257,6 +268,7 @@ export function parseDispatchTaskParams(
 
   return {
     parsed: {
+      runOverrides,
       description,
       vmSize,
       explicitRuntime,

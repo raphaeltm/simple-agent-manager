@@ -392,13 +392,13 @@ func TestSnapshotCaptureSkipsRegenerableHomeCaches(t *testing.T) {
 		".npm-global/lib/node_modules/@openai/codex/bin/codex": "agent cli",
 		".codex/cache/remote_plugin_catalog.json":              "catalog",
 		".local/share/uv/tools/ruff/bin/ruff":                  "tool",
-		".codex/sessions/2026/10/03/rollout.jsonl":             "conversation",
+		".codex/sessions/2026/10/03/rollout.jsonl":             "conversation\n",
 		".codex/plugins/cache/curated/skill/SKILL.md":          "plugin",
 		".gemini/antigravity/bin/webm_encoder":                 "helper",
 		".config/antigravity/plugin-secrets.json":              "secret",
 		".config/git/credentials":                              "synthetic-credential",
 		".config/git/ignore":                                   "*.log",
-		".gemini/antigravity-acp/conversations/agy.db":         "conversation",
+		".gemini/antigravity-acp/conversations/agy.db":         "conversation\n",
 	} {
 		path := filepath.Join(home, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -592,7 +592,7 @@ func TestHibernateSessionSnapshotCompletesWhenHomeOverflowsBudget(t *testing.T) 
 		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(name, []byte(strings.Repeat("r", 600)), 0o600); err != nil {
+		if err := os.WriteFile(name, []byte(strings.Repeat("r", 599)+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -667,7 +667,7 @@ func TestHibernateSessionSnapshotContainerRuntimeCompletesWhenHomeOverflowsBudge
 		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(name, []byte(strings.Repeat("r", 600)), 0o600); err != nil {
+		if err := os.WriteFile(name, []byte(strings.Repeat("r", 599)+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

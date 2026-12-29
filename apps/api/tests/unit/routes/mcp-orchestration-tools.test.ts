@@ -1,6 +1,8 @@
+import { getTableColumns } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import * as schema from '../../../src/db/schema';
 import { createUnpublishedStorageSession } from '../../helpers/reliability-storage';
 
 // These tool tests run on a mock D1 that has no workspace/node rows. MCP authentication's
@@ -49,104 +51,8 @@ const mockKV = {
  * Task columns in schema definition order (matches Drizzle's SELECT * column order).
  * Drizzle D1 uses .raw() which returns arrays — values must be in this exact order.
  */
-const TASK_COLUMNS = [
-  'id',
-  'projectId',
-  'userId',
-  'chatSessionId',
-  'recoverySourceTaskId',
-  'supersededByTaskId',
-  'parentTaskId',
-  'workspaceId',
-  'title',
-  'description',
-  'status',
-  'executionStep',
-  'priority',
-  'agentProfileHint',
-  'skillId',
-  'skillHint',
-  'startedAt',
-  'completedAt',
-  'errorMessage',
-  'outputSummary',
-  'outputBranch',
-  'outputPrUrl',
-  'completionEvidence',
-  'finalizedAt',
-  'taskMode',
-  'dispatchDepth',
-  'autoProvisionedNodeId',
-  'claimedWarmNodeId',
-  'claimedWarmNodeAt',
-  'triggeredBy',
-  'triggerId',
-  'triggerExecutionId',
-  'agentCredentialSource',
-  'credentialAttributionUserId',
-  'credentialAttributionProjectId',
-  'credentialAttributionSource',
-  'credentialBlockedReason',
-  'credentialBlockedAt',
-  'missionId',
-  'schedulerState',
-  'requestedVmSize',
-  'requestedVmSizeSource',
-  'provisionedVmSize',
-  'resourceRequirementsJson',
-  'resourceRequirementPlanJson',
-  'resourceRequirementsSource',
-  'resolvedReservationJson',
-  'placementExplanationJson',
-  'capacityPoolId',
-  'capacityPoolScope',
-  'capacityPoolRevision',
-  'capacitySourceId',
-  'capacityPoolCandidateId',
-  'placementCredentialSource',
-  'placementCredentialReference',
-  'placementCredentialVersion',
-  'capacityPoolProjectId',
-  'workloadRole',
-  'providerInstanceType',
-  'providerInstanceVcpuCount',
-  'providerInstanceMemoryMb',
-  'providerInstanceDiskGb',
-  'providerInstancePriceDisplay',
-  'providerInstancePriceCurrency',
-  'providerInstancePriceMonthlyCents',
-  'providerInstancePriceHourlyMicros',
-  'admissionState',
-  'admissionReason',
-  'admissionNextRetryAt',
-  'createdBy',
-  'createdAt',
-  'updatedAt',
-] as const;
-
-const PROJECT_COLUMNS = [
-  'id',
-  'userId',
-  'name',
-  'repository',
-  'defaultBranch',
-  'installationId',
-  'defaultVmSize',
-  'resourceRequirementsJson',
-  'defaultWorkspaceProfile',
-  'defaultProvider',
-  'defaultAgentType',
-  'defaultLocation',
-  'taskExecutionTimeoutMs',
-  'maxConcurrentTasks',
-  'maxDispatchDepth',
-  'maxSubTasksPerTask',
-  'warmNodeTimeoutMs',
-  'nodeCpuThresholdPercent',
-  'nodeMemoryThresholdPercent',
-  'createdAt',
-  'updatedAt',
-] as const;
+const TASK_COLUMNS = Object.keys(getTableColumns(schema.tasks));
+const PROJECT_COLUMNS = Object.keys(getTableColumns(schema.projects));
 
 /** Convert a keyed object to a positional array matching a column list */
 function toRawRow(columns: readonly string[], obj: Record<string, unknown>): unknown[] {
@@ -619,6 +525,12 @@ describe('MCP Orchestration Tools', () => {
           runtimeTerminationConfirmedAt: null,
         },
         once: true,
+      });
+      // Run settings resolve against the project before the deletion fence.
+      mockD1._handlers.push({
+        match: 'from "projects"',
+        method: 'raw',
+        result: [toRawRow(PROJECT_COLUMNS, makeProjectObj())],
       });
 
       const res = await mcpRequest(

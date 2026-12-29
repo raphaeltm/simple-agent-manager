@@ -1,6 +1,7 @@
 package machine
 
-// Docker for the chats of a Mac, if the Mac's owner switches it on with `machine docker on`.
+// Docker for the chats of a Mac, if the Mac's owner switches it on: with `machine docker on`, or on the
+// machine's page (mac_docker_switch.go).
 //
 // Containers need Linux, so there is one virtual Linux machine for the whole Mac. Colima runs it as a
 // hidden user of its own, without administrator rights and with nobody signed in. All chats share it:
@@ -10,6 +11,7 @@ package machine
 // other chat runs next. So with Docker on, chats are no longer kept apart from each other.
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -83,6 +85,9 @@ func (d macDocker) log() string          { return filepath.Join(d.root(), "docke
 func (d macDocker) service() string      { return filepath.Join(d.root(), "service.plist") }
 func (d macDocker) on() bool             { return exists(d.settingsFile()) }
 
+// removing is there from the start of a removal to its end. If it stays, a part of Docker is left.
+func (d macDocker) removing() string { return filepath.Join(d.layout.State(), "docker.removing") }
+
 // tools has a folder for each set of versions, because Docker and running chats keep the one they
 // started with.
 func (d macDocker) tools() string {
@@ -145,10 +150,6 @@ func dockerCommand(ctx context.Context, layout Layout, args []string) error {
 	if _, err := layout.loadIdentity(); err != nil {
 		return fmt.Errorf("this machine is not registered with SAM: %w", err)
 	}
-	info, err := collectFacts()
-	if err != nil {
-		return err
-	}
 	return d.locked(func() error {
 		if d.on() {
 			var before dockerSettings
@@ -157,12 +158,26 @@ func dockerCommand(ctx context.Context, layout Layout, args []string) error {
 			}
 			chosen = chosen.or(before)
 		}
-		settings, err := chosen.complete(info.VCPU, info.MemoryMB/1024)
-		if err != nil {
+		return d.choose(ctx, chosen)
+	})
+}
+
+// choose switches Docker on with what the owner chose, and the usual sizes for the rest.
+func (d macDocker) choose(ctx context.Context, chosen dockerSettings) error {
+	if exists(d.removing()) { // the owner wanted all of it gone, so it does not come back with old data
+		if err := d.clear(ctx); err != nil {
 			return err
 		}
-		return d.switchOn(ctx, settings)
-	})
+	}
+	info, err := collectFacts()
+	if err != nil {
+		return err
+	}
+	settings, err := chosen.complete(info.VCPU, info.MemoryMB/1024)
+	if err != nil {
+		return err
+	}
+	return d.switchOn(ctx, settings)
 }
 
 // or keeps what the owner chose earlier and did not name now.
@@ -204,14 +219,15 @@ func (d macDocker) switchOn(ctx context.Context, settings dockerSettings) error 
 			return err
 		}
 	}
+	fmt.Println("sam: with Docker, your chats on this Mac are less separate from each other, because they all share it. A chat can then reach the containers and change the project folders of the others, so it could also get at what they sign in with. If you do not want that, press Ctrl-C now, or turn Docker off again later.")
 	step := timer()
 	if err := d.install(ctx); err != nil {
-		return fmt.Errorf("fetch Docker: %w", err)
+		return fmt.Errorf("%w: %w", errDockerDownload, err)
 	}
 	step("programs for Docker ready")
 	// This closes the cloud metadata network to Docker's user too. SAM's service did it when it started,
-	// unless an earlier version runs.
-	if _, err := newAccountLauncher(ctx, d.layout); err != nil {
+	// unless an earlier version runs. What else the service put into the packet filter stays.
+	if err := errors.Join(loadOwnRules(ctx), command(ctx, "/sbin/pfctl", "-E")); err != nil {
 		return err
 	}
 	if err := (accountLauncher{layout: d.layout}).createAccount(ctx, dockerNumber, noHome); err != nil {
@@ -236,7 +252,7 @@ func (d macDocker) switchOn(ctx context.Context, settings dockerSettings) error 
 		return errors.Join(err, d.stop(ctx), unlessAbsent(os.Remove(d.service())))
 	}
 	step(fmt.Sprintf("Docker is on, with %d processors and up to %d GB of memory", settings.CPUs, settings.MemoryGB))
-	fmt.Println("sam: chats that start from now on can use it, and open chats after they slept. They all share one Docker. A chat can then reach the containers and change the project folders of the others, so it could also get at what they sign in with.")
+	fmt.Println("sam: chats that start from now on can use it. Open chats can use it after they sleep and wake up.")
 	d.deleteOldTools(ctx)
 	return nil
 }
@@ -339,9 +355,16 @@ func (d macDocker) prepareFolders(ctx context.Context) error {
 	if err := errors.Join(log.Chown(id, id), log.Close()); err != nil {
 		return err
 	}
-	// The same entry again would be a second one.
-	return errors.Join(command(ctx, "/bin/chmod", "-N", d.layout.Chats()),
-		command(ctx, "/bin/chmod", "+a", "user:"+accountName(dockerNumber)+" allow "+aclPass, d.layout.Chats()))
+	return d.enterChats(ctx)
+}
+
+// enterChats lets Docker's user see the chats' folder. The chats that run have entries there too.
+func (d macDocker) enterChats(ctx context.Context) error {
+	entries := accountLauncher{d.layout}.access()
+	return entries.locked(func() error {
+		return errors.Join(os.MkdirAll(d.layout.Chats(), 0o700),
+			entries.add(ctx, d.layout.Chats(), accountName(dockerNumber), aclPass))
+	})
 }
 
 // runDocker starts the virtual machine and stays for as long as it runs. Lima makes Docker's socket
@@ -412,13 +435,18 @@ func (d macDocker) renew(ctx context.Context) error {
 		}
 	}
 	if err := d.install(ctx); err != nil {
-		return fmt.Errorf("fetch Docker: %w", err)
+		return fmt.Errorf("%w: %w", errDockerDownload, err)
 	}
 	d.deleteOldTools(ctx)
 	return renewDefinition(d.service(), d.definition(settings))
 }
 
-// await is over once Docker answers and its socket is open to the chats.
+// colimaDone is what Colima logs when it has nothing left to do. Docker answers some seconds earlier,
+// while it cannot look up names yet, and Colima then starts it once more.
+const colimaDone = "keeping Colima in the foreground"
+
+// await is over once Docker is ready to use: Colima is done with it, it answers, and its socket is open
+// to the chats. The log is of this start (prepareFolders).
 func (d macDocker) await(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, dockerStartTimeout)
 	defer cancel()
@@ -429,11 +457,17 @@ func (d macDocker) await(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return errors.Join(ctx.Err(), err)
 		}
-		if socket, unready := os.Stat(d.socket()); err == nil && unready == nil && socket.Mode().Perm()&0o060 == 0o060 {
+		if err == nil && d.settled() {
 			return nil
 		}
 		pause(ctx, dockerPollInterval)
 	}
+}
+
+func (d macDocker) settled() bool {
+	log, _ := os.ReadFile(d.log())
+	socket, err := os.Stat(d.socket())
+	return err == nil && socket.Mode().Perm()&0o060 == 0o060 && bytes.Contains(log, []byte(colimaDone))
 }
 
 func (d macDocker) stop(ctx context.Context) error {
@@ -445,17 +479,26 @@ func (d macDocker) stop(ctx context.Context) error {
 
 // remove takes Docker off the Mac, with everything in it. Its user stays, empty, until SAM goes too.
 func (d macDocker) remove(ctx context.Context) error {
-	if !exists(d.root()) {
+	if !exists(d.root()) && !exists(d.removing()) {
 		return nil
 	}
-	return d.locked(func() error {
-		// First, so that no chat starts with a Docker that is about to go.
-		if err := unlessAbsent(os.Remove(d.settingsFile())); err != nil {
-			return err
-		}
-		if err := d.stop(ctx); err != nil {
-			return err
-		}
-		return errors.Join(os.RemoveAll(d.unfinished()), removeLocked(ctx, d.root()))
-	})
+	return d.locked(func() error { return d.clear(ctx) })
+}
+
+func (d macDocker) clear(ctx context.Context) error {
+	if err := os.WriteFile(d.removing(), nil, 0o600); err != nil {
+		return err
+	}
+	// First, so that no chat starts with a Docker that is about to go.
+	if err := unlessAbsent(os.Remove(d.settingsFile())); err != nil {
+		return err
+	}
+	if err := d.stop(ctx); err != nil {
+		return err
+	}
+	if err := errors.Join(os.RemoveAll(d.unfinished()), removeLocked(ctx, d.root()),
+		accountLauncher{d.layout}.access().dismiss(ctx, dockerNumber)); err != nil {
+		return err
+	}
+	return os.Remove(d.removing())
 }

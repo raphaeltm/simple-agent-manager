@@ -11,6 +11,9 @@ package machine
 //     (samToolsGroup), so a chat that binds a port of another block receives nothing. SAM's
 //     listeners carry that group and the filter requires it; nothing an account runs has it.
 //
+// The same rules keep the port through which a chat calls the broker (slot_ports.go) to that chat. It
+// leads to a socket that is closed to the rest of the Mac (accounts_access.go), as the chat itself.
+//
 // Only the blocks of numbers a workspace has get rules (filterRules), so a program of the Mac's owner
 // on another port of the range is left alone.
 //
@@ -49,7 +52,7 @@ const (
 	// most 3 per workspace on 2026-12-28. One more gets no SAM tools, with a recorded reason.
 	samToolsBlock = 8
 	// samToolsSubAnchor holds the per-account rules, below filterAnchor. The packet filter goes into
-	// it only for TCP on lo0 to the range, so no other traffic of the Mac passes up to 2000 rules.
+	// it only for TCP on lo0 to its ports, so no other traffic of the Mac passes some thousand rules.
 	samToolsSubAnchor = "samtools"
 	// samToolsProbeCount is how many ports the guard has, from samToolsProbePort; root holds them and
 	// the guard tests at any one of them, so one taken port does not stop it.
@@ -105,6 +108,7 @@ func filterRules(numbers []int) (anchor, samTools string) {
 		// A cloud host's metadata service hands out that host's credentials to anything that asks.
 		fmt.Sprintf("block return out quick from any to %s user %d >< %d", metadataNetwork, firstUserID-1, firstUserID+dockerNumber+1),
 		fmt.Sprintf("anchor %q on lo0 proto tcp from any to any port %s", samToolsSubAnchor, samToolsRange()),
+		fmt.Sprintf("anchor %q on lo0 proto tcp from any to any port %s", samToolsSubAnchor, slotPortsRange()),
 	}, "\n") + "\n"
 	var rules strings.Builder
 	keep := func(ports string, owner int) {
@@ -114,9 +118,15 @@ func filterRules(numbers []int) (anchor, samTools string) {
 	}
 	for _, number := range numbers {
 		keep(blockPorts(number), firstUserID+number)
+		fmt.Fprintf(&rules, "block return out quick on lo0 proto tcp from any to any port %d user != %d\n", portsOf(number).Broker, firstUserID+number)
 	}
 	keep(probePorts(), probeOwner)
 	return anchor, rules.String()
+}
+
+// slotPortsRange is "first:last" of the ports that the chats' own agents listen on.
+func slotPortsRange() string {
+	return fmt.Sprintf("%d:%d", portsOf(0).Agent, portsOf(accountLimit-1).Broker)
 }
 
 // blockPorts is the number's block as the packet filter writes a range of ports.
@@ -175,6 +185,13 @@ func loadFilter(ctx context.Context, layout Layout) error {
 // loadAnchorsLocked loads the account rules, then the anchor's own rules. The caller holds numbering.
 func loadAnchorsLocked(ctx context.Context, layout Layout) error {
 	reloadSamToolsRulesLocked(ctx, layout)
+	return loadOwnRules(ctx)
+}
+
+// loadOwnRules loads the anchor's own rules, the same for every machine. It leaves the account rules
+// in the sub-anchor as they are, so a process other than the service may use it: only the service
+// knows which numbers are given out at this moment.
+func loadOwnRules(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), samToolsRulesTimeout)
 	defer cancel()
 	anchor, _ := filterRules(nil)

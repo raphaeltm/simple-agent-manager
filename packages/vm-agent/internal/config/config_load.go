@@ -103,11 +103,13 @@ func Load() (*Config, error) {
 		SessionCleanupInterval:                     getEnvDuration("SESSION_CLEANUP_INTERVAL", 1*time.Minute),
 		SessionMaxCount:                            getEnvInt("SESSION_MAX_COUNT", 100),
 		SessionSnapshotOperationTimeout:            getEnvDuration("SESSION_SNAPSHOT_OPERATION_TIMEOUT", DefaultSessionSnapshotOperationTimeout),
+		SessionSnapshotHomeRetryTimeout:            getEnvDuration("SESSION_SNAPSHOT_HOME_RETRY_TIMEOUT", DefaultSessionSnapshotHomeRetryTimeout),
+		SessionSnapshotHomeRetryInterval:           getEnvDuration("SESSION_SNAPSHOT_HOME_RETRY_INTERVAL", DefaultSessionSnapshotHomeRetryInterval),
 		SessionSnapshotProgressReportInterval:      getEnvDuration("SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL", DefaultSessionSnapshotProgressReportInterval),
 		SessionSnapshotProgressReportTimeout:       getEnvDuration("SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT", DefaultSessionSnapshotProgressReportTimeout),
 		SessionSnapshotUploadResponseHeaderTimeout: getEnvDuration("SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT", DefaultSessionSnapshotUploadResponseHeaderTimeout),
-		CookieName:                                 getEnv("COOKIE_NAME", "vm_session"), // the Worker scopes vm_session* by name (apps/api/src/lib/workspace-session-cookies.ts)
-		CookieSecure:                               getEnvBool("COOKIE_SECURE", true),
+		CookieName:   getEnv("COOKIE_NAME", "vm_session"), // the Worker scopes vm_session* by name (apps/api/src/lib/workspace-session-cookies.ts)
+		CookieSecure: getEnvBool("COOKIE_SECURE", true),
 
 		HeartbeatInterval:     getEnvDuration("HEARTBEAT_INTERVAL", DefaultNodeHeartbeatInterval),
 		NodeCallbackRetryMax:  positiveDurationOr(getEnvDuration("NODE_CALLBACK_RETRY_MAX", DefaultNodeCallbackRetryMax), DefaultNodeCallbackRetryMax),

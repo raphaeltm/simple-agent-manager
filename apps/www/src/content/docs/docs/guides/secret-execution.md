@@ -17,7 +17,7 @@ a Secret variable holds a placeholder instead of its value, for example:
 __SAM_SECRET_REQUIRES_EXEC_WITH_SECRETS__STRIPE_KEY__
 ```
 
-That's what the agent sees in its shell, and what you see in the workspace terminal on a VM. A
+That's what the agent sees in its shell. A
 command that reads the variable directly gets the placeholder and fails to authenticate.
 
 Nothing else changed: variables without **Secret** ticked keep their real values, and runtime files
@@ -34,7 +34,7 @@ Use a VM workspace with a Git checkout. If SAM reports an outdated VM agent, sle
 chat and wake it on an updated VM. Instant workspaces don't support these commands.
 
 1. Ask the agent to propose the commands. Say which steps must pass before the sample check.
-2. Open the request in your inbox. Review every command, its arguments, setup steps,
+2. Open the request in your Inbox, or open **Commands** in the chat. Review every command, its arguments, setup steps,
    time limit, dependencies and the names of any keys. Decline if you want changes.
 3. If a command needs a key, enter it in the approval form. Approve the set. Keep the key out
    of chat. SAM encrypts it for that revision. It won't appear as a project secret
@@ -44,6 +44,8 @@ chat and wake it on an updated VM. Instant workspaces don't support these comman
 5. Open **Commands** in the chat to see recent results, cancel a run or revoke approval.
    A replacement takes effect only when approved. Approving a replacement starts with
    no passing results and requires you to supply the keys again.
+
+![The Commands panel of a chat with a proposal waiting for you: a red warning that a command with a key runs in the agent's container and what that means, then the commands test-export, build (which needs test-export to pass first) and check-sample.](/images/docs/approved-commands.png)
 
 **What counts as a pass?** The command must exit successfully and leave the same clean Git
 commit. Staged edits, unstaged changes and untracked files count as changes. If you rerun
