@@ -175,6 +175,13 @@ func loadFilter(ctx context.Context, layout Layout) error {
 // loadAnchorsLocked loads the account rules, then the anchor's own rules. The caller holds numbering.
 func loadAnchorsLocked(ctx context.Context, layout Layout) error {
 	reloadSamToolsRulesLocked(ctx, layout)
+	return loadOwnRules(ctx)
+}
+
+// loadOwnRules loads the anchor's own rules, the same for every machine. It leaves the account rules
+// in the sub-anchor as they are, so a process other than the service may use it: only the service
+// knows which numbers are given out at this moment.
+func loadOwnRules(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), samToolsRulesTimeout)
 	defer cancel()
 	anchor, _ := filterRules(nil)

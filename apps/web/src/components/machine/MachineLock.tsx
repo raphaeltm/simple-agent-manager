@@ -12,15 +12,18 @@ const quoted = new Intl.ListFormat('en', { type: 'disjunction' });
 /** The lock is on, but the machine could not prepare anything for a passkey to sign. */
 export const cannotAsk = (lock: Lock | null): boolean => lock?.state === 'on' && !lock.nonce;
 
-/** Whether updates from here need a passkey that the machine checks itself, and how to change that. */
+/** Whether changes from here need a passkey that the machine checks itself, and how to change that. */
 export function MachineLock({
   machine,
   nodeId,
+  enabled,
   disabled,
   onFollow,
 }: {
   machine: Machine;
   nodeId: string;
+  /** Whether this installation lets people change tools from here at all. */
+  enabled: boolean;
   disabled: boolean;
   /** Whether what the machine says is needed soon. */
   onFollow: (follow: boolean) => void;
@@ -29,7 +32,8 @@ export function MachineLock({
   const { lock, tools } = machine;
   if (!lock) return null;
   // Somebody who runs the command needs the place for its code, whatever can be updated now.
-  const useful = tools?.some((tool) => tool.canUpdate) || machine.lockSetupHash;
+  const useful =
+    tools?.some((tool) => tool.canUpdate || (tool.switch && enabled)) || machine.lockSetupHash;
   if (lock.state === 'off' && !useful && !adding) return null;
 
   if (lock.state === 'broken') {
@@ -37,7 +41,7 @@ export function MachineLock({
       <Alert variant="error" className="mt-4">
         <div className="grid min-w-0 gap-3">
           <span>
-            The machine cannot read its lock, so it refuses updates from here. Run this on the
+            The machine cannot read its lock, so it refuses changes from here. Run this on the
             machine to remove the lock, then add your passkey again:
           </span>
           <MachineCommand label="unlock command" command={MACHINE_UNLOCK_COMMAND} />
@@ -58,13 +62,13 @@ export function MachineLock({
         </div>
         <p className="m-0 text-sm text-fg-muted [overflow-wrap:anywhere]">
           {on
-            ? `Updating a tool from this page also needs ${quoted.format(lock.passkeys.map(({ name }) => `“${name}”`))}. This machine checks that itself.`
-            : 'Optional. With a lock, updating a tool from this page also needs a passkey that this machine checks itself. Then someone who gets into your SAM account cannot start an update.'}
+            ? `Changing a tool from this page also needs ${quoted.format(lock.passkeys.map(({ name }) => `“${name}”`))}. This machine checks that itself.`
+            : 'Optional. With a lock, changing a tool from this page also needs a passkey that this machine checks itself. Then someone who gets into your SAM account cannot do it.'}
           {full && ' More passkeys do not fit.'}
         </p>
         {cannotAsk(lock) && (
           <p className="m-0 text-sm text-fg-primary">
-            The machine cannot ask for a passkey now, so nothing can be updated from here. Check
+            The machine cannot ask for a passkey now, so nothing can be changed from here. Check
             that its disk is not full.
           </p>
         )}
@@ -76,7 +80,7 @@ export function MachineLock({
       )}
       {on && (
         <details className="w-full min-w-0 text-sm text-fg-muted">
-          <summary className="flex min-h-11 w-fit cursor-pointer items-center underline">
+          <summary className="min-h-11 w-fit cursor-pointer content-center text-accent underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
             Lost a passkey?
           </summary>
           <div className="grid gap-2">
