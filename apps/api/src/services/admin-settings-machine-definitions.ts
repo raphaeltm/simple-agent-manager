@@ -84,7 +84,7 @@ export const MACHINE_SETTINGS: readonly AdminSettingDefinition[] = [
     'machines.toolUpdatesEnabled',
     true,
     'Operations',
-    "Lets people update Docker on a machine they added from its page. Each update needs two-factor authentication, and the machine only does updates that are built into SAM's own program there. While it is off, a machine cannot start an update that already waits for it either.",
+    "Lets people update Docker on a machine they added, or switch it on and off on a Mac, from the machine's page. Each time needs two-factor authentication, and the machine only does what is built into SAM's own program there. While this is off, a machine cannot start a request that already waits for it either.",
     // Software on people's computers changes only when SAM knows that it may.
     { unavailableValue: false }
   ),
