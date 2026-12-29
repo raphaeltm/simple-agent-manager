@@ -34,7 +34,8 @@ Details: see private idea `01MB0CEGE3SVZ7DFN6DZMJR2X1`.
       tokens, with and without a generation (`session-snapshot-callback-generation.test.ts`,
       `workspace-credential-generation-real-sql.test.ts`).
 - [x] Without the comparison each of these cases fails and every control still passes.
-- [x] `prepare` (with and without an earlier save) and `complete` change no save when the runtime is replaced
-      just before their write, and answer 410. Without the conditions these six cases fail.
+- [x] `prepare` (over an unfinished save, over a completed one, and without one) and `complete` change no save
+      when the runtime is replaced just before their write, and answer 410. Without the conditions these eight
+      cases fail.
 - [ ] On staging, a VM workspace that fails is restarted, and a VM chat sleeps and wakes through its saved
       copy.

@@ -234,22 +234,28 @@ describe.each(Object.keys(ROUTES) as Array<keyof typeof ROUTES>)('%s', (route) =
 
 // These two do more work between their check and their write than the others.
 describe.each([
-  ['prepare', 'an earlier save'],
+  ['prepare', 'an unfinished save'],
+  ['prepare', 'a completed save'],
   ['prepare', 'no save yet'],
-  ['complete', 'an earlier save'],
+  ['complete', 'an unfinished save'],
 ] as const)('the write of %s with %s', (route, saves) => {
   beforeEach(() => {
     if (saves === 'no save yet') runtime.sqlite.exec('DELETE FROM session_snapshots');
+    if (saves === 'a completed save')
+      runtime.sqlite.exec("UPDATE session_snapshots SET status = 'available'");
   });
 
   it.each(['runtime-1', null])('is accepted from the current runtime %s', async (generation) => {
     runtime.sqlite.prepare('UPDATE workspaces SET callback_generation = ?').run(generation);
     runtime.sqlite.prepare('UPDATE nodes SET callback_generation = ?').run(generation);
 
+    const before = recorded().snapshots;
+
     const response = await send(route);
 
     expect(response.status, await response.text()).toBeLessThan(300);
     expect(recorded().snapshots).toHaveLength(1);
+    expect(recorded().snapshots).not.toEqual(before);
   });
 
   it.each(['runtime-1', null])(
