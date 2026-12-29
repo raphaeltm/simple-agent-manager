@@ -403,7 +403,7 @@ type SessionHost struct {
 	suspendTimer *time.Timer
 
 	// nextPromptNote is delivered to the agent once (SetNextPromptNote).
-	nextPromptNote atomic.Pointer[string]
+	nextPromptNote atomic.Pointer[pendingPromptNote]
 
 	// Lifecycle
 	ctx    context.Context

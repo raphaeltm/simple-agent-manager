@@ -6,7 +6,11 @@ During long `/do` executions, context compaction drops earlier phases from the c
 
 ## Mandatory: Use the State File
 
-When executing the `/do` workflow, you MUST maintain a `.do-state.md` file in the repository root (local-only, snapshot-visible; never commit). This file is your **external memory** — it survives context compaction because you re-read it.
+During `/do`, maintain `.do-state.md` in the repository root as external memory.
+Keep it untracked and unignored so sleep saves it; never commit it. Re-read it after compaction.
+
+`.tmp/` does not survive sleep; keep needed scripts in `~/keep`, without credentials.
+Save limits apply; keep the PR current.
 
 ### Create It at Phase 1 Start
 

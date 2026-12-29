@@ -241,12 +241,13 @@ type promptRetryScript struct {
 }
 
 type promptRetryFakeAgent struct {
-	t      *testing.T
-	mu     sync.Mutex
-	count  int
-	reader *bufio.Reader
-	writer io.Writer
-	script promptRetryScript
+	t        *testing.T
+	mu       sync.Mutex
+	count    int
+	requests []json.RawMessage
+	reader   *bufio.Reader
+	writer   io.Writer
+	script   promptRetryScript
 }
 
 func (a *promptRetryFakeAgent) Serve() {
@@ -266,6 +267,7 @@ func (a *promptRetryFakeAgent) Serve() {
 			JSONRPC string          `json:"jsonrpc"`
 			ID      json.RawMessage `json:"id"`
 			Method  string          `json:"method"`
+			Params  json.RawMessage `json:"params"`
 		}
 		if err := json.Unmarshal([]byte(line), &req); err != nil {
 			a.t.Errorf("unmarshal prompt request: %v", err)
@@ -282,6 +284,7 @@ func (a *promptRetryFakeAgent) Serve() {
 		a.mu.Lock()
 		index := a.count
 		a.count++
+		a.requests = append(a.requests, append(json.RawMessage(nil), req.Params...))
 		a.mu.Unlock()
 
 		response := promptRetryResponse{errMessage: "Internal error: unexpected extra prompt"}
