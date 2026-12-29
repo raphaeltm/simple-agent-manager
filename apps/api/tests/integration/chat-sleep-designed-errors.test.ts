@@ -288,6 +288,23 @@ describe('chat sleep designed outcomes through the combined app', () => {
     expect(errorLog).not.toHaveBeenCalled();
   });
 
+  it('reports a sleep cancelled by a new message as retryable', async () => {
+    const head = mocks.r2Head.getMockImplementation()!;
+    mocks.r2Head.mockImplementationOnce((key: string) => {
+      // What a new message does to a sleep that has not stopped anything yet.
+      sqlite
+        .prepare('UPDATE session_snapshots SET sleep_status = NULL, sleep_claim_id = NULL')
+        .run();
+      return head(key);
+    });
+    await expectRefusal(
+      'Sleep was cancelled because this chat was used while it was being saved. Try again when it is idle.'
+    );
+    expect(sqlite.prepare("SELECT status FROM workspaces WHERE id = 'workspace-1'").get()).toEqual({
+      status: 'running',
+    });
+  });
+
   it('reports a slow upload at the no-progress window without a 500', async () => {
     env.SESSION_SNAPSHOT_PROGRESS_IDLE_TIMEOUT_MS = '5600';
     mocks.hibernateAgentSessionOnNode.mockResolvedValue({ status: 'pending', accepted: true });

@@ -63,6 +63,10 @@ import {
 
 export type { SleepWorkspaceSessionResult } from './session-sleep-teardown';
 
+/** Something newer, such as a message, took the sleep back. Nothing was stopped. */
+const SLEEP_CLAIM_CANCELLED =
+  'Sleep was cancelled because this chat was used while it was being saved. Try again when it is idle.';
+
 async function verifyAndBeginSleepTeardown(
   env: Env,
   workspace: SleepWorkspace,
@@ -161,7 +165,7 @@ async function verifyAndBeginSleepTeardown(
   if (
     !(await beginSessionSnapshotStopping(db, workspace.chatSessionId, claimId, finalGeneration))
   ) {
-    throw new Error('Workspace sleep claim was cancelled before teardown');
+    throw new Error(SLEEP_CLAIM_CANCELLED);
   }
   return verified;
 }
@@ -176,6 +180,7 @@ const SAFE_SLEEP_DEFERRAL_MESSAGES = new Set([
   'Workspace idle interval has not elapsed',
   'Workspace activity changed while the final snapshot was captured',
   'Workspace activity changed during snapshot artifact verification',
+  SLEEP_CLAIM_CANCELLED,
 ]);
 
 /** An explicit sleep refused for a safe, retryable reason (the routes answer 409). */
