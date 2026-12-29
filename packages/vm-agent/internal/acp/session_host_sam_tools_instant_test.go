@@ -84,14 +84,18 @@ func TestSamToolsProxy_InstantInternalAddressReachesTheAgentWithoutAToken(t *tes
 	if !slices.Contains(startup.envVars, SamToolsURLEnvVar+"="+instantSamToolsURL) {
 		t.Fatalf("%s not set to the internal address", SamToolsURLEnvVar)
 	}
+	exempt := map[string]bool{"NO_PROXY": false, "no_proxy": false}
 	for _, kv := range startup.envVars {
 		if strings.Contains(kv, standIn) {
 			t.Fatal("the stand-in reached the agent's environment")
 		}
-		if name, value, _ := strings.Cut(kv, "="); name == "NO_PROXY" &&
-			!slices.Contains(strings.Split(value, ","), SamToolsInternalHost) {
-			t.Fatalf("NO_PROXY=%q does not exempt %s", value, SamToolsInternalHost)
+		name, value, _ := strings.Cut(kv, "=")
+		if _, ok := exempt[name]; ok {
+			exempt[name] = slices.Contains(strings.Split(value, ","), SamToolsInternalHost)
 		}
+	}
+	if !exempt["NO_PROXY"] || !exempt["no_proxy"] {
+		t.Fatalf("%s is not exempt from the configured proxy: %v", SamToolsInternalHost, exempt)
 	}
 }
 

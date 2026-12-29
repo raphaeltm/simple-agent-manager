@@ -14,11 +14,9 @@ package server
 // (nodeControlPlaneURL), which swaps the slot secret for the node's token, so that secret
 // never leaves the machine, and tells SAM whether the workspace's slot qualifies.
 //
-// An Instant chat whose SAM tools address is the internal one (acp.SamMcpEntryIsInternalHost)
-// is not checked at all: this agent has only a stand-in, and the token is held by the
-// container's Durable Object. Nothing renews that token; a wake issues a new one. If the chat
-// stays awake past the hard lifetime, its next SAM tools call gets the API's 401, which the API
-// logs as mcp_token.refused with reason max_lifetime, so nothing is recorded here.
+// An Instant chat on the internal SAM tools address (acp.SamMcpEntryIsInternalHost) is not checked:
+// this agent has only a stand-in. Nothing renews the token its Durable Object holds; a wake issues
+// a new one, and past the lifetime the API answers 401 and logs mcp_token.refused (max_lifetime).
 //
 // A renewed token is installed like a rotated one (installRotatedSessionMcpServers): the
 // session's MCP list is replaced, persisted and handed to its live SessionHost. An agent

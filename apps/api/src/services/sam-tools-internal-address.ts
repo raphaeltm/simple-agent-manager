@@ -27,10 +27,10 @@ export const SAM_TOOLS_INTERNAL_HOST = 'sam-tools.internal';
 
 /**
  * The non-secret placeholder token delivered in the Instant SAM tools entry. It reuses the
- * merged `sam-slot-stand-in.` prefix so the vm-agent's existing stand-in handling applies, but
- * the vm-agent recognises an Instant entry by its HOST, not this value, and strips it before
- * the agent ever uses it. The real token never enters the container. Cross-reference:
- *   packages/vm-agent/internal/acp/session_host_sam_tools.go (SamToolsStandInPrefix).
+ * merged `sam-slot-stand-in.` prefix. The vm-agent recognises an Instant entry by BOTH its host and
+ * this prefix, and only then strips the value before the coding agent sees the entry and never
+ * presents it for renewal: do not change the prefix here alone. Cross-reference:
+ *   packages/vm-agent/internal/acp/session_host_sam_tools.go (SamMcpEntryIsInternalHost).
  */
 export const SAM_TOOLS_INTERNAL_STANDIN_TOKEN = 'sam-slot-stand-in.internal';
 

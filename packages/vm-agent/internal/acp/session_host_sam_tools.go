@@ -341,7 +341,9 @@ const SamToolsInternalHost = "sam-tools.internal"
 // (server/agent_session_controls.go). The same constant gates acceptance of plain http to
 // SamToolsInternalHost (here and in server/mcp_servers.go), so this agent accepts that address
 // exactly when it advertises that it can. The control plane sends the address only to an agent
-// that advertises it (apps/api/src/services/instant-sam-tools-local-address.ts).
+// that advertises it (apps/api/src/services/instant-sam-tools-local-address.ts), and only for an
+// Instant chat. The agent does not check its own runtime: elsewhere nothing answers the name, and
+// the entry would carry a stand-in, never a real token.
 const SamToolsLocalAddressSupported = true
 
 // IsSamToolsInternalURL reports that raw is a plain http URL whose host is exactly

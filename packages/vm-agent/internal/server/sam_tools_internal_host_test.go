@@ -32,6 +32,7 @@ func TestNormalizeMcpServers_AcceptsOnlyTheExactInternalHost(t *testing.T) {
 		"http://user@sam-tools.internal/s/agent-session-1/mcp",
 		"http://sam-tools.internal/mcp",
 		"http://localhost/mcp", // loopback still needs an explicit port
+		"http://user@localhost:41234/mcp",
 		// The host after the @ is where the call would go.
 		"http://localhost:x@evil.example/mcp",
 		"http://127.0.0.1:41234@evil.example:80/mcp",
