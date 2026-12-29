@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -63,7 +65,7 @@ func (macFilter) pfctl(ctx context.Context, args ...string) (string, error) {
 
 // connection tries a connection to the port on 127.0.0.1 as user.
 func (macFilter) connection(ctx context.Context, user, port int) (bool, error) {
-	try := exec.CommandContext(ctx, "/usr/bin/nc", "-z", "-G", "2", "127.0.0.1", strconv.Itoa(port))
+	try := exec.CommandContext(ctx, "/usr/bin/nc", "-z", "-G", strconv.Itoa(int(samToolsTestConnectionTimeout/time.Second)), "127.0.0.1", strconv.Itoa(port))
 	try.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(user), Gid: uint32(user)}}
 	try.WaitDelay = time.Second
 	return refusal(try.Run())
@@ -132,13 +134,85 @@ func guardFilter(ctx context.Context, probe int, numbers []int, sys filterSystem
 // tried again, every samToolsOwnerRetryPause for up to samToolsOwnerRetryWindow, before the check
 // fails and closes every chat's listeners; a filter that keeps refusing the owner still fails it.
 // An outsider connection that is let through fails the check at once.
-var (
-	samToolsOwnerRetryWindow = 3 * time.Second
-	samToolsOwnerRetryPause  = 100 * time.Millisecond
-	// samToolsOutsiderTriesUnderLoad is how many outsider connections must all be refused when the
-	// owner needed more than one try.
-	samToolsOutsiderTriesUnderLoad = 3
+const (
+	defaultSamToolsOwnerRetryWindow = 3 * time.Second
+	defaultSamToolsOwnerRetryPause  = 100 * time.Millisecond
+	// defaultSamToolsOutsiderTriesUnderLoad is how many outsider connections must all be refused
+	// when the owner needed more than one try.
+	defaultSamToolsOutsiderTriesUnderLoad = 3
+	// The machine service's environment overrides them (Go durations and a whole number).
+	samToolsOwnerRetryWindowEnv = "SAM_TOOLS_FILTER_CHECK_OWNER_RETRY_WINDOW"
+	samToolsOwnerRetryPauseEnv  = "SAM_TOOLS_FILTER_CHECK_OWNER_RETRY_PAUSE"
+	samToolsOutsiderTriesEnv    = "SAM_TOOLS_FILTER_CHECK_OUTSIDER_TRIES"
+	// samToolsTestConnectionTimeout is how long one test connection waits (nc -G), so a refused
+	// outsider connection on loopback, which times out rather than coming back at once, takes it.
+	samToolsTestConnectionTimeout = 2 * time.Second
 )
+
+// The settings are read once, when the service starts; samToolsRetrySettingsRefused says why overrides
+// were not used, if they were not. logSamToolsCheckSettings records both at the first check.
+var samToolsOwnerRetryWindow, samToolsOwnerRetryPause, samToolsOutsiderTriesUnderLoad, samToolsRetrySettingsRefused = samToolsRetrySettings(os.Getenv)
+
+// samToolsRetrySettings reads the overrides. They act together, so when any value is not valid, or
+// together they do not fit inside one check, all three defaults are kept and refused says why.
+func samToolsRetrySettings(lookup func(string) string) (window, pause time.Duration, outsiderTries int, refused error) {
+	window, pause, outsiderTries = defaultSamToolsOwnerRetryWindow, defaultSamToolsOwnerRetryPause, defaultSamToolsOutsiderTriesUnderLoad
+	wValue, pValue, nValue := lookup(samToolsOwnerRetryWindowEnv), lookup(samToolsOwnerRetryPauseEnv), lookup(samToolsOutsiderTriesEnv)
+	if wValue == "" && pValue == "" && nValue == "" {
+		return window, pause, outsiderTries, nil
+	}
+	w, wErr := durationOr(wValue, window)
+	p, pErr := durationOr(pValue, pause)
+	n, nErr := countOr(nValue, outsiderTries)
+	refused = errors.Join(wErr, pErr, nErr)
+	if refused == nil && !samToolsRetryFits(w, p, n) {
+		refused = fmt.Errorf("a pause of %s, a window of %s and %d outsider tries do not fit inside one check of %s", p, w, n, samToolsGuardTimeout)
+	}
+	if refused != nil {
+		return window, pause, outsiderTries, fmt.Errorf("%s=%q %s=%q %s=%q not used: %w",
+			samToolsOwnerRetryWindowEnv, wValue, samToolsOwnerRetryPauseEnv, pValue, samToolsOutsiderTriesEnv, nValue, refused)
+	}
+	return w, p, n, nil
+}
+
+// logSamToolsCheckSettings records the settings the check runs with, and why overrides were not used.
+func logSamToolsCheckSettings(interval time.Duration) {
+	if samToolsRetrySettingsRefused != nil {
+		slog.Warn("machine: SAM tools check retry settings not used", "error", samToolsRetrySettingsRefused)
+	}
+	slog.Info("machine: SAM tools check settings", "interval", interval, "ownerRetryWindow", samToolsOwnerRetryWindow,
+		"ownerRetryPause", samToolsOwnerRetryPause, "outsiderTriesUnderLoad", samToolsOutsiderTriesUnderLoad, "timeout", samToolsGuardTimeout)
+}
+
+// samToolsRetryFits says whether the settings work inside one check (samToolsGuardTimeout): a pause
+// shorter than the window, and after the window the outsider's tries, each up to the test
+// connection's timeout, with a second to spare.
+func samToolsRetryFits(window, pause time.Duration, outsiderTries int) bool {
+	return pause > 0 && pause < window &&
+		window+time.Duration(outsiderTries)*samToolsTestConnectionTimeout+time.Second <= samToolsGuardTimeout
+}
+
+func durationOr(value string, fallback time.Duration) (time.Duration, error) {
+	if value == "" {
+		return fallback, nil
+	}
+	d, err := time.ParseDuration(value)
+	if err == nil && d <= 0 {
+		err = fmt.Errorf("%s is not positive", value)
+	}
+	return d, err
+}
+
+func countOr(value string, fallback int) (int, error) {
+	if value == "" {
+		return fallback, nil
+	}
+	n, err := strconv.Atoi(value)
+	if err == nil && n < 1 {
+		err = fmt.Errorf("%s is less than 1", value)
+	}
+	return n, err
+}
 
 // ownerReaches says whether the check's own user reaches the guard's port, and in how many tries,
 // trying again while it is refused until samToolsOwnerRetryWindow or ctx ends. A test that could not

@@ -359,7 +359,8 @@ func TestTheFilterCheckLoadsMissingRulesAgain(t *testing.T) {
 }
 
 // The shipped retry window tries the owner several times and, with one more owner try and the
-// outsider's (each up to nc's 2 s timeout and its 1 s wait), still fits inside one check.
+// outsider's (each up to nc's 2 s timeout and its 1 s wait), still fits inside one check. A service
+// that sets none of the overrides runs with these (read through samToolsRetrySettings at start).
 func TestTheOwnerRetryDefaultsFitInsideOneCheck(t *testing.T) {
 	if samToolsOwnerRetryWindow < 10*samToolsOwnerRetryPause {
 		t.Errorf("window %s tries the owner fewer than 10 times at %s", samToolsOwnerRetryWindow, samToolsOwnerRetryPause)
@@ -367,5 +368,55 @@ func TestTheOwnerRetryDefaultsFitInsideOneCheck(t *testing.T) {
 	const oneTry = 3 * time.Second
 	if samToolsOwnerRetryWindow+2*oneTry > samToolsGuardTimeout {
 		t.Errorf("window %s and two tries of %s do not fit in the check's %s", samToolsOwnerRetryWindow, oneTry, samToolsGuardTimeout)
+	}
+	if !samToolsRetryFits(defaultSamToolsOwnerRetryWindow, defaultSamToolsOwnerRetryPause, defaultSamToolsOutsiderTriesUnderLoad) {
+		t.Error("the defaults do not fit inside one check")
+	}
+	window, pause, tries, refused := samToolsRetrySettings(func(string) string { return "" })
+	if window != defaultSamToolsOwnerRetryWindow || pause != defaultSamToolsOwnerRetryPause || tries != defaultSamToolsOutsiderTriesUnderLoad || refused != nil {
+		t.Errorf("no overrides gave %s %s %d %v", window, pause, tries, refused)
+	}
+}
+
+// The machine service's environment can change the retry settings; a value that is not valid, or
+// settings that together do not fit inside one check, keep all three defaults.
+func TestTheOwnerRetrySettingsHaveDefaultsAndOverrides(t *testing.T) {
+	type settings struct {
+		window, pause time.Duration
+		tries         int
+	}
+	defaults := settings{defaultSamToolsOwnerRetryWindow, defaultSamToolsOwnerRetryPause, defaultSamToolsOutsiderTriesUnderLoad}
+	for _, c := range []struct {
+		name                 string
+		window, pause, tries string
+		want                 settings
+	}{
+		{"none", "", "", "", defaults},
+		{"all set", "2s", "50ms", "2", settings{2 * time.Second, 50 * time.Millisecond, 2}},
+		{"window only", "2500ms", "", "", settings{2500 * time.Millisecond, defaultSamToolsOwnerRetryPause, defaultSamToolsOutsiderTriesUnderLoad}},
+		{"tries only", "", "", "1", settings{defaultSamToolsOwnerRetryWindow, defaultSamToolsOwnerRetryPause, 1}},
+		{"window too long for the check", "6s", "", "", defaults},
+		{"too many outsider tries for the check", "", "", "4", defaults},
+		{"pause as long as the window", "1s", "1s", "", defaults},
+		{"not a duration", "soon", "", "", defaults},
+		{"negative pause", "", "-1ms", "", defaults},
+		{"no outsider tries", "", "", "0", defaults},
+		{"not a number", "", "", "three", defaults},
+	} {
+		values := map[string]string{samToolsOwnerRetryWindowEnv: c.window, samToolsOwnerRetryPauseEnv: c.pause, samToolsOutsiderTriesEnv: c.tries}
+		window, pause, tries, refused := samToolsRetrySettings(func(name string) string {
+			value, ok := values[name]
+			if !ok {
+				t.Fatalf("read %s", name)
+			}
+			return value
+		})
+		if got := (settings{window, pause, tries}); got != c.want {
+			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
+		}
+		// Kept defaults say why; settings used, or none set, say nothing.
+		if wantRefused := c.want == defaults && c.name != "none"; (refused != nil) != wantRefused {
+			t.Errorf("%s: refused %v", c.name, refused)
+		}
 	}
 }

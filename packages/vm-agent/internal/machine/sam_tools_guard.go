@@ -42,6 +42,7 @@ func samToolsGuardInterval(lookup func(string) string) time.Duration {
 // watchSamTools checks the rules and reopens missing listeners until ctx ends. Only slots with held
 // ports (a Mac) have anything to check; containers keep their listeners to themselves.
 func (m *slotManager) watchSamTools(ctx context.Context) {
+	logged := false
 	for {
 		pause(ctx, m.samTools.guardEvery)
 		if ctx.Err() != nil {
@@ -50,6 +51,10 @@ func (m *slotManager) watchSamTools(ctx context.Context) {
 		m.holdSamToolsBlocks()
 		if !m.holdsSamToolsPorts() {
 			continue
+		}
+		if !logged {
+			logSamToolsCheckSettings(m.samTools.guardEvery)
+			logged = true
 		}
 		if m.guardSamTools(ctx) == nil {
 			m.reopenSamTools(ctx)
