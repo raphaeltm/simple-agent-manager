@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/workspace/vm-agent/internal/bootstrap"
+	"github.com/workspace/vm-agent/internal/config"
 )
 
 const standaloneGitBinaryPath = "/usr/bin/git"
@@ -52,11 +53,15 @@ url_encode_query_value() {
   printf '%s' "$1" | sed 's/%/%25/g; s/&/%26/g; s/=/%3D/g; s/?/%3F/g; s/#/%23/g; s/+/%2B/g; s/ /%20/g'
 }
 
+# Where this chat's agent answers, written in when the helper was installed. Never a port read from
+# the environment: on a Mac another chat could be listening on it.
 endpoint="${SAM_GIT_CREDENTIAL_ENDPOINT:-}"
+socket=""
 if [ -z "$endpoint" ]; then
-  port="${VM_AGENT_PORT:-8080}"
-  endpoint="http://127.0.0.1:${port}/git-credential"
+  endpoint={{ agent_endpoint }}
+  socket={{ agent_socket }}
 fi
+[ -n "$endpoint" ] || exit 0
 
 workspace_id=$(url_encode_query_value "$SAM_WORKSPACE_ID")
 encoded_host=$(url_encode_query_value "$host")
@@ -69,11 +74,42 @@ fi
 
 exchange_token={{ git_credential_exchange_token }}
 # Through a pipe, not as an argument: on a Mac every user can read the arguments of every program.
-printf 'header = "Authorization: Bearer %s"\n' "$exchange_token" |
-  curl -K - -fsS --max-time {{ credential_timeout_seconds }} "${endpoint}?${credential_query}" 2>/dev/null || true
+if [ -n "$socket" ]; then
+  printf 'header = "Authorization: Bearer %s"\n' "$exchange_token" |
+    curl --unix-socket "$socket" -K - -fsS --max-time {{ credential_timeout_seconds }} "${endpoint}?${credential_query}" 2>/dev/null || true
+else
+  printf 'header = "Authorization: Bearer %s"\n' "$exchange_token" |
+    curl -K - -fsS --max-time {{ credential_timeout_seconds }} "${endpoint}?${credential_query}" 2>/dev/null || true
+fi
 `
 
-func renderStandaloneGitCredentialHelperScript(timeout time.Duration, exchangeToken string) (string, error) {
+// agentEndpoint is where the helper reaches this agent. It is written into the helper when the
+// agent installs it, so the helper never guesses: a Mac chat's agent listens on a unix socket in the
+// chat's own folder (config.Socket), everything else on its loopback port.
+type agentEndpoint struct {
+	socket string
+	port   int
+}
+
+func agentEndpointOf(cfg *config.Config) agentEndpoint {
+	if cfg == nil {
+		return agentEndpoint{}
+	}
+	return agentEndpoint{socket: cfg.Socket, port: cfg.Port}
+}
+
+// url is what curl asks for. Over a socket the host name only fills the request line.
+func (e agentEndpoint) url() string {
+	switch {
+	case e.socket != "":
+		return "http://localhost/git-credential"
+	case e.port > 0:
+		return "http://127.0.0.1:" + strconv.Itoa(e.port) + "/git-credential"
+	}
+	return ""
+}
+
+func renderStandaloneGitCredentialHelperScript(timeout time.Duration, exchangeToken string, at agentEndpoint) (string, error) {
 	if timeout <= 0 {
 		return "", fmt.Errorf("invalid git credential timeout: %s", timeout)
 	}
@@ -87,6 +123,11 @@ func renderStandaloneGitCredentialHelperScript(timeout time.Duration, exchangeTo
 		"{{ credential_timeout_seconds }}",
 		timeoutSeconds,
 	)
+	if at.url() == "" {
+		return "", fmt.Errorf("the agent's socket or port is required")
+	}
+	script = strings.ReplaceAll(script, "{{ agent_endpoint }}", shellSingleQuote(at.url()))
+	script = strings.ReplaceAll(script, "{{ agent_socket }}", shellSingleQuote(at.socket))
 	return strings.ReplaceAll(script, "{{ git_credential_exchange_token }}", shellSingleQuote(exchangeToken)), nil
 }
 
@@ -102,8 +143,12 @@ func renderStandaloneGitCredentialHelperScript(timeout time.Duration, exchangeTo
 // (newPTYManagerForWorkspace and isKnownWorkspaceGitCredentialRequest refuse
 // other IDs). An in-container agent restart reuses the existing helper's bearer
 // while it validates, so a git command in flight keeps authenticating.
-func ConfigureStandaloneGitCredentialHelper(helperPath, workspaceID string, timeout time.Duration) {
-	if err := installStandaloneGitCredentialExchange(helperPath, workspaceID, timeout); err != nil {
+//
+// The helper is rewritten on every start, so a chat made by an older agent gets the current endpoint
+// as soon as its agent restarts on the new build.
+func ConfigureStandaloneGitCredentialHelper(cfg *config.Config) {
+	helperPath, workspaceID := cfg.GitCredentialHelperPath, cfg.WorkspaceID
+	if err := installStandaloneGitCredentialExchange(helperPath, workspaceID, cfg.GitCredentialTimeout, agentEndpointOf(cfg)); err != nil {
 		// Fail closed and visibly: without an installed bearer the local
 		// exchange refuses every request, so git auth is unavailable.
 		slog.Error("standalone git: credential exchange not installed; agent git auth unavailable",
@@ -142,7 +187,7 @@ func useStandaloneGitCredentialHelper(helperPath string) {
 // installStandaloneGitCredentialExchange writes the helper at path with the
 // workspace's exchange bearer, reusing the bearer of an existing helper while it
 // still validates, and installs the bearer's digest for a new one.
-func installStandaloneGitCredentialExchange(path, workspaceID string, timeout time.Duration) error {
+func installStandaloneGitCredentialExchange(path, workspaceID string, timeout time.Duration, at agentEndpoint) error {
 	workspaceID = strings.TrimSpace(workspaceID)
 	if workspaceID == "" {
 		return fmt.Errorf("workspace id is required for the git credential exchange")
@@ -151,7 +196,7 @@ func installStandaloneGitCredentialExchange(path, workspaceID string, timeout ti
 	if err != nil {
 		return fmt.Errorf("prepare credential exchange: %w", err)
 	}
-	if err := writeStandaloneGitCredentialHelper(path, timeout, exchangeToken); err != nil {
+	if err := writeStandaloneGitCredentialHelper(path, timeout, exchangeToken, at); err != nil {
 		return fmt.Errorf("write credential helper: %w", err)
 	}
 	if reused {
@@ -164,8 +209,8 @@ func installStandaloneGitCredentialExchange(path, workspaceID string, timeout ti
 	return nil
 }
 
-func writeStandaloneGitCredentialHelper(path string, timeout time.Duration, exchangeToken string) error {
-	script, err := renderStandaloneGitCredentialHelperScript(timeout, exchangeToken)
+func writeStandaloneGitCredentialHelper(path string, timeout time.Duration, exchangeToken string, at agentEndpoint) error {
+	script, err := renderStandaloneGitCredentialHelperScript(timeout, exchangeToken, at)
 	if err != nil {
 		return fmt.Errorf("render helper: %w", err)
 	}
