@@ -50,14 +50,15 @@ SessionHost was lost.
       holding the unit for 90 seconds).
 - [x] A test drives a real agent restart with a running chat and asserts the chat answers the
       next prompt.
-- [ ] Both restart kinds are covered: a clean restart (SIGTERM) and a killed process (SIGKILL), for a
-      Claude chat and a Codex chat, idle and mid-reply, live on staging.
+- [x] Both restart kinds are covered: a clean restart (SIGTERM) and a killed process (SIGKILL), for a
+      Claude chat and a Codex chat, idle and mid-reply, live on staging. All eight cells ran across
+      c479d7fad (2026-12-28) and 8e5762f48 (Claude idle SIGKILL, 2026-12-29 12:00Z); see the PR body.
 
 Evidence for the ticked boxes: 1, live on staging2 at c0875d1d2 for Claude (Verification Notes) and
 `TestAgentRestartOnARentedVMKeepsItsChats`; 2, the stuck-task sweep test (Verification Notes); 3, PR
 #3342 (merged 97081d2, `KillMode=mixed`, measured on a real VM); 4, `session_restart_rented_test.go`
-and `session_restart_container_integration_test.go`. Box 5 waits for the Codex rounds on staging
-(see "Morning turn on staging"). A workspace that has no chats when its agent restarts is deferred
+and `session_restart_container_integration_test.go`. Box 5: all eight cells ran live (c479d7fad and
+8e5762f48). A workspace that has no chats when its agent restarts is deferred
 to `tasks/backlog/2026-12-28-workspace-without-chats-after-agent-restart.md`.
 
 ## Research Findings
@@ -160,7 +161,8 @@ Bound (rule 81): host setup (at most 15 minutes), then 10 attempts of at most 3 
 - [x] Real-restart tests (idle, mid-turn, prompt while `starting`, sleep and wake after a restore, no second
       coding agent, one failing chat beside a healthy one); each new guard removed once to see its test fail
 - [x] Docs in the same commits as behaviour changes
-- [ ] Live proof on the final head (Claude and Codex), staging MP4, cleanup
+- [ ] Live proof on the final head, staging MP4, cleanup. Claude only on the final head: Codex is not
+      run live there (the Codex config on staging is reserved for other work); its cells ran on c479d7fad.
 
 ## Verification Notes (2026-12-28, take-over)
 
@@ -301,7 +303,7 @@ VM agent.
 - [x] Own Linux (GCP machine added while holding staging): the chat's record has exactly main's 11 keys, mode
   0600. Not checked live: that the conversation reopened, nothing was continued and SAM got no restart report
   (unit-tested only; listed under Untested Gaps in the PR). The machine was deleted and its absence confirmed.
-- [ ] Claude idle SIGKILL: not run in the morning turn. Runs in the 07:38Z turn on the final head.
+- [x] Claude idle SIGKILL: not run in the morning turn; ran on 8e5762f48 (2026-12-29 12:00Z), with the capsule shown and cleared.
 
 The same run showed the "Agent restarting" capsule on the wake too, because main reports `recovering` at every
 agent start. Fixed before merge (coordinator event):
@@ -320,9 +322,23 @@ agent start. Fixed before merge (coordinator event):
 
 Still to do:
 
-- [ ] 07:38Z staging turn on the final head: a first start (no capsule, chat content visible), a real VM agent
-  restart in a chat that already has a plan (capsule; this is also the Claude idle SIGKILL round), a sleep and
-  wake (no capsule, chat content visible). Record, clean up, release staging.
-- [ ] Annotated MP4 (morning rounds labelled with their commit, plus the capsule re-check), uploaded and verified.
+- [x] Capsule re-check on 8e5762f48 (12:00Z): a first start (no capsule, chat content visible), a Claude idle
+  SIGKILL (capsule shown, then cleared), a sleep and wake (no capsule, chat content visible). The restart in a
+  chat that already has a plan could not be produced live; Raphaël approved covering that case by tests only
+  (inbox ask 01MB0WC8AR049G9SJ597BSWQS2, about 13:40Z: "Yeah, tests only is fine"). Test: "keeps the agent
+  restart marker through the plan merge" (`chat-agent-state.test.ts`).
+- [x] Annotated MP4 for 8e5762f48 and e9931a26e uploaded and verified (Library `/pr-evidence/3351/`).
+
+2026-12-29 afternoon (merged main with #3366 as 2658d2ad6, then d7217a063 and c58b41245):
+
+- [x] Security review of the final diff: no CRITICAL or HIGH. LOW1 (a limit of 20 never stopped a chat: the
+  agent kept 20 cut-off turns, now 21) and LOW3 (the sessions folder is now in #3366's state-folder sweep)
+  fixed in d7217a063 with tests proven red on revert; delta review PASS. MEDIUM (the count comes from the
+  agent) kept by design. LOW2 deferred to
+  `tasks/backlog/2026-12-29-leftover-agent-cleanup-without-privileged-exec.md`.
+- [x] Validator on the final diff: no CRITICAL or HIGH.
+- [ ] 14:41Z staging turn on the final head: a Claude chat on a fresh node, VM agent killed, capsule shown
+  and cleared, a follow-up answered; #3366's "Agent state file modes" log line owner-only before and after
+  the restart. Record, new MP4 for the final head, clean up, release staging.
 - [ ] PR body refresh, mark ready, CodeRabbit, report to the coordinator before merging.
 - [ ] Rootless Docker restart check, owed by whichever of #3338 and #3351 merges second (#3338 not on main yet).

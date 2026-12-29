@@ -5,6 +5,9 @@ import {
 } from './agent-restart-settings';
 
 export const AGENT_RESTART_SETTINGS: AdminSettingDefinition[] = [
+  // The VM agent keeps one more cut-off turn than this maximum (maxCutOffTurns in
+  // packages/vm-agent/internal/server/session_restart_memory.go), so the highest limit can still stop
+  // a chat. Raise both together; TestRememberedCutOffTurnsOutlastTheHighestLimit checks it.
   integerDefinition(
     'chat.restartContinuationLimit',
     DEFAULT_RESTART_CONTINUATION_LIMIT,

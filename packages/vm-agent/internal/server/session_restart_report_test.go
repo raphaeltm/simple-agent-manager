@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"strconv"
 	"testing"
 )
 
@@ -41,9 +43,22 @@ func TestRestartReportsHaveTheAgreedShape(t *testing.T) {
 	}
 }
 
-// The record keeps one more cut-off turn than the highest continuation limit an admin can set (20),
-// so SAM's count (this turn plus the earlier ones) can pass that limit and stop the chat.
+// The record keeps one more cut-off turn than the highest continuation limit an admin can set, so
+// SAM's count (this turn plus the earlier ones) can pass that limit and stop the chat. The limit's
+// maximum is read from the API's setting definition, so raising it alone fails here.
 func TestRememberedCutOffTurnsOutlastTheHighestLimit(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "apps", "api", "src", "services", "admin-settings-agent-restart-definitions.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	match := regexp.MustCompile(`'chat\.restartContinuationLimit'[^}]*max:\s*(\d+)`).FindSubmatch(raw)
+	if match == nil {
+		t.Fatal("could not find the maximum of chat.restartContinuationLimit")
+	}
+	highest, _ := strconv.Atoi(string(match[1]))
+	if highest < 1 || maxCutOffTurns <= highest {
+		t.Fatalf("the agent keeps %d cut-off turns; the highest limit is %d, so it could never stop a chat", maxCutOffTurns, highest)
+	}
 	s := &Server{}
 	remembered := &rememberedSession{}
 	for turn := int64(1); turn <= 25; turn++ {
