@@ -256,6 +256,13 @@ func (c containerLauncher) innerArgs(spec launchSpec, level string) []string {
 	if level != "" {
 		args = append(args, dockerSecurityOption, "label=level:"+level)
 	}
+	if c.selinux {
+		// Reuse the helper's read-only cgroup subtree instead of asking the confined inner
+		// runtime to mount a new cgroup filesystem. "host" here is this explicitly private
+		// helper namespace, never the machine's namespace.
+		args = append(args, "--cgroupns=private")
+		return sharedSELinuxMounts(append(args, innerDockerImage, "dockerd", "--host="+innerDockerHost(slotInside), "--default-cgroupns-mode=host"), true)
+	}
 	return sharedSELinuxMounts(append(args, innerDockerImage, "dockerd", "--host="+innerDockerHost(slotInside)), c.selinux)
 }
 

@@ -36,6 +36,7 @@ type containerProof struct {
 func TestContainersOnRealDocker(t *testing.T) {
 	p := newContainerProof(t)
 	p.startSlots()
+	p.checkCgroupConfinement()
 	p.checkWorkspaceConfinement()
 	p.checkPeerDockerPaths()
 	p.checkSharedReadOnlyMount()
@@ -44,8 +45,14 @@ func TestContainersOnRealDocker(t *testing.T) {
 	p.checkIsolation()
 	p.checkSecretAndBroker()
 	p.checkRestart()
-	p.checkSleepWake()
 	p.checkMachineRemoval()
+	p.checkCgroupConfinement()
+	// Removal recreates both slots, including the peer's transient dev server. Restore its
+	// positive control before checking that sleeping one chat leaves the other working.
+	if got, err := p.in("LIVE2", "(node -e 'require(\"http\").createServer((q,s)=>s.end(\"two\")).listen(3000)' >/dev/null 2>&1 &) ; sleep 1; curl -sf http://localhost:3000"); err != nil || got != "two" {
+		t.Fatal("the recreated peer dev server did not answer")
+	}
+	p.checkSleepWake()
 }
 
 func requireLiveSELinuxMode(t *testing.T) {

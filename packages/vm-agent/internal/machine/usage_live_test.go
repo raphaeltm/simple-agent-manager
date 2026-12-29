@@ -5,6 +5,7 @@ package machine
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,9 +26,17 @@ func measuresUsage(t *testing.T, r *rig, id string, in func(id, script string) (
 		return used
 	}
 	idle := ask()
-	if _, err := in(id, `(perl -e '$x = "a" x (300 * 1024 * 1024); $t = time; while (time - $t < 5) { $y++ } sleep 5' >/dev/null 2>&1 &) ; sleep 4`); err != nil {
+	// Allocation can take seconds on a small machine. Start the measurement interval only once
+	// it is resident, and let the parent shell reap Perl before reporting completion.
+	if _, err := in(id, `rm -f /tmp/sam-usage-ready /tmp/sam-usage-done
+(perl -e '$x = "a" x (300 * 1024 * 1024); open($f, ">", "/tmp/sam-usage-ready") or die $!; close($f); $t = time; while (time - $t < 5) { $y++ } sleep 5'; printf '%s\n' "$?" > /tmp/sam-usage-done) >/dev/null 2>&1 &`); err != nil {
 		t.Fatal(err)
 	}
+	eventually(t, "the memory workload has allocated its text", func() bool {
+		_, err := in(id, "test -f /tmp/sam-usage-ready")
+		return err == nil
+	})
+	time.Sleep(4 * time.Second)
 	busy := ask()
 	memory := (int64(*busy.MemoryWorkingSet) - int64(*idle.MemoryWorkingSet)) >> 20
 	processor := time.Duration(busy.CPUUsageUsec-idle.CPUUsageUsec) * time.Microsecond
@@ -36,10 +45,14 @@ func measuresUsage(t *testing.T, r *rig, id string, in func(id, script string) (
 	if memory < 280 || memory > 700 || processor < 2*time.Second || processor > 6*time.Second {
 		t.Error("that is not what it used")
 	}
-	time.Sleep(7 * time.Second)
-	if after := ask(); *after.MemoryWorkingSet > *busy.MemoryWorkingSet-250<<20 || after.CPUUsageUsec < busy.CPUUsageUsec {
-		t.Errorf("after it ended: %+v", after)
-	}
+	eventually(t, "the memory workload exited successfully and was reaped", func() bool {
+		answer, err := in(id, "cat /tmp/sam-usage-done")
+		return err == nil && strings.TrimSpace(answer) == "0"
+	})
+	within(t, 7*time.Second, "the ended workload releases at least 250 MiB", func() bool {
+		after := ask()
+		return *after.MemoryWorkingSet <= *busy.MemoryWorkingSet-250<<20 && after.CPUUsageUsec >= busy.CPUUsageUsec
+	})
 	if now := r.slots.memory(context.Background()); len(now) != len(r.slots.list()) {
 		t.Errorf("the heartbeat has %+v", now)
 	}

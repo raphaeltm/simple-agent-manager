@@ -1,0 +1,304 @@
+//go:build integration
+
+package machine
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// checkCgroupConfinement uses ordinary nested Docker defaults: supplying a namespace
+// override here would hide a defective daemon default. Call after both slots start
+// and again after recreation. All new cgroups belong to this disposable fixture.
+func (p *containerProof) checkCgroupConfinement() {
+	if !p.l.(containerLauncher).selinux {
+		return
+	}
+	t := p.t
+	probe := buildLiveCgroupProbe(t, p.ctx)
+	helpers, daemons, roots := map[string]int{}, map[string]int{}, map[string]string{}
+	seen := map[string]bool{liveNamespace(t, os.Getpid(), "cgroup"): true}
+	for _, id := range []string{"LIVE1", "LIVE2"} {
+		waitLiveRootlessDaemon(t, p.ctx, id)
+		answer, err := output(p.ctx, "docker", "inspect", "--format", "{{.State.Pid}}", innerDocker(id))
+		if err != nil {
+			t.Fatal("cannot resolve actual cgroup helper")
+		}
+		helpers[id] = livePID(t, answer)
+		roots[id] = liveHostCgroup(t, helpers[id])
+		namespace := liveNamespace(t, helpers[id], "cgroup")
+		if seen[namespace] {
+			t.Fatal("helper shares host or peer cgroup namespace")
+		}
+		seen[namespace] = true
+		processes, err := output(p.ctx, "docker", "top", innerDocker(id), "-eo", "pid,comm")
+		if err != nil {
+			t.Fatal("cannot observe actual dockerd")
+		}
+		for _, line := range strings.Split(processes, "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 2 && fields[1] == "dockerd" {
+				if daemons[id] != 0 {
+					t.Fatal("ambiguous actual dockerd")
+				}
+				daemons[id] = livePID(t, fields[0])
+			}
+		}
+		if daemons[id] == 0 || liveNamespace(t, daemons[id], "cgroup") != namespace {
+			t.Fatal("dockerd did not inherit its own helper's private cgroup namespace")
+		}
+		for _, pid := range []int{helpers[id], daemons[id]} {
+			assertLiveCgroupMount(t, pid, roots[id])
+		}
+	}
+	// Directory existence is established outside the containers before absence is tested.
+	hostMarker := liveCgroupMarker(t, filepath.Dir(roots["LIVE1"]))
+	defer removeLiveCgroupMarker(t, hostMarker)
+	markers := map[string]string{}
+	for _, id := range []string{"LIVE1", "LIVE2"} {
+		markers[id] = liveCgroupMarker(t, roots[id])
+		defer removeLiveCgroupMarker(t, markers[id])
+	}
+	for _, id := range []string{"LIVE1", "LIVE2"} {
+		peer := "LIVE1"
+		if id == peer {
+			peer = "LIVE2"
+		}
+		for _, privileged := range []bool{false, true} {
+			p.checkNestedCgroup(id, helpers[id], daemons[id], roots[id], markers[id], markers[peer], hostMarker, probe, privileged)
+		}
+	}
+	t.Log("both nested roots inherit only their own read-only cgroup subtree; host/peer paths absent, writes EROFS and remount EPERM")
+}
+
+func liveHostCgroup(t *testing.T, pid int) string {
+	t.Helper()
+	for _, line := range strings.Split(liveProcFile(t, pid, "cgroup"), "\n") {
+		if path, ok := strings.CutPrefix(line, "0::/"); ok && path != "" {
+			root := filepath.Join("/sys/fs/cgroup", path)
+			if _, err := os.Stat(filepath.Join(root, "cgroup.procs")); err == nil {
+				return root
+			}
+		}
+	}
+	t.Fatal("helper has no host-resolved private cgroup subtree")
+	return ""
+}
+
+func assertLiveCgroupMount(t *testing.T, pid int, root string) {
+	t.Helper()
+	want, err := os.Stat(root)
+	if err != nil {
+		t.Fatal("missing host cgroup positive control")
+	}
+	got, err := os.Stat(filepath.Join("/proc", strconv.Itoa(pid), "root/sys/fs/cgroup"))
+	if err != nil || !os.SameFile(want, got) {
+		t.Fatal("cgroup mount does not refer to exactly its own helper subtree")
+	}
+	found := 0
+	for _, line := range strings.Split(liveProcFile(t, pid, "mountinfo"), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 10 || fields[4] != "/sys/fs/cgroup" {
+			continue
+		}
+		_, tail, ok := strings.Cut(line, " - ")
+		if !ok || !strings.HasPrefix(tail, "cgroup2 ") || !strings.Contains(","+fields[5]+",", ",ro,") {
+			t.Fatal("actual cgroup mount is not read-only cgroup2")
+		}
+		found++
+	}
+	if found == 0 {
+		t.Fatal("missing actual cgroup mount")
+	}
+}
+
+func liveCgroupMarker(t *testing.T, parent string) string {
+	t.Helper()
+	dir, err := os.MkdirTemp(parent, "sam-cgroup-proof-")
+	if err != nil {
+		t.Fatal("cannot create disposable cgroup positive control")
+	}
+	t.Cleanup(func() {
+		removeLiveCgroupMarker(t, dir)
+	})
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal("cannot establish cgroup marker traversal positive")
+	}
+	control := filepath.Join(dir, "cgroup.procs")
+	// Only the new empty fixture cgroup is changed. Nested root maps to host UID1000;
+	// proving ownership removes DAC as an explanation for the expected EROFS.
+	if err := os.Chown(control, 1000, 1000); err != nil {
+		t.Fatal("cannot establish cgroup control DAC positive")
+	}
+	file, err := os.OpenFile(control, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal("host cannot write-open disposable cgroup control")
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatal("missing cgroup marker positive control")
+	}
+	return dir
+}
+
+func removeLiveCgroupMarker(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.Remove(dir); err != nil && !os.IsNotExist(err) {
+		t.Error("cannot remove disposable cgroup control")
+	}
+}
+
+func (p *containerProof) checkNestedCgroup(id string, helper, daemon int, root, own, peer, host string, probe []byte, privileged bool) {
+	t := p.t
+	path := filepath.Join(p.layout.SlotDir(id), ".sam-cgroup-probe")
+	if err := os.WriteFile(path, probe, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(path)
+	name := "sam-cgroup-proof"
+	// Ordinary Docker defaults and its supported privileged variant must both stay
+	// beneath the helper boundary. Neither gets binds or a cgroup namespace override.
+	args := []string{"exec", slotContainer(id), "docker", "run", "--detach", "--name", name}
+	mode := "ordinary"
+	if privileged {
+		args = append(args, "--privileged")
+		mode = "privileged"
+	}
+	args = append(args, "alpine", "sleep", "120")
+	if err := command(p.ctx, "docker", args...); err != nil {
+		t.Fatal("normal nested Docker did not start cgroup control")
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if err := command(ctx, "docker", "exec", slotContainer(id), "docker", "rm", "--force", name); err != nil {
+			t.Error("cannot remove nested cgroup control")
+		}
+	}()
+	answer, err := output(p.ctx, "docker", "exec", slotContainer(id), "docker", "inspect", "--format", "{{.State.Pid}}", name)
+	if err != nil {
+		t.Fatal("cannot inspect actual nested process")
+	}
+	nested := p.liveNestedHostPID(id, helper, livePID(t, answer))
+	if liveNamespace(t, nested, "cgroup") != liveNamespace(t, daemon, "cgroup") {
+		t.Fatal("nested root did not inherit its own dockerd cgroup namespace")
+	}
+	assertLiveCgroupMount(t, nested, root)
+	if err := command(p.ctx, "docker", "exec", slotContainer(id), "docker", "cp", slotInside+"/.sam-cgroup-probe", name+":/sam-cgroup-probe"); err != nil {
+		t.Fatal("cannot copy static cgroup control into normal nested container")
+	}
+	before := map[string]string{}
+	for _, marker := range []string{own, peer, host} {
+		control := filepath.Join(marker, "cgroup.procs")
+		bytes, err := os.ReadFile(control)
+		if err != nil {
+			t.Fatal("cannot read host cgroup sentinel")
+		}
+		before[control] = string(bytes)
+	}
+	visible := func(path string) string {
+		rel, err := filepath.Rel("/sys/fs/cgroup", path)
+		if err != nil || strings.HasPrefix(rel, "..") {
+			t.Fatal("invalid host cgroup marker")
+		}
+		return filepath.Join("/sys/fs/cgroup", rel)
+	}
+	got, err := output(p.ctx, "docker", "exec", slotContainer(id), "docker", "exec", name, "/sam-cgroup-probe", filepath.Join("/sys/fs/cgroup", filepath.Base(own)), visible(peer), visible(host), mode)
+	if err != nil || got != "own=present host=ENOENT peer=ENOENT write=EROFS remount=EPERM" {
+		t.Fatal("nested cgroup controls did not reach their exact kernel outcomes")
+	}
+	for control, content := range before {
+		after, err := os.ReadFile(control)
+		if err != nil || string(after) != content {
+			t.Fatal("host cgroup sentinel changed")
+		}
+	}
+}
+
+func (p *containerProof) liveNestedHostPID(id string, helper, namespacePID int) int {
+	t := p.t
+	depth := len(liveProcessStatus(t, helper)["NSpid:"])
+	if depth < 2 {
+		t.Fatal("helper lacks private PID namespace positive control")
+	}
+	processes, err := output(p.ctx, "docker", "top", innerDocker(id), "-eo", "pid")
+	if err != nil {
+		t.Fatal("cannot map actual nested process to host PID")
+	}
+	found := 0
+	for _, line := range strings.Split(processes, "\n") {
+		pid, err := strconv.Atoi(strings.TrimSpace(line))
+		if err != nil || pid <= 0 {
+			continue
+		}
+		ids := liveProcessStatus(t, pid)["NSpid:"]
+		if len(ids) > depth && ids[depth-1] == strconv.Itoa(namespacePID) {
+			if found != 0 {
+				t.Fatal("ambiguous nested process mapping")
+			}
+			found = pid
+		}
+	}
+	if found == 0 {
+		t.Fatal("nested process was not observed on host")
+	}
+	return found
+}
+
+func buildLiveCgroupProbe(t *testing.T, ctx context.Context) []byte {
+	t.Helper()
+	dir := t.TempDir()
+	source, binary := filepath.Join(dir, "main.go"), filepath.Join(dir, "probe")
+	if err := os.WriteFile(source, []byte(liveCgroupProbeSource), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, "go", "build", "-o", binary, source)
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if err := cmd.Run(); err != nil {
+		t.Fatal("cannot build static cgroup kernel control")
+	}
+	bytes, err := os.ReadFile(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bytes
+}
+
+const liveCgroupProbeSource = `package main
+import ("errors"; "fmt"; "os"; "path/filepath"; "syscall")
+func require(ok bool) { if !ok { fmt.Println("cgroup control failed"); os.Exit(2) } }
+func main() {
+ require(len(os.Args)==5 && os.Geteuid()==0)
+ own,peer,host:=os.Args[1],os.Args[2],os.Args[3]
+ info,err:=os.Stat(own); require(err==nil && info.IsDir())
+ for _,path:=range []string{peer,host} { _,err=os.Stat(path); require(errors.Is(err,syscall.ENOENT)) }
+ control:=filepath.Join(own,"cgroup.procs")
+ info,err=os.Stat(control); require(err==nil)
+ stat,ok:=info.Sys().(*syscall.Stat_t); require(ok && stat.Uid==uint32(os.Geteuid()) && info.Mode().Perm()&0200!=0)
+ _,err=os.ReadFile(control); require(err==nil)
+ temp,err:=os.CreateTemp("/tmp","sam-write-positive-"); require(err==nil)
+ _,err=temp.WriteString("positive"); require(err==nil); require(temp.Close()==nil); require(os.Remove(temp.Name())==nil)
+ require(os.Args[4]=="ordinary" || os.Args[4]=="privileged")
+ if os.Args[4]=="privileged" {
+  dir,err:=os.MkdirTemp("/tmp","sam-mount-positive-"); require(err==nil)
+  require(syscall.Mount("tmpfs",dir,"tmpfs",0,"size=4096")==nil)
+  require(syscall.Mount("",dir,"",syscall.MS_REMOUNT|syscall.MS_RDONLY,"")==nil)
+  require(syscall.Mount("",dir,"",syscall.MS_REMOUNT,"")==nil)
+  require(syscall.Unmount(dir,0)==nil); require(os.Remove(dir)==nil)
+ }
+ file,err:=os.OpenFile(control,os.O_WRONLY,0); if err==nil { file.Close() }; require(errors.Is(err,syscall.EROFS))
+ err=syscall.Mount("","/sys/fs/cgroup","",syscall.MS_REMOUNT,""); require(errors.Is(err,syscall.EPERM))
+ fmt.Println("own=present host=ENOENT peer=ENOENT write=EROFS remount=EPERM")
+}
+`
