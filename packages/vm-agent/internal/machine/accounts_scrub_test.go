@@ -41,6 +41,7 @@ type plantedJanitor struct {
 	planted map[int][]string
 	stuck   map[int]bool
 	blind   map[int]bool
+	failing map[int]error // a step of the clear fails, though the check then finds nothing
 	cleared []int
 }
 
@@ -60,7 +61,7 @@ func (j *plantedJanitor) clear(_ context.Context, _ accountLauncher, number int)
 	if !j.stuck[number] {
 		delete(j.planted, number)
 	}
-	return nil
+	return j.failing[number]
 }
 
 func (j *plantedJanitor) leftovers(_ context.Context, _ accountLauncher, number int) error {
@@ -79,7 +80,7 @@ func (j *plantedJanitor) leftovers(_ context.Context, _ accountLauncher, number 
 func withJanitor(t *testing.T) *plantedJanitor {
 	t.Helper()
 	was := janitor
-	j := &plantedJanitor{stuck: map[int]bool{}, blind: map[int]bool{}}
+	j := &plantedJanitor{stuck: map[int]bool{}, blind: map[int]bool{}, failing: map[int]error{}}
 	janitor = j
 	t.Cleanup(func() { janitor = was })
 	return j
@@ -121,6 +122,46 @@ func TestAJobLeftForANumberIsClearedBeforeTheNextChatGetsIt(t *testing.T) {
 	}
 	if layout.isRetired(first) {
 		t.Error("a number that could be cleared was retired")
+	}
+}
+
+// A step of the clear that fails keeps the number, although the check finds nothing: the check does not
+// see all that a step does.
+func TestAFailedStepKeepsTheNumberWhenAChatIsRemoved(t *testing.T) {
+	j := withJanitor(t)
+	layout, a := chatsLayout(t)
+	first := newChat(t, a, "A")
+	j.failing[first] = errors.New("ipcrm: not permitted")
+	if err := a.Remove(t.Context(), "A"); err == nil || !strings.Contains(err.Error(), "ipcrm: not permitted") {
+		t.Fatalf("the chat was removed although a step failed: %v", err)
+	}
+	if note, waiting := layout.waiting(first, time.Now()); !waiting || note.State != stateCouldNotLook {
+		t.Errorf("the number does not wait: %+v %v", note, waiting)
+	}
+	if got := newChat(t, a, "B"); got == first {
+		t.Error("the next chat got the number of a clear that failed")
+	}
+}
+
+func TestAFailedStepKeepsTheNumberFromANewChat(t *testing.T) {
+	j := withJanitor(t)
+	layout, a := chatsLayout(t)
+	first := newChat(t, a, "A")
+	if err := os.Remove(layout.SlotDir("A")); err != nil { // the chat ended
+		t.Fatal(err)
+	}
+	j.failing[first] = errors.New("ipcrm: not permitted")
+	if got := newChat(t, a, "B"); got == first {
+		t.Error("the next chat got the number of a clear that failed")
+	}
+	if !slices.Contains(j.cleared, first) {
+		t.Error("the number was not tried")
+	}
+	if _, waiting := layout.waiting(first, time.Now()); !waiting {
+		t.Error("the number does not wait for its next try")
+	}
+	if layout.isRetired(first) {
+		t.Error("a failed step retired the number")
 	}
 }
 

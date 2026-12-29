@@ -92,7 +92,25 @@ CREATOR ...` with names or uids. Checked on the test Mac on 2026-12-29.
 - A waking chat keeps its number without a clear (`TestAWakingChatKeepsItsNumberWithoutAClear`).
 - A retired number gets no entries when the service starts
   (`TestARetiredNumberGetsNoEntriesWhenTheServiceStarts`).
-- Live proof on the test Mac as listed above.
+- A failed step keeps the number, through `Remove` and through the check before a new chat
+  (`TestAFailedStepKeepsTheNumberWhenAChatIsRemoved`, `TestAFailedStepKeepsTheNumberFromANewChat`).
+- Waiting numbers are tried at spaced times, a full Mac refuses a new chat at once, and
+  `machine accounts` tells the three states apart (`TestRetriesOfANumberAreSpaced`,
+  `TestAFullMacRefusesANewChatAtOnce`, `TestMachineAccountsTellsTheThreeStatesApart`).
+- Live proof on the test Mac as listed in the checklist below.
+
+## Checklist (open)
+
+- [ ] Live proof on the test Mac: plant cron, at, a launchd job and a background process in one
+      chat; end it; the next chat on the same number finds none
+- [ ] Live: a leftover the clear cannot remove makes the number wait, then retires it; the next
+      chat gets a different number; `machine accounts` shows the states
+- [ ] Live: files left in places open to every user are cleared; a mounted disk image is unmounted
+- [ ] Live: kept folders refuse a marker written by the chat user
+- [ ] Live: a waiting number recovers once its leftover is gone
+- [ ] Live: uninstall removes what SAM wrote to the deny lists of cron and at
+- [ ] Remeasure the sweep with SAM and Docker installed
+- [ ] Task-completion-validator re-review; final full security review on the final diff
 
 ## What the check before a new chat does after a failed release
 
