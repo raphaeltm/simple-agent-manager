@@ -17,6 +17,10 @@ import * as schema from '../../src/db/schema';
 import type { Env } from '../../src/env';
 import { AppError } from '../../src/middleware/error';
 import { nodeLifecycleRoutes } from '../../src/routes/node-lifecycle';
+import {
+  assertWorkspaceCallbackIdentityCurrent,
+  assertWorkspaceCallbackResourceById,
+} from '../../src/routes/workspaces/_helpers';
 import { runtimeRoutes } from '../../src/routes/workspaces/runtime';
 import {
   signCurrentNodeCallbackToken,
@@ -143,6 +147,18 @@ describe('a node that becomes ready while its workspace asks for Git credentials
     });
   });
 
+  it('still gets them when a woken container restores its repository', async () => {
+    // What `persistRuntimeRecovering` leaves before the container starts again.
+    sqlite.exec(`UPDATE nodes SET status = 'recovery'; UPDATE workspaces SET status = 'recovery'`);
+    whileAskingGitHost = reportNodeReady;
+
+    const response = await askForGitToken();
+
+    expect(nodeStatus()).toBe('running');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ token: 'clone-credential' });
+  });
+
   // Controls: the runtime that asked is gone, so its credentials must not be handed over.
   it.each([
     ['the node is stopping', `UPDATE nodes SET status = 'stopping'`],
@@ -218,5 +234,19 @@ describe('a token that is already made', () => {
     expect(mintedTokens).toBe(1);
     expect(response.status).toBe(410);
     expect(await response.text()).not.toContain('clone-credential');
+  });
+});
+
+// Rule 42: this pins today's limit, not the wanted end state. Each caller needs its own proof first:
+// tasks/backlog/2026-12-29-other-callbacks-refused-while-node-becomes-ready.md
+describe('a callback that is not a Git-token request', () => {
+  it('is for now still refused when the node becomes ready, pending that proof', async () => {
+    const callback = 'agent_credential_sync';
+    const expected = await assertWorkspaceCallbackResourceById(env, WORKSPACE, callback);
+    await reportNodeReady();
+
+    await expect(
+      assertWorkspaceCallbackIdentityCurrent(env, expected, callback)
+    ).rejects.toMatchObject({ statusCode: 410 });
   });
 });

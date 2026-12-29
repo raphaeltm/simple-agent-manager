@@ -39,7 +39,8 @@ Code: `apps/api/src/routes/workspaces/runtime-git-token.ts`,
 ## Fix
 
 `sameWorkspaceCallbackIdentity` required the node's status not to have moved at all. The last checks of
-the Git-token route now accept one move, `creating` to `running`
+the Git-token route now accept the move that the node's ready call makes: `creating` to `running` at a
+first start, and `recovery` to `running` when a slept or crashed container starts again and clones
 (`sameWorkspaceCallbackIdentityWhileStarting`). Node status says how far a runtime has come, not which
 runtime it is: a replacement has another node or another `callback_generation`, and both are still
 compared, as are the workspace, its owner, project, chat and status. Any other move of the node's status
@@ -60,8 +61,8 @@ The comparison is shared by about 18 callers. They keep the exact comparison:
       still does.
 - [x] Test through the real route on a real SQL engine: the node's ready write lands between the
       snapshot and the re-check (controlled ordering, rule 62), and the token is returned.
-      `apps/api/tests/integration/workspace-callback-node-start-race.test.ts`; its two cases, one for
-      each moment the route checks again, fail on the previous code.
+      `apps/api/tests/integration/workspace-callback-node-start-race.test.ts`; its three cases, one for
+      each moment the route checks again and one for a wake, fail on the previous code.
 - [x] Control: a terminal node status in the same window is still refused.
 - [x] Consider whether the standalone clone should fail with a clear "could not get clone
       credentials" error instead of trying an anonymous clone after a 410. Decided above.
