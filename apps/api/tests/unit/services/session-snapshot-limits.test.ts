@@ -219,7 +219,9 @@ describe('sleep save limits', () => {
       ]);
       // A stored save size below the range, as an older or hand-edited row could hold.
       sqlite
-        .prepare("UPDATE platform_settings SET value = '5' WHERE key = 'sessionSnapshots.saveMaxMb'")
+        .prepare(
+          "UPDATE platform_settings SET value = '5' WHERE key = 'sessionSnapshots.saveMaxMb'"
+        )
         .run();
       __resetAdminSettingsCacheForTest();
       expect(await resolveSessionSnapshotLimits(env)).toEqual({

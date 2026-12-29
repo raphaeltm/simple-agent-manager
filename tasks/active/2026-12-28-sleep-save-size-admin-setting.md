@@ -71,13 +71,14 @@ Three things are wrong:
 
 Measured in the incident: capture about 29 MB/s, upload about 25 MB/s (250 MB in 8.7 s and 10.5 s).
 
-| Save size      | Capture + upload at measured speed | Slowest speed that still fits                                     |
-| -------------- | ---------------------------------- | ----------------------------------------------------------------- |
-| 1 GiB (default) | about 1.5 min                      | 1.2 MiB/s for the 15 min bound, 3.4 MiB/s for the 300 s eviction  |
-| 2 GiB (maximum) | about 3 min                        | 2.3 MiB/s for the 15 min bound, 6.8 MiB/s for the 300 s eviction  |
+| Save size       | Capture + upload at measured speed | Slowest speed that still fits                                    |
+| --------------- | ---------------------------------- | ---------------------------------------------------------------- |
+| 1 GiB (default) | about 1.5 min                      | 1.2 MiB/s for the 15 min bound, 3.4 MiB/s for the 300 s eviction |
+| 2 GiB (maximum) | about 3 min                        | 2.3 MiB/s for the 15 min bound, 6.8 MiB/s for the 300 s eviction |
 
-The admin maximum is 2048 MB because above it the final eviction capture and the Instant wake
-no longer fit at the measured speed. A missed eviction deadline keeps the earlier checkpoint.
+The admin maximum is 2048 MB as a margin, not a break point: at the measured speed 2 GiB moves in
+about 85 s, well inside the 300 s eviction capture and most of the 120 s an Instant wake has for
+launch plus restore. A missed eviction deadline keeps the earlier checkpoint.
 
 Restore has no measurement above 40 MB. Staging must measure a wake of a save larger than
 256 MiB on a VM and on Instant, against the 15 min and 120 s bounds.
@@ -93,8 +94,11 @@ Control plane (`apps/api`):
       returns the save limit, the per-file limit and the retention: a saved setting wins, then the
       environment variable, then the default. The per-file limit follows the save limit unless
       `SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES` is set. The limit is capped at what the upload path
-      accepts on a keyless self-hosted box. A settings read failure falls back to the environment
-      and the default and is logged.
+      accepts on a keyless self-hosted box. Each setting is read alone. When one cannot be read
+      (D1 failure or an unusable stored value) the resolver uses the value this isolate read
+      last; with none, the size falls back to the environment and the default, and the retention
+      to the longest allowed time (365 days), so a save is never deleted early. Each case is
+      logged (`session_snapshot.limits_unavailable`).
 - [x] A3. Every consumer in finding 7 reads the resolver; `getSessionSnapshotConfig` keeps only
       the values that stay environment-only.
 - [x] A4. The restore response sends a budget of at least the stored artifact sizes.
@@ -104,14 +108,19 @@ VM agent (`packages/vm-agent`):
 
 - [x] G1. The current conversation's files, with their parent folder entries, are saved before
       the other required state. Unrecognized conversations keep today's order.
+- [x] G3. Review round 1: the agent folder that holds the conversation is saved before other
+      agent folders (`captureRequired`), so a second agent's folder kept outside the usual
+      place cannot use the room the conversation needs.
 - [x] G2. The restore download is bounded by the snapshot operation timeout and the idle reader,
       not by the 30 s callback timeout.
 
 Tests:
 
 - [x] T1. Go, both runtimes, through `hibernateSessionSnapshot` and a real restore: required state
-      larger than the budget, conversation larger than one chunk; the conversation and its
-      subagent files come back. Red before G1.
+      larger than the budget, conversation larger than one chunk; the conversation comes back
+      with its folder's mode. Red before G1. Files of the conversation's helpers (a folder named
+      after the session) stay required and are covered by the plan order in T2, not by the
+      round trip.
 - [x] T2. Go: plan order for a recognized conversation, including parent folders, and unchanged
       order for an unrecognized one.
 - [x] T3. Go: a restore whose download takes longer than `HTTP_CALLBACK_TIMEOUT` succeeds, and a
@@ -123,12 +132,34 @@ Tests:
 - [x] T6. API: restore response after the limit is lowered still admits the stored save; owner
       export likewise.
 - [x] T7. Existing tests that pin 256 MiB or read the old config are updated.
+- [x] T8. Review round 1, agent: a conversation larger than the whole limit is named as lost
+      (`TestSleepNamesAConversationThatCannotFitAsLost`); the conversation is saved before another
+      agent folder (`TestSleepSavesTheConversationBeforeAnotherAgentFolder`); a save above the
+      agent's own 100 MiB fallback sleeps and wakes with the delivered limit
+      (`TestSleepAndWakeUseTheDeliveredLimitAboveTheAgentFallback`); the slow-download bound is
+      asserted as a deadline, not any error.
+- [x] T9. Review round 1, API: the real routes at the default 1 GiB limit (relay upload,
+      completion at the exact boundary and one byte over, limits in the prepare response); a
+      setting that cannot be read (never read, read before, nothing saved, one unusable value).
 
 - [x] A6. Found while checking rule 81: the owner export hashed the whole stored bundle inside one
       idle window (30 s in all), which a 1 GiB bundle needs 34 MiB/s to pass. The hash check now
       stops only when no bytes arrive for one idle window (`streamMatchesHash`), with a
       slow-but-steady test next to the existing stalled test.
 - [x] Docs, comments, rule 78 and the product changes page are updated in the same PR.
+- [ ] PR text says: old agents get the larger limit from `prepare` and `restore` without an agent
+      change, keep the 30 s restore download until replaced, and this agent change rotates the
+      fleet once (finding 14, rule 54).
+
+Staging (real machines, final head; findings 3 and 13 and the restore measurement above):
+
+- [ ] S1. VM chat: a save larger than 256 MiB completes with no setting saved, and the chat wakes
+      with the same files (checksum). Capture and wake times recorded against the 15 min bound.
+- [ ] S2. Instant chat: the same, with the wake timed against the 120 s launch plus restore bound.
+- [ ] S3. Admin → Settings at phone width: change the save size and the retention; the next save
+      uses both (limit sent to the agent, `expires_at`) without a deploy. Settings reset after.
+- [ ] S4. VM heartbeat and workspace access on the freshly provisioned node; test nodes and
+      workspaces deleted afterwards.
 
 Docs (same PR): `guides/admin-settings.md`, `guides/instant-sessions.md`,
 `guides/session-troubleshooting.md`, `reference/configuration.md`, other pages that state
@@ -150,8 +181,7 @@ and rule 78 if its text names the fixed budget.
 
 - Proof that each test can fail (rule 62). Agent: putting the conversation back in size order turns
   both round-trip tests red with the production message ("snapshot budget exhausted"); leaving its
-  folders out of the first group turns the round-trip tests red on the folder mode (0755, want
-  0700) and the plan test red; the old 30 s callback client turns the slow-download test red on
+  folders out of the first group turns the round-trip tests red on the folder mode (0755, want 0700) and the plan test red; the old 30 s callback client turns the slow-download test red on
   both runtimes. API: dropping the stored-size floor, the box cap, the saved-only precedence, the
   old export limit and the total export timer each turn their own test red.
 - `pnpm quality:runtime-tunables` reports nothing for this change. In this workspace it lists
@@ -160,6 +190,16 @@ and rule 78 if its text names the fixed budget.
 - Two agent tests read the real `/workspaces/.private` folder and fail in a SAM workspace that has
   an attached file: filed as `tasks/backlog/2026-12-28-vm-agent-snapshot-tests-read-host-private-folder.md`.
 - Kept saves: ten per chat at the new 1 GiB limit bound a chat at 10 GiB (was 2.5 GiB).
+- Review round 1 found that a failed or unusable settings read shortened retention to the registry
+  default. A test of the first fix then caught a lost update: the two settings are read side by
+  side, and each read replaced the other's remembered value. The record is now one object per
+  database, changed in place.
+- `SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES=1GiB` parses as 1 byte (`parsePositiveInt` uses
+  `Number.parseInt`). This is unchanged from main; an admin can now override it with a saved
+  setting. Left as it is.
+- Until a value is saved, the `saveMaxMb` card shows 1,024 (default) even when the byte variable
+  sets another size, because the variable is in bytes and the setting in MB. Documented in the
+  admin settings guide.
 
 ## References
 

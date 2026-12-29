@@ -459,16 +459,16 @@ ProjectData tool payloads stay private and retrievable through Worker/MCP access
 paths while message rows retain their text in the Durable Object, so these durable
 prefixes do not have age-only lifecycle rules.
 
-| Pulumi option               | Default | Object prefix                 | Description                                                               |
-| --------------------------- | ------- | ----------------------------- | ------------------------------------------------------------------------- |
+| Pulumi option               | Default | Object prefix                 | Description                                                                                  |
+| --------------------------- | ------- | ----------------------------- | -------------------------------------------------------------------------------------------- |
 | `sessionSnapshotTtlDays`    | `7`     | `session-snapshots/`          | Session retention until an admin saves `sessionSnapshots.keepDays`; no age-only R2 lifecycle |
-| `diagnosticIncidentTtlDays` | `7`     | configured private            | Private diagnostic artifact retention                                     |
-| `tempUploadTtlDays`         | `1`     | `temp-uploads/`               | Abandoned presigned browser upload retention                              |
-| `ttsTtlDays`                | `30`    | `tts/`                        | Regenerable TTS audio-cache retention                                     |
-| `devcontainerCacheTtlDays`  | `30`    | `devcontainer-cache/`         | Built devcontainer images, from their last upload                         |
-| n/a                         | n/a     | `project-data/tool-payloads/` | Private ProjectData archive; Worker-owned retention only                  |
-| n/a                         | n/a     | `resource-history/`           | Private workspace resource chunks; Worker-owned retention only            |
-| n/a                         | n/a     | `chat-attachments/`           | Files people sent in chats; kept until the project is deleted, no setting |
+| `diagnosticIncidentTtlDays` | `7`     | configured private            | Private diagnostic artifact retention                                                        |
+| `tempUploadTtlDays`         | `1`     | `temp-uploads/`               | Abandoned presigned browser upload retention                                                 |
+| `ttsTtlDays`                | `30`    | `tts/`                        | Regenerable TTS audio-cache retention                                                        |
+| `devcontainerCacheTtlDays`  | `30`    | `devcontainer-cache/`         | Built devcontainer images, from their last upload                                            |
+| n/a                         | n/a     | `project-data/tool-payloads/` | Private ProjectData archive; Worker-owned retention only                                     |
+| n/a                         | n/a     | `resource-history/`           | Private workspace resource chunks; Worker-owned retention only                               |
+| n/a                         | n/a     | `chat-attachments/`           | Files people sent in chats; kept until the project is deleted, no setting                    |
 
 All TTL options must be positive integers. Set overrides with `pulumi config set`
 against the target stack before running its deployment workflow.
