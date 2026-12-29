@@ -10,8 +10,9 @@ import (
 )
 
 // samToolsConfig turns the local SAM tools proxy on for devcontainer agents. A standalone agent
-// (Instant, a person's machine) shares its user with the coding agent, and each of those runtimes
-// gets the proxy in its own slice (idea 01MAXAHEFM7GTP8V7VBYKQZ26A).
+// (Instant, a person's machine) shares its user with the coding agent, so a listener in this process
+// would protect nothing there: something outside that user holds the token and SAM delivers a
+// stand-in entry instead (acp.SamMcpEntryIsLocal).
 //
 // HostNamespaceID is this agent's own network namespace, so a devcontainer that shares the VM's
 // network is recognised and refused the proxy: a listener there would be reachable from the host.

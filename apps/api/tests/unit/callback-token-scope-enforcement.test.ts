@@ -113,12 +113,12 @@ describe('verifyWorkspaceCallbackAuth — scope enforcement', () => {
       workspace: 'ws-abc',
       type: 'callback',
       scope: 'workspace',
+      callbackGeneration: 'generation-1',
     });
 
     const c = makeContext('workspace-token');
 
-    // Should resolve without throwing
-    await expect(verifyWorkspaceCallbackAuth(c, 'ws-abc')).resolves.toBeUndefined();
+    await expect(verifyWorkspaceCallbackAuth(c, 'ws-abc')).resolves.toBe('generation-1');
   });
 
   it('REJECTS workspace-scoped tokens when workspace claim does not match', async () => {
@@ -167,7 +167,7 @@ describe('verifyWorkspaceCallbackAuth — scope enforcement', () => {
 
     const c = makeContext('legacy-workspace-token');
 
-    await expect(verifyWorkspaceCallbackAuth(c, 'ws-abc')).resolves.toBeUndefined();
+    await expect(verifyWorkspaceCallbackAuth(c, 'ws-abc')).resolves.toBeNull();
   });
 
   it('REJECTS legacy node-level tokens (node fallback removed)', async () => {

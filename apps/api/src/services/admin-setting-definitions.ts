@@ -70,6 +70,7 @@ export type AdminSettingName =
   | 'chat.messageMergeMaxRowBytes'
   | 'chat.messageMergeRecentIds'
   | 'chat.idleCleanupExtendIntervalMs'
+  | 'chat.instantSamToolsLocalAddressEnabled'
   | 'insights.runUsageMaxRowsPerSession'
   | `workflow.${keyof typeof WORKFLOW_DEFAULTS}`
   | `lifecycleLatency.${LifecycleLatencySettingKey}`

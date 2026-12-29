@@ -101,11 +101,15 @@ describe('GitHub webhook ProjectData event admission ingress', () => {
       eventType: 'pull_request',
       payload,
     });
-    expect(mocks.persistGitHubTriggerIntake).toHaveBeenCalledWith(env, {
-      deliveryId: 'delivery-1',
-      eventType: 'pull_request',
-      payload,
-    });
+    expect(mocks.persistGitHubTriggerIntake).toHaveBeenCalledWith(
+      env,
+      {
+        deliveryId: 'delivery-1',
+        eventType: 'pull_request',
+        payload,
+      },
+      { configured: true }
+    );
     expect(mocks.recoverGitHubTriggerDelivery).toHaveBeenCalledWith(env, 'delivery-1');
   });
 

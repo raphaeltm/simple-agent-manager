@@ -1,0 +1,6 @@
+{
+  "host": "sam-tools.internal",
+  "entryUrl": "http://sam-tools.internal/s/agent-session-1/mcp",
+  "standInToken": "sam-slot-stand-in.internal",
+  "capability": "samToolsLocalAddress"
+}

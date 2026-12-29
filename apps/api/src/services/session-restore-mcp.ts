@@ -3,7 +3,7 @@ import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { getCredentialEncryptionKey } from '../lib/secrets';
-import { buildSessionMcpServers } from './mcp-connection-resolution';
+import { buildInstantSamMcpEntry, buildSessionMcpServers } from './mcp-connection-resolution';
 import { generateMcpToken, revokeMcpToken, storeMcpToken } from './mcp-token';
 import type { SessionRuntimeContract } from './session-runtime-contract';
 
@@ -19,6 +19,12 @@ export async function prepareSessionRestoreMcp(
     runtimeContract: SessionRuntimeContract | null;
     /** The woken runtime's credential generation (rotated by `persistRuntimeRecovering`). */
     callbackGeneration: string | null;
+    /**
+     * Deliver SAM's own entry as the token-less Instant internal address. The caller (the
+     * container DO) MUST record the returned `token` to the container's Durable Object before the
+     * agent session is created, so the outbound interception handler can attach it.
+     */
+    samToolsInternalAddress?: boolean;
   }
 ) {
   const contract = input.runtimeContract;
@@ -45,13 +51,22 @@ export async function prepareSessionRestoreMcp(
       },
       env
     );
+    const samEntryOverride = input.samToolsInternalAddress
+      ? buildInstantSamMcpEntry(input.agentSessionId)
+      : undefined;
     const mcpServers = await buildSessionMcpServers(
       drizzle(env.DATABASE, { schema }),
-      { baseDomain: env.BASE_DOMAIN, encryptionKey: getCredentialEncryptionKey(env) },
+      {
+        baseDomain: env.BASE_DOMAIN,
+        encryptionKey: getCredentialEncryptionKey(env),
+        ...(samEntryOverride ? { samEntryOverride } : {}),
+      },
       { userId: input.userId, projectId: input.projectId },
       token
     );
-    return { mcpServers, revoke };
+    // `token` is returned so the caller can record it to the container DO for the token-less
+    // internal address; it must never be delivered to an Instant agent in the entry itself.
+    return { mcpServers, revoke, token };
   } catch (error) {
     await revoke().catch(() => undefined);
     throw error;
