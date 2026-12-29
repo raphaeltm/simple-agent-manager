@@ -1,0 +1,12 @@
+-- The save size limit a capture was given when it was prepared
+-- (apps/api/src/services/session-snapshot-limits.ts, resolveSessionSnapshotCaptureBudgetBytes).
+--
+-- The limit is now a setting an admin can change while a capture is being made, and a capture
+-- can take minutes. Its uploads and its completion are checked against the limit it was given,
+-- so a save that fit that limit is not refused because the setting changed meanwhile.
+--
+-- Existing rows stay NULL, and so does a capture prepared before this deploy. NULL means "not
+-- recorded": such a capture is checked against the limit as it is now, exactly as before.
+--
+-- Additive: one nullable column.
+ALTER TABLE session_snapshots ADD COLUMN capture_budget_bytes INTEGER;

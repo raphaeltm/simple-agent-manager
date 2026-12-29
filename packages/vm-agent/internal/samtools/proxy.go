@@ -1,13 +1,16 @@
 // Package samtools serves one chat's SAM tools (the sam-mcp server) on an address only that
 // chat's coding agent can reach, and adds the chat's SAM tools token to every request it
 // forwards to the control plane. The coding agent is configured with the local address and no
-// token, so nothing it can print, or be talked into sending, carries the SAM tools token.
+// token (or a stand-in SAM refuses, see Config.Admit), so nothing it can print, or be talked into
+// sending, carries the SAM tools token.
 //
-// Who may call is decided by the kernel, not by anything in the request: on a rented VM the
+// On a rented VM who may call is decided by the kernel, not by anything in the request: the
 // listener is opened inside the devcontainer's network namespace (listenInNamespace), so only
 // processes in that namespace can connect to it: the container, and any sidecar a compose file
 // joins to the container's network. The request carries no credential; whatever can reach the
-// listener acts as the chat. Every path that could relay traffic to a port inside
+// listener acts as the chat. Where the listener's address is one other accounts can reach as well
+// (a Mac's loopback), the owner of the listener also sets Config.Admit, which refuses a request
+// that does not present the chat's own stand-in (internal/machine/sam_tools_caller.go). Every path that could relay traffic to a port inside
 // the container (workspace port URLs, local forward) refuses this listener's port by identity
 // (server/proxy_guard.go).
 package samtools
@@ -54,6 +57,10 @@ type Config struct {
 	Listen func(namespacePath string, port int) (net.Listener, error)
 	// Logger carries the chat's identity on every line this proxy logs. Nil uses slog's default.
 	Logger *slog.Logger
+	// Admit, when set, decides whether a request that passed the other checks may be forwarded; an
+	// error refuses it with 401 before anything reaches the control plane, and Admit records why.
+	// Nil admits whatever can reach the listener: on a rented VM the network namespace decides.
+	Admit func(*http.Request) error
 }
 
 // Proxy is one chat's listener. Close it when the chat's host stops or its container changes.
@@ -118,7 +125,7 @@ func OpenAt(cfg Config, ns ContainerNamespace, port int, upstream Upstream) (*Pr
 	}
 	p := &Proxy{port: port, log: log, listener: listener}
 	p.server = &http.Server{
-		Handler:           p.handler(cfg.Transport, upstream),
+		Handler:           p.handler(cfg.Transport, upstream, cfg.Admit),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 		IdleTimeout:       cfg.IdleTimeout,
 		// No read or write timeout: a tool call may stream for as long as the control plane lets
@@ -152,7 +159,7 @@ func (p *Proxy) Close() error {
 	return err
 }
 
-func (p *Proxy) handler(transport http.RoundTripper, upstream Upstream) http.Handler {
+func (p *Proxy) handler(transport http.RoundTripper, upstream Upstream, admit func(*http.Request) error) http.Handler {
 	reverse := &httputil.ReverseProxy{
 		Transport: transport,
 		// -1 flushes every write at once, so a streamed answer reaches the agent as it arrives.
@@ -191,6 +198,10 @@ func (p *Proxy) handler(transport http.RoundTripper, upstream Upstream) http.Han
 		// local forward sets these) is not the chat's own, so it does not get the chat's token.
 		if relayed(r.Header) {
 			writeError(w, http.StatusForbidden, "relayed requests are not accepted")
+			return
+		}
+		if admit != nil && admit(r) != nil {
+			writeError(w, http.StatusUnauthorized, "this chat's SAM tools refused the caller")
 			return
 		}
 		rest, ok := forwardedPath(r.URL.Path)

@@ -34,8 +34,8 @@ export type KeptSaveTransfer =
 
 /**
  * Send parts from `fromPart` until the save is complete or `budgetMs` has passed. At least one part
- * is sent per call, so repeating the call with `nextPart` always finishes: 17 calls at most for a
- * 256 MiB save, and usually one.
+ * is sent per call, so repeating the call with `nextPart` always finishes: one call per part at
+ * most (65 for a 1 GiB save), and usually far fewer.
  */
 export async function sendKeptSave(
   env: Env,

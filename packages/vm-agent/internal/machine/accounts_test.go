@@ -40,6 +40,21 @@ func (l macLauncher) Namespace(ctx context.Context, id string) (samtools.Contain
 	return l.accounts.Namespace(ctx, id)
 }
 
+func (l macLauncher) SamToolsPorts(id string) ([]int, error)  { return l.accounts.SamToolsPorts(id) }
+func (l macLauncher) ReloadSamToolsRules(ctx context.Context) { l.accounts.ReloadSamToolsRules(ctx) }
+func (l macLauncher) SamToolsProbes() []int                   { return l.accounts.SamToolsProbes() }
+func (l macLauncher) SamToolsNeedsStandIn() bool              { return l.accounts.SamToolsNeedsStandIn() }
+
+// SamToolsPortHolder answers what the test set, as lsof would on a Mac.
+func (l macLauncher) SamToolsPortHolder(context.Context, int) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.holder == 0 {
+		return 0, errors.New("no listening program found")
+	}
+	return l.holder, nil
+}
+
 func newMacRig(t *testing.T) *rig {
 	layout := Layout{Root: t.TempDir()}
 	if err := errors.Join(layout.create(), os.Mkdir(layout.Chats(), 0o711)); err != nil {

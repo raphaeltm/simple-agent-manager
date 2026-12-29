@@ -20,8 +20,8 @@ import (
 // proxy, which runs in this process, adds the chat's token to every request.
 //
 // Standalone agents open no listener of their own: there the coding agent runs as this process's
-// user. On a person's own Linux machine the machine service opens it and delivers SAM's entry with a
-// local address already (SamMcpEntryIsLocal); Instant and own Macs are later slices of the rollout
+// user. On a person's own machine, Linux or Mac, the machine service opens it and delivers SAM's
+// entry with a local address already (SamMcpEntryIsLocal); Instant is a later slice of the rollout
 // (idea 01MAXAHEFM7GTP8V7VBYKQZ26A).
 type SamToolsConfig struct {
 	Enabled   bool
@@ -86,6 +86,13 @@ const samToolsOpenAttempts = 2
 // the credential. Not a secret: the address carries none.
 const SamToolsURLEnvVar = "SAM_MCP_URL"
 
+// SamToolsLocalTokenEnvVar names, beside SAM_MCP_URL, the value a listener outside this agent asks
+// its callers for: the chat's stand-in, which an own Mac's listener checks
+// (internal/machine/sam_tools_caller.go). Shell commands send it as their bearer value
+// (Authorization: Bearer $SAM_MCP_LOCAL_TOKEN). Set only for such a listener. Not a SAM credential:
+// SAM refuses it.
+const SamToolsLocalTokenEnvVar = "SAM_MCP_LOCAL_TOKEN"
+
 type samToolsFallbackError struct {
 	reason string
 	err    error
@@ -126,9 +133,9 @@ func (h *SessionHost) prepareSamToolsProxy(ctx context.Context, containerID stri
 
 func (h *SessionHost) decideSamToolsProxy(ctx context.Context, containerID string) *string {
 	// A trusted side outside this process already holds the token and listens at SAM's entry (a
-	// person's own Linux machine). The agent is proxied as on a rented VM: it gets that address
-	// with no token and SAM_MCP_URL, and a renewal restarts nothing.
-	if url, ok := h.samToolsLocalEntry(); ok {
+	// person's own Linux machine or Mac). The agent is proxied as on a rented VM: it gets that address
+	// with the stand-in (no SAM credential) and SAM_MCP_URL, and a renewal restarts nothing.
+	if url, _, ok := h.samToolsLocalEntry(); ok {
 		h.samTools.dropListener()
 		return &url
 	}
@@ -278,15 +285,16 @@ func (h *SessionHost) samToolsUpstream() (string, string, bool) {
 	return "", "", false
 }
 
-// samToolsLocalEntry returns SAM's entry's address when it is a local one (SamMcpEntryIsLocal).
-func (h *SessionHost) samToolsLocalEntry() (string, bool) {
+// samToolsLocalEntry returns SAM's entry's address and stand-in when it is a local one
+// (SamMcpEntryIsLocal).
+func (h *SessionHost) samToolsLocalEntry() (url, standIn string, ok bool) {
 	servers := h.mcpServers()
 	for i, name := range ResolveMcpServerNames(servers) {
 		if name == SamMcpServerName && SamMcpEntryIsLocal(servers[i]) {
-			return strings.TrimSpace(servers[i].URL), true
+			return strings.TrimSpace(servers[i].URL), strings.TrimSpace(servers[i].Token), true
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
 // SamToolsStandInPrefix marks the stand-in a trusted side outside this agent delivers in place of
@@ -294,10 +302,11 @@ func (h *SessionHost) samToolsLocalEntry() (string, bool) {
 const SamToolsStandInPrefix = "sam-slot-stand-in."
 
 // SamMcpEntryIsLocal reports that SAM's entry points at a SAM tools listener of a trusted side
-// outside this agent: on a person's own Linux machine the machine service keeps the chat's token,
+// outside this agent: on a person's own Linux machine or Mac the machine service keeps the chat's token,
 // holds the listener inside the slot's network, rotates the token after a restart, and gives this
 // agent a stand-in in the token's place (internal/machine/sam_tools.go). SAM refuses the stand-in,
-// so this agent must neither hand it to the coding agent nor try to rotate it. The stand-in is the
+// so this agent must not try to rotate it. The coding agent presents it to the listener, which on a
+// Mac refuses a caller without the chat's own stand-in (internal/machine/sam_tools_caller.go). The stand-in is the
 // deciding part: a control plane on a loopback address (local development) delivers a real token,
 // which still goes to the agent directly.
 func SamMcpEntryIsLocal(entry McpServerEntry) bool {
@@ -325,7 +334,7 @@ func SamMcpEntryLocalPort(entry McpServerEntry) int {
 
 // agentMcpServers is the MCP server list as the coding agent sees it: the delivered list, with
 // SAM's own entry pointed at the local proxy and stripped of its token when the agent process is
-// proxied. Every agent-facing consumer (ACP session requests, Codex and Vibe config files) reads
+// proxied by this process, or left as delivered when it already names a listener outside it. Every agent-facing consumer (ACP session requests, Codex and Vibe config files) reads
 // this, never mcpServers() directly.
 func (h *SessionHost) agentMcpServers() []McpServerEntry {
 	servers := h.mcpServers()
@@ -338,16 +347,22 @@ func (h *SessionHost) agentMcpServers() []McpServerEntry {
 
 // withSamToolsURLEnv sets SamToolsURLEnvVar in an agent's environment when its process is proxied,
 // and removes any inherited value otherwise, so the variable never names an address that is not live.
+// SamToolsLocalTokenEnvVar goes with it only for a listener outside this agent.
 func (h *SessionHost) withSamToolsURLEnv(envVars []string) []string {
 	envVars = removeEnvVar(envVars, SamToolsURLEnvVar)
+	envVars = removeEnvVar(envVars, SamToolsLocalTokenEnvVar)
 	if url := h.samTools.agentURL.Load(); url != nil && *url != "" {
 		envVars = append(envVars, SamToolsURLEnvVar+"="+*url)
+		if local, standIn, ok := h.samToolsLocalEntry(); ok && local == *url {
+			envVars = append(envVars, SamToolsLocalTokenEnvVar+"="+standIn)
+		}
 	}
 	return envVars
 }
 
 // withSamToolsProxy points SAM's entry at url with no token, or leaves the entry out when url is
-// empty (SAM tools withheld).
+// empty (SAM tools withheld). An entry that already names a listener outside this process keeps its
+// stand-in: that listener checks it, and SAM refuses it.
 func withSamToolsProxy(servers []McpServerEntry, url string) []McpServerEntry {
 	names := ResolveMcpServerNames(servers)
 	out := make([]McpServerEntry, 0, len(servers))
@@ -356,8 +371,10 @@ func withSamToolsProxy(servers []McpServerEntry, url string) []McpServerEntry {
 			if url == "" {
 				continue
 			}
-			server.URL = url
-			server.Token = ""
+			if !SamMcpEntryIsLocal(server) {
+				server.URL = url
+				server.Token = ""
+			}
 		}
 		out = append(out, server)
 	}
