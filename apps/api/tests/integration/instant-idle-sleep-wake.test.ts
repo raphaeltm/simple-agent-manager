@@ -1783,7 +1783,13 @@ describe('Instant session wake after idle sleep', () => {
 
       const response = await postChatAction('cancel');
 
-      expect(response.status).not.toBe(409);
+      expect(response.status).toBe(500);
+      expect(await response.json()).toMatchObject({
+        message: expect.stringContaining('Failed to cancel prompt'),
+      });
+      expect(vmAgent.requests.map((request) => request.path)).toEqual(
+        expect.arrayContaining([`${AGENT_PATH}/cancel`, '/health'])
+      );
       expect(runtimeRows()).toMatchObject(UNDISTURBED);
       // The same container goes on: the next message needs no restart.
       vmAgent.slow.clear();
@@ -1850,8 +1856,9 @@ describe('Instant session wake after idle sleep', () => {
       arrange();
 
       const startedAt = Date.now();
-      await postChatAction('cancel');
+      const response = await postChatAction('cancel');
 
+      expect(response.status).toBe(500);
       expect(Date.now() - startedAt).toBeLessThan(20 * LIMIT_MS);
       expect(runtimeRows()).toMatchObject(RECOVERING);
     });

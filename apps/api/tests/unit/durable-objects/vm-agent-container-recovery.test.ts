@@ -1260,12 +1260,22 @@ describe('VmAgentContainer wake concurrency and persistence', () => {
       });
     }
 
-    function answerHealth(fake: ReturnType<typeof makeRecoveryFake>['fake']) {
-      const health = vi.fn(async () => Response.json({ status: 'healthy' }));
+    function hangUntilAborted(signal?: AbortSignal | null): Promise<Response> {
+      return new Promise((_resolve, reject) =>
+        signal?.addEventListener('abort', () => reject(signal.reason))
+      );
+    }
+
+    function answerHealth(
+      fake: ReturnType<typeof makeRecoveryFake>['fake'],
+      answer: (signal?: AbortSignal | null) => Promise<Response> = async () =>
+        Response.json({ status: 'healthy' })
+    ) {
+      const health = vi.fn(answer);
       const { getTcpPort } = fake.ctx.container;
       fake.ctx.container.getTcpPort = (port) => ({
         fetch: (url, request) =>
-          url.endsWith('/health') ? health() : getTcpPort(port).fetch(url, request),
+          url.endsWith('/health') ? health(request?.signal) : getTcpPort(port).fetch(url, request),
       });
       return health;
     }
@@ -1318,6 +1328,41 @@ describe('VmAgentContainer wake concurrency and persistence', () => {
       expect(health).not.toHaveBeenCalled();
       expect(values.get('lifecycleStatus')).toBe('recovering');
     });
+
+    it('waits for the health answer only as long as a background request', async () => {
+      const { fake, values } = makeRecoveryFake({ lifecycle: 'running' });
+      Object.assign(fake.env, {
+        NODE_AGENT_BACKGROUND_REQUEST_TIMEOUT_MS: '40',
+        NODE_AGENT_REQUEST_TIMEOUT_MS: '60000',
+      });
+      const health = answerHealth(fake, hangUntilAborted);
+
+      const startedAt = Date.now();
+      expect(await interrupt(fake)).toMatchObject({ ok: false, status: 'recovering' });
+
+      expect(health).toHaveBeenCalledOnce();
+      expect(Date.now() - startedAt).toBeLessThan(2_000);
+      expect(values.get('lifecycleStatus')).toBe('recovering');
+    });
+
+    // Sleep takes no lifecycle lock, so it can begin while the agent is being asked.
+    it.each(['sleeping', 'sleep-preparing'])(
+      'does not recover a container that is %s once its agent has not answered',
+      async (asleep) => {
+        const { fake, values } = makeRecoveryFake({ lifecycle: 'running' });
+        const health = answerHealth(fake, async () => {
+          values.set('lifecycleStatus', asleep);
+          throw new Error('container stopped');
+        });
+
+        expect(await interrupt(fake)).toMatchObject({ ok: false });
+
+        expect(health).toHaveBeenCalledOnce();
+        expect(values.get('lifecycleStatus')).toBe(asleep);
+        expect(values.has('runtimeRecovery')).toBe(false);
+        expect(recoveryMocks.persistRecovering).not.toHaveBeenCalled();
+      }
+    );
   });
 
   it('S6: re-invoking an exhausted recovery returns degraded without re-running the D1 batch', async () => {

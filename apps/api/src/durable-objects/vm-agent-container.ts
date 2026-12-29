@@ -420,12 +420,18 @@ export class VmAgentContainer extends Container<Env> {
       trigger: 'request',
       cause: { kind: 'transport_interrupted', errorName: input.errorName },
       promptDisposition: mutating ? 'manual_retry' : 'none',
-      unless: async () =>
-        (answers = await vmAgentAnswers(
+      unless: async () => {
+        answers = await vmAgentAnswers(
           this.ctx.container,
           this.defaultPort,
           getNodeAgentBackgroundRequestTimeoutMs(this.env)
-        )),
+        );
+        if (answers) return true;
+        // Sleep does not take the lifecycle lock, so it can begin while the agent is asked.
+        // As in onStop and onError, a container put to sleep has nothing to recover.
+        const status = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
+        return status === 'sleeping' || status === 'sleep-preparing';
+      },
     });
     if (answers) return { ok: true, status: 'running' };
     if (!state) {
