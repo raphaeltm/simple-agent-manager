@@ -63,7 +63,21 @@ on a box, and no box behind real DNS and TLS has run it.
 When a call cannot reach the counter after the cutover (the Durable Object throws, or the binding
 is missing), `checkMcpRateLimit` throws and the request answers 500: the call is refused, not let
 through uncounted. Before the cutover a KV failure is refused the same way. A record that cannot be
-read or parsed refuses every call too, since it is read on every call.
+read or parsed refuses every call too, since it is read on every call. This comes from reading the
+code and the helper tests, not from a live failure. Every such refusal logs
+`mcp.rate_limit_check_failed` with:
+
+- the rate key (the task id when there is one)
+- the failed step: `activation_read`, `durable_counter` or `kv_counter`
+- the window and the cutover
+- the error
+
+So "every tool call fails" can be traced from stored Worker logs alone.
+
+For a self-host box this is a behaviour change: the limit (`MCP_RATE_LIMIT`, 120 a minute per task)
+was in practice not enforced, and after the update it is enforced exactly. A refused call gets 429,
+`Retry-After`, and a JSON-RPC message that names the limit and the seconds to wait. The public
+configuration reference documents this and how to raise the limit.
 
 Tests:
 

@@ -1061,6 +1061,59 @@ changed. A Worker running any other window would fail every SAM tool call, so a 
 `MCP_RATE_LIMIT_WINDOW_SECONDS` to anything but `60` stops before its migrations with an error
 saying how to remove it. Leave it unset. `MCP_RATE_LIMIT` can still be changed freely.
 
+### The SAM tools limit is enforced exactly
+
+Each task may make `MCP_RATE_LIMIT` SAM tool calls (120 by default) in each 60-second window. A
+chat with no task is counted by its agent session, and anything else by its workspace. A Durable
+Object counts every call (`checkMcpRateLimit` in `apps/api/src/routes/mcp/_helpers.ts`, then
+`McpRateCounter`). That starts within two minutes of the update that ships migration `0288`.
+
+**Self-hosted boxes see a behaviour change.** Before that update a self-hosted box counted calls in
+celld's KV, which drops writes made at the same moment. A burst therefore counted only part of its
+calls: on a local test box, 47 parallel calls counted as 6. So in practice the limit was not
+enforced. After the update an agent that makes more than 120 SAM tool calls in a minute is refused
+for the rest of that minute. Installations that were activated by hand before this update see no
+change.
+
+To allow more, put `MCP_RATE_LIMIT=<calls per minute>` in `deploy/selfhost/.state/secrets.env`
+(mode 0600) and run `pnpm selfhost:deploy`. To go back to the default, delete the line and run
+`pnpm selfhost:deploy --unset MCP_RATE_LIMIT`: on a sealed box, deleting the line alone keeps the
+sealed value. On a Cloudflare installation, `MCP_RATE_LIMIT` has no GitHub Environment override:
+set it in the top-level `[vars]` of `apps/api/wrangler.toml` and deploy.
+
+A refused call answers HTTP `429` with these headers:
+
+- `Retry-After`: the seconds left in the window, at most 60
+- `X-RateLimit-Limit`
+- `X-RateLimit-Remaining: 0`
+- `X-RateLimit-Reset`: Unix time
+
+The body is a JSON-RPC error that an agent can act on:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": null,
+  "error": {
+    "code": -32000,
+    "message": "Rate limit exceeded: at most 120 SAM tool calls per minute for this task. Slow down and retry after 23 seconds.",
+    "data": { "retryAfterSeconds": 23, "limit": 120, "resetAt": 1798555260 }
+  }
+}
+```
+
+If the counter itself cannot be reached, the call is refused with `500` rather than let through
+uncounted. That happens when the Durable Object fails, when the activation record cannot be read,
+or when KV fails before the cutover. Every such refusal is logged as `mcp.rate_limit_check_failed`,
+with:
+
+- the rate key (the task id when there is one)
+- the step that failed: `activation_read`, `durable_counter` or `kv_counter`
+- the window and the cutover time
+- the error
+
+So when every tool call on a box fails, search the Worker logs for that event.
+
 ## SAM Connector
 
 The [SAM Connector](/docs/guides/sam-connector/) is on by default. Its policy settings are edited by
