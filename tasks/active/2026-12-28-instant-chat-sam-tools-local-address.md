@@ -80,8 +80,9 @@ agent receives only a token-less local address.
       (`normalizeMcpServers`, `acp.SamMcpEntryIsLocal`) behind a new
       `agentCapabilities()` flag. Old images without the flag keep the current path.
 - [x] Coordinate `acp/session_host_sam_tools.go` with task 01MAYEXBFEZGFWHHN99M8QQCBD
-      (edits it first); agreed path: merge PR #3340's head locally (fd6db3505) and rebase
-      onto main when #3340 merges.
+      (edits it first). The branch carried PR #3340's head for a while; since 72b8d7631 it
+      carries only its own Instant-only helper (`withSamToolsHostUnproxied`), so neither
+      PR waits for the other.
 
 ### Tests
 

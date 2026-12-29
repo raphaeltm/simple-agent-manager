@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -106,16 +107,22 @@ func TestSamToolsProxy_InstantInternalAddressReachesTheAgentWithoutAToken(t *tes
 // loopback stand-in entry (own Linux) changes nothing.
 func TestSamToolsProxy_HostExemptionKeepsConfiguredOnesAndIsInstantOnly(t *testing.T) {
 	loopback := "http://127.0.0.1:41234/mcp"
-	for name, tc := range map[string]struct{ url, upper, lower, want string }{
-		"adds to both spellings": {instantSamToolsURL, "a.example", "b.example, a.example", "a.example,b.example," + SamToolsInternalHost},
-		"wildcard stays alone":   {instantSamToolsURL, "*", "", "*"},
-		"loopback entry":         {loopback, "a.example", "", ""},
+	for name, tc := range map[string]struct{ url, upper, lower, project, want string }{
+		"adds to both spellings":   {instantSamToolsURL, "a.example", "b.example, a.example", "", "a.example,b.example," + SamToolsInternalHost},
+		"project's own value wins": {instantSamToolsURL, "a.example", "b.example", "c.example", "c.example,b.example," + SamToolsInternalHost},
+		"wildcard stays alone":     {instantSamToolsURL, "*", "", "", "*"},
+		"loopback entry":           {loopback, "a.example", "", "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("NO_PROXY", tc.upper)
 			t.Setenv("no_proxy", tc.lower)
 			f := newSamToolsFixture(t, func(c *SamToolsConfig) { c.Enabled = false })
 			f.host.config.ContainerResolver = nil
+			if tc.project != "" {
+				f.host.config.RuntimeAssetsProvider = func(context.Context) (RuntimeAssets, error) {
+					return RuntimeAssets{EnvVars: []RuntimeEnvVar{{Key: "NO_PROXY", Value: tc.project}}}, nil
+				}
+			}
 			f.host.SetMcpServers([]McpServerEntry{{Name: SamMcpServerName, URL: tc.url, Token: SamToolsStandInPrefix + "abc"}})
 			f.start(t, "")
 			env := f.lastStartup(t).envVars
