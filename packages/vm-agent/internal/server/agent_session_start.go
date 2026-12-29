@@ -245,9 +245,12 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 // configureStartInteractions gives the host the start's interaction settings, and keeps them for
 // every later host of the chat (a wake, a host made after a restart), so none of them gets older ones.
 func (s *Server) configureStartInteractions(host *acp.SessionHost, workspaceID, sessionID string, interactions acp.AcpInteractionRuntimeConfig) {
-	host.ConfigureAcpInteractions(interactions)
+	// One unit under sessionHostMu, so two overlapping starts cannot leave the host and the kept
+	// settings with different values. The host factory calls ConfigureAcpInteractions under the same
+	// lock, so the order is the existing one.
 	s.sessionHostMu.Lock()
 	defer s.sessionHostMu.Unlock()
+	host.ConfigureAcpInteractions(interactions)
 	if s.sessionManualInteractionConfig == nil {
 		s.sessionManualInteractionConfig = make(map[string]acp.AcpInteractionRuntimeConfig)
 	}

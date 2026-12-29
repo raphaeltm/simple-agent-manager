@@ -136,8 +136,11 @@ func TestAKilledAgentLeavesNoSecondCodingAgent(t *testing.T) {
 	if strings.Contains(since, "work "+old+"\n") {
 		t.Error("the old coding agent still worked in the files when the new one had started")
 	}
-	if vm.settled[0].CutOffTurn == 0 {
-		t.Error("SAM was not told that a turn was cut off")
+	waitForResumes(t, after) // the report is sent after the chat is back
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
+	if len(vm.settled) != 1 || vm.settled[0].CutOffTurn == 0 {
+		t.Errorf("SAM was not told that a turn was cut off: %+v", vm.settled)
 	}
 }
 

@@ -34,12 +34,14 @@ type rentedVM struct {
 	control *httptest.Server
 	store   *persistence.Store
 
-	mu         sync.Mutex
-	activities []string             // what the chat's agent said it was doing
-	settled    []agentRestartReport // the last word on each return of a chat
-	settledAs  []settledActivity    // what the chat was doing, said with each of them
-	deaf       int                  // answers "try later" to this many of them
-	unknown    int                  // then refuses the agent's token for this many of them
+	mu           sync.Mutex
+	activities   []string             // what the chat's agent said it was doing
+	settled      []agentRestartReport // the last word on each return of a chat
+	settledAs    []settledActivity    // what the chat was doing, said with each of them
+	deaf         int                  // answers "try later" to this many of them
+	unknown      int                  // then refuses the agent's token for this many of them
+	refuseGiveUp bool                 // answers "try later" to every report that a chat was given up
+	reports      []string             // each settling report received, refused or not, in order
 }
 
 // settledActivity is the activity a settling report travelled with.
@@ -75,7 +77,12 @@ func newRentedVM(t *testing.T) *rentedVM {
 			// "idle", settles its return.
 			settled := report.AgentRestart != nil && (report.Activity == "idle" || report.AgentRestart.Restored)
 			refusal := 0
+			if settled {
+				vm.reports = append(vm.reports, map[bool]string{true: "restored", false: "given up"}[report.AgentRestart.Restored])
+			}
 			switch {
+			case settled && vm.refuseGiveUp && !report.AgentRestart.Restored:
+				refusal = http.StatusServiceUnavailable
 			case settled && vm.deaf > 0:
 				vm.deaf--
 				refusal = http.StatusServiceUnavailable
@@ -1674,5 +1681,61 @@ func TestAChatThatCameBackInAnotherCheckoutDoesNotContinueItsTurn(t *testing.T) 
 	defer vm.mu.Unlock()
 	if len(vm.settled) != 1 || !vm.settled[0].Restored || vm.settled[0].CutOffTurn != 0 {
 		t.Errorf("SAM was told to continue the turn in the main checkout: %+v", vm.settled)
+	}
+}
+
+// SAM may not answer the report that a chat could not be brought back. A prompt can then bring the
+// chat back while that report is still repeated; the repeats end there, and SAM is left with the
+// return that worked.
+func TestAGivenUpReportIsNotRepeatedOverAChatThatCameBack(t *testing.T) {
+	delay, restore, start := sessionResumeDelay, restoreResumedSessionAgent, startResumedSessionAgent
+	sessionResumeDelay = 50 * time.Millisecond
+	defer func() {
+		sessionResumeDelay, restoreResumedSessionAgent, startResumedSessionAgent = delay, restore, start
+	}()
+	vm := newRentedVM(t)
+	before := vm.startAgent("success")
+	vm.startChat(before, "session")
+	waitUntil(t, func() bool { return vm.record(before, "session").Conversation != "" }, "the conversation")
+
+	after := vm.startAgent("success")
+	var broken atomic.Bool
+	broken.Store(true)
+	restoreResumedSessionAgent = func(ctx context.Context, host *acp.SessionHost, agentType, conversation, attempt string) error {
+		if broken.Load() {
+			return errors.New("no network")
+		}
+		return restore(ctx, host, agentType, conversation, attempt)
+	}
+	startResumedSessionAgent = func(ctx context.Context, host *acp.SessionHost, agentType string) error {
+		if broken.Load() {
+			return errors.New("no network")
+		}
+		return start(ctx, host, agentType)
+	}
+	vm.mu.Lock()
+	vm.refuseGiveUp = true
+	vm.mu.Unlock()
+	after.ResumeRememberedSessions()
+	waitUntil(t, func() bool {
+		vm.mu.Lock()
+		defer vm.mu.Unlock()
+		return len(vm.reports) > 0
+	}, "the report that the chat was given up")
+
+	broken.Store(false)
+	after.resumeForPrompt("ws", "session")
+	waitForResumes(t, after)
+	if status := vm.listed(after, "session"); status != "ready" {
+		t.Fatalf("the chat did not come back: %s", status)
+	}
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
+	restored := slices.Index(vm.reports, "restored")
+	if restored < 0 || slices.Contains(vm.reports[restored:], "given up") {
+		t.Errorf("SAM was told the chat could not be started after it came back: %v", vm.reports)
+	}
+	if len(vm.settled) != 1 || !vm.settled[0].Restored {
+		t.Errorf("SAM settled: %+v", vm.settled)
 	}
 }
