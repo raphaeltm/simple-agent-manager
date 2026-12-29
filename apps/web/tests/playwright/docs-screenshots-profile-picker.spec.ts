@@ -353,3 +353,20 @@ test('docs: the To control lists every profile', async ({ page }) => {
   await page.mouse.move(2, 2);
   await docsShot(page, 'new-chat-profile-list', sheet);
 });
+
+/** "Required OS" in the compute pools and own machines guides: asking for a Mac for one chat. */
+test('docs: Chat options ask for a Mac', async ({ page }) => {
+  test.skip(isMobile(page), 'the desktop capture is used for phones too');
+  await openNewChat(page);
+  await page.getByRole('button', { name: /^Chat options/ }).click();
+  const os = page.getByRole('combobox', { name: 'Required OS' });
+  await os.selectOption('macos');
+  await expect(page.getByText('Requires an available Mac in your compute pool.')).toBeVisible();
+  // The panel the button controls, whose id the button names.
+  const panelId = await page
+    .getByRole('button', { name: /^Chat options/ })
+    .getAttribute('aria-controls');
+  const options = page.locator(`[id="${panelId}"]`);
+  await page.mouse.move(2, 2);
+  await docsShot(page, 'chat-options-required-os', options);
+});
