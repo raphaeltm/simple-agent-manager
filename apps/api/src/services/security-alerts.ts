@@ -208,6 +208,12 @@ async function ownerRecipients(env: Env): Promise<string[]> {
   return owner ? [owner] : [];
 }
 
+/** What was asked of a machine, unless it was the update of a tool. */
+const MACHINE_ACTION_TEXT: Record<string, string> = {
+  'docker-on': 'switching Docker on',
+  'docker-off': 'switching Docker off',
+};
+
 /** The email for an alert, or null when there is nothing to tell (e.g. a non-social link). */
 export async function buildSecurityAlertEmail(
   env: Env,
@@ -236,17 +242,18 @@ export async function buildSecurityAlertEmail(
 
   if (alert.kind === 'machine-tool-update') {
     const machine = sanitizeLabel(alert.machine);
+    const what = MACHINE_ACTION_TEXT[alert.tool] ?? `an update of ${alert.tool}`;
     return {
-      subject: `SAM security alert: an update of ${alert.tool} was requested for your machine`,
+      subject: `SAM security alert: ${what} was requested for your machine`,
       text: [
-        `An update of ${alert.tool} on your machine "${machine}" was confirmed with your second factor,`,
+        `For your machine "${machine}", ${what} was confirmed with your second factor,`,
         `on SAM at ${appUrl}.`,
         '',
         `When: ${when}`,
         `See how it went: ${appUrl}/nodes/${encodeURIComponent(alert.nodeId)}`,
         '',
         'If this was not you, someone is signed in to your account and has your second factor: change',
-        `your second factors at ${appUrl}/settings/security, which also takes back an update that has not`,
+        `your second factors at ${appUrl}/settings/security, which also takes back a request that has not`,
         'begun, and revoke unused tokens in Settings > Access.',
       ].join('\n'),
     };

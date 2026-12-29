@@ -627,11 +627,14 @@ func TestNoNewLockWhileAnOlderAgentMayComeBack(t *testing.T) {
 }
 
 func TestTheLockNeedsSomethingToLock(t *testing.T) {
-	if report := lockedLayout(t).reportLock("darwin"); report != nil {
-		t.Errorf("a Mac offers a lock: %+v", report)
+	if report := lockedLayout(t).reportLock("windows"); report != nil {
+		t.Errorf("a system without updates offers a lock: %+v", report)
 	}
-	if err := lockMachine(context.Background(), lockedLayout(t), "darwin", io.Discard); err == nil {
-		t.Error("a Mac can be locked")
+	if err := lockMachine(context.Background(), lockedLayout(t), "windows", io.Discard); err == nil {
+		t.Error("a system without updates can be locked")
+	}
+	if report := lockedLayout(t).reportLock("darwin"); report == nil || report.State != "off" {
+		t.Errorf("a Mac, where SAM can switch Docker on, offers no lock: %+v", report)
 	}
 }
 
