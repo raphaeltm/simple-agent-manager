@@ -121,8 +121,8 @@ VM agent
 - [x] Security review of the resolver alone: compare with the calling thread's namespace
       (`/proc/thread-self`), and open nothing for reading until an `O_PATH` descriptor is shown
       to be a namespace file; re-review found both closed. Root-only resolver tests run in CI
-- [ ] Re-prove SAM tools, port proxy and the tools-port refusal on a fresh cold switch-on node
-      after the resolver fix
+- [x] Re-prove SAM tools, port proxy and the tools-port refusal on a fresh cold switch-on node
+      after the resolver fix (staging2, b9a53e13b, 2026-12-29 03:37Z: see "Staging run 2")
 - [x] Debug package diagnostics for the user daemon (`debug_package_rootless.go`)
 - [x] Heartbeat/ready report the applied mode and problem
 - [x] Tests for each of the above (`config/docker_mode_test.go`, `netns/netns_test.go`,
@@ -198,6 +198,27 @@ Not tested on this build: containment probes; sleep, wake and delete leftovers; 
 case (keeps the user daemon and its workspaces running); Hetzner functional rows (the test user has
 no Hetzner credential and the admin agent's AI gateway balance is empty); the relay check with the
 switch off; node reboot. The terminal row no longer applies (human terminals were removed in #3246).
+
+## Staging run 2 (staging2, build b9a53e13b, 2026-12-29 03:28-03:58Z)
+
+GCP n2d-standard-2, project `agent-restart-lab`, fresh nodes only.
+
+- Cold switch-on node (D1 `docker_mode` and `docker_mode_applied` both `rootless`): SAM tools
+  started and `get_instructions` answered; container root maps to host uid 1001; a workspace port
+  (18080) served through `expose_port` (200); the relay refused this chat's own SAM tools port
+  (403 "reserved for the SAM workspace agent and cannot be proxied"). The resolver fix holds on the
+  layout that failed before.
+- VM agent restart (SIGTERM through the test project's host watcher), switch on: the agent was back
+  18 s later, the Docker user's daemon and the workspace container kept running, and the node still
+  reported `rootless`. The same restart with the switch off behaved the same way.
+- In both modes the chat did not resume after the restart: a prompt queued afterwards was never
+  answered, and the task later failed with `task_agent_host_stopped`. Existing behaviour, not caused
+  by this change: `tasks/backlog/2026-12-29-chat-does-not-resume-after-vm-agent-restart.md`.
+- Cleanup read back in D1: switch off, 0 live nodes, both workspaces deleted.
+
+Still not tested on this build: containment probes; Hetzner functional rows (booked on `staging`
+for 06:35Z, the smoke user there has a Hetzner credential); node reboot; sleep, wake and delete
+leftovers; the relay check with the switch off; the resource-history cgroup walk on a live node.
 
 ## State at 2026-12-29 01:36Z (handoff point)
 
