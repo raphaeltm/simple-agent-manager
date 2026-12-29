@@ -233,7 +233,7 @@ func TestWhoMacOSLetsIn(t *testing.T) {
 	if got := fmt.Sprint(allowedUsers(listing)); got != "[{0 _samws3} {1 _samws1001} {10 _samws12}]" {
 		t.Error(got)
 	}
-	if got := fmt.Sprint(runningNumbers("    0\n 5212\n 5200\n 5212\n 6200\n 6201\n 52020\n  501\n")); got != "[0 12]" {
+	if got := fmt.Sprint(runningNumbers([]int{0, 5212, 5200, 5212, 6200, 6201, 52020, 501})); got != "[0 12]" {
 		t.Error(got)
 	}
 }
