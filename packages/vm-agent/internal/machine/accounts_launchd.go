@@ -4,12 +4,20 @@ package machine
 // (`launchctl disable user/<uid>/<label>`, which needs no privilege). launchd writes them to its record of
 // the user, which macOS does not let the service delete without Full Disk Access, so the clear turns them
 // on again through launchd and the check asks launchd, not the file.
+//
+// launchd writes that record the moment a user turns a job off (seen on macOS 27.3), and the service
+// can see whether it is there. Only a user with a record is asked about: launchctl's list is meant for
+// people, and its wording differs between macOS versions (older ones print true and false), so a list
+// SAM cannot read holds only the number of a chat that turned jobs off, never every number of a Mac.
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -50,19 +58,52 @@ const (
 )
 
 var (
-	turnedOffLine = regexp.MustCompile(`^\t\t"(.*)" => (enabled|disabled)$`)
+	// Older macOS versions print true for a job turned off and false for one turned on again.
+	turnedOffLine = regexp.MustCompile(`^\t\t"(.*)" => (enabled|disabled|true|false)$`)
 	// plainLabel is a label SAM passes back to launchctl: what honest jobs use (reverse DNS). One with a
 	// slash could name another domain's job, and is left as it is (the check holds the number).
 	plainLabel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$`)
 )
 
-// turnedOff lists the jobs launchd keeps turned off for the user.
+// turnedOff lists the jobs launchd keeps turned off for the user. A user launchd keeps no record of has
+// none, and launchd is not asked. Where this macOS keeps no such records, launchd is always asked.
 func turnedOff(ctx context.Context, id string) ([]string, error) {
+	switch hasRecord, err := launchdHasRecord(id); {
+	case err != nil:
+		return nil, err
+	case !hasRecord:
+		return nil, nil
+	}
 	out, err := hostOutput(ctx, "/bin/launchctl", "print-disabled", "user/"+id)
 	if err != nil {
 		return nil, fmt.Errorf("could not ask launchd which jobs of user %s are turned off: %w", id, err)
 	}
-	return parseTurnedOff(out)
+	off, err := parseTurnedOff(out)
+	if err != nil {
+		return nil, fmt.Errorf("%w. This number waits: as an administrator over ssh, list them with launchctl print-disabled user/%s and turn each on with launchctl enable user/%s/<label>", err, id, id)
+	}
+	return off, nil
+}
+
+// launchdHasRecord says whether launchd keeps a record of the user's turned-off jobs, disabled.<uid>.plist
+// in launchdRecords. It looks without
+// following links; a record it cannot see is an error (the check could not look).
+func launchdHasRecord(id string) (bool, error) {
+	folder, err := os.Lstat(launchdRecords)
+	if errors.Is(err, fs.ErrNotExist) || (err == nil && !folder.IsDir()) {
+		return true, nil // kept elsewhere on this macOS: launchd answers for each user
+	}
+	if err != nil {
+		return false, fmt.Errorf("could not look for launchd's record of user %s: %w", id, err)
+	}
+	_, err = os.Lstat(filepath.Join(launchdRecords, "disabled."+id+".plist"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("could not look for launchd's record of user %s: %w", id, err)
+	}
+	return true, nil
 }
 
 func parseTurnedOff(out string) ([]string, error) {
@@ -80,7 +121,7 @@ func parseTurnedOff(out string) ([]string, error) {
 		if job == nil {
 			return nil, fmt.Errorf("launchd's list of the turned-off jobs has a line SAM cannot read: %q", truncate(line))
 		}
-		if job[2] == "disabled" {
+		if job[2] == "disabled" || job[2] == "true" {
 			off = append(off, job[1])
 		}
 	}
@@ -117,7 +158,9 @@ func turnedOffLeft(ctx context.Context, name, id string) error {
 	case err != nil:
 		return err
 	case len(off) > launchdEnableLimit:
-		return leftover{fmt.Sprintf("%s turned off %d jobs in launchd, more than the %d SAM turns on again: remove /private/var/db/com.apple.xpc.launchd/disabled.%s.plist as an administrator over ssh", name, len(off), launchdEnableLimit, id)}
+		// Not "delete the record": launchd keeps the jobs turned off until the Mac restarts, and the
+		// check, finding no record, would let the next chat have them.
+		return leftover{fmt.Sprintf("%s turned off %d jobs in launchd, more than the %d SAM turns on again: as an administrator over ssh, list them with launchctl print-disabled user/%s and turn each on with launchctl enable user/%s/<label>", name, len(off), launchdEnableLimit, id, id)}
 	case len(off) > 0:
 		return leftover{fmt.Sprintf("%s still has jobs turned off in launchd, such as %q: turn them on with launchctl enable as an administrator over ssh", name, off[0])}
 	}

@@ -730,6 +730,13 @@ func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			l, r := onAMac(t)
 			c.check.use(t)
+			if c.check.turnedOff != "" { // launchd keeps a record of a user who turned jobs off
+				record := filepath.Join(launchdRecords, "disabled."+strconv.Itoa(firstUserID+2)+".plist")
+				if err := os.WriteFile(record, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Remove(record) })
+			}
 			if c.entry {
 				r.lists.lists[l.layout.Chats()] = append(r.lists.lists[l.layout.Chats()], accountName(2))
 			}

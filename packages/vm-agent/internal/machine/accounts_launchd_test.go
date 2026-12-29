@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +21,8 @@ func TestLaunchdsListOfTurnedOffJobsIsReadExactly(t *testing.T) {
 		{"none", noneTurnedOff, nil, false},
 		{"some", turnedOffList("com.example.a", "disabled", "com.example.b", "enabled"), []string{"com.example.a"}, false},
 		{"all turned on again", turnedOffList("com.example.a", "enabled"), nil, false},
+		// What older macOS versions print: true for turned off, false for turned on again.
+		{"older wording", turnedOffList("com.example.a", "true", "com.example.b", "false"), []string{"com.example.a"}, false},
 		// The label is the chat's text, quotes and arrows included: the state is what ends the line.
 		{"a label with an arrow in it", "\n\tdisabled services = {\n\t\t\"a\" => disabled\" => enabled\n\t}\n", nil, false},
 		{"a state SAM does not know", turnedOffList("com.example.a", "maybe"), nil, true},
@@ -61,6 +65,103 @@ func TestLaunchdsListIsReadAsHostOutputHandsItOn(t *testing.T) {
 	}
 }
 
+// launchdRecordsFor gives one test a folder of launchd records, with one for each user given.
+func launchdRecordsFor(t *testing.T, ids ...string) string {
+	t.Helper()
+	was := launchdRecords
+	t.Cleanup(func() { launchdRecords = was })
+	launchdRecords = t.TempDir()
+	for _, id := range ids {
+		if err := os.WriteFile(filepath.Join(launchdRecords, "disabled."+id+".plist"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return launchdRecords
+}
+
+// launchdRecordsElsewhere makes launchd answer for every user, as on a macOS that keeps its records
+// somewhere else.
+func launchdRecordsElsewhere(t *testing.T) {
+	t.Helper()
+	launchdRecords = filepath.Join(launchdRecordsFor(t), "nowhere")
+}
+
+// launchctl's list is asked for only for a user launchd keeps a record of, so a list SAM cannot read
+// holds the number of a chat that turned jobs off, not every number of the Mac (on the Mac, every
+// number was held when the list was read for all of them).
+func TestOnlyAUserLaunchdKeepsARecordOfIsAskedAbout(t *testing.T) {
+	const unreadable = "disabled services = [\n\tsomething new\n]\n"
+	for _, c := range []struct {
+		name         string
+		folder       string // "record", "none", "missing" (kept elsewhere) or "closed"
+		listing      string
+		asked, held  bool
+		couldNotLook bool
+	}{
+		{name: "no record, a list SAM cannot read", folder: "none", listing: unreadable},
+		{name: "a record, a list SAM cannot read", folder: "record", listing: unreadable, asked: true, couldNotLook: true},
+		{name: "a record, none turned off", folder: "record", listing: noneTurnedOff, asked: true},
+		{name: "a record, one turned off", folder: "record", listing: turnedOffList("com.example.a", "disabled"), asked: true, held: true},
+		{name: "records kept elsewhere, one turned off", folder: "missing", listing: turnedOffList("com.example.a", "disabled"), asked: true, held: true},
+		{name: "records kept elsewhere, a list SAM cannot read", folder: "missing", listing: unreadable, asked: true, couldNotLook: true},
+		{name: "records that cannot be looked at", folder: "closed", listing: noneTurnedOff, couldNotLook: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			records := launchdRecordsFor(t)
+			switch c.folder {
+			case "record":
+				launchdRecordsFor(t, "5203")
+			case "missing":
+				launchdRecords = filepath.Join(records, "nowhere")
+			case "closed":
+				if os.Geteuid() == 0 {
+					t.Skip("root looks into a closed folder")
+				}
+				if err := os.Chmod(records, 0); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(records, 0o700) })
+			}
+			asked := 0
+			was, wasRun := hostOutput, hostRun
+			t.Cleanup(func() { hostOutput, hostRun = was, wasRun })
+			hostOutput = func(context.Context, string, ...string) (string, error) {
+				asked++
+				return strings.TrimSpace(c.listing), nil // as output hands it on
+			}
+			hostRun = func(context.Context, string, ...string) error { return nil }
+			if err := turnOnAgain(t.Context(), "5203"); (err != nil) != c.couldNotLook {
+				t.Errorf("turning on again: %v", err)
+			}
+			err := turnedOffLeft(t.Context(), "_samws3", "5203")
+			if (asked > 0) != c.asked {
+				t.Errorf("launchd asked %d times, want asked %v", asked, c.asked)
+			}
+			if isLeftover(err) != c.held || (err != nil && !isLeftover(err)) != c.couldNotLook {
+				t.Errorf("the check says %v, want held %v, could not look %v", err, c.held, c.couldNotLook)
+			}
+		})
+	}
+}
+
+// The same through the real output, which cannot run launchctl here: a user without a record is
+// clear without it, and one with a record cannot be looked at.
+func TestAUserWithoutALaunchdRecordIsClearWithoutLaunchctl(t *testing.T) {
+	was := hostOutput
+	t.Cleanup(func() { hostOutput = was })
+	hostOutput = output
+	if _, err := os.Stat("/bin/launchctl"); err == nil {
+		t.Skip("this computer has launchctl")
+	}
+	launchdRecordsFor(t, "5204")
+	if err := turnedOffLeft(t.Context(), "_samws3", "5203"); err != nil {
+		t.Errorf("a user without a record: %v", err)
+	}
+	if err := turnedOffLeft(t.Context(), "_samws4", "5204"); err == nil || isLeftover(err) {
+		t.Errorf("a user with a record and no launchctl: %v, want could not look", err)
+	}
+}
+
 // launchctlOf stands in for launchctl: it prints the jobs turned off and turns them on when told to.
 type launchctlOf struct {
 	off     []string
@@ -71,6 +172,7 @@ type launchctlOf struct {
 
 func (l *launchctlOf) use(t *testing.T) {
 	t.Helper()
+	launchdRecordsFor(t, "5203")
 	was, wasRun := hostOutput, hostRun
 	t.Cleanup(func() { hostOutput, hostRun = was, wasRun })
 	hostOutput = func(_ context.Context, tool string, args ...string) (string, error) {
