@@ -34,3 +34,11 @@ late messages was not recorded on the wire.
 - [ ] A rendered hook test controls the order (idle push first, then a late agent message) and
       asserts no stale notice and no Stop button. It fails on the current code
 - [ ] Control: agent output during a live turn still shows working
+
+## Seen again, 2026-12-29 (staging, PR #3351 head 8e5762f48)
+
+The notice showed after the first turn of a brand-new Claude chat, before any VM agent restart,
+and again after the first turn following a wake. So it does not depend on a restart or on the
+outbox replaying rows at agent start; an ordinary first turn is enough. This file and
+`2026-12-27-quiet-notice-after-normal-turn.md` describe the same defect; whoever fixes it closes
+both.
