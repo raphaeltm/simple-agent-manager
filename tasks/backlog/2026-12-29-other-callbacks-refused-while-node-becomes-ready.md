@@ -25,17 +25,12 @@ Found by reading the code on 2026-12-29, not seen in a running chat:
 - Two callers compare without a check of their own that the node has not **ended**, so a comparison that
   ignored the node's status would let them hand out a credential: `assertProviderLimitCredentialPin` and
   `mintWorkspaceCallbackTokenForNodeDelivery`.
-- Separate from the race, and worth closing first: `agent-credential-sync.ts` can store a credential
-  for a runtime that was replaced. It checks the token, reads the body, and only then reads the
-  workspace's identity, so a body that arrives slowly can be matched to the new generation. The final
-  write does not compare `callback_generation` either. It can only reach the credential that the
-  workspace's own run was started with. Found by reading the code, not reproduced.
+- Credential sync (`agent-credential-sync.ts`): review its identity check against the same race; see the
+  private idea.
 
 ## Acceptance Criteria
 
-- [ ] `agent-credential-sync.ts` refuses the write unless the workspace's `callback_generation` is still
-      the one in the request's own token. The test replaces the runtime while the body is read, uses a
-      real SQL engine and has a control for the current runtime.
+- [ ] Credential sync is handled as the private idea says.
 - [ ] For each caller that is changed, on a real SQL engine and through its route: `creating` to
       `running` is accepted, and another node, another generation and an ended node are refused.
       Removing the check for that caller makes its refusal test fail.
