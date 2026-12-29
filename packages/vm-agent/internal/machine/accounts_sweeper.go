@@ -24,7 +24,7 @@ import (
 const (
 	// sweepRetryPause is how soon a release whose walk got further in its last try is tried again.
 	sweepRetryPause = 15 * time.Second
-	// sweepRecordSkippedLimit bounds how many skipped places the record names.
+	// sweepRecordSkippedLimit bounds how many skipped, kept and stuck places the record names.
 	sweepRecordSkippedLimit = 100
 )
 
@@ -169,6 +169,7 @@ type sweepPass struct {
 	tally   map[uint32]*sweepTally
 	blind   []string
 	skipped map[string]bool
+	kept    map[string]bool // folders macOS keeps for their user, emptied
 	entries int
 	// unsettled: the last check still removed files of the users. overdue: the pass ran out of time.
 	unsettled, overdue bool
@@ -180,7 +181,7 @@ type sweepPass struct {
 func (s *fileSweeper) newPass(a accountLauncher, now time.Time, open []string, since time.Time) *sweepPass {
 	p := &sweepPass{users: sweepUsers{}, roots: slices.Concat(sweepRoots(a), open), started: now, roundStarted: now, since: now,
 		layout: a.layout, walked: sweepWalked, looked: sweepLooked, listed: sweepListed, parents: map[inodeKey]sweepParent{}, done: make(chan struct{}),
-		tally: map[uint32]*sweepTally{}, foundBy: map[uint32]int{}, skipped: map[string]bool{}}
+		tally: map[uint32]*sweepTally{}, foundBy: map[uint32]int{}, skipped: map[string]bool{}, kept: map[string]bool{}}
 	for number, asked := range s.wanting {
 		if at, ok := s.cleared[number]; ok && !at.Before(asked) {
 			continue // its release learns that at its next try
@@ -403,6 +404,9 @@ func (p *sweepPass) add(walk *sweepWalk) {
 	p.blind = append(p.blind, walk.blind...)
 	for _, path := range walk.skipped {
 		p.skipped[path] = true
+	}
+	for _, path := range walk.kept {
+		p.kept[path] = true
 	}
 	p.changed += walk.changed
 	p.taken = append(p.taken, walk.taken...)

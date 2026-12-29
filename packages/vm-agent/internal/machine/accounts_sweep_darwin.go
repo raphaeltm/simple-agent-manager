@@ -11,6 +11,11 @@ import (
 // userLocks are the flags a user can set to keep a file or folder from changes, which root can clear.
 const userLocks = unix.UF_IMMUTABLE | unix.UF_APPEND
 
+// keptBySystem says whether macOS keeps an entry from being removed, root included: the system flag no
+// user can set (SF_NOUNLINK), as on the folders it makes for each user in /private/var/folders. Tests
+// replace it.
+var keptBySystem = func(st *unix.Stat_t) bool { return st.Flags&unix.SF_NOUNLINK != 0 }
+
 // unlockFile clears what the file's user set to keep it from changes; it is about to go.
 func unlockFile(fd int, st *unix.Stat_t) error {
 	if st.Flags&userLocks == 0 {

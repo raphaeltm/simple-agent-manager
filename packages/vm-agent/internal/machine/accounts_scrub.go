@@ -9,7 +9,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -18,7 +17,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 )
@@ -30,8 +28,6 @@ var (
 	launchdRecords = "/private/var/db/com.apple.xpc.launchd"
 	// mailRoot keeps a mailbox for each user that got mail, such as the output of a cron job.
 	mailRoot = "/private/var/mail"
-	// schedulesMu keeps two chats from writing the deny lists at once.
-	schedulesMu sync.Mutex
 )
 
 // janitor clears and checks what a user can leave outside its folder; tests replace it.
@@ -61,88 +57,6 @@ type accountJanitor interface {
 }
 
 type macJanitor struct{}
-
-// denySchedules keeps cron and at from taking jobs from the chat's user. Each list names users, one a
-// line. A Mac with an allow list lets in only the users on it, and SAM's are not.
-func denySchedules(number int) error {
-	schedulesMu.Lock()
-	defer schedulesMu.Unlock()
-	for _, list := range []string{"cron.deny", "at.deny"} {
-		if err := addLine(filepath.Join(scheduleRoot, list), accountName(number)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// allowSchedulesAgain takes SAM's users off the deny lists, when SAM goes.
-func allowSchedulesAgain() error {
-	schedulesMu.Lock()
-	defer schedulesMu.Unlock()
-	var failed error
-	for _, list := range []string{"cron.deny", "at.deny"} {
-		failed = errors.Join(failed, dropLines(filepath.Join(scheduleRoot, list), func(line string) bool { return accountPattern.MatchString(line) }))
-	}
-	return failed
-}
-
-func addLine(path, line string) error {
-	lines, err := readLines(path)
-	if err != nil || slices.Contains(lines, line) {
-		return err
-	}
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0o644)
-	if err != nil {
-		return err
-	}
-	text := line + "\n"
-	if info, err := file.Stat(); err == nil && info.Size() > 0 && !endsWithNewline(path) {
-		text = "\n" + text
-	}
-	_, err = file.WriteString(text)
-	return errors.Join(err, file.Close())
-}
-
-func dropLines(path string, drop func(string) bool) error {
-	lines, err := readLines(path)
-	if err != nil || !slices.ContainsFunc(lines, drop) {
-		return err
-	}
-	kept := slices.DeleteFunc(lines, drop)
-	text := strings.Join(kept, "\n")
-	if len(kept) > 0 {
-		text += "\n"
-	}
-	return os.WriteFile(path, []byte(text), 0o644)
-}
-
-// readLines reads a list. One that is not there is empty.
-func readLines(path string) ([]string, error) {
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	data, err := io.ReadAll(file)
-	if err != nil {
-		return nil, err
-	}
-	var lines []string
-	for line := range strings.Lines(string(data)) {
-		if line = strings.TrimRight(line, "\r\n"); line != "" {
-			lines = append(lines, line)
-		}
-	}
-	return lines, nil
-}
-
-func endsWithNewline(path string) bool {
-	data, err := os.ReadFile(path)
-	return err == nil && (len(data) == 0 || data[len(data)-1] == '\n')
-}
 
 // scheduled lists the jobs of a user for cron and at: its table, its waiting jobs and their output.
 func scheduled(name string, id int) ([]string, error) {
@@ -188,18 +102,14 @@ func ownedIn(folder string, id int) ([]string, error) {
 	return owned, nil
 }
 
-// launchdLeft lists launchd's records of the user: the jobs it turned off, and its login items.
+// launchdLeft lists launchd's record of the user's login items. The jobs it turned off are asked of
+// launchd (turnedOff), since the record of those stays, with them turned on again.
 func launchdLeft(id int) []string {
-	var found []string
-	for _, path := range []string{
-		filepath.Join(launchdRecords, "disabled."+strconv.Itoa(id)+".plist"),
-		filepath.Join(launchdRecords, "loginitems."+strconv.Itoa(id)+".plist"),
-	} {
-		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-			found = append(found, path) // one that cannot be looked at counts
-		}
+	path := filepath.Join(launchdRecords, "loginitems."+strconv.Itoa(id)+".plist")
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	return found
+	return []string{path} // one that cannot be looked at counts
 }
 
 // ipcObject is a message queue (q), shared memory segment (m) or semaphore set (s) of System V.
@@ -257,12 +167,12 @@ func unmount(ctx context.Context, id int) error {
 	return failed
 }
 
-// clear ends the user, then deletes its jobs for cron and at, launchd's records of it, its mailbox,
-// its System V objects and its mounts. Its files in the places open to every user are the walk's
+// clear ends the user, then deletes its jobs for cron and at, turns on the jobs it turned off in launchd,
+// deletes launchd's record of its login items, its mailbox, its System V objects and its mounts. Its files in the places open to every user are the walk's
 // (files.try, in release). Each step runs even when one before it failed.
 func (macJanitor) clear(ctx context.Context, a accountLauncher, number int) error {
 	name, id := accountName(number), firstUserID+number
-	failed := a.kill(ctx, number)
+	failed := errors.Join(a.kill(ctx, number), turnOnAgain(ctx, strconv.Itoa(id)))
 	found, err := scheduled(name, id)
 	failed = errors.Join(failed, err)
 	// Any user can send mail to another, so the clear deletes the mailbox but the check does not count it.
@@ -324,7 +234,12 @@ func (macJanitor) leftovers(ctx context.Context, a accountLauncher, number int, 
 		return err
 	}
 	if found = append(found, launchdLeft(id)...); len(found) > 0 {
-		return leftover{fmt.Sprintf("jobs of %s are still there, such as %q", name, found[0])}
+		// A Mac without Full Disk Access for the service keeps it from removing them, and a chat there cannot
+		// make them either: someone did, over ssh. Say who can remove them.
+		return leftover{fmt.Sprintf("jobs of %s are still there, such as %q: remove them as an administrator over ssh", name, found[0])}
+	}
+	if err := turnedOffLeft(ctx, name, strconv.Itoa(id)); err != nil {
+		return err
 	}
 	listing, err := hostOutput(ctx, "/usr/bin/ipcs", "-a")
 	if err != nil {

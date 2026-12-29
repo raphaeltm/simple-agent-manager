@@ -1,0 +1,191 @@
+package machine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func TestLaunchdsListOfTurnedOffJobsIsReadExactly(t *testing.T) {
+	for _, c := range []struct {
+		name, out string
+		off       []string
+		unread    bool
+	}{
+		{"none", noneTurnedOff, nil, false},
+		{"some", turnedOffList("com.example.a", "disabled", "com.example.b", "enabled"), []string{"com.example.a"}, false},
+		{"all turned on again", turnedOffList("com.example.a", "enabled"), nil, false},
+		// The label is the chat's text, quotes and arrows included: the state is what ends the line.
+		{"a label with an arrow in it", "\n" + turnedOffOpen + "\n\t\t\"a\" => disabled\" => enabled\n" + turnedOffEnd + "\n", nil, false},
+		{"a state SAM does not know", turnedOffList("com.example.a", "maybe"), nil, true},
+		{"a label over two lines", "\n" + turnedOffOpen + "\n\t\t\"a\n\" => disabled\n" + turnedOffEnd + "\n", nil, true},
+		{"no end", "\n" + turnedOffOpen + "\n\t\t\"a\" => disabled\n", nil, true},
+		{"another heading", "\n\tlogin items = {\n\t}\n", nil, true},
+		{"nothing", "", nil, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			off, err := parseTurnedOff(c.out)
+			if (err != nil) != c.unread || !slices.Equal(off, c.off) {
+				t.Errorf("read %q (%v), want %q, unreadable %v", off, err, c.off, c.unread)
+			}
+		})
+	}
+}
+
+// launchctlOf stands in for launchctl: it prints the jobs turned off and turns them on when told to.
+type launchctlOf struct {
+	off     []string
+	enabled []string
+	// failAt, when set, fails the enable of that label.
+	failAt string
+}
+
+func (l *launchctlOf) use(t *testing.T) {
+	t.Helper()
+	was, wasRun := hostOutput, hostRun
+	t.Cleanup(func() { hostOutput, hostRun = was, wasRun })
+	hostOutput = func(_ context.Context, tool string, args ...string) (string, error) {
+		if tool != "/bin/launchctl" || !slices.Equal(args, []string{"print-disabled", "user/5203"}) {
+			return "", fmt.Errorf("unexpected %s %q", tool, args)
+		}
+		var jobs []string
+		for _, label := range l.off {
+			jobs = append(jobs, label, "disabled")
+		}
+		for _, label := range l.enabled {
+			jobs = append(jobs, label, "enabled")
+		}
+		return turnedOffList(jobs...), nil
+	}
+	hostRun = func(_ context.Context, tool string, args ...string) error {
+		label, ok := strings.CutPrefix(args[len(args)-1], "user/5203/")
+		if tool != "/bin/launchctl" || len(args) != 2 || args[0] != "enable" || !ok {
+			return fmt.Errorf("unexpected %s %q", tool, args)
+		}
+		if label == l.failAt {
+			return errors.New("launchctl failed")
+		}
+		l.off = slices.DeleteFunc(l.off, func(off string) bool { return off == label })
+		l.enabled = append(l.enabled, label)
+		return nil
+	}
+}
+
+func TestTheClearTurnsOnAgainWhatTheUserTurnedOff(t *testing.T) {
+	l := &launchctlOf{off: []string{"com.example.a", "com.example.b"}}
+	l.use(t)
+	if err := turnOnAgain(t.Context(), "5203"); err != nil {
+		t.Fatal(err)
+	}
+	if err := turnedOffLeft(t.Context(), accountName(3), "5203"); err != nil {
+		t.Errorf("the check still finds %v", err)
+	}
+	if want := []string{"com.example.a", "com.example.b"}; !slices.Equal(l.enabled, want) {
+		t.Errorf("turned on %q, want %q", l.enabled, want)
+	}
+}
+
+// One job that stays turned off holds the number: a label SAM does not pass back to launchctl, or one
+// launchd would not turn on.
+func TestAJobThatStaysTurnedOffHoldsTheNumber(t *testing.T) {
+	for _, c := range []struct{ name, label, failAt string }{
+		{"a label naming another domain", "user/0/com.example.x", ""},
+		{"a label with a space", "com.example a", ""},
+		{"launchd refuses", "com.example.a", "com.example.a"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l := &launchctlOf{off: []string{c.label}, failAt: c.failAt}
+			l.use(t)
+			_ = turnOnAgain(t.Context(), "5203")
+			if err := turnedOffLeft(t.Context(), accountName(3), "5203"); !isLeftover(err) || !strings.Contains(err.Error(), "administrator") {
+				t.Errorf("the check says %v, want the number held with who can turn it on", err)
+			}
+			if len(l.enabled) > 0 {
+				t.Errorf("turned on %q", l.enabled)
+			}
+		})
+	}
+}
+
+// Past the limit, the clear turns nothing on and the check holds the number with its own reason, in
+// one listing: no loop of launchctl over a hundred thousand jobs.
+func TestMoreJobsTurnedOffThanTheLimitHoldTheNumberWithItsOwnReason(t *testing.T) {
+	l := &launchctlOf{}
+	for i := range 100_000 {
+		l.off = append(l.off, "com.example.job"+strconv.Itoa(i))
+	}
+	l.use(t)
+	if err := turnOnAgain(t.Context(), "5203"); err != nil {
+		t.Fatal(err)
+	}
+	if len(l.enabled) > 0 {
+		t.Errorf("turned on %d jobs past the limit", len(l.enabled))
+	}
+	err := turnedOffLeft(t.Context(), accountName(3), "5203")
+	if !isLeftover(err) || !strings.Contains(err.Error(), "100000 jobs") || !strings.Contains(err.Error(), "more than the "+strconv.Itoa(launchdEnableLimit)) {
+		t.Errorf("the check says %v", err)
+	}
+}
+
+// A try that runs out of time stops, and the next goes on from launchd's list.
+func TestTurningJobsOnAgainStopsWhenTheTryRunsOutAndGoesOnInTheNext(t *testing.T) {
+	l := &launchctlOf{off: []string{"com.example.a", "com.example.b", "com.example.c"}}
+	l.use(t)
+	run := hostRun
+	ctx, cancel := context.WithCancel(t.Context())
+	hostRun = func(c context.Context, tool string, args ...string) error {
+		err := run(c, tool, args...)
+		cancel() // the try runs out after its first job
+		return err
+	}
+	if err := turnOnAgain(ctx, "5203"); !errors.Is(err, context.Canceled) {
+		t.Errorf("the try ended with %v", err)
+	}
+	if len(l.enabled) != 1 {
+		t.Fatalf("turned on %q in a try that ran out after one", l.enabled)
+	}
+	hostRun = run
+	if err := turnOnAgain(t.Context(), "5203"); err != nil {
+		t.Fatal(err)
+	}
+	if len(l.off) != 0 {
+		t.Errorf("still turned off after the next try: %q", l.off)
+	}
+}
+
+func TestTheLimitOfJobsTurnedOnAgainIsItsDefaultUnlessSetWell(t *testing.T) {
+	if launchdEnableLimit != defaultLaunchdEnableLimit {
+		t.Errorf("the service starts with a limit of %d, want %d", launchdEnableLimit, defaultLaunchdEnableLimit)
+	}
+	for value, want := range map[string]int{"": 256, "10": 10, "0": 256, "x": 256, "10001": 256, "10000": 10000} {
+		if got := countSetting(launchdEnableLimitEnv, value, defaultLaunchdEnableLimit, 1, maxLaunchdEnableLimit); got != want {
+			t.Errorf("%q gives %d, want %d", value, got, want)
+		}
+	}
+}
+
+// Nobody signs in as a chat's user, over ssh either: its shell runs nothing and it has no password.
+func TestAChatsUserHasNoShellAndNoPassword(t *testing.T) {
+	was := dscl
+	t.Cleanup(func() { dscl = was })
+	var made [][]string
+	dscl = func(_ context.Context, args ...string) error {
+		made = append(made, args)
+		return nil
+	}
+	if err := (accountLauncher{layout: Layout{Root: t.TempDir()}}).createAccount(t.Context(), 3, "/nowhere"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range [][]string{
+		{"-create", "/Users/_samws3", "UserShell", "/usr/bin/false"},
+		{"-create", "/Users/_samws3", "Password", "*"},
+	} {
+		if !slices.ContainsFunc(made, func(args []string) bool { return slices.Equal(args, want) }) {
+			t.Errorf("the user was not made with %q: %q", want, made)
+		}
+	}
+}

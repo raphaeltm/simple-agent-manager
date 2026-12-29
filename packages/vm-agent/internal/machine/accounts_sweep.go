@@ -110,6 +110,7 @@ type sweepWalk struct {
 	tally   map[uint32]*sweepTally
 	blind   []string // folders it could not look into
 	skipped []string // folders macOS keeps from it, which it leaves out
+	kept    []string // folders of the users macOS keeps from being removed, emptied (keptByMacOS)
 	changed int      // folders found changed since `since`
 	found   int      // entries of the users it removed
 	entries int
@@ -125,8 +126,10 @@ type sweepWalk struct {
 	// they are left again once those are done.
 	later []deepFolder
 	// went: an entry went, or was swapped, between being looked at and being removed.
-	went  bool
-	taken []takenFolder // folders given to root in this walk
+	went bool
+	// keptNow: the folder the walk just tried to remove is one macOS keeps (keptByMacOS).
+	keptNow bool
+	taken   []takenFolder // folders given to root in this walk
 }
 
 func newSweepWalk(users sweepUsers) *sweepWalk {
@@ -268,10 +271,13 @@ func (w *sweepWalk) leave(parent int, path, name string, es *unix.Stat_t, pendin
 	if w.unlinking != nil {
 		w.unlinking(path)
 	}
-	w.went = false
+	w.went, w.keptNow = false, false
 	if w.unlinkSame(parent, path, name, es, unix.AT_REMOVEDIR) {
 		w.removedOf(es.Uid)
 		return
+	}
+	if w.keptNow {
+		return // macOS keeps it for the next chat with the number, emptied; never taken away
 	}
 	if w.went {
 		// It was renamed or swapped just now, after the walk went through it: this round proves nothing
@@ -426,10 +432,13 @@ func (w *sweepWalk) enter(ctx context.Context, parent int, path, name string, es
 	if uid, ok := w.ownFolders[keyOf(es)]; ok {
 		w.own, w.ownUID = true, uid
 	}
-	queued := len(w.deep)
+	queued, skipped := len(w.deep), len(w.skipped)
 	gotIn, err := w.subdir(ctx, parent, path, name, es, dev, depth, full)
 	if err != nil || !gotIn {
 		return gotIn, err
+	}
+	if len(w.skipped) > skipped && w.skipped[len(w.skipped)-1] == path {
+		return true, nil // left out: macOS keeps it from the walk, and no chat's user can write in it
 	}
 	w.leave(parent, path, name, es, len(w.deep) > queued)
 	w.went = false // a folder walked already that moved since: what was in it was looked at

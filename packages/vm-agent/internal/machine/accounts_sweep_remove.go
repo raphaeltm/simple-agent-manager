@@ -5,7 +5,10 @@ package machine
 
 import (
 	"errors"
+	"io"
+	"os"
 	"path/filepath"
+	"slices"
 
 	"golang.org/x/sys/unix"
 )
@@ -123,11 +126,49 @@ func (w *sweepWalk) unlinkSame(parent int, path, name string, es *unix.Stat_t, f
 		return false
 	}
 	if flags&unix.AT_REMOVEDIR != 0 {
+		if errors.Is(err, unix.EPERM) && w.keptByMacOS(parent, path, name, &now) {
+			w.kept, w.keptNow = append(w.kept, path), true
+			return false
+		}
 		w.stuckAt(es.Uid, path, err)
 	} else {
 		w.refused(path, es, err)
 	}
 	return false
+}
+
+// keptByMacOS says whether a folder that macOS would not let the walk remove (EPERM) is one macOS keeps
+// for the user, as it keeps the folders it makes for each user in /private/var/folders, which come back
+// to the next chat with the number: macOS's flag that even root cannot clear, read without following a
+// link (st, from Fstatat with AT_SYMLINK_NOFOLLOW); no write for group or others; and nothing left in it
+// but what the walk left out. Its user can change neither its mode, flags, access list nor extended
+// attributes (macOS refuses each on the test Mac, macOS 27.3), so there is nothing of the chat on it to
+// reset. Anything else is stuck.
+func (w *sweepWalk) keptByMacOS(parent int, path, name string, st *unix.Stat_t) bool {
+	if !keptBySystem(st) || uint32(st.Mode)&0o022 != 0 {
+		return false
+	}
+	fd, err := openEntryAt(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false
+	}
+	folder := os.NewFile(uintptr(fd), path)
+	defer folder.Close()
+	var now unix.Stat_t
+	if unix.Fstat(fd, &now) != nil || keyOf(&now) != keyOf(st) {
+		return false
+	}
+	for {
+		names, err := folder.Readdirnames(sweepBatch)
+		for _, entry := range names {
+			if child := filepath.Join(path, entry); !slices.Contains(w.skipped, child) && !slices.Contains(w.kept, child) {
+				return false
+			}
+		}
+		if err != nil {
+			return errors.Is(err, io.EOF)
+		}
+	}
 }
 
 // openEntryAt opens an entry the walk looked at, and unlinkEntryAt removes its name; tests make them

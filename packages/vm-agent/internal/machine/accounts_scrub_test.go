@@ -1,6 +1,7 @@
 package machine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -254,57 +255,15 @@ func TestAWakingChatKeepsItsNumberWithoutAClear(t *testing.T) {
 	}
 }
 
-func TestTheUsersOfChatsMayNotAskCronOrAt(t *testing.T) {
-	change := dscl
-	t.Cleanup(func() { dscl = change })
-	dscl = func(context.Context, ...string) error { return nil }
-	cron, at := filepath.Join(scheduleRoot, "cron.deny"), filepath.Join(scheduleRoot, "at.deny")
-	// What the owner listed stays, a last line without its newline included.
-	if err := os.WriteFile(cron, []byte("daemon\nguest"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(at); err != nil && !errors.Is(err, os.ErrNotExist) {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Remove(cron); _ = os.Remove(at) })
-	a := accountLauncher{layout: Layout{Root: t.TempDir()}}
-	for range 2 {
-		for _, number := range []int{3, 12} {
-			if err := a.createAccount(t.Context(), number, "/nowhere"); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	for list, want := range map[string][]string{cron: {"daemon", "guest", "_samws3", "_samws12"}, at: {"_samws3", "_samws12"}} {
-		lines, err := readLines(list)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !slices.Equal(lines, want) {
-			t.Errorf("%s lists %q, want %q", list, lines, want)
-		}
-	}
-	if err := allowSchedulesAgain(); err != nil {
-		t.Fatal(err)
-	}
-	for list, want := range map[string]string{cron: "daemon\nguest\n", at: ""} {
-		data, err := os.ReadFile(list)
-		if err != nil || string(data) != want {
-			t.Errorf("after SAM went, %s is %q (%v), want %q", list, data, err, want)
-		}
-	}
-}
-
 func TestJobsAndRecordsOfAUserAreFound(t *testing.T) {
 	me, name := os.Getuid(), "_samws7"
 	table := filepath.Join(scheduleRoot, "tabs", name)
 	job := filepath.Join(scheduleRoot, "jobs", "a0000101a2b3c")
 	output := filepath.Join(scheduleRoot, "spool", "out")
-	turnedOff := filepath.Join(launchdRecords, "disabled."+strconv.Itoa(me)+".plist")
 	items := filepath.Join(launchdRecords, "loginitems."+strconv.Itoa(me)+".plist")
 	mail := filepath.Join(mailRoot, name)
 	other := filepath.Join(scheduleRoot, "tabs", "_samws8")
-	for _, path := range []string{table, job, output, turnedOff, items, mail, other} {
+	for _, path := range []string{table, job, output, items, mail, other} {
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -316,7 +275,7 @@ func TestJobsAndRecordsOfAUserAreFound(t *testing.T) {
 	}
 	found = append(found, launchdLeft(me)...)
 	slices.Sort(found)
-	want := []string{table, job, output, turnedOff, items} // any user can send mail, so the check does not count it
+	want := []string{table, job, output, items} // any user can send mail, so the check does not count it
 	slices.Sort(want)
 	if !slices.Equal(found, want) {
 		t.Errorf("found %q, want %q", found, want)
@@ -710,8 +669,10 @@ func TestTheCheckLooksRightInsideTheSharedFolders(t *testing.T) {
 // onTheCheck gives the real check fake answers from the Mac's tools.
 type onTheCheck struct {
 	processes, ipcs, files string
-	mounts                 map[int][]mounted // by user id
-	pgrepErr               error
+	// turnedOff is what launchctl print-disabled prints; none turned off when empty.
+	turnedOff string
+	mounts    map[int][]mounted // by user id
+	pgrepErr  error
 }
 
 func (c *onTheCheck) use(t *testing.T) {
@@ -725,6 +686,8 @@ func (c *onTheCheck) use(t *testing.T) {
 			return c.processes, c.pgrepErr
 		case "/usr/bin/ipcs":
 			return c.ipcs, nil
+		case "/bin/launchctl":
+			return cmp.Or(c.turnedOff, noneTurnedOff), nil
 		}
 		return "", fmt.Errorf("unexpected %s", name)
 	}
@@ -756,7 +719,13 @@ func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
 		{name: "a file in a shared folder", check: onTheCheck{pgrepErr: none, files: "/private/tmp/x\n"}, planted: true},
 		{name: "mail another chat sent it", check: onTheCheck{pgrepErr: none}, mail: true},
 		{name: "a table for cron", check: onTheCheck{pgrepErr: none}, plant: filepath.Join("tabs", accountName(2)), found: true},
-		{name: "a job it turned off in launchd", check: onTheCheck{pgrepErr: none}, plant: "disabled." + strconv.Itoa(firstUserID+2) + ".plist", found: true},
+		{name: "a login item in launchd's record", check: onTheCheck{pgrepErr: none}, plant: "loginitems." + strconv.Itoa(firstUserID+2) + ".plist", found: true},
+		{name: "a job it turned off in launchd", check: onTheCheck{pgrepErr: none, turnedOff: turnedOffList("com.example.a", "enabled", "com.example.b", "disabled")}, found: true},
+		{name: "jobs it turned off and turned on again", check: onTheCheck{pgrepErr: none, turnedOff: turnedOffList("com.example.a", "enabled", "com.example.b", "enabled")}},
+		{name: "launchd's record of jobs turned off kept, with none turned off", check: onTheCheck{pgrepErr: none}, plant: "disabled." + strconv.Itoa(firstUserID+2) + ".plist"},
+		{name: "a line of launchd's list SAM cannot read", check: onTheCheck{pgrepErr: none, turnedOff: turnedOffList("com.example.a", "enabled") + "\t\t\"b\" => maybe\n"}, blind: true},
+		{name: "a label over two lines", check: onTheCheck{pgrepErr: none, turnedOff: "\n" + turnedOffOpen + "\n\t\t\"a\n\" => disabled\n" + turnedOffEnd + "\n"}, blind: true},
+		{name: "more jobs turned off than SAM turns on again", check: onTheCheck{pgrepErr: none, turnedOff: manyTurnedOff(launchdEnableLimit + 1)}, found: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			l, r := onAMac(t)
@@ -787,6 +756,28 @@ func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
 			}
 		})
 	}
+}
+
+// noneTurnedOff is what launchctl print-disabled prints for a user who turned off no job.
+const noneTurnedOff = "\n" + turnedOffNone + "\n"
+
+// turnedOffList is what launchctl print-disabled prints for the jobs given, each with its state.
+func turnedOffList(labelsAndStates ...string) string {
+	var out strings.Builder
+	out.WriteString("\n" + turnedOffOpen + "\n")
+	for i := 0; i+1 < len(labelsAndStates); i += 2 {
+		fmt.Fprintf(&out, "\t\t%q => %s\n", labelsAndStates[i], labelsAndStates[i+1])
+	}
+	out.WriteString(turnedOffEnd + "\n")
+	return out.String()
+}
+
+func manyTurnedOff(n int) string {
+	jobs := make([]string, 0, 2*n)
+	for i := range n {
+		jobs = append(jobs, "com.example.job"+strconv.Itoa(i), "disabled")
+	}
+	return turnedOffList(jobs...)
 }
 
 // timePasses moves the waiting note of a number back by d, as if that much time had passed.
@@ -912,12 +903,12 @@ func TestTheRealClearRemovesWhatAUserLeft(t *testing.T) {
 	_, a := chatsLayout(t)
 	left := []string{
 		filepath.Join(scheduleRoot, "tabs", name),
-		filepath.Join(launchdRecords, "disabled."+strconv.Itoa(id)+".plist"),
 		filepath.Join(launchdRecords, "loginitems."+strconv.Itoa(id)+".plist"),
 		filepath.Join(mailRoot, name),
 	}
 	other := filepath.Join(scheduleRoot, "tabs", accountName(number+1))
-	for _, path := range append(slices.Clone(left), other) {
+	turnedOffRecord := filepath.Join(launchdRecords, "disabled."+strconv.Itoa(id)+".plist")
+	for _, path := range append(slices.Clone(left), other, turnedOffRecord) {
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -933,10 +924,13 @@ func TestTheRealClearRemovesWhatAUserLeft(t *testing.T) {
 	was, wasRun, wasList := hostOutput, hostRun, listMounts
 	t.Cleanup(func() { hostOutput, hostRun, listMounts = was, wasRun, wasList })
 	hostOutput = func(_ context.Context, tool string, _ ...string) (string, error) {
-		if tool != "/usr/bin/ipcs" {
-			return "", fmt.Errorf("unexpected %s", tool)
+		switch tool {
+		case "/usr/bin/ipcs":
+			return listing, nil
+		case "/bin/launchctl": // one job turned off, one turned on, one with a label SAM does not pass on
+			return turnedOffList("com.example.off", "disabled", "com.example.on", "enabled", "user/0/x", "disabled"), nil
 		}
-		return listing, nil
+		return "", fmt.Errorf("unexpected %s", tool)
 	}
 	hostRun = func(_ context.Context, tool string, args ...string) error {
 		ran = append(ran, append([]string{tool}, args...))
@@ -959,7 +953,12 @@ func TestTheRealClearRemovesWhatAUserLeft(t *testing.T) {
 	if _, err := os.Lstat(other); err != nil {
 		t.Errorf("the table of another user went: %v", err)
 	}
+	// launchd keeps its record of the jobs turned off, with them turned on again: the clear leaves it.
+	if _, err := os.Lstat(turnedOffRecord); err != nil {
+		t.Errorf("the clear touched launchd's record of the jobs turned off: %v", err)
+	}
 	want := [][]string{
+		{"/bin/launchctl", "enable", "user/" + strconv.Itoa(id) + "/com.example.off"}, // one argument, no shell
 		{"/usr/bin/ipcrm", "-q", "65536"},
 		{"/usr/bin/ipcrm", "-m", "65537"},
 		{"/usr/sbin/diskutil", "unmount", "force", "/dev/disk5s1"},

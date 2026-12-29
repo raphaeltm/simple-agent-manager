@@ -62,7 +62,18 @@ CREATOR ...` with names or uids. Checked on the test Mac on 2026-12-29.
    chat; the note survives a restart or reboot and keeps the spacing). The owner can force
    an immediate try by deleting `state/clearing/<n>`. A retired number returns only when its
    note goes: uninstall, or `sudo rm /opt/sam/state/retired/<n>`.
-8. New users are added to `cron.deny` and `at.deny`; uninstall removes SAM's names.
+8. Without Full Disk Access for the service (the setup Raphaël chose), macOS refuses a chat's user a
+   job for cron or at and refuses the service its removal; a job left another way holds the number,
+   its note saying to remove it as an administrator over ssh. No deny lists (macOS refuses the service
+   that write too; found live on 2026-12-29).
+9. Jobs a chat turned off in launchd are turned on again through launchd (`turnOnAgain`), at most
+   `SAM_ACCOUNT_CLEAR_LAUNCHD_LIMIT` (256); the check asks `launchctl print-disabled` (`turnedOffLeft`):
+   any turned off, a line it cannot read, more than the limit, or a label outside reverse-DNS
+   characters holds the number. launchd keeps its record with the jobs as turned on.
+10. The walk keeps (does not count as stuck) a folder macOS keeps for the user: rmdir EPERM,
+    SF_NOUNLINK by lstat, no group/other write, nothing left in it but what the walk left out
+    (`keptByMacOS`); counted apart in the record (`kept`). A folder the walk left out because macOS keeps
+    it from every program is not removed or taken away.
 
 ## Arithmetic (rule 81)
 
@@ -313,7 +324,17 @@ accounts` shows "files of the workspace are still looked for", the phase (walk o
 - [ ] Live: files left in places open to every user are cleared; a mounted disk image is unmounted
 - [ ] Live: kept folders refuse a marker written by the chat user
 - [ ] Live: a waiting number recovers once its leftover is gone
-- [ ] Live: uninstall removes what SAM wrote to the deny lists of cron and at
+- [x] Live 2026-12-29 (8b989f852): a new chat failed on the deny-list write (no Full Disk Access);
+      number 0 waited on macOS's per-user folders (sunlnk). Fixed by 8-10 above.
+- [x] Probed under launchd (not ssh, which has wider file access): shared places, the chat's
+      var/folders, mail: plant and remove ok; cron tabs/at jobs: chat cannot plant, service cannot
+      remove; launchd turned-off record: chat makes it, service cannot delete, `launchctl enable` works;
+      kept folders: chat cannot change mode, ACL, flags or xattrs
+- [ ] Live (real chat, fixed build): crontab per-minute, at, writing into tabs and jobs: refused;
+      ssh to its own account on localhost: refused (what refuses it)
+- [ ] Live: a chat turns off a made-up launchd job; after it ends the number is reusable and the next
+      chat on it sees nothing turned off
+- [ ] Live: number 0 becomes reusable, and a second chat on it starts and works
 - [x] Measure the walk and the list of the whole volume on the test Mac (table above)
 - [ ] Live: files with flags set, in the home and in a shared place, go with the release
 - [ ] Live: `machine accounts` shows the last walk and the count left out by macOS

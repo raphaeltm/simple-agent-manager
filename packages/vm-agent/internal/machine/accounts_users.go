@@ -66,8 +66,7 @@ func (a accountLauncher) createAccount(ctx context.Context, number int, home str
 			return err
 		}
 	}
-	// Neither may it leave a job for cron or at, which would run after the chat ended.
-	return denySchedules(number)
+	return nil
 }
 
 func (accountLauncher) deleteAccount(ctx context.Context, number int) error {
