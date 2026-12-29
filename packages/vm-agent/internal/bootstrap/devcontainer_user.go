@@ -105,8 +105,12 @@ func devcontainerCLI(ctx context.Context, cfg *config.Config, args ...string) (*
 	// The CLI comes from the VM agent's own PATH, like every other devcontainer call in this package.
 	cmd := exec.CommandContext(ctx, "devcontainer", args...) // NOSONAR go:S4036 -- see comment above
 	u, err := devcontainerUserFor(cfg)
-	if err != nil || u == nil {
-		return cmd, err
+	if err != nil {
+		// Never hand back a command with an error: a caller that missed the error would run it as root.
+		return nil, err
+	}
+	if u == nil {
+		return cmd, nil
 	}
 	env, err := devcontainerUserEnv(u)
 	if err != nil {
@@ -114,8 +118,9 @@ func devcontainerCLI(ctx context.Context, cfg *config.Config, args ...string) (*
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: u.uid, Gid: u.gid, Groups: u.groups}}
 	cmd.Env = env
-	// The agent's own working directory may be one the Docker user cannot enter.
-	cmd.Dir = u.home
+	// The agent's own working directory may be one the Docker user cannot enter, and its home
+	// may not exist. The CLI runs initializeCommand in the workspace folder whatever this is.
+	cmd.Dir = "/"
 	return cmd, nil
 }
 

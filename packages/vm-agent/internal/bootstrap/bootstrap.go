@@ -1013,6 +1013,8 @@ func ensureDevcontainerReady(ctx context.Context, cfg *config.Config, volumeName
 				// The build error is what the recovery workspace shows, so a write the
 				// initializeCommand was refused is explained where the person looks.
 				output = append([]byte(devcontainerUserNotice+"\n\n"), output...)
+				// And if the default image fails too, the workspace's error says it as well.
+				err = fmt.Errorf("%s: %w", devcontainerUserNotice, err)
 			}
 			if err != nil {
 				// Repo config failed — log the error and fall back to default image.
