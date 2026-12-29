@@ -305,8 +305,9 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession, cutO
 			s.unmarkRetryingFailedStart(host)
 			restored := s.restoredReport(report(attempt, nil), remembered, elsewhere)
 			release()
-			s.confirmRestart(name, remembered, restored, host)
-			host.ReportCurrentActivity() // SAM sends messages from here on
+			if current := s.confirmRestart(name, remembered, restored, host); current != nil {
+				current.ReportCurrentActivity() // SAM sends messages from here on
+			}
 			return
 		}
 		if attempt == sessionResumeAttempts {
@@ -329,9 +330,8 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession, cutO
 		}
 		restored := s.restoredReport(report(sessionResumeAttempts, nil), remembered, elsewhere)
 		release()
-		s.confirmRestart(name, remembered, restored, host)
-		if host != nil {
-			host.ReportCurrentActivity()
+		if current := s.confirmRestart(name, remembered, restored, host); current != nil {
+			current.ReportCurrentActivity()
 		}
 		return
 	}

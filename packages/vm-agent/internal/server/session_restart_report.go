@@ -134,9 +134,13 @@ func (s *Server) noteReturnEnded(m rememberedSession) {
 // host is the chat's agent when it is back, else nil. It takes messages while the report is
 // repeated, so each send says what it is doing then: SAM stores the activity a report carries, and a
 // repeated "idle" would undo the "prompting" of a message the agent took meanwhile.
-func (s *Server) confirmRestart(name string, m rememberedSession, report agentRestartReport, host *acp.SessionHost) {
+//
+// It returns the chat's agent as of the last send, for the caller's own report of what it is doing:
+// the chat may have been suspended and resumed meanwhile, and an "idle" from the stopped agent would
+// end the new one's turn in SAM. Nil means the chat has no agent to report for.
+func (s *Server) confirmRestart(name string, m rememberedSession, report agentRestartReport, host *acp.SessionHost) *acp.SessionHost {
 	if !s.fullRestartRecovery() {
-		return
+		return host
 	}
 	delay := sessionResumeDelay
 	for try := 1; ; try, delay = try+1, min(2*delay, maxRestartReportDelay) {
@@ -153,29 +157,29 @@ func (s *Server) confirmRestart(name string, m rememberedSession, report agentRe
 				remembered.UnreportedCutOff = 0
 				return true
 			})
-			return
+			return host
 		}
 		if try >= restartReportTries {
 			slog.Error("SAM was not told how a chat came back", "sessionId", m.SessionID, "tries", try, "status", status, "response", answer, "error", err)
 			s.appendNodeEvent(m.WorkspaceID, "error", "agent_session.restart_unreported", "SAM was not told how a chat came back after a restart of the VM agent", map[string]interface{}{"sessionId": m.SessionID, "tries": try, "status": status})
-			return
+			return host
 		}
 		slog.Warn("SAM not told yet how a chat came back", "sessionId", m.SessionID, "status", status, "response", answer, "error", err)
 		select {
 		case <-s.done:
-			return
+			return nil
 		case <-time.After(delay):
 		}
 		latest, gone := s.recallAgain(name, m)
 		if gone {
-			return
+			return nil
 		}
 		open, _ := s.openSessionHost(latest)
 		if !report.Restored && open != nil {
 			// A prompt brought the chat back meanwhile, and that return reports itself. Repeating
 			// that it could not be started would leave a false notice and an "idle" over its work.
 			slog.Info("Chat came back after its return was given up; not repeating that report", "sessionId", m.SessionID)
-			return
+			return nil
 		}
 		if report.Restored {
 			// The chat may have been suspended and resumed since: the repeat says what its agent is

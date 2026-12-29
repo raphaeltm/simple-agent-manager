@@ -51,6 +51,13 @@ type settledActivity struct {
 	promptStartedAt *int64
 }
 
+// heard reports, without clearing it, what SAM was told since the last call to told.
+func (vm *rentedVM) heard() []string {
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
+	return slices.Clone(vm.activities)
+}
+
 // told returns what SAM was told since the last call.
 func (vm *rentedVM) told() string {
 	vm.mu.Lock()
@@ -592,11 +599,12 @@ func TestAChatStoppedDuringItsReturnStaysStopped(t *testing.T) {
 			before := vm.startAgent("success")
 			vm.startChat(before, "session")
 			waitUntil(t, func() bool { return vm.listed(before, "session") == "ready" }, "the chat")
-			vm.told()
 
 			after := vm.startAgent("success")
 			ready := after.BeginSystemProvisioning()
 			after.ResumeRememberedSessions()
+			// The owner acts once SAM has heard that the chat is coming back.
+			waitUntil(t, func() bool { return slices.Contains(vm.heard(), "recovering") }, "the return to be announced")
 			if w := nodeManagementPOST(t, after, c.handler(after), "ws", "session", "/", nil); w.Code != http.StatusOK {
 				t.Fatalf("%s: %d %s", name, w.Code, w.Body)
 			}
@@ -616,8 +624,10 @@ func TestAChatStoppedDuringItsReturnStaysStopped(t *testing.T) {
 			// SAM was told the chat is coming back; it hears that it is not, and not that its agent
 			// could not be started.
 			waitForResumes(t, after)
+			// The first agent's own reports can arrive late, so only what follows the announcement counts.
 			told := strings.Fields(vm.told())
-			if len(told) < 2 || told[0] != "recovering" || told[len(told)-1] != "idle" {
+			from := slices.Index(told, "recovering")
+			if from < 0 || len(told)-from < 2 || told[len(told)-1] != "idle" {
 				t.Errorf("SAM was told: %v", told)
 			}
 			vm.mu.Lock()
@@ -1795,9 +1805,18 @@ func TestARepeatedReturnReportSpeaksForTheChatsCurrentAgent(t *testing.T) {
 		defer vm.mu.Unlock()
 		return len(vm.settled) == 1
 	}, "SAM hearing that the chat came back")
+	// After the return is settled, the agent's activity is reported once more: by the chat's agent
+	// now, not by the stopped one, whose "idle" would end the new turn in SAM.
+	time.Sleep(500 * time.Millisecond)
+	if listed := vm.listed(after, "session"); listed != "prompting" {
+		t.Fatalf("the new turn ended: %s", listed)
+	}
 	vm.mu.Lock()
 	defer vm.mu.Unlock()
 	if said := vm.settledAs[0]; said.activity != "prompting" || said.promptStartedAt == nil {
 		t.Errorf("the repeat said %+v for a chat that is working", said)
+	}
+	if last := vm.activities[len(vm.activities)-1]; last != "prompting" {
+		t.Errorf("SAM was last told %q while the chat is working: %v", last, vm.activities)
 	}
 }
