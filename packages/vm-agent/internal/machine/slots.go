@@ -389,7 +389,7 @@ func (m *slotManager) remove(ctx context.Context, workspaceID string) error {
 		return err
 	}
 	m.closeSamTools(workspaceID)
-	if err := m.launcher.Remove(ctx, workspaceID); err != nil {
+	if err := m.removeFromLauncher(ctx, workspaceID); err != nil {
 		return err
 	}
 	dir := m.layout.SlotDir(workspaceID)
@@ -441,4 +441,21 @@ func (m *slotManager) giveUp(ctx context.Context, slot *Slot) error {
 		return fmt.Errorf("failure not reported yet: %w", err)
 	}
 	return m.remove(ctx, slot.WorkspaceID)
+}
+
+// keepingRemover is a launcher that ends a chat that goes to sleep differently from one that ends.
+type keepingRemover interface {
+	RemoveKeepingFiles(ctx context.Context, workspaceID string) error
+}
+
+// removeFromLauncher ends the slot's processes. It keeps their files when the chat only goes to
+// sleep, and when they go back to the sleeping chat that this workspace woke from (giveBack): either
+// way the chat keeps its number, and nothing of it may go.
+func (m *slotManager) removeFromLauncher(ctx context.Context, workspaceID string) error {
+	if keeping, ok := m.launcher.(keepingRemover); ok {
+		if slot := m.get(workspaceID); slot != nil && (slot.KeepFiles || (slot.Continues != "" && m.sleeping(slot.Continues) != nil)) {
+			return keeping.RemoveKeepingFiles(ctx, workspaceID)
+		}
+	}
+	return m.launcher.Remove(ctx, workspaceID)
 }

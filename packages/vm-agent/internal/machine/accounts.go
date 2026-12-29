@@ -502,6 +502,10 @@ func (a accountLauncher) Stop(ctx context.Context, workspaceID string) error {
 }
 
 func (a accountLauncher) Remove(ctx context.Context, workspaceID string) error {
+	return a.remove(ctx, workspaceID, false)
+}
+
+func (a accountLauncher) remove(ctx context.Context, workspaceID string, keep bool) error {
 	ctx, cancel := context.WithTimeout(ctx, containerRemoveTimeout)
 	defer cancel()
 	number, err := a.number(a.layout.SlotDir(workspaceID))
@@ -516,15 +520,26 @@ func (a accountLauncher) Remove(ctx context.Context, workspaceID string) error {
 	if note, waiting := a.layout.waiting(number, time.Now()); waiting {
 		return fmt.Errorf("%s is not clear yet (%s, %d tries), and is tried again at %s: %s", accountName(number), note.State, note.Attempts, note.nextTry().UTC().Format(time.RFC3339), note.Reason)
 	}
-	return a.layout.settle(number, a.release(ctx, workspaceID, number), time.Now())
+	return a.layout.settle(number, a.release(ctx, workspaceID, number, keep), time.Now())
 }
 
-func (a accountLauncher) release(ctx context.Context, workspaceID string, number int) error {
+// RemoveKeepingFiles ends a chat that goes to sleep: its number stays its own, with its files, for
+// the chat that wakes. The walk for files of the user waits until the number is given up.
+func (a accountLauncher) RemoveKeepingFiles(ctx context.Context, workspaceID string) error {
+	return a.remove(ctx, workspaceID, true)
+}
+
+func (a accountLauncher) release(ctx context.Context, workspaceID string, number int, keep bool) error {
 	// The user and its jobs go first, so none runs while the rest is cleared.
 	steps := janitor.clear(ctx, a, number)
 	macDocker{a.layout}.endContainers(ctx, number, workspaceID)
 	a.leaveBuilds(ctx, workspaceID, number)
-	steps = errors.Join(steps, a.clearAccount(ctx, number), files.try(ctx, a, number, chatStartedAt(a.layout.SlotDir(workspaceID))))
+	// A chat that sleeps keeps its number, so nobody else can reach what it left: its files stay, in
+	// the shared places too (a clone in /tmp with names in the chat's own folder), until it is given up.
+	if !keep {
+		steps = errors.Join(steps, a.clearAccount(ctx, number),
+			files.try(ctx, a, number, chatStartedAt(a.layout.SlotDir(workspaceID))))
+	}
 	// What a chat locked, even root cannot delete, and not all of it stays while the chat sleeps. find
 	// complains about folders of the user's settings, which macOS lets no service open.
 	dir := filepath.Dir(filepath.Dir(a.socket(number)))

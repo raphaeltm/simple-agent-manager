@@ -3,6 +3,8 @@ package machine
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -475,5 +477,97 @@ func TestAPlaceKeptFromRootIsLeftOnlyWhenNoChatCanWriteThere(t *testing.T) {
 		if got := protectedFromSweep(c.path, c.st, c.err); got != c.leftOut {
 			t.Errorf("%s: left out %v, want %v", c.name, got, c.leftOut)
 		}
+	}
+}
+
+// A chat that goes to sleep keeps its number, and with it every file, in the shared places too (a
+// clone there has names in the chat's own folder): nothing is walked until the number is given up.
+func TestASleepingChatKeepsItsFilesAndTheirOtherNames(t *testing.T) {
+	withJanitor(t)
+	a, _ := onAMac(t)
+	layout := a.layout
+	if err := os.MkdirAll(layout.Slots(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	number := newChat(t, a, "A")
+	shared := t.TempDir()
+	useSweep(t, number, shared, layout.Chats())
+	wasShared := sharedFolders
+	t.Cleanup(func() { sharedFolders = wasShared })
+	sharedFolders = []string{shared} // what the clear of a given-up user walks
+	kept := filepath.Join(layout.SlotDir("A"), "work", "repo", "object")
+	writeLeft(t, kept, 0o644)
+	link, left := filepath.Join(shared, "clone-object"), filepath.Join(shared, "left")
+	if err := os.Link(kept, link); err != nil {
+		t.Fatal(err)
+	}
+	writeLeft(t, left, 0o644)
+
+	if err := a.RemoveKeepingFiles(t.Context(), "A"); err != nil {
+		t.Fatalf("the chat did not go to sleep: %v", err)
+	}
+	info, err := os.Stat(kept)
+	if err != nil || info.Mode().Perm() != 0o644 || info.Size() != int64(len("left by the chat")) {
+		t.Fatalf("the sleeping chat's file was changed: %v %v", info, err)
+	}
+	for _, path := range []string{link, left} {
+		if absent(path) {
+			t.Errorf("the sleeping chat lost %s", path)
+		}
+	}
+	if len(files.wanting) != 0 {
+		t.Errorf("a sleeping chat's number is in the walk: %v", files.wanting)
+	}
+
+	if err := a.Remove(t.Context(), "A"); err != nil {
+		t.Fatalf("the chat was not removed: %v", err)
+	}
+	for _, path := range []string{kept, link, left} {
+		if !absent(path) {
+			t.Errorf("once its number was given up, %s is still there", path)
+		}
+	}
+}
+
+// keepingMac records which chats were ended for a sleep.
+type keepingMac struct {
+	macLauncher
+	kept *[]string
+}
+
+func (l keepingMac) RemoveKeepingFiles(ctx context.Context, workspaceID string) error {
+	*l.kept = append(*l.kept, workspaceID)
+	return l.stubLauncher.Remove(ctx, workspaceID)
+}
+
+// The slot manager ends a chat that goes to sleep with the launcher's keeping removal, and one that
+// ends with its plain one.
+func TestOnlyASleepKeepsTheFilesOfAMacChat(t *testing.T) {
+	layout := Layout{Root: t.TempDir()}
+	if err := errors.Join(layout.create(), os.Mkdir(layout.Chats(), 0o711)); err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	r := newRigAt(t, keepingMac{macLauncher{&stubLauncher{servers: map[string]*httptest.Server{}}, accountLauncher{layout}}, &kept}, layout)
+	r.asleep(t, "WS1")
+	r.create(t, "OTHER")
+	r.runs(t, "OTHER")
+	if status := r.remove(t, "OTHER"); status != http.StatusOK {
+		t.Fatalf("delete: %d", status)
+	}
+	if !slices.Equal(kept, []string{"WS1"}) {
+		t.Errorf("ended for a sleep: %v, want only WS1", kept)
+	}
+	// A workspace that woke the chat gives its files back when it ends: they are kept as well.
+	r.wake(t, "WS2", "WS1", "proj-WS1")
+	r.runs(t, "WS2")
+	if status := r.remove(t, "WS2"); status != http.StatusOK || !r.has("WS1", "work/node_modules/big") {
+		t.Fatalf("delete the woken workspace: %d", status)
+	}
+	if !slices.Equal(kept, []string{"WS1", "WS2"}) {
+		t.Errorf("ended keeping files: %v, want WS1 and WS2", kept)
+	}
+	if status := r.remove(t, "WS1"); status != http.StatusOK || !slices.Equal(kept, []string{"WS1", "WS2"}) {
+		t.Errorf("the chat's end kept its files: %d %v", status, kept)
 	}
 }

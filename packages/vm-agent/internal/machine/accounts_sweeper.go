@@ -405,7 +405,7 @@ var inChatsTemp = func(path string) bool {
 // the full walk of a release does.
 func sweepShared(ctx context.Context, uid int) error {
 	walk := newSweepWalk(sweepUsers{uint32(uid): true})
-	walk.skip, walk.protected = skippedBySweep(), protectedFromSweep
+	walk.skip, walk.protected, walk.onlyUnlink = skippedBySweep(), protectedFromSweep, true
 	got := make(chan error, 1)
 	go func() {
 		_ = throttleThisThread()

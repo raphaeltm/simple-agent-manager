@@ -277,8 +277,7 @@ func (macJanitor) clear(ctx context.Context, a accountLauncher, number int) erro
 			failed = errors.Join(failed, hostRun(ctx, "/usr/bin/ipcrm", "-"+object.kind, object.id))
 		}
 	}
-	failed = errors.Join(failed, unmount(ctx, id))
-	return errors.Join(failed, a.clearAccount(ctx, number))
+	return errors.Join(failed, unmount(ctx, id))
 }
 
 // leftover is something of a user that the check found on the Mac. Any other error of the check means
@@ -439,7 +438,7 @@ func (a accountLauncher) checkClaimed(slotDir string, number int) error {
 
 // clearForNew clears what a number's user may have left since its last chat ended.
 func (a accountLauncher) clearForNew(ctx context.Context, number int) error {
-	return decide(ctx, a, number, janitor.clear(ctx, a, number))
+	return decide(ctx, a, number, errors.Join(janitor.clear(ctx, a, number), a.clearAccount(ctx, number)))
 }
 
 // decide runs the check after the steps of a clear. A number is clear when every step worked and the

@@ -35,7 +35,7 @@ func (a accountLauncher) clearAccount(ctx context.Context, number int) error {
 			if err != nil {
 				continue
 			}
-			if stat, ok := info.Sys().(*syscall.Stat_t); !ok || int(stat.Uid) != firstUserID+number {
+			if stat, ok := info.Sys().(*syscall.Stat_t); !ok || stat.Uid != sweepUserOf(number) {
 				continue
 			}
 			// In a user's folder there, macOS keeps its list of the user's apps in a data vault, which
@@ -45,7 +45,7 @@ func (a accountLauncher) clearAccount(ctx context.Context, number int) error {
 			}
 		}
 	}
-	return sweepShared(ctx, firstUserID+number)
+	return sweepShared(ctx, int(sweepUserOf(number)))
 }
 
 // RemoveAll also deletes the users, which macOS allows only a person's own terminal.

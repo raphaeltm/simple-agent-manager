@@ -74,6 +74,9 @@ type sweepWalk struct {
 	walked func(path string)
 	// collect, when set, hears of each folder before the walk goes in, and keeps it out by saying so.
 	collect func(path string, st *unix.Stat_t) bool
+	// onlyUnlink leaves a file that has names elsewhere as it is and only takes this name away, for a
+	// walk while those names may be in files a sleeping chat keeps.
+	onlyUnlink bool
 
 	tally   map[uint32]*sweepTally
 	blind   []string // folders it could not look into
@@ -254,12 +257,15 @@ func (w *sweepWalk) subdir(ctx context.Context, parent int, path, name string, e
 // remove takes the name of a file of a user away. A regular file is first closed to all, and emptied
 // when it has more names than this one.
 func (w *sweepWalk) remove(parent int, path, name string, es *unix.Stat_t) bool {
-	if !isRegular(es) {
+	if !isRegular(es) || (w.onlyUnlink && es.Nlink > 1) {
 		return w.unlinkSame(parent, path, name, es, 0)
 	}
 	fd, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if gone(err) {
 		return false
+	}
+	if errors.Is(err, unix.EACCES) && es.Nlink == 1 {
+		return w.unlinkSame(parent, path, name, es, 0) // no need to empty a file whose only name goes
 	}
 	if err != nil {
 		w.stuckAt(es.Uid, path, err)
