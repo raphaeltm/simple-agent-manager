@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -125,7 +124,7 @@ func TestSleepWaitsForOtherRequiredConversationRecords(t *testing.T) {
 				})
 				trip.mustSleepCompletely()
 				if reads < 4 {
-					t.Fatal(fmt.Sprintf("accepted partial non-current record after %d reads", reads))
+					t.Fatalf("accepted partial non-current record after %d reads", reads)
 				}
 				home := trip.wakeWhatWasSaved()
 				assertRestoredTranscript(t, home, other, initial+partial+rest)

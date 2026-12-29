@@ -157,7 +157,8 @@ func (c *snapshotArtifactCapture) captureWIP(ctx context.Context) (failed bool, 
 	return uploadErr != nil, 0
 }
 
-// captureHomeState saves the agent's conversation and harness state.
+// snapshotHomeSourceForCapture keeps runtime reads behind one factory. Tests can schedule a
+// concurrent writer at the stream boundary without replacing the real runtime reader.
 var snapshotHomeSourceForCapture = func(c *snapshotArtifactCapture) snapshotHomeSource {
 	if c.target != nil {
 		return containerSnapshotHomeSource{server: c.server, target: c.target}
@@ -165,6 +166,7 @@ var snapshotHomeSourceForCapture = func(c *snapshotArtifactCapture) snapshotHome
 	return localSnapshotHomeSource{homeDir: os.UserHomeDir}
 }
 
+// captureHomeState saves the agent's conversation and harness state.
 func (c *snapshotArtifactCapture) captureHomeState(ctx context.Context) {
 	nextLifecyclePhase(ctx, "home_capture")
 	stop := c.progress.heartbeat(ctx, "home-copy")
