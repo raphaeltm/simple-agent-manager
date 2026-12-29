@@ -17,6 +17,7 @@ import { startSamAwareAgentSession } from './agent-session-bootstrap';
 import { explicitRuntimeAdapterSnapshot } from './canonical-vm-allocation';
 import { capacityPlacementSnapshotDbValues } from './capacity-placement-snapshot';
 import { keepChatAttachments } from './chat-attachments';
+import { resolveInstantSamToolsLocalAddress } from './instant-sam-tools-local-address';
 import { signCurrentNodeCallbackToken, signCurrentWorkspaceCallbackToken } from './jwt';
 import {
   type AgentSessionOverrides,
@@ -30,6 +31,7 @@ import { transitionTaskToTerminal } from './task-terminal-transition';
 import { truncateTitle } from './task-title';
 import {
   destroyVmAgentContainer,
+  getVmAgentContainer,
   getVmAgentContainerConfig,
   launchVmAgentContainer,
   requireVmAgentContainer,
@@ -528,6 +530,14 @@ export async function continueInstantSessionLaunch(
       // Keep the upload source under the existing temporary-upload lifecycle.
       retainStaged: true,
     });
+    // Hold SAM's own tools token OUTSIDE the container when the kill switch is on and this
+    // container's agent advertises it can use the token-less internal address. The probe runs
+    // against the just-created workspace; a probe that fails never delivers the token.
+    const samToolsInternalAddress = await resolveInstantSamToolsLocalAddress(env, {
+      nodeId,
+      workspaceId,
+      userId: input.userId,
+    });
     const acpSessionCreateStart = Date.now();
     const phaseDurations = new Map<string, number>();
     const bootstrapResult = await startSamAwareAgentSession(db, env, {
@@ -545,6 +555,16 @@ export async function continueInstantSessionLaunch(
       promptKind: taskMode === 'task' ? 'task' : 'conversation',
       taskContext: { taskId: input.taskId, taskMode, freshWorkspace: true },
       overrides: input.overrides,
+      samToolsInternalAddress,
+      // The real token is held by the container's Durable Object and attached to the token-less
+      // internal address by the outbound interception handler, so it never enters the container.
+      ...(samToolsInternalAddress
+        ? {
+            onInstantSamToolsAuth: async (agentSessionId: string, mcpToken: string) => {
+              await getVmAgentContainer(env, nodeId).recordSamToolsAuth(agentSessionId, mcpToken);
+            },
+          }
+        : {}),
       // Task-mode Instant sessions do not yet have the TaskRunner DO execution-timeout
       // watchdog. Keep this gap tracked by idea 01KXZNPR69JGK7S99KMPFCRZWJ and
       // tasks/backlog/2026-07-19-instant-launch-stuck-queued-on-disconnect.md plus

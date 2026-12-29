@@ -21,10 +21,11 @@ export async function cleanupSmokeSessions(context: BrowserContext): Promise<voi
 }
 
 /**
- * Authenticate a Playwright browser context using a smoke test token.
+ * Open the app with this run's signed-in state, or sign in for a direct spec run.
  *
- * context.request shares its cookie jar with the browser. The smoke fixture owns
- * cleanup for every login, including a failure before this helper returns.
+ * The staging CLI's native storageState is loaded by the config and borrowed across specs;
+ * its owner revokes it after the whole run. Without that state (or with an explicit token),
+ * context.request signs in and the smoke fixture owns cleanup, even if navigation fails.
  *
  * Returns the authenticated page ready for use.
  */
@@ -41,32 +42,37 @@ export async function loginWithToken(
   const appUrl = options?.appUrl || process.env.SMOKE_TEST_URL || 'https://app.sammy.party';
   const token = options?.token || process.env.SMOKE_TEST_TOKEN;
 
-  if (!token) {
+  if (!process.env.SMOKE_AUTH_STATE && !token) {
     throw new Error(
       'SMOKE_TEST_TOKEN environment variable is required. ' +
         'Generate one from Settings → Test Tokens in the app.'
     );
   }
 
-  // Playwright's context.request shares the browser cookie jar. Register ownership before
-  // parsing/asserting/navigating: each of those can fail after the server created the session.
-  const response = await deployCheckFetch(context.request, `${apiUrl}/api/auth/token-login`, {
-    method: 'POST',
-    data: { token },
-    headers: { 'Content-Type': 'application/json' },
-  }).catch(() => {
-    throw new Error('Smoke token login request failed');
-  });
-  const setCookie = response.headers()['set-cookie'] || '';
-  if (response.ok() || setCookie) {
-    registerSmokeSession(context, apiUrl, setCookie);
+  // Under the standard staging command Playwright already loaded the run's storageState.
+  // These contexts borrow the session; only the CLI may revoke it after the entire suite.
+  // Keep the explicit-token path for tests whose purpose is a fresh sign-in/another identity.
+  if (!process.env.SMOKE_AUTH_STATE || options?.token) {
+    // Playwright's context.request shares the browser cookie jar. Register ownership before
+    // parsing/asserting/navigating: each of those can fail after the server created the session.
+    const response = await deployCheckFetch(context.request, `${apiUrl}/api/auth/token-login`, {
+      method: 'POST',
+      data: { token },
+      headers: { 'Content-Type': 'application/json' },
+    }).catch(() => {
+      throw new Error('Smoke token login request failed');
+    });
+    const setCookie = response.headers()['set-cookie'] || '';
+    if (response.ok() || setCookie) {
+      registerSmokeSession(context, apiUrl, setCookie);
+    }
+    // Login bodies contain identity and a cookie. Never include them in an assertion or trace.
+    if (!response.ok()) throw new Error(`Smoke token login failed: HTTP ${response.status()}`);
+    const body = await response.json().catch(() => {
+      throw new Error('Smoke token login response was not JSON');
+    });
+    if (body?.success !== true) throw new Error('Smoke token login did not succeed');
   }
-  // Login bodies contain identity and a cookie. Never include them in an assertion or trace.
-  if (!response.ok()) throw new Error(`Smoke token login failed: HTTP ${response.status()}`);
-  const body = await response.json().catch(() => {
-    throw new Error('Smoke token login response was not JSON');
-  });
-  if (body?.success !== true) throw new Error('Smoke token login did not succeed');
 
   // Create a page and navigate to the app
   const page = await context.newPage();

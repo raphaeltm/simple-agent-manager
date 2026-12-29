@@ -469,6 +469,13 @@ message in the chat says what could not be restored: the repository's unpushed c
 uncommitted changes, the home folder, or both. If SAM can't confirm what came back, it says that. If
 the save is kept, the message says until when.
 
+The agent also receives recovery instructions with its first prompt, including when a peer
+message, scheduled reminder or event wakes the chat. It should recover needed files before
+continuing work that depends on them.
+
+<!-- The existing failedRestoreAgentInstructions block is attached before asynchronous startup
+in handleStartAgentSession and consumed by AcceptedPrompt.Run, whichever prompt wins admission. -->
+
 ### Get the files back
 
 SAM keeps the save it could not restore for 7 days, even if the chat sleeps again in the meantime.
@@ -565,6 +572,7 @@ what it could save ([what is kept](#sam-could-not-save-a-complete-snapshot)).
 | **Sleep is already in progress. Wait a moment and try again.**                                                     | Nothing. Another sleep of this chat is running, for example an automatic one.                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | **The workspace snapshot is still being saved. Wait a moment and try again.**                                      | Wait. A large workspace takes a while to save, and SAM keeps going.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | **The workspace took too long to acknowledge sleep. It may still be saving; wait a moment and try again.**         | Wait, then select **Sleep** again if the chat still shows as awake.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| **Sleep was cancelled because this chat was used or saved again in the meantime. Try again when it is idle.**      | Nothing was stopped. Wait until the agent is idle, then select **Sleep** again.                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | **Sleep could not save a complete snapshot. The required sleep will retry automatically; try again shortly.**      | Usually nothing: SAM retries. If it keeps happening, ask the agent to push the work you want to keep, then see [SAM could not save a complete snapshot](#sam-could-not-save-a-complete-snapshot).                                                                                                                                                                                                                                                                                                                                          |
 | **This workspace has no agent session to save. Start an agent before trying to sleep.**                            | There is nothing to save yet. Send a message to start the agent, or leave the chat.                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | **Sleep could not save all files because the snapshot size limit was exceeded. Reduce large files and try again.** | Act before the chat goes idle. The agent's session state, or the unpushed commits and changes to tracked files in the repository, are larger than a snapshot can hold (1 GiB by default; an admin can change it with `sessionSnapshots.saveMaxMb`). Large new files and other files in the home folder cannot cause this. Ask the agent to push its work, then select **Sleep** again. If the files still don't fit when the chat sleeps on its own, SAM sleeps it without them ([what is kept](#sam-could-not-save-a-complete-snapshot)). |
@@ -627,7 +635,7 @@ don't have to explain it again. See
   <source media="(max-width: 40em)" srcset="/images/docs/chat-expired-mobile.png 2x" />
   <img
     src="/images/docs/chat-expired.png"
-    alt="A chat titled &quot;Add a CSV export to the orders page&quot; whose header reads &quot;Expired&quot;. The transcript is still there: the user asked for a CSV export button, and the agent replied that it added the button and an export route but had not pushed yet. Where the message box would be, a caption reads &quot;The saved workspace has expired. Your transcript is still available. Fork into a new chat with retained history. The archived chat stays unchanged. Prior workspace files are not restored.&quot;, above a message box reading &quot;Write a prompt to fork this archived chat...&quot; with a Fork button."
+    alt="A chat titled &quot;Add a CSV export to the orders page&quot; whose header reads &quot;Expired&quot;, with a Download saved work row above it. The transcript is still there: the user asked for a CSV export button, and the agent replied that it added the button and an export route but had not pushed yet. Where the message box would be, a caption reads &quot;The saved workspace has expired. Your transcript is still available. Fork into a new chat with retained history. The archived chat stays unchanged. Prior workspace files are not restored.&quot;, above a message box reading &quot;Write a prompt to fork this archived chat...&quot; with a Fork button."
   />
 </picture>
 
@@ -717,8 +725,8 @@ If a reason isn't in this list, or a fixable one keeps coming back after you fix
 ## When a task fails
 
 If an agent cannot start in a newly created Instant workspace, SAM schedules snapshot and
-sleep before releasing its container. Terminal edits can exist even though the agent never
-started, so SAM tries to preserve the filesystem too. With a verified saved workspace,
+sleep before releasing its container. Files can have changed even though the agent never
+started, for example files you uploaded, so SAM tries to preserve the filesystem too. With a verified saved workspace,
 fix the profile's credential and reply to the sleeping chat to restore its files with a fresh
 agent. If the startup checkpoint cannot safely complete within its retry budget, SAM retains
 the workspace and alerts the operator; it does not use the transcript-only fallback described

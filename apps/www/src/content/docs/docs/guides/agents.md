@@ -172,6 +172,23 @@ SAM picks the account for a run in this order, most specific first (`explainReso
 Pins are per person. Yours change which of your accounts runs your work; they never change a
 teammate's.
 
+### Choosing settings for a dispatched task (prototype)
+
+An agent can call `workspace_read` with method `accounts` to see your accounts, their latest
+recorded usage windows, and the profiles attached to each. It can choose an account for one
+child task with `dispatch_task.agentConfigurationId`, and choose `model`, `effort` or
+`systemPromptAppend` independently of a profile. These settings apply to that run. Other
+children keep their own profile and default account selection, so one child's choice does not
+force every child onto the same account. VM retry keeps the chosen account unless explicitly
+replaced. Instant retry is unsupported; dispatch a new Instant task instead. See the [API reference](/docs/reference/api/#mcp-orchestration) for supported fields
+and prototype limits (`resolveDispatchRunSettings` and `validateRunAgentConfiguration` in
+`apps/api/src/services/`).
+
+The list contains only accounts belonging to the person who launched the agent. A paused or
+unusable named account stops the dispatch with an explanation; SAM does not silently choose
+another. The agent can inspect the resulting task's `run` details to check its started model,
+effort and account. Usage windows are recorded observations, so they may lag the provider.
+
 ## Connecting a subscription with guided sign-in
 
 If you pay for **Claude Max/Pro** or a **ChatGPT** plan, you can connect that subscription instead of

@@ -9,7 +9,8 @@ import (
 	"strings"
 )
 
-func dscl(ctx context.Context, args ...string) error {
+// dscl changes the users and groups of this Mac; tests replace it.
+var dscl = func(ctx context.Context, args ...string) error {
 	return command(ctx, "/usr/bin/dscl", append([]string{"."}, args...)...)
 }
 

@@ -21,13 +21,13 @@ export function insertDispatchedTask(
   return env.DATABASE.prepare(
     `INSERT INTO tasks (id, project_id, user_id, parent_task_id, chat_session_id, title, description,
      status, execution_step, priority, dispatch_depth, output_branch, created_by,
-     task_mode, agent_profile_hint, skill_id, skill_hint, mission_id, coordination_channel, triggered_by,
+     task_mode, agent_profile_hint, agent_configuration_id, agent_run_settings_json, skill_id, skill_hint, mission_id, coordination_channel, triggered_by,
      requested_vm_size, requested_vm_size_source, resource_requirements_json, resource_requirement_plan_json, resource_requirements_source, resolved_reservation_json,
      credential_attribution_user_id, credential_attribution_project_id, credential_attribution_source,
      ${CAPACITY_PLACEMENT_SNAPSHOT_SQL_COLUMNS},
      created_at, updated_at)
      SELECT ?, ?, ?, ?, ?, ?, ?, 'queued', 'node_selection', ?, ?, ?, ?,
-     ?, ?, ?, ?, ?, ?, 'mcp',
+     ?, ?, ?, ?, ?, ?, ?, ?, 'mcp',
      ?, ?, ?, ?, ?, ?,
      ?, ?, ?,
      ${CAPACITY_PLACEMENT_SNAPSHOT_SQL_PLACEHOLDERS},

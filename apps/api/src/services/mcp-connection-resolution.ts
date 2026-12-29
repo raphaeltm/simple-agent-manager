@@ -33,6 +33,10 @@ import * as schema from '../db/schema';
 import { log } from '../lib/logger';
 import { decrypt } from './encryption';
 import { openMcpConnectionHeaders } from './mcp-connection-headers';
+import {
+  buildSamToolsInternalMcpUrl,
+  SAM_TOOLS_INTERNAL_STANDIN_TOKEN,
+} from './sam-tools-internal-address';
 
 type Db = ReturnType<typeof drizzle<typeof schema>>;
 
@@ -112,12 +116,16 @@ export async function resolveMcpServersForSession(
  */
 export async function buildSessionMcpServers(
   db: Db,
-  options: { baseDomain: string; encryptionKey: string },
+  options: { baseDomain: string; encryptionKey: string; samEntryOverride?: McpServerEntry },
   scope: McpConnectionResolutionScope,
   samMcpToken: string
 ): Promise<McpServerEntry[]> {
   const resolved = await resolveMcpServersForSession(db, scope, options.encryptionKey);
-  return [buildSamMcpEntry(options.baseDomain, samMcpToken), ...resolved];
+  // An Instant (cf-container) session overrides SAM's own entry with a token-less internal
+  // address so the real token never enters the container (see buildInstantSamMcpEntry). Any
+  // other caller gets the standard token-bearing entry.
+  const samEntry = options.samEntryOverride ?? buildSamMcpEntry(options.baseDomain, samMcpToken);
+  return [samEntry, ...resolved];
 }
 
 /**
@@ -134,6 +142,23 @@ export function buildSamMcpEntry(
   return {
     url: `https://api.${baseDomain}/mcp`,
     token: samMcpToken,
+    name: SAM_MCP_SERVER_NAME,
+  };
+}
+
+/**
+ * SAM's own MCP entry for an Instant (cf-container) chat: a token-less internal address. The
+ * coding agent reaches SAM tools through `http://sam-tools.internal/s/<agentSessionId>/mcp`,
+ * which `@cloudflare/containers` outbound interception routes to the container's Durable
+ * Object, which attaches the real token (held outside the container). The delivered token is a
+ * non-secret stand-in the vm-agent strips; the real token never enters the container.
+ */
+export function buildInstantSamMcpEntry(
+  agentSessionId: string
+): { url: string; token: string; name: string } {
+  return {
+    url: buildSamToolsInternalMcpUrl(agentSessionId),
+    token: SAM_TOOLS_INTERNAL_STANDIN_TOKEN,
     name: SAM_MCP_SERVER_NAME,
   };
 }

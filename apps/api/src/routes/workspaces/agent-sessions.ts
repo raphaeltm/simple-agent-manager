@@ -13,8 +13,12 @@ import { ulid } from '../../lib/ulid';
 import { getUserId, requireApproved, requireAuth } from '../../middleware/auth';
 import { errors } from '../../middleware/error';
 import { CreateAgentSessionSchema, jsonValidator, UpdateAgentSessionSchema } from '../../schemas';
+import { resolveInstantSamToolsLocalAddress } from '../../services/instant-sam-tools-local-address';
 import { getRuntimeLimits } from '../../services/limits';
-import { buildSessionMcpServers } from '../../services/mcp-connection-resolution';
+import {
+  buildInstantSamMcpEntry,
+  buildSessionMcpServers,
+} from '../../services/mcp-connection-resolution';
 import { generateMcpToken, revokeMcpToken, storeMcpToken } from '../../services/mcp-token';
 import { createAgentSessionOnNode, stopAgentSessionOnNode } from '../../services/node-agent';
 import { isNodeAgentVersionCompatible } from '../../services/node-agent-compatibility';
@@ -23,6 +27,7 @@ import {
   nodeDockerModeRefusal,
 } from '../../services/node-docker-mode';
 import { isSleepingContainerNode } from '../../services/sleeping-container-runtime';
+import { getVmAgentContainer } from '../../services/vm-agent-container';
 import { requireRepositoryOwnerAccess } from '../projects/_helpers';
 import {
   assertNodeOperational,
@@ -264,6 +269,21 @@ agentSessionRoutes.post(
         );
       }
 
+      // An added session in an Instant container gets the same token-less address as the chat's
+      // first one (instant-session.ts), with its token held by the container's Durable Object.
+      const samToolsInternalAddress =
+        mcpToken !== null &&
+        node.runtime === 'cf-container' &&
+        (await resolveInstantSamToolsLocalAddress(c.env, {
+          nodeId: node.id,
+          workspaceId: workspace.id,
+          userId,
+          containerHoldsAuth: () => getVmAgentContainer(c.env, node.id).holdsSamToolsAuth(),
+        }));
+      if (mcpToken && samToolsInternalAddress) {
+        await getVmAgentContainer(c.env, node.id).recordSamToolsAuth(sessionId, mcpToken);
+      }
+
       // Manual workspace sessions are a separate producer from the shared bootstrap, so the
       // MCP server list has to be built here too — otherwise a user's connections would work
       // in project chat but silently vanish on a workspace-created session (rule 61).
@@ -273,6 +293,9 @@ agentSessionRoutes.post(
             {
               baseDomain: c.env.BASE_DOMAIN,
               encryptionKey: getCredentialEncryptionKey(c.env),
+              ...(samToolsInternalAddress
+                ? { samEntryOverride: buildInstantSamMcpEntry(sessionId) }
+                : {}),
             },
             { userId, projectId: workspace.projectId },
             mcpToken

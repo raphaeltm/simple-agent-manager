@@ -13,6 +13,7 @@ import { createWorkspaceOnNode } from '../../services/node-agent';
 import { nodeStatusTerminatesCallbacks } from '../../services/node-callback-auth';
 import {
   sameWorkspaceCallbackIdentity,
+  sameWorkspaceCallbackIdentityWhileStarting,
   WORKSPACE_CALLBACK_ACTIVE_STATUSES,
   type WorkspaceCallbackIdentitySnapshot,
 } from '../../services/workspace-callback-identity';
@@ -81,14 +82,36 @@ export async function assertWorkspaceAcceptsCallback<
   return workspace;
 }
 
+/**
+ * `callbackGeneration` is the generation of the request's own token. Pass it when the request's body
+ * was read since the token was checked: the runtime can be replaced in between.
+ */
 export async function assertWorkspaceCallbackResourceById(
   env: Env,
   workspaceId: string,
   callback: WorkspaceDeletionCallbackKind,
-  allowedStatuses: ReadonlySet<string> = WORKSPACE_CALLBACK_ACTIVE_STATUSES
+  allowedStatuses: ReadonlySet<string> = WORKSPACE_CALLBACK_ACTIVE_STATUSES,
+  callbackGeneration?: string | null
 ): Promise<WorkspaceCallbackIdentitySnapshot> {
-  const workspace = await loadWorkspaceCallbackIdentity(env, workspaceId);
-  return assertWorkspaceAcceptsCallback(env, workspace, workspaceId, callback, allowedStatuses);
+  const workspace = await assertWorkspaceAcceptsCallback(
+    env,
+    await loadWorkspaceCallbackIdentity(env, workspaceId),
+    workspaceId,
+    callback,
+    allowedStatuses
+  );
+  if (callbackGeneration !== undefined && workspace.callbackGeneration !== callbackGeneration) {
+    log.info('workspace_callback.incarnation_changed', {
+      workspaceId,
+      nodeId: workspace.nodeId,
+      expectedCallbackGeneration: callbackGeneration,
+      currentCallbackGeneration: workspace.callbackGeneration,
+      callback,
+      action: 'terminal_gone',
+    });
+    throw errors.gone('Workspace callback identity changed; callback resource is gone');
+  }
+  return workspace;
 }
 
 /** Shared projection keeps every callback's lifecycle and incarnation fence identical. */
@@ -202,7 +225,12 @@ export async function assertWorkspaceCallbackIdentityCurrent(
     callback,
     allowedStatuses
   );
-  if (!sameWorkspaceCallbackIdentity(active, expected)) {
+  // The clone at start asks for Git credentials while the node reports ready.
+  const sameRuntime =
+    callback === 'git_token'
+      ? sameWorkspaceCallbackIdentityWhileStarting
+      : sameWorkspaceCallbackIdentity;
+  if (!sameRuntime(active, expected)) {
     log.info('workspace_callback.incarnation_changed', {
       workspaceId: expected.workspaceId,
       expectedUserId: expected.userId,
@@ -343,10 +371,11 @@ export function assertNodeOperational(node: schema.Node, action: string): void {
   }
 }
 
+/** Returns the callback generation the verified token was issued for. */
 export async function verifyWorkspaceCallbackAuth(
   c: Context<{ Bindings: Env }>,
   workspaceId: string
-): Promise<void> {
+): Promise<string | null> {
   const token = extractBearerToken(c.req.header('Authorization'));
   const payload = await verifyCallbackToken(token, c.env);
 
@@ -365,7 +394,7 @@ export async function verifyWorkspaceCallbackAuth(
   // Workspace-scoped tokens: direct workspace match required. verifyCallbackToken has
   // already rejected tokens without a scope claim.
   if (payload.workspace === workspaceId) {
-    return;
+    return payload.callbackGeneration ?? null;
   }
   throw errors.forbidden('Insufficient token scope');
 }

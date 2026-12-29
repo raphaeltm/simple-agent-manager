@@ -605,6 +605,96 @@ func TestSetupInstalledMatchesPredicate(t *testing.T) {
 	}
 }
 
+// replaces_installed decides whether a package install replaces the binaries a running
+// daemon was started from. A false negative leaves the old daemon running under a new
+// pin; a false positive restarts a fresh node's daemon for nothing.
+func TestSetupReplacesInstalledPredicate(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	fns := extractShellFunc(t, "installed_matches") + "\n" + extractShellFunc(t, "replaces_installed")
+	const ce, ctr = "5:29.10.2-1~ubuntu.24.04~noble", "2.4.3-1~ubuntu.24.04~noble"
+	cases := []struct {
+		name, ce, ctr string
+		want          bool
+	}{
+		{"fresh node: nothing installed", "", "", false},
+		{"both already at the pins", ce, ctr, false},
+		{"docker-ce pin changed", "5:29.10.1-1~ubuntu.24.04~noble", ctr, true},
+		{"containerd.io pin changed", ce, "2.4.2-1~ubuntu.24.04~noble", true},
+		{"docker-ce at the pin, containerd.io missing", ce, "", false},
+		{"docker-ce changed, containerd.io missing", "5:29.10.1-1~ubuntu.24.04~noble", "", true},
+	}
+	for _, tc := range cases {
+		script := fns + "\nif replaces_installed \"$1\" \"$2\" 29.10.2 2.4.3; then echo yes; else echo no; fi\n"
+		out, err := exec.Command(bash, "-c", script, "bash", tc.ce, tc.ctr).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v: %s", tc.name, err, out)
+		}
+		if got := strings.TrimSpace(string(out)) == "yes"; got != tc.want {
+			t.Fatalf("%s: replaces_installed = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// The script's own call site, run with dpkg-query stubbed: a changed pin on an installed
+// node must persist the daemon restart marker, and it must do so before the packages
+// are replaced, so a run that dies during the install still restarts on the next run.
+func TestSetupMarksTheDaemonForRestartBeforeReplacingPinnedPackages(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	script := string(setupScript)
+	lines := strings.Split(script, "\n")
+	start, end := -1, -1
+	for i, l := range lines {
+		if strings.TrimSpace(l) == "if replaces_installed \\" {
+			start = i
+		}
+		if start >= 0 && i > start && strings.TrimSpace(l) == "fi" {
+			end = i
+			break
+		}
+	}
+	if start < 0 || end < 0 {
+		t.Fatal("replaces_installed call site not found in setup.sh")
+	}
+	callSite := strings.Join(lines[start:end+1], "\n")
+	if strings.Index(script, callSite) > strings.Index(script, "apt-get install -y -qq --allow-downgrades") {
+		t.Fatal("the daemon restart marker is set after the pinned packages are installed")
+	}
+	fns := extractShellFunc(t, "installed_matches") + "\n" + extractShellFunc(t, "replaces_installed")
+	run := func(installedCE string) string {
+		t.Helper()
+		dir := t.TempDir()
+		harness := "set -euo pipefail\n" +
+			"state_dir=\"$1\"; installed_ce=\"$2\"; docker_version=29.10.2; containerd_version=2.4.3; daemon_changed=0\n" +
+			"log() { :; }\n" +
+			"mark_daemon() { touch \"$state_dir/daemon-restart-pending\"; daemon_changed=1; }\n" +
+			"dpkg-query() { case \"${@: -1}\" in docker-ce) echo \"$installed_ce\" ;; containerd.io) echo 2.4.3-1~ubuntu.24.04~noble ;; esac; }\n" +
+			fns + "\n" + callSite + "\n" +
+			"echo \"changed=$daemon_changed\"; [ -e \"$state_dir/daemon-restart-pending\" ] && echo marker\n" +
+			"true\n"
+		out, err := exec.Command(bash, "-c", harness, "bash", dir, installedCE).CombinedOutput()
+		if err != nil {
+			t.Fatalf("call site with docker-ce %q: %v: %s", installedCE, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if got := run("5:29.10.1-1~ubuntu.24.04~noble"); got != "changed=1\nmarker" {
+		t.Fatalf("changed pin on an installed node: got %q, want the restart marker", got)
+	}
+	// Controls: the same pin, and a fresh node, leave the running daemon alone.
+	if got := run("5:29.10.2-1~ubuntu.24.04~noble"); got != "changed=0" {
+		t.Fatalf("unchanged pin: got %q, want no restart", got)
+	}
+	if got := run(""); got != "changed=0" {
+		t.Fatalf("fresh node: got %q, want no restart", got)
+	}
+}
+
 func TestSetupScriptInstallsTheDaemonUnit(t *testing.T) {
 	script := string(setupScript)
 	for _, want := range []string{
