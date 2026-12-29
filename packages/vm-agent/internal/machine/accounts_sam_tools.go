@@ -465,11 +465,8 @@ func guardFilter(ctx context.Context, probe int, numbers []int, sys filterSystem
 	if probe < samToolsProbePort() || probe >= samToolsProbePort()+samToolsProbeCount {
 		return fmt.Errorf("%w: none of the check's own ports %s is held", errFilterMissing, probePorts())
 	}
-	switch refused, err := sys.connection(ctx, probeOwner, probe); {
-	case err != nil:
-		return fmt.Errorf("%w: the check could not run: %v", errFilterMissing, err)
-	case refused:
-		return fmt.Errorf("%w: the check's own user could not reach port %d", errFilterMissing, probe)
+	if err := ownerReaches(ctx, probe, sys); err != nil {
+		return err
 	}
 	switch refused, err := sys.connection(ctx, probeOutsider, probe); {
 	case err != nil:
@@ -478,6 +475,38 @@ func guardFilter(ctx context.Context, probe int, numbers []int, sys filterSystem
 		return fmt.Errorf("%w: another user reached port %d", errFilterMissing, probe)
 	}
 	return nil
+}
+
+// The owner's test connection only shows that the test can run: a refused outsider means nothing
+// when every connection is refused. A refused owner connection is the filter refusing more, never
+// less, and under a heavy load of connections on loopback the filter refuses some of them. So it is
+// tried again, for up to samToolsOwnerRetryWindow, before the check fails and closes every chat's
+// listeners; a filter that keeps refusing the owner still fails it. The outsider's connection is not
+// tried again: one that is let through fails the check at once.
+var (
+	samToolsOwnerRetryWindow = 3 * time.Second
+	samToolsOwnerRetryPause  = 100 * time.Millisecond
+)
+
+// ownerReaches says whether the check's own user reaches the guard's port, trying again while it is
+// refused until samToolsOwnerRetryWindow or ctx ends. A test that could not run is not tried again.
+func ownerReaches(ctx context.Context, probe int, sys filterSystem) error {
+	started := time.Now()
+	for tries := 1; ; tries++ {
+		refused, err := sys.connection(ctx, probeOwner, probe)
+		if err != nil {
+			return fmt.Errorf("%w: the check could not run: %v", errFilterMissing, err)
+		}
+		if !refused {
+			return nil
+		}
+		if time.Since(started)+samToolsOwnerRetryPause < samToolsOwnerRetryWindow {
+			pause(ctx, samToolsOwnerRetryPause)
+		}
+		if time.Since(started) >= samToolsOwnerRetryWindow || ctx.Err() != nil {
+			return fmt.Errorf("%w: the check's own user could not reach port %d (%d tries in %s)", errFilterMissing, probe, tries, time.Since(started).Round(time.Millisecond))
+		}
+	}
 }
 
 func mapNumbers(numbers []int, f func(int) string) []string {

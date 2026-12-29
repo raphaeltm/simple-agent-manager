@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // The tests load packet filter rules into this record instead of pfctl, once for the whole package,
@@ -96,7 +97,17 @@ func (f *fakeFilter) connection(_ context.Context, user, port int) (bool, error)
 	return f.outsider()
 }
 
+// shortOwnerRetry shrinks how long the owner's test connection is tried again, so a test of a filter
+// that keeps refusing it does not wait the real window.
+func shortOwnerRetry(t *testing.T, window, pause time.Duration) {
+	t.Helper()
+	previousWindow, previousPause := samToolsOwnerRetryWindow, samToolsOwnerRetryPause
+	samToolsOwnerRetryWindow, samToolsOwnerRetryPause = window, pause
+	t.Cleanup(func() { samToolsOwnerRetryWindow, samToolsOwnerRetryPause = previousWindow, previousPause })
+}
+
 func TestTheFilterCheckPassesOnlyWhenTheRulesAreInForce(t *testing.T) {
+	shortOwnerRetry(t, 50*time.Millisecond, 5*time.Millisecond)
 	if err := guardFilter(t.Context(), samToolsProbePort(), []int{0, 3}, inForce()); err != nil {
 		t.Fatalf("rules in force failed the check: %v", err)
 	}
@@ -145,6 +156,67 @@ func TestTheFilterCheckPassesOnlyWhenTheRulesAreInForce(t *testing.T) {
 	}
 	if refused, err := refusal(nil); refused || err != nil {
 		t.Errorf("exit 0: %v %v", refused, err)
+	}
+}
+
+// Under a heavy load of connections on loopback the filter refuses some of the owner's test
+// connections (measured on a Mac, 3 of 6). One refused try must not close every chat's listeners, a
+// filter that keeps refusing the owner must, and an outsider let through fails the check at once.
+func TestTheFilterCheckTriesTheOwnerAgainButNotTheOutsider(t *testing.T) {
+	shortOwnerRetry(t, 2*time.Second, time.Millisecond)
+	refusedFirst := func(n int) func() (bool, error) {
+		calls := 0
+		return func() (bool, error) { calls++; return calls <= n, nil }
+	}
+	f := inForce()
+	f.owner = refusedFirst(3)
+	if err := guardFilter(t.Context(), samToolsProbePort(), []int{0, 3}, f); err != nil {
+		t.Fatalf("an owner connection refused three times, then let through, failed the check: %v", err)
+	}
+	if want := []int{probeOwner, probeOwner, probeOwner, probeOwner, probeOutsider}; fmt.Sprint(f.users) != fmt.Sprint(want) {
+		t.Errorf("tested as users %v, want %v", f.users, want)
+	}
+
+	f = inForce()
+	f.owner = refusedFirst(1)
+	f.outsider = func() (bool, error) { return false, nil }
+	if err := guardFilter(t.Context(), samToolsProbePort(), []int{0, 3}, f); !errors.Is(err, errFilterMissing) {
+		t.Fatalf("an outsider let through passed the check: %v", err)
+	}
+	if outsiders := strings.Count(fmt.Sprint(f.users), fmt.Sprint(probeOutsider)); outsiders != 1 {
+		t.Errorf("the outsider was tried %d times, not once", outsiders)
+	}
+
+	shortOwnerRetry(t, 60*time.Millisecond, 10*time.Millisecond)
+	f = inForce()
+	f.owner = func() (bool, error) { return true, nil }
+	started := time.Now()
+	err := guardFilter(t.Context(), samToolsProbePort(), []int{0, 3}, f)
+	if !errors.Is(err, errFilterMissing) || !strings.Contains(err.Error(), "could not reach") {
+		t.Fatalf("an owner refused every time passed the check: %v", err)
+	}
+	if took := time.Since(started); took > time.Second {
+		t.Errorf("the check took %s, past its retry window", took)
+	}
+	if tries := len(f.users); tries < 2 {
+		t.Errorf("the owner was tried %d times", tries)
+	}
+
+	// A test that could not run is not an answer, and is not tried again.
+	f = inForce()
+	f.owner = func() (bool, error) { return false, context.DeadlineExceeded }
+	if err := guardFilter(t.Context(), samToolsProbePort(), []int{0, 3}, f); !errors.Is(err, errFilterMissing) || len(f.users) != 1 {
+		t.Fatalf("a broken owner test: %v after %d tries", err, len(f.users))
+	}
+
+	// The check's own deadline ends the tries too.
+	shortOwnerRetry(t, time.Hour, 10*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	f = inForce()
+	f.owner = func() (bool, error) { return true, nil }
+	if err := guardFilter(ctx, samToolsProbePort(), []int{0, 3}, f); !errors.Is(err, errFilterMissing) {
+		t.Fatalf("an owner refused until the deadline passed the check: %v", err)
 	}
 }
 
