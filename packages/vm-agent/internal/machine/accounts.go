@@ -113,7 +113,7 @@ func (accountLauncher) number(slotDir string) (int, error) {
 func (a accountLauncher) Prepare(slotDir string) (place, error) {
 	number, err := a.number(slotDir)
 	if errors.Is(err, os.ErrNotExist) {
-		number, err = a.claim(slotDir)
+		number, err = a.claimCleared(slotDir)
 	}
 	if err != nil {
 		return place{}, err
@@ -149,7 +149,7 @@ func (a accountLauncher) claim(slotDir string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	number := freeNumber(taken, macDocker{a.layout}.mayHold)
+	number := freeNumber(taken, func(number int) bool { return macDocker{a.layout}.mayHold(number) || a.layout.isRetired(number) })
 	if number < 0 {
 		return 0, errors.New("this Mac has no room for another workspace")
 	}
@@ -436,6 +436,11 @@ func (a accountLauncher) Remove(ctx context.Context, workspaceID string) error {
 	if err != nil {
 		return err
 	}
+	// Until the user is clear the chat is not over, and its number goes to no other.
+	return a.layout.settle(number, a.release(ctx, workspaceID, number), time.Now())
+}
+
+func (a accountLauncher) release(ctx context.Context, workspaceID string, number int) error {
 	if err := a.kill(ctx, number); err != nil {
 		return err
 	}
@@ -449,6 +454,8 @@ func (a accountLauncher) Remove(ctx context.Context, workspaceID string) error {
 	dir := filepath.Dir(filepath.Dir(a.socket(number)))
 	_ = command(ctx, "/usr/bin/find", "-P", "-x", dir, "-path", filepath.Join(dir, "work"), "-prune", "-o",
 		"-uid", strconv.Itoa(firstUserID+number), "-flags", "+uchg,uappnd", "-exec", "/usr/bin/chflags", "-h", "nouchg,nouappnd", "{}", "+")
-	// Until this is done the chat is not over, and its number goes to no other.
-	return a.access().dismiss(ctx, number)
+	if err := errors.Join(janitor.clear(ctx, number), a.access().dismiss(ctx, number)); err != nil {
+		return err
+	}
+	return janitor.leftovers(ctx, a, number)
 }

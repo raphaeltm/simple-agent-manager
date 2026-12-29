@@ -185,14 +185,22 @@ func (a accountLauncher) closeChats(ctx context.Context) error {
 	return a.access().close(ctx, running)
 }
 
+// processOwners lists the user ids of all processes of this Mac; tests replace it.
+var processOwners = func(ctx context.Context) (string, error) {
+	return output(ctx, "/bin/ps", "-axo", "uid=")
+}
+
 // running are the numbers of the chats that have a process. It does not ask which chats there are, so
-// a slot that cannot be read keeps no other chat out.
+// a slot that cannot be read keeps no other chat out. A retired number is no chat's any more, even if a
+// process of its user survived: its Remove is over, and nothing would take its entries away again.
 func (a accountLauncher) running(ctx context.Context) ([]int, error) {
-	processes, err := output(ctx, "/bin/ps", "-axo", "uid=")
+	processes, err := processOwners(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(runningNumbers(processes), foreign), nil
+	return slices.DeleteFunc(runningNumbers(processes), func(number int) bool {
+		return foreign(number) || a.layout.isRetired(number)
+	}), nil
 }
 
 func runningNumbers(processes string) []int {

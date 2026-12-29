@@ -119,7 +119,7 @@ func (a accountLauncher) RemoveAll(ctx context.Context) error {
 		}
 	}
 	return errors.Join(command(ctx, "/sbin/pfctl", "-a", filterAnchor, "-F", "all"),
-		command(ctx, "/sbin/pfctl", "-a", samToolsAnchor(), "-F", "all"))
+		command(ctx, "/sbin/pfctl", "-a", samToolsAnchor(), "-F", "all"), allowSchedulesAgain())
 }
 
 // removeLocked deletes also what a program locked, which stops even root. Apple's rm unlocks it.
