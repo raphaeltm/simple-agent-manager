@@ -2250,6 +2250,15 @@ describe('Instant session wake after idle sleep', () => {
       expect(vmAgent.signals).toEqual([]);
     });
 
+    it('two deletes at once destroy the container once', async () => {
+      const destroy = vi.spyOn(vmAgent, 'destroy');
+
+      await Promise.all([container.destroyForUser(), container.destroyForUser()]);
+
+      expect(destroy).toHaveBeenCalledTimes(1);
+      expect(vmAgent.running).toBe(false);
+    });
+
     it('answers a cancel with nothing in flight without waking its container', async () => {
       await sleepOnContainerIdleTimeout();
 

@@ -170,8 +170,8 @@ export class VmAgentContainer extends Container<Env> {
   private guardedSdkStart = false;
   /** Set while a wake starts its container. An explicit stop or delete ends that start. */
   private wakeStart: AbortController | null = null;
-  /** Set while the container of a chat that ended is destroyed. */
-  private destroying = false;
+  /** Set while the container of a chat that ended is destroyed. Two deletes share one. */
+  private destroying: Promise<void> | null = null;
 
   constructor(ctx: DurableObjectState<Record<string, never>>, env: Env) {
     super(ctx, env);
@@ -531,17 +531,16 @@ export class VmAgentContainer extends Container<Env> {
     // Cloudflare assigns a new, empty machine to an object that commands a container it does not
     // have, and that machine holds one of the installation's slots. A slept chat has none to end.
     if (this.ctx.container?.running === false) return;
-    this.destroying = true;
-    try {
-      await this.destroy();
-    } finally {
-      this.destroying = false;
-    }
+    this.destroying ??= this.destroy().finally(() => {
+      this.destroying = null;
+    });
+    await this.destroying;
   }
 
   /**
    * A start or restore that a delete ended also stops its container. That signal must not cross
-   * `destroy()`: it can arrive when the container is already gone (see `destroyForUser`).
+   * `destroy()`: it can arrive when the container is already gone (see `destroyForUser`). No other
+   * caller needs it then either: the container is ending, and the SDK reports that by itself.
    */
   override async stop(...args: Parameters<Container['stop']>): Promise<void> {
     if (this.destroying) return;
