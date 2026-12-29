@@ -27,15 +27,15 @@ deliberately fails fast on today ("never descend on ... rate_limited").
 
 ## Acceptance criteria
 
-- [ ] A transient `CloudflareTunnelApiError` (`transient === true`) raised before any VM exists
+- [x] A transient `CloudflareTunnelApiError` (`transient === true`) raised before any VM exists
       discards the node row, releases the admission lease, and retries later (bounded) rather
       than failing the task permanently
-- [ ] The durable path keeps the node `creating` (e.g. `NodeAllocationUncertainError`) and uses
+- [x] The durable path keeps the node `creating` (e.g. `NodeAllocationUncertainError`) and uses
       its existing bounded retry
-- [ ] Non-transient tunnel errors (401/403, other 4xx) still fail fast with their message
-- [ ] Tests drive both real callers (TaskRunner and NodeLifecycle durable provisioning), with a
+- [x] Non-transient tunnel errors (401/403, other 4xx) still fail fast with their message
+- [x] Tests drive both real callers (TaskRunner and NodeLifecycle durable provisioning), with a
       control proving a permanent error still fails fast (rule 72)
-- [ ] Retry schedule and worst-case time stated (rule 81)
+- [x] Retry schedule and worst-case time stated (rule 81; PR #3373)
 
 ## Preflight and implementation plan
 
@@ -71,12 +71,16 @@ repeated in that atomic write; generic paid-node teardown is never called by exh
 
 Implementation checklist:
 
-- [ ] SQL-backed tests drive real TaskRunner alarm and NodeLifecycle provisioning for transient,
+- [x] SQL-backed tests drive real TaskRunner alarm and NodeLifecycle provisioning for transient,
       permanent, exhaustion, cleanup and lost-create cases; record pre-fix failures.
-- [ ] Add narrow pre-VM tunnel retry evidence without widening provider predicates.
-- [ ] Preserve permanent-error cause and clean exhausted proven-unallocated durable attempts.
-- [ ] Document schedule, timing limits and post-release observation.
-- [ ] Validate related suites, local specialist reviews and real staging VM lifecycle with MP4.
+- [x] Add narrow pre-VM tunnel retry evidence without widening provider predicates.
+- [x] Preserve permanent-error cause and clean exhausted proven-unallocated durable attempts.
+- [x] Document schedule, timing limits and post-release observation.
+- [x] Validate related suites and local specialist reviews.
+
+At candidate archiving, remaining gates were local suite completion, real staging VM lifecycle
+with annotated MP4, ready-PR CI and review reconciliation. Their latest results are recorded in
+PR #3373; archive is the `/do` candidate-complete step, not a claim those gates already passed.
 
 Caller inventory: TaskRunner and direct NodeLifecycle gain retries. Deployment provisioning and
 snapshot upload relay keep their existing non-durable compensation policy. Instant containers
@@ -85,3 +89,57 @@ inventory is `node-provisioning-caller-inventory.test.ts`.
 
 Overlap checked before edits: PR #3338 touches provisioning service and TaskRunner placement;
 PR #3311 touches lifecycle HTTP routes. Keep this diff narrow and rebase before pushes.
+
+## Implementation and evidence
+
+`NodeTunnelSetupRetryableError` carries the original Cloudflare cause only after positive
+pre-VM proof. TaskRunner opts in through its persisted discard callback; deployment's existing
+provider-error rethrow flag does not opt in. The durable intent persists its pre-VM tunnel
+failure marker, resumes the same creating incarnation, and uses an exact atomic deletion on
+exhaustion. The deletion repeats node ID, owner, incarnation, provider absence, runtime, class,
+role, lifecycle, workspace reservation, deployment reference and placement-claim predicates.
+It never calls provider deletion. Existing exact-name tunnel adoption and the durable cleanup
+journal retain ownership across lost create responses and API unavailability.
+
+Regression evidence: pre-fix caller tests had 9 failures and 4 passing permanent/provider
+controls (13 collected). Expanded caller tests cover request timeouts, 429/503/no-response,
+10/20/40-second alarms, lease liveness/release, cause-preserving exhaustion, success reset,
+same-incarnation restart, pre-claim default permission-probe recovery/exhaustion/permanent
+controls, lost-create adoption without a second POST, the default 30-attempt /
+15-minute bound, direct task/workspace exhaustion and metering, isolated refusal predicates,
+unrelated-node isolation and a replacement arriving at the final SQL deletion barrier.
+The harness substitutes DO transport/storage and external provider/credential/JWT/cloud-init
+boundaries; both real orchestration classes, provisioning service, Cloudflare client, journal
+and SQLite mutations execute. Existing Workerd direct-provisioning tests apply real migrations.
+
+Both local reviewers returned ADDRESSED/PASS after fixing replacement-VM cleanup, deployment
+scope, error-text heuristics and missing direct-workspace/refusal coverage. Task-completion
+checks A/B/C/E/F passed; D is not applicable (no UI inputs). No new schema, config or dependency.
+
+The full API run passed 20,728 tests with eight skipped and two inventory failures. Those
+inventories were corrected for the extracted task-failure reporter and the new placeholder
+deletion; both complete inventory files then passed 22/22. The new exemption permits only SQL
+deletion of nodes and keeps rejecting workspace deletion and other teardown primitives. The
+full web rerun passed 6,239/6,239 after four earlier web failures; no web code was changed.
+
+## Retry timing and release follow-up
+
+TaskRunner defaults: 4 total attempts, 10 + 20 + 40 = 70 seconds backoff. Persistent fast
+idempotent 503: 4 × 0.75 + 70 = 73 seconds plus successful preceding calls and cleanup/storage
+overhead. Complete default permission-probe outage with request timeouts: 4 × 90.75 + 70 =
+433 seconds (7m13s). A deliberately conservative fresh-node late-failure envelope includes
+7 idempotent operations, 3 non-retried POSTs and 6 inline cleanup calls per attempt:
+4 × (7 × 90.75 + 3 × 30 + 6 × 10) + 70 = 3,211 seconds (53m31s).
+Durable defaults: one intent, 30-second cadence, 30 attempts / 15-minute age bound;
+the fast-error clock test exhausts at 900,000 ms. A last attempt's existing 80-second deadline
+plus 30-second detection allowance gives a conservative 16m50s to terminal reporting.
+These bounds exclude storage failures and delayed alarm delivery. A successful retry enters
+the unchanged VM/workspace startup budgets; no unconditional whole-task wall-clock SLA is
+claimed. Remote cleanup retains journal identity and capped backoff until Cloudflare recovers.
+
+The failure path is simulated at the Cloudflare HTTP boundary; no production failure count is
+known, and no staging Cloudflare token is broken or rotated. The reserved staging verification
+will exercise normal real creation, heartbeat, workspace access and deletion. Evidence and
+final results live in PR #3373. Merging does not release production: Raphaël approves releases,
+and agents never run Deploy Production. After that release, check for no new failed tasks
+whose cause is a transient tunnel API failure before a VM existed.

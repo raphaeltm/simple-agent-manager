@@ -177,10 +177,27 @@ describe('TaskRunner tunnel setup retry', () => {
   it.each([429, 503, undefined])(
     'releases its node and lease on %s and succeeds on the next alarm',
     async (status) => {
-      cf.inject('tunnel.token', status ? { kind: 'status', status } : { kind: 'network' }, 3);
+      let heldLease = false;
+      cf.inject('tunnel.token', {
+        kind: 'hook',
+        run() {
+          const leases = sqlite
+            .prepare('SELECT owner_task_id,inflight_node_id FROM vm_provisioning_leases')
+            .all() as Array<{ owner_task_id: string; inflight_node_id: string }>;
+          expect(leases).toHaveLength(1);
+          expect(leases[0]).toMatchObject({
+            owner_task_id: TASK,
+            inflight_node_id: expect.any(String),
+          });
+          heldLease = true;
+          throw new TypeError('fetch failed');
+        },
+      });
+      cf.inject('tunnel.token', status ? { kind: 'status', status } : { kind: 'network' }, 2);
       const f = await runner();
       await f.instance.alarm();
       await f.drain();
+      expect(heldLease).toBe(true);
       expect(await f.state()).toMatchObject({
         completed: false,
         retryCount: 1,
@@ -189,6 +206,9 @@ describe('TaskRunner tunnel setup retry', () => {
         admissionLeaseToken: null,
       });
       expect(sqlite.prepare('SELECT id FROM nodes').all()).toEqual([]);
+      expect(
+        sqlite.prepare('SELECT auto_provisioned_node_id FROM tasks WHERE id=?').get(TASK)
+      ).toEqual({ auto_provisioned_node_id: null });
       expect(sqlite.prepare('SELECT owner_task_id FROM vm_provisioning_leases').all()).toEqual([]);
       expect(mocks.createVM).not.toHaveBeenCalled();
       expect(f.alarm()! - Date.now()).toBe(10000);
@@ -324,6 +344,52 @@ describe('TaskRunner tunnel setup retry', () => {
 });
 
 describe('NodeLifecycle durable tunnel setup retry', () => {
+  it.each(['recovery', 'exhaustion', 'permanent'])(
+    'handles the default permission probe before claiming an incarnation: %s',
+    async (outcome) => {
+      delete env.VM_AGENT_TRANSPORT;
+      cf.inject(
+        'tunnel.permission_probe',
+        { kind: 'status', status: outcome === 'permanent' ? 400 : 503 },
+        outcome === 'exhaustion' ? 9 : outcome === 'recovery' ? 3 : 1
+      );
+      const f = await direct();
+      const initial = readNode(f.node.id)!.incarnation;
+      expect(initial).toBe((await f.intent())!.initialIncarnationId);
+      expect(initial).not.toBe((await f.intent())!.incarnationId);
+      await f.tick();
+      expect(readNode(f.node.id)).toMatchObject({
+        incarnation: initial,
+        status: outcome === 'permanent' ? 'error' : 'creating',
+        providerInstanceId: null,
+      });
+      expect(cf.callCount('tunnel.create')).toBe(0);
+      expect(mocks.createVM).not.toHaveBeenCalled();
+      expect(await f.intent()).toMatchObject({
+        attempts: 1,
+        status: outcome === 'permanent' ? 'failed' : 'pending',
+        lastError: expect.stringContaining(outcome === 'permanent' ? 'HTTP 400' : 'HTTP 503'),
+      });
+      if (outcome === 'permanent') {
+        expect(f.alarm()).toBeNull();
+      } else if (outcome === 'recovery') {
+        f.restart();
+        await f.tick();
+        expect(await f.intent()).toMatchObject({ status: 'complete', attempts: 2 });
+        expect(mocks.createVM).toHaveBeenCalledTimes(1);
+      } else {
+        for (let n = 0; n < 3; n++) await f.tick();
+        expect(await f.intent()).toMatchObject({
+          status: 'unresolved',
+          nextAttemptAt: null,
+          lastError: expect.stringContaining('HTTP 503'),
+        });
+        expect(readNode(f.node.id)).toBeUndefined();
+        expect(mocks.createVM).not.toHaveBeenCalled();
+      }
+    }
+  );
+
   it('keeps creating and resumes one incarnation after a transient tunnel error', async () => {
     cf.inject('tunnel.token', { kind: 'status', status: 503 }, 3);
     const f = await direct();
@@ -504,6 +570,22 @@ describe('NodeLifecycle durable tunnel setup retry', () => {
       (before as Record<string, unknown>).provider_instance_id
     );
     expect(after.status).toBe((before as Record<string, unknown>).status);
+    expect(mocks.deleteVM).not.toHaveBeenCalled();
+  });
+
+  it('exhaustion deletes only its own placeholder and preserves another node', async () => {
+    cf.inject('tunnel.token', { kind: 'status', status: 503 }, 9);
+    const f = await direct();
+    for (let n = 0; n < 3; n++) await f.tick();
+    const intent = (await f.intent())!;
+    const other = await freshNode();
+    // Every other delete predicate matches: the node id alone isolates this row.
+    sqlite
+      .prepare('UPDATE nodes SET runtime_incarnation_id=? WHERE id=?')
+      .run(intent.incarnationId, other.id);
+    await f.tick();
+    expect(readNode(other.id)).toBeDefined();
+    expect(readNode(f.node.id)).toBeUndefined();
     expect(mocks.deleteVM).not.toHaveBeenCalled();
   });
 
