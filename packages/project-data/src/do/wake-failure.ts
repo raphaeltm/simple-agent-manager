@@ -42,7 +42,12 @@ function announce(
  */
 export function showUndeliveredMessage(
   sql: SqlStorage,
-  expired: { targetSessionId: string; deliveryId: string; lastError: string | null },
+  expired: {
+    targetSessionId: string;
+    deliveryId: string;
+    lastError: string | null;
+    maybeStarted: boolean;
+  },
   broadcastEvent: Broadcast
 ): void {
   const { targetSessionId: sessionId, deliveryId } = expired;
@@ -53,10 +58,20 @@ export function showUndeliveredMessage(
         '$1?[REDACTED]'
       )
     : null;
-  const content = `Your last message did not reach the agent in time${lastError ? ` (${lastError})` : ''}. Send it again.`;
+  const reason = lastError ? ` (${lastError})` : '';
+  // A message the VM was being handed may already be running, and an answer arriving after the
+  // expiry is refused (`prompt-delivery-results.ts`), so this line cannot be corrected later.
+  const content = expired.maybeStarted
+    ? `SAM could not confirm in time that your last message reached the agent${reason}. If the agent does not answer it, send it again.`
+    : `Your last message did not reach the agent in time${reason}. Send it again.`;
   const persisted = persistSystemMessage(sql, sessionId, content);
   if (persisted) announce(sessionId, content, persisted, broadcastEvent);
-  log.warn('prompt_delivery.undelivered_visible', { sessionId, deliveryId, lastError });
+  log.warn('prompt_delivery.undelivered_visible', {
+    sessionId,
+    deliveryId,
+    lastError,
+    maybeStarted: expired.maybeStarted,
+  });
 }
 
 /**

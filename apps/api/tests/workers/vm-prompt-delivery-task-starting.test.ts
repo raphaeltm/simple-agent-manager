@@ -247,6 +247,58 @@ describe('follow-ups before first VM placement', () => {
     );
   });
 
+  it('does not ask for a resend when the message may already be running', async () => {
+    const f = await startingConversation();
+    const vm = await readyRuntime(f);
+    vm.finishFirstTurn();
+    // Hold the VM's answer to the prompt: the message is handed over, and the agent may be
+    // running it, while SAM has no answer yet.
+    const fetchSpy = vi.mocked(globalThis.fetch);
+    const answer = fetchSpy.getMockImplementation()!;
+    // Flags, not promises: a promise resolved from the test cannot wake the object's own request.
+    const gate = { entered: false, released: false };
+    fetchSpy.mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith('/prompt')) {
+        gate.entered = true;
+        while (!gate.released) await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      return answer(input, init);
+    });
+    await queueFollowup(f);
+    const running = runDueDelivery(f).catch(() => null);
+    await vi.waitFor(() => expect(gate.entered).toBe(true));
+    const [row] = await sqlRows<{ delivery_state: string; prompt_delivery_phase: string | null }>(
+      f.stub,
+      'SELECT delivery_state, prompt_delivery_phase FROM session_inbox WHERE target_session_id = ?',
+      f.chatSessionId
+    );
+    expect(row).toMatchObject({
+      delivery_state: 'delivering',
+      prompt_delivery_phase: 'submitting',
+    });
+    await runInDurableObject(f.stub, async (_instance, state) => {
+      state.storage.sql.exec(
+        `UPDATE session_inbox SET expires_at = 1, last_error = 'no answer yet'`
+      );
+      await state.storage.setAlarm(Date.now());
+    });
+    await runDurableObjectAlarm(f.stub);
+    const notices = async () =>
+      (await f.stub.getMessages(f.chatSessionId, 20)).messages
+        .filter((message) => message.role === 'system')
+        .map((message) => String(message.content))
+        .filter((content) => content.includes('your last message'));
+    await vi.waitFor(async () =>
+      expect(await notices()).toEqual([
+        'SAM could not confirm in time that your last message reached the agent (no answer yet). If the agent does not answer it, send it again.',
+      ])
+    );
+    gate.released = true;
+    await running;
+    expect(await notices()).toHaveLength(1);
+  });
+
   it('shows no secret that the reason of an expired message quotes', async () => {
     const f = await startingConversation();
     await queueFollowup(f);
