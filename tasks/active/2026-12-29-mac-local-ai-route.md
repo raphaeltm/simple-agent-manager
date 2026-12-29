@@ -1,0 +1,68 @@
+# Own Mac: AI calls and Codex renewal through the chat's local listener
+
+## Problem
+
+On rented VMs a chat's coding agent reaches SAM's AI proxy, an own key at a custom address and the
+Codex sign-in renewal through the chat's local SAM tools listener, which adds the workspace
+credential. Standalone starts (own machines, Instant) do not get that route: they are recorded as
+`runtime_not_covered` and start as before. On an own Mac the machine service (root) already runs
+each chat's SAM tools listener and keeps its tokens out of the workspace account's reach, so it can
+carry these calls the same way.
+
+## Approach
+
+- **Shared part (standalone starts).** `prepareAIRoute` asks a hook (`SamToolsConfig.MachineAIRoute`)
+  for a route when the start is standalone and the machine offers one. The hook is wired in
+  `internal/server/sam_tools.go` only when `SAM_SLOT_AI_ROUTE=1`; it calls the machine broker at
+  `POST /slots/{ws}/ai-route` with the slot secret (`samtools.RequestMachineRoute`). With no hook the
+  start is recorded `runtime_not_covered` as before (Instant, own Linux).
+  - SAM mode or own key at a custom address with the route down: the start is refused with a
+    readable sentence (`machine_route_unavailable`).
+  - Codex subscription with the route down: the agent starts, the chat shows that renewal is
+    unavailable on this machine and why, and the start is recorded (`renewal_unavailable`).
+  - Plain own key: unchanged.
+- **Machine service.**
+  - Keeps the workspace credential per slot in the root-only slot record: written at slot create,
+    replaced at restart and on a broker renewal (compare-and-set on the presented copy), removed with
+    the slot.
+  - Adds the AI and Codex renewal routes to the chat's `samtools.Proxy` (`Config.AIAdmit`).
+  - Each chat gets a random AI key (distinct prefix from the SAM tools stand-in) and a random path
+    segment in its renewal address; both compared in constant time; Bearer or x-api-key on AI paths
+    only.
+  - Refuses the SAM tools stand-in on AI paths, the AI key on `/mcp`, another chat's key, and a
+    missing or wrong renewal segment.
+  - Offered on Macs only (`SamToolsNeedsStandIn`); own Linux slots get `SAM_SLOT_AI_ROUTE=0`.
+
+## Sign-in × route table (driven through the real start path)
+
+| Sign-in                     | Route up                                               | Route down                                                |
+| --------------------------- | ------------------------------------------------------ | --------------------------------------------------------- |
+| SAM AI proxy                | local base address + chat AI key; calls reach SAM      | start refused, readable sentence, `refused` record        |
+| Codex subscription          | local renewal address with chat segment; renewal works | starts; chat line "renewal is unavailable…"; log + record |
+| Own key at a custom address | local base address + chat AI key; calls reach SAM      | start refused, readable sentence, `refused` record        |
+| Plain own key               | unchanged (own key, no route asked)                    | unchanged                                                 |
+
+## Acceptance criteria
+
+- [ ] Standalone starts with a machine route open the route for SAM mode, own key at a custom
+      address and Codex renewal (`TestMachineAIRoute_EverySignInWithTheRouteUpAndDown`)
+- [ ] Route down: SAM mode and own-key-at-address refuse with a sentence; Codex starts with a chat
+      line and a record; plain own key unchanged (same table)
+- [ ] No hook: `runtime_not_covered` as before (`TestSamToolsConfigAsksTheMachineServiceOnlyWhenItOffersTheRoute`)
+- [ ] Workspace credential has one root-only copy per slot, replaced at restart and on renewal by
+      compare-and-set (`TestMacAIRouteFollowsTheKeptWorkspaceCredential`)
+- [ ] Credential separation: SAM tools stand-in refused on AI paths, AI key refused on `/mcp`,
+      another chat's key refused, renewal segment required (`TestMacAIRouteKeepsCredentialsApart`,
+      `TestMacAIRouteCarriesAChatsCodexRenewal`, `TestAIAdmitDecidesForTheAIAndRenewalRoutesOnly`)
+- [ ] AI proxy address must stay on the chat's SAM host, at grant and per call
+      (`TestMacAIRouteStopsWhenTheChatsHostChanges`, `TestMacAIRouteRefusals`)
+- [ ] Route offered on Macs only (`TestAIRouteIsOfferedOnAMacOnly`)
+- [ ] Every guard deleted once and its test reddened
+- [ ] `go build`, `go vet`, `gofmt`, `go test` pass for machine, samtools, acp, config, server
+- [ ] Docs: `architecture/security.md`, `reference/vm-agent.md`
+
+## Open questions
+
+- `SAM_AI_PROXY_LOCAL_ENABLED=false` still hands the credential over directly on standalone starts
+  (recorded `switched_off`), as on rented VMs.
+- The slot agent itself still receives the workspace credential from SAM when the slot is created.
