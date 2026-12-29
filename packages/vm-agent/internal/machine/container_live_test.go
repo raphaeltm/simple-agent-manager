@@ -37,7 +37,7 @@ func TestContainersOnRealDocker(t *testing.T) {
 	p := newContainerProof(t)
 	p.startSlots()
 	p.checkWorkspaceConfinement()
-	p.checkSELinuxDockerSockets()
+	p.checkPeerDockerPaths()
 	p.checkSharedReadOnlyMount()
 	p.checkSELinuxCategories()
 	p.checkUsage()

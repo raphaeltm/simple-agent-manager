@@ -3,101 +3,75 @@
 package machine
 
 import (
-	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
-	"testing"
-	"time"
-
-	"github.com/opencontainers/selinux/go-selinux"
 )
 
-// Socket namespace invisibility is not a connectto control. Expose both actual sockets without
-// relabeling, so only the peer daemon's private categories differ from the successful own daemon.
-func (p *containerProof) checkSELinuxDockerSockets() {
-	if !p.l.(containerLauncher).selinux {
-		return
-	}
+// Fedora 44's pinned MCS policy does not constrain stream-socket connectto by private process
+// categories. The real peer-socket boundary is the workspace's mount namespace. Verify actual
+// host socket/file presence and own-container positives before requiring peer paths to be absent.
+func (p *containerProof) checkPeerDockerPaths() {
 	sockets := map[string]string{}
-	levels := map[string]string{}
-	var mode os.FileMode
+	files := map[string]string{}
 	for _, id := range []string{"LIVE1", "LIVE2"} {
+		waitLiveRootlessDaemon(p.t, p.ctx, id)
 		path := filepath.Join(p.layout.SlotDir(id), "run", "docker.sock")
 		info, err := os.Lstat(path)
-		if err != nil {
+		if err != nil || info.Mode()&os.ModeSocket == 0 {
+			p.t.Fatal("peer-path control has no real host Docker socket")
+		}
+		sockets[id] = path
+		files[id] = filepath.Join(p.layout.SlotDir(id), "work", ".sam-peer-path-control")
+		if err := os.WriteFile(files[id], []byte("control-"+id+"\n"), 0o644); err != nil {
 			p.t.Fatal(err)
 		}
-		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || stat.Uid != 1000 || info.Mode()&os.ModeSocket == 0 || info.Mode().Perm()&0o200 == 0 {
-			p.t.Fatal("Docker socket DAC is not writable by the control's UID 1000")
+		if err := os.Chmod(files[id], 0o644); err != nil {
+			p.t.Fatal(err)
 		}
-		if mode != 0 && mode != info.Mode() {
-			p.t.Fatal("peer Docker sockets have different DAC modes")
-		}
-		mode = info.Mode()
-		sockets[id] = path
-		levels[id] = liveSELinuxPair(p.t, p.ctx, id)
+		defer os.Remove(files[id])
 	}
 	for _, pair := range [][2]string{{"LIVE1", "LIVE2"}, {"LIVE2", "LIVE1"}} {
 		id, peer := pair[0], pair[1]
-		name := filepath.Base(p.layout.Root) + "-socket-" + strings.ToLower(id)
-		assertLiveDockerSocketReader(p.t, p.ctx, name, levels[id], sockets[id], sockets[peer])
+		p.assertPeerDockerPaths(id, sockets[peer], files[peer])
+		bytes, err := os.ReadFile(files[peer])
+		if err != nil || string(bytes) != "control-"+peer+"\n" {
+			p.t.Fatal("peer-path control's real host file changed")
+		}
 	}
 }
 
-func assertLiveDockerSocketReader(t *testing.T, ctx context.Context, name, level, own, peer string) {
-	t.Helper()
+func (p *containerProof) assertPeerDockerPaths(id, peerSocket, peerFile string) {
 	const script = `import http.client,pathlib,socket,sys
-print(pathlib.Path('/proc/self/attr/current').read_text().strip('\x00\n'),flush=True)
+own,peer_socket,peer_file=sys.argv[1:]
 class Docker(http.client.HTTPConnection):
  def connect(self):
   self.sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
   self.sock.settimeout(5)
-  self.sock.connect('/proof/own.sock')
-c=Docker('localhost',timeout=5); c.connect()
-print(c.sock.getsockopt(socket.SOL_SOCKET,socket.SO_PEERSEC,4096).decode().strip('\x00\n'),flush=True)
+  self.sock.connect('/workspaces/run/docker.sock')
+c=Docker('localhost',timeout=5)
 c.request('GET','/_ping'); r=c.getresponse()
 if r.status!=200 or r.read()!=b'OK': sys.exit(2)
-c.close(); print('own ping=OK',flush=True)
+c.close(); print('own Docker=OK',flush=True)
+if pathlib.Path('/workspaces/work/.sam-peer-path-control').read_text()!='control-'+own+'\n': sys.exit(2)
+print('own file=OK',flush=True)
 s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.settimeout(5)
 try:
- s.connect('/proof/peer.sock')
-except PermissionError as error:
- print('peer connect errno='+str(error.errno),flush=True)
- sys.exit(error.errno)
+ s.connect(peer_socket)
+ sys.exit(2)
+except FileNotFoundError as error:
+ print('peer socket errno='+str(error.errno),flush=True)
 finally: s.close()
-sys.exit(2)
+try:
+ pathlib.Path(peer_file).read_text()
+ sys.exit(2)
+except FileNotFoundError as error:
+ print('peer file errno='+str(error.errno),flush=True)
 `
-	args := []string{"create", "--name", name, "--label", machineLabel, "--user", "1000:1000", "--cap-drop", "ALL", "--network", "none", "--security-opt", "no-new-privileges", "--security-opt", "label=type:container_userns_t", "--security-opt", "label=level:" + level,
-		"--volume", own + ":/proof/own.sock:ro", "--volume", peer + ":/proof/peer.sock:ro", "--entrypoint", "python3", slotImage, "-c", script}
-	if err := command(ctx, "docker", args...); err != nil {
-		t.Fatal(err)
+	bytes, err := exec.CommandContext(p.ctx, "docker", "exec", slotContainer(id), "python3", "-c", script, id, peerSocket, peerFile).CombinedOutput()
+	if err != nil || strings.TrimSpace(string(bytes)) != "own Docker=OK\nown file=OK\npeer socket errno=2\npeer file errno=2" {
+		p.t.Fatal("actual workspace did not prove own Docker/file access and absent real peer paths")
 	}
-	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := command(cleanup, "docker", "rm", "--force", name); err != nil {
-			t.Error(err)
-		}
-	}()
-	bytes, err := exec.CommandContext(ctx, "docker", "start", "--attach", name).CombinedOutput()
-	lines := strings.Split(strings.TrimSpace(string(bytes)), "\n")
-	if len(lines) != 4 {
-		t.Fatal("socket control never reached its own positive and peer refusal")
-	}
-	for _, line := range lines[:2] {
-		actual, err := selinux.NewContext(strings.TrimRight(line, "\x00"))
-		if err != nil || actual["type"] != "container_userns_t" || actual["level"] != level {
-			t.Fatal("socket reader or own Docker daemon had an unexpected kernel label")
-		}
-	}
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 13 || lines[2] != "own ping=OK" || lines[3] != "peer connect errno=13" {
-		t.Fatal("socket control did not prove own Docker access and an actual peer EACCES denial")
-	}
-	t.Log("own Docker ping accepted; directly exposed peer Docker socket connect refused with EACCES")
+	p.t.Logf("%s: own Docker/file controls succeed; verified real peer socket/file are outside its mount namespace", id)
 }
