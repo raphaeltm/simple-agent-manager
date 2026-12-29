@@ -98,7 +98,17 @@ operation. After this change the record is always present, so a per-isolate cach
 - [ ] Full Worker suite green (local run timed out at 50 min on a shared machine without a summary;
       CI's sharded suite on the ready PR is the record. Reliability files: 27/27 locally) with the record now present in every test file
 - [ ] Staging2 live proof: burst fails before deploy (KV), record read back after deploy (rule 70),
-      burst passes after cutover
+      burst passes after cutover, and one VM workspace start whose boot log is read back through
+      `GET /api/workspaces/:id` with no KV `bootlog:<id>` key (coordinator: a record that flips two
+      stores must show both). Only VM workspace starts write boot logs; Instant writes none
+- [x] Counter failures are diagnosable: `checkMcpRateLimit` logs `mcp.rate_limit_check_failed`
+      (rate key, failed step, window, cutover, error) and rethrows, so the 500 is unchanged; test
+      proven red with the log removed
+- [x] A refused agent is told how long to wait: the 429 JSON-RPC message names the limit and the
+      seconds left, with `error.data`; pinned on the real DO path (Workers test)
+- [x] Docs state the self-host behaviour change (limit effectively unenforced before, exact after)
+      and how to raise `MCP_RATE_LIMIT` on a box and on Cloudflare (`configuration.md`,
+      `self-hosting.mdx`, rollout doc)
 - [x] Local self-hosted box (coordinator request, 14:32–14:42Z): pinned celld 0.6.3 and pinned
       object store, `scripts/selfhost/deploy.ts`, real `tools/call` to `/mcp`. Upgrade box (main
       `047d3fc` then this branch, 0288 applied before the Worker) and fresh box (this branch from an
