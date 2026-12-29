@@ -9,13 +9,20 @@ container, and the person's message gets no answer.
 
 ## Context
 
-Seen twice on staging2 on 2026-12-29 while testing PR #3348, which does not change either file below.
+Seen three times on staging2 on 2026-12-29 while testing PR #3348, which does not change either file below.
 
 - After a container was ended on purpose: recovery started 03:14:53Z, message accepted (202)
   03:15:13Z, `prompt_delivery_failed` with reason `dead_target` 03:15:14Z. No answer in two minutes.
 - After a false recovery from a slow sleep request (see
   `2026-07-21-instant-container-request-timeout-cancellation.md`): message sent 03:09:04Z, same
   refusal 03:09:05Z.
+- After a container was ended on purpose, again on PR #3348's build: recovery started 05:55:02Z, message
+  accepted (202) 05:55:59Z, refused as `dead_target` 05:56:00Z. The container was started again only at
+  06:10:51Z. Calling the resume route instead brought another such chat back in 11 s, and its next message
+  was answered.
+- The first of those chats went into recovery a second time at 06:14:26Z with trigger `error`
+  (`container_error`), three minutes after it had recovered. Cause unknown. An older agent of the same chat
+  called SAM 8 s later and was refused, so its container was probably still running.
 
 Cause, from reading the code:
 
