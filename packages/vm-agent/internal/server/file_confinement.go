@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -67,14 +68,13 @@ func sanitizeConfinedPath(path string) (string, error) {
 // confinedWorkDir returns the directory a confined request reads from: the working tree SAM
 // assigned to the workspace, and only while the workspace still resolves it to itself.
 //
-// Every later check measures against the root the workspace resolves, and the workspace's user
-// owns the folders that root is made of, so the root is held to the assignment: SAM writes that path
-// itself (the slot's environment on a Mac, /workspaces/<repo> in a devcontainer, the Instant
-// container's environment) and none of those layouts has a link in it. A root that resolves
-// anywhere else is refused, whichever folder of the path was replaced, when the check runs (see
-// resolveConfinedPath for what that does not cover). A worktree is the
-// workspace's own choice of directory, so it is not available under confinement; the control
-// plane never asks for one.
+// The workspace's user owns the folders that path is made of, so the root is held to the
+// assignment, which SAM writes itself: the slot's environment on a Mac (/opt/sam/chats/<n>/work),
+// /workspaces/<repo> in a devcontainer, /workspaces/work on a Linux machine of one's own, the
+// Instant container's environment. None of those layouts has a link in it. A root that resolves
+// anywhere else when the check runs is refused, whichever folder of the path was replaced; see
+// resolveConfinedPath for what this does not cover. A worktree is the workspace's own choice of
+// directory, so it is not available under confinement; the control plane never asks for one.
 func (s *Server) confinedWorkDir(ctx context.Context, containerID, user, assigned, worktree string) (string, error) {
 	if worktree != "" {
 		return "", fmt.Errorf("%w: no worktree under confinement", errPathOutsideWorkTree)
@@ -83,12 +83,22 @@ func (s *Server) confinedWorkDir(ctx context.Context, containerID, user, assigne
 	defer cancel()
 	out, _, err := s.execInContainer(ctx, containerID, user, assigned, "realpath", ".")
 	if err != nil {
-		return "", fmt.Errorf("%w: resolve working tree: %v", errPathOutsideWorkTree, err)
+		slog.Warn("files: confined request refused: working tree could not be resolved",
+			"containerId", containerID, "assigned", assigned, "error", err, "action", "rejected")
+		return "", fmt.Errorf("%w: resolve working tree: %w", errPathOutsideWorkTree, err)
 	}
-	if err := confineAssignedRoot(assigned, strings.TrimSuffix(out, "\n")); err != nil {
+	resolved := strings.TrimSuffix(out, "\n")
+	if err := confineAssignedRoot(assigned, resolved); err != nil {
+		logRootMismatch(containerID, assigned, resolved)
 		return "", err
 	}
 	return assigned, nil
+}
+
+// logRootMismatch records a working tree that resolves somewhere other than its assignment.
+func logRootMismatch(containerID, assigned, resolved string) {
+	slog.Warn("files: confined request refused: working tree resolves outside its assignment",
+		"containerId", containerID, "assigned", assigned, "resolved", resolved, "action", "rejected")
 }
 
 // confineAssignedRoot accepts a resolved working tree only when it is the assigned one.
@@ -100,13 +110,15 @@ func confineAssignedRoot(assigned, resolved string) error {
 }
 
 // confinedGitOptions go before a confined git command's subcommand. Git takes its working tree
-// from core.worktree, which the workspace sets as it likes, so a confined command names the
-// working tree itself, and runs no file-system monitor the repository configures.
+// from core.worktree and finds its repository by searching upwards, both of which the workspace
+// controls, so a confined command names the repository and the working tree of the assigned
+// directory itself, and runs no file-system monitor the repository configures. What .git holds
+// is still the workspace's own.
 func confinedGitOptions(confined bool) []string {
 	if !confined {
 		return nil
 	}
-	return []string{"--work-tree=.", "-c", "core.fsmonitor=false"}
+	return []string{"--git-dir=.git", "--work-tree=.", "-c", "core.fsmonitor=false"}
 }
 
 // confinedDiffOptions go after a confined "git diff": no external diff or text conversion the
@@ -158,6 +170,7 @@ func (s *Server) resolveConfinedPath(ctx context.Context, containerID, user, wor
 	}
 	// The working tree is checked again here, in the same command as the path.
 	if err := confineAssignedRoot(workDir, lines[0]); err != nil {
+		logRootMismatch(containerID, workDir, lines[0])
 		return "", err
 	}
 	return confineResolvedPath(lines[0], lines[1])

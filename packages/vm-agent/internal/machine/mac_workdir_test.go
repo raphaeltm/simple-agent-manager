@@ -13,8 +13,9 @@ import (
 
 // A confined teammate read checks that the folder it reads from is the one this chat was told
 // (server/file_confinement.go, confinedWorkDir). That check is only sound if the folder SAM tells
-// a Mac chat is already its real path: no link anywhere in it, written by root, outside the slots
-// folder the chat's account can reach.
+// a Mac chat is already its real path: under the chats folder, not through the slot's own folder,
+// and with no link anywhere in it below the machine's root. (The machine's root on a Mac is the
+// fixed /opt/sam; this test resolves its temporary root first.)
 func TestAMacChatIsToldAWorkingTreeWithNoLinkInIt(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
