@@ -88,7 +88,12 @@ operation. After this change the record is always present, so a per-isolate cach
 - [x] Window guard (`scripts/deploy/mcp-rate-window-guard.ts`): `generateApiWorkerEnv`
       (installer and CI), self-host `buildCelldConfig`, `secrets.env` and the sealed bundle
       (`resolveSealedSecrets`, recovery `--unset`) refuse a window other than 60 before migrations;
-      test pins the guard to the migration's 60. Each guard deleted once: its test went red
+      test pins the guard to the migration's 60. Each guard deleted once: its test went red.
+      The guard repeats the Worker's integer parser instead of importing worker-core, whose
+      `errors.ts` needs the built shared package that the Validate Deploy Scripts job does not
+      build (CI failed on `c8d82ae`; reproduced locally with `packages/shared/dist` hidden).
+      `apps/api/tests/unit/config/mcp-rate-window-guard-parity.test.ts` proves both parsers
+      agree on 16 inputs; it went red with the copy changed to `Number(value)`
 - [x] Docs: configuration reference says the window is fixed; `.env.example`; architecture
       overview DO table; runbook (ordering exception, failed deploy, binding audit); workflow
       inputs verify-only after 0288

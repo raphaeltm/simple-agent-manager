@@ -11,10 +11,13 @@
  * engine's `configure-services` phase via `generateApiWorkerEnv`, and self-host's
  * `buildCelldConfig`), so refusing here stops the deploy before the record is written.
  *
- * The effective value is computed with the Worker's own parser, so a value the Worker would
- * ignore (empty, non-numeric, zero) is accepted just as the Worker falls back to its default.
+ * The effective value is computed the way the Worker parses it (`parsePositiveInt` in
+ * packages/worker-core/src/route-helpers.ts), so a value the Worker would ignore (empty,
+ * non-numeric, zero) is accepted just as the Worker falls back to its default. The parser is
+ * repeated here rather than imported because worker-core needs the built shared package, which
+ * the deploy-script checks do not build; apps/api/tests/unit/config/mcp-rate-window-guard-parity.test.ts
+ * proves the two agree.
  */
-import { parsePositiveInt } from '../../packages/worker-core/src/route-helpers.js';
 
 export const MCP_RATE_LIMIT_WINDOW_VAR = 'MCP_RATE_LIMIT_WINDOW_SECONDS';
 
@@ -25,7 +28,7 @@ export function assertMcpRateWindowMatchesActivation(
   vars: Readonly<Record<string, unknown>> | undefined
 ): void {
   const raw = vars?.[MCP_RATE_LIMIT_WINDOW_VAR];
-  const effective = parsePositiveInt(
+  const effective = parseWorkerPositiveInt(
     raw === undefined || raw === null ? undefined : String(raw),
     ACTIVATION_WINDOW_SECONDS
   );
@@ -36,4 +39,12 @@ export function assertMcpRateWindowMatchesActivation(
       'changed. Every SAM tool call would fail. Remove the variable (or set it to ' +
       `${ACTIVATION_WINDOW_SECONDS}) and deploy again.`
   );
+}
+
+/** Same result as the Worker's `parsePositiveInt` for every input. */
+export function parseWorkerPositiveInt(value: string | undefined, fallback: number): number {
+  if (!value) return fallback;
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
+  return parsed;
 }
