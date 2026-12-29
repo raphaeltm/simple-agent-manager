@@ -62,18 +62,28 @@ root fallback when the user lookup fails).
       exit 0 if it cannot), so `index.json.lock` is created for the Docker user's group; an empty
       committed lockfile is treated as none
 - [x] Review fix: docs list the whole built environment and keep the not-yet-re-tested caveat
-- [ ] Review finding, pre-existing and outside the CLI change: which agent files on the node the
+- [x] Validator fix: root test for the lightweight path (a repository with no configuration):
+      the `up` runs as the Docker user with `--no-lockfile`; reverting either turns it red
+- [x] Validator fix: root tests for the credential-only override being readable, a restored cache
+      the Docker user cannot reach being left out (one build, no `--cache-from`), and a link in a
+      granted folder being refused with its target unchanged; each guard reverted turns only its
+      test red
+- [x] Review finding, pre-existing and outside the CLI change: which agent files on the node the
       Docker user can read. Details on idea `01M4ER0YBMJ03NN592BYBY6VSR`. Fixed separately in
-      #3366 (agent state file modes), which merges before this PR
+      #3366 (agent state file modes), merged as 047d3fca2 and included in this branch
 - [ ] MERGE-BLOCKING (coordinator decision 2026-12-29, event efa4c51e): live, discriminating
       check that the agent's state files are refused to the Docker user. This slice is the first
       change where something a repository controls runs as the Docker user on the host, so it is
       the first place the check can be shown live. Two staging builds on fresh switch-on nodes:
-      this branch with #3366, where the attempt from the host-side hook is refused, and this
-      branch without #3366, where the same attempt succeeds. Method and results go on the private
-      idea and in the Library only, not in this file or the PR. Do not merge before it passes
+      this branch, which includes #3366, and a throwaway control build of this branch with
+      047d3fca2 reverted, which is never merged and gets no PR. The check must pass on this
+      branch and fail on the control. Method and results go on the private idea and in the
+      Library only, not in this file or the PR. Do not merge before it passes
 - [ ] Live staging run on a fresh node with the switch on, with a repository whose
-      `initializeCommand` records its user and environment and tries to write in the repository
+      `initializeCommand` records its user and environment and tries to write in the repository;
+      a repository with no devcontainer configuration booting the default workspace and answering
+      a chat on the same switch-on node; and, as the control, the same repository on a node with
+      the switch off, where the CLI runs as root and no Docker-user notice shows
 - [ ] Local reviewers: go-specialist ADDRESSED (two rounds), security-auditor ADDRESSED (re-review
       clean) except the item above; task-completion-validator to run
 - [ ] Staging run records the installed devcontainer CLI version, a successful build with

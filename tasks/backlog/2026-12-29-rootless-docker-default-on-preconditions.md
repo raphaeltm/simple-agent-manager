@@ -62,6 +62,8 @@ uncommitted file.
 - [ ] The node reboot check above passes
 - [ ] Before any in-place agent update on a switch-on node: the daemon restart above shown live
 - [ ] Slice 2 merged: the devcontainer CLI and its host-side hooks run as the Docker user
+- [ ] An `initializeCommand` can write in the repository on a switch-on node (option B, idea
+      `01MB0BV7W8SAPRQ62Z26CJPD12`)
 - [ ] The workspace-to-workspace crossing on one node written up (measured in #3338's staging2
       run: the second workspace reaches the first's port from the workspace and from a nested
       container, in both modes)
