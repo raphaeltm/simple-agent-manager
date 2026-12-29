@@ -316,6 +316,7 @@ jobs:
               - 'scripts/ci/check-ui-compliance.mjs'
               - 'scripts/quality/check-ci-skip-markers.ts'
               - 'scripts/quality/*staging-video*.ts'
+              - 'scripts/quality/staging-proof.ts'
               - 'scripts/quality/check-type-boundaries*.ts'
               - 'scripts/ci/run-with-apt-mirror-fallback.sh'
             repo-quality:
@@ -517,7 +518,10 @@ jobs:
 
   secret-scan:
     name: Secret Scan
+    outputs:
+      proof: ${{ steps.staging.outputs.proof }}
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     if: github.event_name == 'pull_request' || github.repository == 'raphaeltm/simple-agent-manager'
@@ -586,12 +590,22 @@ jobs:
         run: pnpm quality:gitleaks:pr
 
       # Keep the media private. This job gates the required aggregate even for backend-only PRs.
-      - name: Require annotated staging MP4
+      - name: Require annotated staging MP4 or diff-selected proof
+        id: staging
         if: github.event_name == 'pull_request' && !github.event.pull_request.draft
         run: pnpm exec tsx scripts/quality/check-staging-video.ts
         env:
           GITHUB_TOKEN: ${{ github.token }}
           SAM_VIDEO_LIBRARY: ${{ vars.SAM_VIDEO_LIBRARY || 'https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library' }}
+
+      - name: Save verified staging receipt fingerprint
+        if: steps.staging.outputs.receipt != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.staging.outputs.receipt }}
+          path: ${{ runner.temp }}/staging-receipt.txt
+          if-no-files-found: error
+          overwrite: true
 
   # Quick check (also runs on draft PRs). `pnpm build` is this job's first step, so a
   # separate Build job would only repeat it on another runner.
@@ -1115,7 +1129,7 @@ jobs:
         run: pnpm quality:node-pool-boundary
 
       - name: CI workflow wiring tests
-        run: pnpm exec vitest run --config scripts/quality/vitest.config.ts ci-quality-program.test.ts ci-worker-suite.test.ts check-runtime-tunables.test.ts ci-workspace-surfaces.test.ts ci-browser-install.test.ts ci-evidence-token-wiring.test.ts ci-test-shards.test.ts ci-draft-and-gate.test.ts ci-suite-selection.test.ts ci-pr-guards.test.ts ci-skip-markers.test.ts ci-staging-video.test.ts ci-smoke-quality.test.ts check-type-boundaries.test.ts
+        run: pnpm exec vitest run --config scripts/quality/vitest.config.ts ci-quality-program.test.ts ci-worker-suite.test.ts check-runtime-tunables.test.ts ci-workspace-surfaces.test.ts ci-browser-install.test.ts ci-evidence-token-wiring.test.ts ci-test-shards.test.ts ci-draft-and-gate.test.ts ci-suite-selection.test.ts ci-pr-guards.test.ts ci-skip-markers.test.ts ci-staging-video.test.ts ci-staging-proof.test.ts ci-smoke-quality.test.ts check-type-boundaries.test.ts
 
   go-vulnerability-diff:
     name: Go Vulnerability Diff
@@ -1262,6 +1276,21 @@ jobs:
         env:
           SHARD_RESULT: ${{ needs.durable-object-worker-shards.result }}
         run: test "$SHARD_RESULT" = success
+
+      - name: Require selected PR proof
+        if: github.event_name == 'pull_request'
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          jq -e '
+            . as $jobs |
+            (."secret-scan".outputs.proof | fromjson) as $proof |
+            ($proof | type == "array" and index("secret-scan") != null) and
+            all($proof[]; $jobs[.].result == "success")
+          ' <<<"$NEEDS_JSON" >/dev/null || {
+            echo "::error::Missing or unsuccessful proof. See Secret Scan for required jobs."
+            exit 1
+          }
 
       # A job skipped by its own path filter is fine; a failed or cancelled one is not.
       # A job skipped because something it needs failed is caught through that need,

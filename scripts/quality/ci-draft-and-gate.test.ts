@@ -219,7 +219,11 @@ function gateVerdict(
   const needs = Object.fromEntries(
     needsOf(gate).map((need) => [
       need,
-      { result: results.get(need), outputs: need === 'changes' ? outputs : {} },
+      {
+        result: results.get(need),
+        outputs:
+          need === 'changes' ? outputs : need === 'secret-scan' ? { proof: '["secret-scan"]' } : {},
+      },
     ])
   );
   for (const step of gate.steps ?? []) {

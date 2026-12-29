@@ -38,9 +38,16 @@ head changes and incomplete listings fail closed. Title/body `edited` events rer
 path-selected full suite in the same PR concurrency group: stale metadata must not leave
 a green aggregate gate, and an abbreviated edit-only run must not satisfy that gate. No commit text is printed on rejection.
 
-Ready PRs also run [staging video verification](staging-video.md) in Secret Scan.
-The test matrix covers the blocking job, Git diff, live PR edits and stale evidence.
-Keep private MP4 bytes and credentials out of CI.
+Secret Scan selects [proof for ready PRs](staging-video.md) from the Git diff.
+The required gate checks successful results for all selected jobs. Replaying
+the last 100 merged PRs through #3348 selected five prose changes (#3370, #3344,
+#3334, #3325, #3301), three test changes (#3346, #3296, #3242) and four public
+site changes (#3357, #3343, #3320, #3291). Review found no installation changes
+among the twelve. #3238 included quarantined audits,
+and #3314 changed job dependencies, so both retained staging.
+In PR edit history, five earlier video records preceded test or task-only
+commits (#3348, #3339, #3327, #3318, #3321). The check revalidates the record
+and every intervening commit. Keep private MP4 bytes and credentials out of CI.
 
 Smoke specs and helpers under `tests/smoke/` run through root `pnpm lint` and the
 blocking type-boundary ratchet, including specs normally excluded as test code. The
