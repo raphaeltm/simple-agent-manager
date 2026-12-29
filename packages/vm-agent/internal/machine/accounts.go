@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"slices"
@@ -32,7 +31,9 @@ const (
 	slotLogLimit = 20 << 20
 	killAttempts = 50
 	killPause    = 100 * time.Millisecond
-	shareTimeout = 10 * time.Second
+	// killAllTimeout bounds the user's own kill -1.
+	killAllTimeout = 5 * time.Second
+	shareTimeout   = 10 * time.Second
 	// The packet filter's rules below com.apple are read by the rules every Mac has.
 	filterAnchor = "com.apple/org.simple-agent-manager"
 )
@@ -390,25 +391,51 @@ func trimLog(path string) {
 	}
 }
 
-// kill ends everything the user runs. macOS has no control groups, and an agent's children can leave
-// its process group but not its user. launchd would start again what the user left with it.
-func (accountLauncher) kill(ctx context.Context, number int) error {
-	id := strconv.Itoa(firstUserID + number)
-	_ = command(ctx, "/bin/launchctl", "bootout", "user/"+id)
+// kill ends everything the user runs: every process with its user ID as its real, effective or
+// saved one (processesOf). macOS has no control groups, and an agent's children can leave its process
+// group but not its user. launchd would start again what the user left with it.
+func (a accountLauncher) kill(ctx context.Context, number int) error {
+	id := firstUserID + number
+	_ = command(ctx, "/bin/launchctl", "bootout", "user/"+strconv.Itoa(id))
 	for range killAttempts {
-		_ = command(ctx, "/usr/bin/pkill", "-KILL", "-U", id)
-		_, err := output(ctx, "/usr/bin/pgrep", "-U", id)
-		var ended *exec.ExitError
-		if errors.As(err, &ended) && ended.ExitCode() == 1 {
-			return nil // no process is left
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("processes of %s may still run: %w", accountName(number), err)
 		}
+		// A signal sent by the user itself reaches at once every process that has its ID as the real
+		// or saved one, also one that forks faster than a list of them can be read.
+		endAllAs(ctx, a, number)
+		found, err := userProcesses(id)
 		if err != nil {
-			return err
+			return fmt.Errorf("could not list the processes of %s: %w", accountName(number), err)
+		}
+		if len(found) == 0 {
+			return nil
+		}
+		for _, p := range found {
+			_ = endProcess(id, p) // one that ended since is gone already
 		}
 		pause(ctx, killPause)
 	}
 	return fmt.Errorf("processes of %s are still running", accountName(number))
 }
+
+// process is one that runs as a user, and when it started.
+type process struct {
+	pid     int
+	started int64
+}
+
+// userProcesses lists the processes of a user, endProcess ends one, endAllAs sends every process the
+// user may signal the signal to end, and processUsers lists the user IDs of all processes; tests
+// replace them.
+var (
+	processUsers  = usersOfProcesses
+	userProcesses = processesOf
+	endProcess    = endProcessOf
+	endAllAs      = func(ctx context.Context, a accountLauncher, number int) {
+		_ = runFor(ctx, a.as(number, "/bin/kill", "-KILL", "-1"), killAllTimeout)
+	}
+)
 
 func (a accountLauncher) Stop(ctx context.Context, workspaceID string) error {
 	ctx, cancel := context.WithTimeout(ctx, containerRemoveTimeout)
