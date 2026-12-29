@@ -45,7 +45,10 @@ container that the stop was about to remove.
   (`noWakeContainer`, `recoverContainerOnTimeout: false` in `signalAgentStopBestEffort`,
   `chat-stop.ts`).
 
-Nothing else changes: a recovery that nobody ends runs as before.
+- The container object of a chat that ended handles the end of its container itself and sets no
+  further alarm (`alarm`, `vm-agent-container.ts`). See "An empty machine took the slot again".
+
+A recovery that nobody ends runs as before, and so does the alarm of every chat that did not end.
 
 Not covered here:
 
@@ -65,12 +68,15 @@ Not covered here:
       (`vm-agent-container-bootstrap-sdk.test.ts`)
 - [x] A stop signal without an answer starts no recovery (same test file)
 - [x] A start that was about to begin when the chat ended does not bring the container back (same file)
-- [x] Measured again on the test installation with the fix (see below)
+- [x] After the end of a container, a chat that ended sets no further alarm, stores the end, and tries
+      again if that fails. A chat that did not end keeps the library's alarm (both test files)
+- [x] Measured again on the test installation (see below). The run of the final commit is in the pull
+      request
 
-## Measured again (test installation, 2026-12-29, with the fix)
+## Measured again (test installation, 2026-12-29)
 
-The agent process was frozen in each run. All runs used commit `44f5aad66`; the code of this branch
-is the same.
+The agent process was frozen in each run. These runs used commit `44f5aad66`, without the change to
+the alarm.
 
 | What was ended                                             | Answer                      | Container gone |
 | ---------------------------------------------------------- | --------------------------- | -------------- |
@@ -78,18 +84,38 @@ is the same.
 | Delete on the machine page, during a recovery's start (2x) | page says deleted after 8 s | after 5 to 9 s |
 | Delete through the API, during a recovery's start          | after 5 s                   | after 4 s      |
 
-A stop during a recovery's start was not run live. The route test covers it. The chat page offers no
-stop then, only "Sleep session".
+The chat page offers no stop during a recovery, only "Sleep session".
 
-**A limit that this change does not touch.** After a delete or an archive an empty machine can take
-the slot again, usually for 75 to 90 s. It was seen after one of the three deletes above, and that
-one lasted about 9 minutes, and after both sleeping chats that were archived. Calling the container
-object of a chat that has no running container is enough for Cloudflare to attach one, until the
-object is unloaded. Three further commits on this branch tried to avoid it by sending such a
-container no command. They changed nothing on the test installation and were taken out again; a
-build with extra log lines then showed that no command is involved. The object is called in the same
-way without this change, but `main` was not run separately for this. The numbers and what to try are in idea
-`01MB1Q01EAJ3H17DG2ERV2MFJ7`.
+## An empty machine took the slot again
+
+Six chats were then stopped through the API while a recovery's start was waiting for the frozen
+process: two on commit `25153b5c7`, four on a build that also ended all waiting requests. Every stop
+was answered after 8 to 9 s and the chat's own machine was gone after 5 to 9 s. Then:
+
+| Free slots after the stop | Chats | What happened                                        |
+| ------------------------- | ----- | ---------------------------------------------------- |
+| At least one              | 3     | an empty machine took a slot again after 13 to 18 s  |
+| None                      | 3     | Cloudflare had no machine to give, so none came back |
+
+Two of the empty machines stayed 39 and 35.5 minutes, until the next deployment. After two ordinary
+stops no machine came back.
+
+**Cause.** The alarm of the container library sets the next alarm, then handles the end of the
+container, then deletes that alarm. SAM's handling takes about 200 ms, and the next alarm has started
+by then. In the logs of all six chats that extra alarm is the last thing that ran. With no free slot
+it is also the call that Cloudflare answers with "no container instance". The alarm before it, which
+handles the end, never got that answer. After an ordinary stop the object is unloaded and the extra
+alarm is canceled. Why the object stays loaded after a stop during a recovery is not known. A run of
+the library's alarm in the local runtime shows the same order.
+
+**Tried and taken out again.** Sending a stopped container no command, and ending the requests that
+still waited for it. Neither changed anything on the slot.
+
+**A limit that stays.** Any other call to the container object of a chat without a running container
+also makes Cloudflare attach a machine until the object is unloaded, usually for 75 to 90 s. It was
+seen after both sleeping chats that were archived. The object is called in the same way without this
+change, but `main` was not run separately for this. Numbers and what to try:
+idea `01MB1Q01EAJ3H17DG2ERV2MFJ7`.
 
 ## Post-mortem
 
@@ -101,4 +127,5 @@ way without this change, but `main` was not run separately for this. The numbers
 once, so no test had a start that waits for a container that does not answer.
 
 **Prevention.** While the stand-in container hangs, it now ignores the normal end signal, and a start
-waits for it like the library. One test runs the library itself.
+waits for it like the library. The tests of the start's
+wait and of the alarm run the library itself.

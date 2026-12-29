@@ -605,10 +605,11 @@ export class VmAgentContainer extends Container<Env> {
   }
 
   /**
-   * The SDK's alarm first sets the next alarm, and deletes it once the end of the container is
-   * handled. That takes long enough here for the next one to run. When this object is then still
-   * loaded, Cloudflare gives it a new, empty machine, which holds a container slot. So a chat that
-   * ended handles the end of its container without another alarm.
+   * The SDK's alarm sets the next alarm before it handles the end of the container, and deletes it
+   * afterwards. Handling it takes long enough here for that next alarm to start. If this object is
+   * then still loaded, Cloudflare gives it a new, empty machine, which holds a container slot (seen
+   * on a test installation). So for a chat that ended, SAM handles the end and sets no next alarm.
+   * If that fails, the alarm throws and Cloudflare tries it again.
    */
   override async alarm(...args: Parameters<Container['alarm']>): Promise<void> {
     const status = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');

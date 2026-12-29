@@ -70,6 +70,7 @@ function fixture(recover: boolean, neverAnswers = false) {
   };
   const boot: Promise<unknown>[] = [];
   const setAlarm = vi.fn(async (_at: number) => {});
+  const deleteAlarm = vi.fn(async () => {});
   const ctx = {
     id: { toString: () => 'same-container' },
     exports: { ContainerProxy: () => ({ fetch: vi.fn() }) },
@@ -88,7 +89,7 @@ function fixture(recover: boolean, neverAnswers = false) {
       },
       delete: async (k: string) => values.delete(k),
       setAlarm,
-      deleteAlarm: vi.fn(async () => {}),
+      deleteAlarm,
       sync: vi.fn(async () => {}),
     },
   };
@@ -119,7 +120,7 @@ function fixture(recover: boolean, neverAnswers = false) {
     };
     return wakeStep.startRuntime(config, { nodeCallbackToken: 'private' }, abort);
   };
-  return { instance, launch, start, asked, setAlarm, physical, statuses, values };
+  return { instance, launch, start, asked, setAlarm, deleteAlarm, physical, statuses, values };
 }
 describe('bootstrap shell → platform exit → installed SDK → launch outcome', () => {
   it('restarts the same stopped container once before accepting its ready port', async () => {
@@ -171,11 +172,13 @@ describe('the alarm after the end of a container', () => {
     const onStop = vi.spyOn(f.instance, 'onStop').mockResolvedValue(undefined);
     await f.instance.destroyForUser();
     f.setAlarm.mockClear();
+    f.deleteAlarm.mockClear();
     return { ...f, onStop };
   }
 
-  it('handles the end and sets no other alarm when the chat ended', async () => {
+  it.each(['stopping', 'stopped'])('sets no other alarm when the chat is %s', async (status) => {
     const f = await ended();
+    f.values.set('lifecycleStatus', status);
 
     await f.instance.alarm();
 
@@ -200,5 +203,16 @@ describe('the alarm after the end of a container', () => {
 
     await vi.waitFor(() => expect(f.setAlarm).toHaveBeenCalled());
     expect(f.onStop).not.toHaveBeenCalled();
+  });
+
+  it('fails, so that it runs again, when the end could not be stored', async () => {
+    const f = await ended();
+    f.onStop.mockRejectedValueOnce(new Error('storage is away'));
+
+    await expect(f.instance.alarm()).rejects.toThrow('storage is away');
+    expect(f.deleteAlarm).not.toHaveBeenCalled();
+
+    await f.instance.alarm();
+    expect(f.onStop).toHaveBeenCalledTimes(2);
   });
 });
