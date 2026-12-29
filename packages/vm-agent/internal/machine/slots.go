@@ -321,6 +321,7 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 	if err := m.change(slot.WorkspaceID, func(s *Slot) { s.LocalSamTools, s.CallerCheckReady = true, true }); err != nil {
 		return err
 	}
+	logFrom := logSize(m.layout.SlotLog(slot.WorkspaceID))
 	address, err := m.launcher.Start(ctx, spec)
 	if err != nil {
 		return err
@@ -328,6 +329,9 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 	m.setAddress(slot.WorkspaceID, address)
 	deadline := time.Now().Add(slotStartTimeout)
 	for !m.healthy(ctx, address) {
+		if refusal := agentRefusal(m.layout.SlotLog(slot.WorkspaceID), logFrom); refusal != "" {
+			return fmt.Errorf("the workspace agent did not start: %s", refusal)
+		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("the workspace agent did not answer within %s", slotStartTimeout)
 		}

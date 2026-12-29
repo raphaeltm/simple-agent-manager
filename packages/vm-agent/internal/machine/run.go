@@ -296,17 +296,19 @@ func update(ctx context.Context, layout Layout, cp *controlPlane, want wanted) (
 	if err := download(ctx, agentDownloadURL(cp.id.ControlPlaneURL, want.AgentRelease), "", next, 0o755); err != nil {
 		return updated, fmt.Errorf("agent %s: %w", want.AgentRelease, err)
 	}
+	// Signed before it is run, so that the file the version check runs is the file put in place.
+	if err := hardenBinary(ctx, next); err != nil {
+		if ctx.Err() == nil { // Counts as tried, so that it is not downloaded again every few minutes.
+			_ = writeJSONFile(layout.trialFile(), trial{Version: want.AgentRelease, FailedAt: time.Now().UTC()})
+		}
+		return updated, fmt.Errorf("agent %s: %w", want.AgentRelease, err)
+	}
 	version, err := output(ctx, next, "machine", "version")
 	if err != nil {
 		return updated, fmt.Errorf("agent %s does not run here: %w", want.AgentRelease, err)
 	}
 	if version != want.AgentRelease {
 		return updated, fmt.Errorf("agent %s: the download is version %s", want.AgentRelease, version)
-	}
-	if err := hardenBinary(ctx, next); err != nil {
-		// Counts as tried, so that it is not downloaded again every few minutes.
-		_ = writeJSONFile(layout.trialFile(), trial{Version: want.AgentRelease, FailedAt: time.Now().UTC()})
-		return updated, fmt.Errorf("agent %s: %w", want.AgentRelease, err)
 	}
 	// Nobody can add a lock between the two steps.
 	if err := layout.changeLock(func() error {

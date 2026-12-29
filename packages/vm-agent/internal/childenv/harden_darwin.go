@@ -19,7 +19,7 @@ const (
 var errDebuggable = errors.New("the agent process runs without the hardened runtime")
 
 // HardenProcess checks that the kernel runs this process with the hardened runtime and without
-// leave to be debugged. On a person's own Mac a chat's coding agent runs as this process's user;
+// leave to be debugged, and sets its core file limit to zero. On a person's own Mac a chat's coding agent runs as this process's user;
 // SAM's service signs the program so (internal/machine/hardened.go), and this is the check that it
 // took. It returns an error otherwise, and the agent then does not start
 // (main.protectControlPlaneCredentials).
@@ -31,6 +31,15 @@ func HardenProcess() error {
 	}
 	if status&csRuntime == 0 || status&csGetTaskAllow != 0 {
 		return fmt.Errorf("%w: code signing status %#x", errDebuggable, status)
+	}
+	// A crash must not write the agent's memory to a core file its user can read.
+	none := unix.Rlimit{Cur: 0, Max: 0}
+	if err := unix.Setrlimit(unix.RLIMIT_CORE, &none); err != nil {
+		return fmt.Errorf("%w: its core file limit cannot be set to zero: %w", errDebuggable, err)
+	}
+	var now unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_CORE, &now); err != nil || now.Cur != 0 || now.Max != 0 {
+		return fmt.Errorf("%w: its core file limit is not zero (%d/%d, %v)", errDebuggable, now.Cur, now.Max, err)
 	}
 	return nil
 }

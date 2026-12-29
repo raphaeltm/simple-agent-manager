@@ -18,6 +18,8 @@ import (
 	"log/slog"
 	"os"
 	"runtime"
+	"strings"
+	"sync"
 	"time"
 )
 
@@ -27,14 +29,13 @@ const (
 	// hardenTimeout bounds signing the binary, which takes well under a second.
 	hardenTimeout = 2 * time.Minute
 
-	loadCodeSignature = 0x1d       // LC_CODE_SIGNATURE
-	blobSuper         = 0xfade0cc0 // CSMAGIC_EMBEDDED_SIGNATURE
-	blobCodeDirectory = 0xfade0c02 // CSMAGIC_CODEDIRECTORY
-	slotCodeDirectory = 0          // CSSLOT_CODEDIRECTORY
-	slotEntitlements  = 5          // CSSLOT_ENTITLEMENTS
-	slotDEREntitlemts = 7          // CSSLOT_DER_ENTITLEMENTS
-	csRuntime         = 0x10000    // CS_RUNTIME
-	csLinkerSigned    = 0x20000    // CS_LINKER_SIGNED
+	loadCodeSignature   = 0x1d       // LC_CODE_SIGNATURE
+	blobSuper           = 0xfade0cc0 // CSMAGIC_EMBEDDED_SIGNATURE
+	blobCodeDirectory   = 0xfade0c02 // CSMAGIC_CODEDIRECTORY
+	slotCodeDirectory   = 0          // CSSLOT_CODEDIRECTORY
+	slotEntitlements    = 5          // CSSLOT_ENTITLEMENTS
+	slotDEREntitlements = 7          // CSSLOT_DER_ENTITLEMENTS
+	csRuntime           = 0x10000    // CS_RUNTIME
 	// maxSignature bounds what is read of a signature; SAM's is a few hundred kilobytes.
 	maxSignature = 16 << 20
 )
@@ -70,8 +71,8 @@ func readCodeSignature(path string) (codeSignature, error) {
 		}
 		defer file.Close()
 		blob := make([]byte, size)
-		if _, err := file.ReadAt(blob, int64(offset)); err != nil && !errors.Is(err, io.EOF) {
-			return codeSignature{}, fmt.Errorf("its signature cannot be read: %w", err)
+		if n, err := file.ReadAt(blob, int64(offset)); n != len(blob) {
+			return codeSignature{}, fmt.Errorf("its signature cannot be read: %w", errors.Join(err, io.ErrUnexpectedEOF))
 		}
 		return parseSignature(blob)
 	}
@@ -95,7 +96,7 @@ func parseSignature(blob []byte) (codeSignature, error) {
 		entry := blob[12+8*i:]
 		kind, at := be.Uint32(entry), be.Uint32(entry[4:])
 		switch kind {
-		case slotEntitlements, slotDEREntitlemts:
+		case slotEntitlements, slotDEREntitlements:
 			sig.entitlements = true
 		case slotCodeDirectory:
 			if uint64(at)+16 > uint64(len(blob)) || be.Uint32(blob[at:]) != blobCodeDirectory {
@@ -139,6 +140,34 @@ func hardenBinary(ctx context.Context, path string) error {
 	if err := command(ctx, codesignPath, "--verify", "--strict", path); err != nil {
 		return fmt.Errorf("%w: the new signature does not verify: %w", errNotHardened, err)
 	}
+	if err := checkHardenedFile(path); err != nil {
+		return err
+	}
+	return syncFile(path) // codesign rewrote it; it must survive a power cut before it is put in place
+}
+
+func syncFile(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Sync(), f.Close())
+}
+
+// hardening serializes hardenInstalled: the service's start and chat starts share its copy's path.
+var hardening sync.Mutex
+
+// ensureHardened checks the program a chat's agent is about to start from. When it is not signed so,
+// it signs the installed program again before it gives up: a signing that failed at the service's
+// start is otherwise not tried again until the service restarts.
+func ensureHardened(ctx context.Context, layout Layout, path string) error {
+	err := checkHardenedFile(path)
+	if err == nil || path != layout.Binary() {
+		return err
+	}
+	if signErr := hardenInstalled(ctx, layout); signErr != nil {
+		return fmt.Errorf("%w; signing it again failed: %w", err, signErr)
+	}
 	return checkHardenedFile(path)
 }
 
@@ -146,7 +175,12 @@ func hardenBinary(ctx context.Context, path string) error {
 // a service from before this change installed it, or an update was undone. It signs a copy and puts
 // that in place, so the running service and its chats keep the file they started from.
 func hardenInstalled(ctx context.Context, layout Layout) error {
-	if runtime.GOOS != "darwin" || checkHardenedFile(layout.Binary()) == nil {
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	hardening.Lock()
+	defer hardening.Unlock()
+	if checkHardenedFile(layout.Binary()) == nil {
 		return nil
 	}
 	copyPath := layout.Binary() + ".hardening"
@@ -166,4 +200,37 @@ func hardenInstalled(ctx context.Context, layout Layout) error {
 	}
 	slog.Info("machine: SAM's program is now signed with the hardened runtime", "path", layout.Binary())
 	return nil
+}
+
+// agentRefusalMark is in the line a chat's agent logs when it does not start without the hardened
+// runtime (protectControlPlaneCredentials in the agent's main package).
+const agentRefusalMark = "refusing to start"
+
+// logSize is where a slot's log ends before its agent starts, so that only that start's lines count.
+func logSize(path string) int64 {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+	return info.Size()
+}
+
+// agentRefusal returns the line in which a chat's agent, written to its log after from, said it does
+// not start, or "". It is the reason the service records for the chat instead of a timeout.
+func agentRefusal(path string, from int64) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	text, err := io.ReadAll(io.NewSectionReader(f, from, 64<<10))
+	if err != nil && !errors.Is(err, io.EOF) {
+		return ""
+	}
+	for _, line := range strings.Split(string(text), "\n") {
+		if strings.Contains(line, agentRefusalMark) {
+			return tail(strings.TrimSpace(line), 400)
+		}
+	}
+	return ""
 }

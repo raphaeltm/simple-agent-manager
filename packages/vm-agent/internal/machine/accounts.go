@@ -276,7 +276,7 @@ func tail(text string, limit int) string { return text[max(0, len(text)-limit):]
 
 func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
 	// The chat's own account must not be able to debug its agent (hardened.go).
-	if err := checkHardenedFile(spec.Binary); err != nil {
+	if err := ensureHardened(ctx, a.layout, spec.Binary); err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, containerStartTimeout)
@@ -322,6 +322,10 @@ func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, er
 		docker.admit(cmd)
 	}
 	cmd.Stdout, cmd.Stderr = log, log
+	// Checked again just before it runs: an undone update can have replaced the file meanwhile.
+	if err := checkHardenedFile(spec.Binary); err != nil {
+		return "", err
+	}
 	if err := startHandedOver(cmd, secret); err != nil {
 		return "", err
 	}

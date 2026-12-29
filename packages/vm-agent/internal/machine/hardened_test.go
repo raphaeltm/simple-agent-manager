@@ -70,7 +70,7 @@ func TestAProgramWithoutTheHardenedRuntimeIsRefused(t *testing.T) {
 		"ad hoc only":  fakeProgram(t, true, 0x2),
 		"unsigned":     fakeProgram(t, false, 0),
 		"entitlements": fakeProgram(t, true, 0x10002, slotEntitlements),
-		"der entitled": fakeProgram(t, true, 0x10002, slotDEREntitlemts),
+		"der entitled": fakeProgram(t, true, 0x10002, slotDEREntitlements),
 	}
 	notMachO := filepath.Join(t.TempDir(), "script")
 	if err := os.WriteFile(notMachO, []byte("#!/bin/sh\n"), 0o755); err != nil {

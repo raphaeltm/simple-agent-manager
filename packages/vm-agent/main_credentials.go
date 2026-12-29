@@ -52,6 +52,8 @@ func protectControlPlaneCredentials(cfg *config.Config) error {
 			return fmt.Errorf("refusing to start: %w", err)
 		}
 		slog.Error("Failed to mark the agent process non-dumpable", "error", err)
+	} else if childenv.HardeningRequired {
+		slog.Info("Agent process runs with the hardened runtime and writes no core file")
 	}
 	return nil
 }
