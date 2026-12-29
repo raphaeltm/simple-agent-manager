@@ -258,10 +258,11 @@ func onAMac(t *testing.T) (accountLauncher, accessRig) {
 
 func TestAMacChatGetsInWhenItStartsAndIsOutWhenItEnds(t *testing.T) {
 	l, r := onAMac(t)
+	program := fakeProgram(t, true, 0x10002) // signed with the hardened runtime, as Start requires
 	start := func() {
 		t.Helper()
 		// It cannot get far on this computer. It is let in before anything runs as its user.
-		if _, err := l.Start(t.Context(), launchSpec{WorkspaceID: "WS1", EnvFile: "/nowhere"}); err == nil {
+		if _, err := l.Start(t.Context(), launchSpec{WorkspaceID: "WS1", EnvFile: "/nowhere", Binary: program}); err == nil {
 			t.Fatal("a chat started without its settings")
 		}
 		r.want(t, "when a chat starts", []string{"_samws0"}, []string{"_samws0"})
@@ -281,7 +282,8 @@ func TestAMacChatGetsInWhenItStartsAndIsOutWhenItEnds(t *testing.T) {
 func TestANumberWhoseEntryStaysGoesToNoOtherChat(t *testing.T) {
 	l, r := onAMac(t)
 	slots := newRigAt(t, l, l.layout).slots
-	if _, err := l.Start(t.Context(), launchSpec{WorkspaceID: "WS1", EnvFile: "/nowhere"}); err == nil {
+	program := fakeProgram(t, true, 0x10002) // signed with the hardened runtime, as Start requires
+	if _, err := l.Start(t.Context(), launchSpec{WorkspaceID: "WS1", EnvFile: "/nowhere", Binary: program}); err == nil {
 		t.Fatal("a chat started without its settings")
 	}
 	r.lists.stuck = true
