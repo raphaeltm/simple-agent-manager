@@ -130,9 +130,8 @@ export async function handleProvisioningAttemptFailure(
   // Name the provider's own cause. A fixed string here is what made the originating
   // incident's `placement_explanation_json` say only "Provider allocation failed" — true,
   // and useless for working out that Hetzner could not place a cx53 in fsn1.
-  const providerDetail = providerError
-    ? `: ${providerError.message}`
-    : err instanceof NodeTunnelSetupRetryableError ? `: ${err.message}` : '';
+  const allocationCause = providerError ?? (err instanceof NodeTunnelSetupRetryableError ? err : null);
+  const providerDetail = allocationCause ? `: ${allocationCause.message}` : '';
   diagnosticAttempt.reason =
     rejection && providerError && sameTierNextIndex !== null
       ? quotaDescentReason(rejection, providerError.message)
