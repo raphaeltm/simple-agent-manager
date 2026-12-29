@@ -79,17 +79,20 @@ once, so no test had a start that waits for a container that does not answer.
 **Prevention.** While the stand-in container hangs, it now ignores the normal end signal, and a start
 waits for it like the library. One test runs the library itself.
 
-## Found on staging2 (2026-12-29): the slot stayed taken after the delete
+## Found on staging2 (2026-12-29): a deleted chat could keep a slot
 
-On `44f5aad66` a delete ended the start and destroyed the container within 6 s, but Cloudflare then
-kept a new, empty machine assigned to the deleted chat's object (container status "stopped"). It
-counted: with two live chats beside it, a third start was refused three times for the limit of 3.
+Cloudflare assigns a new, empty machine (container status "stopped") to an object that sends a command
+to a container it does not have. That machine holds one of the installation's slots until Cloudflare
+lets the object go. Measured on `44f5aad66`: three chats whose start had been refused each got one in
+the same second as their `destroyForUser` call; with two live chats beside one such machine, a third
+start was refused three times for the limit of 3. `main` has the same calls.
 
-Cause in our code: the ended start cleans up after itself (`degradeRecovery` → `this.stop()`), so its
-signal crossed `destroyForUser`'s `destroy()`. A stop with no start in progress has no such second
-caller, and left nothing behind. `VmAgentContainer.stop()` now does nothing while the container is
-being destroyed. The three "ends a restart in progress" tests fail without that guard.
+Two ways to get there, both closed in `vm-agent-container.ts`:
 
-- [x] No signal crosses `destroy()` (`instant-idle-sleep-wake.test.ts`, `signalsDuringDestroy`)
-- [x] The staging proof samples which objects hold a container for minutes after the delete, not only
-      the first "0 in use" (results in the PR)
+- [x] `destroyForUser` destroyed a container that was not running: a slept chat, or one that never
+      started. It now does so only when a container runs.
+- [x] A start that a delete ended also cleans up after itself (`degradeRecovery` → `this.stop()`), so
+      its signal crossed `destroy()`. `stop()` now does nothing while the container is destroyed.
+- [x] Tests: `strayCommands` in `instant-idle-sleep-wake.test.ts` (each guard removed once: red)
+- [x] The staging proof samples which objects hold a machine for minutes after the delete, not only the
+      first "0 in use" (results in the PR)

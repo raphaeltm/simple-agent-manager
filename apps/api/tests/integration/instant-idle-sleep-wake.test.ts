@@ -322,18 +322,22 @@ class ContainerVmAgent {
     if (!this.lostReadyCalls.has(call)) await this.reportReady(call);
   }
 
-  /** Signals that reached the platform while it was destroying the container. */
-  signalsDuringDestroy = 0;
+  /**
+   * Commands for a container that is not there, or may be gone when they arrive. On staging,
+   * Cloudflare answers one by assigning an empty machine, which then holds a container slot.
+   */
+  strayCommands = 0;
   private beingDestroyed = false;
 
   /** SIGTERM: only a process that still runs can act on it. */
   terminate(): void {
-    if (this.beingDestroyed) this.signalsDuringDestroy += 1;
+    if (this.beingDestroyed) this.strayCommands += 1;
     if (!this.hung) this.stop();
   }
 
   /** SIGKILL. The platform still reports the container as running until it is gone. */
   async destroy(): Promise<void> {
+    if (!this.running) this.strayCommands += 1;
     this.beingDestroyed = true;
     await new Promise((resolve) => setTimeout(resolve, 5));
     this.beingDestroyed = false;
@@ -2214,6 +2218,7 @@ describe('Instant session wake after idle sleep', () => {
       expect(await response.json()).toEqual({ status: 'stopped', workspaceDeleted: true });
       expect(vmAgent.starts).toBe(0);
       expect(vmAgent.signals).toEqual([]);
+      expect(vmAgent.strayCommands).toBe(0);
       // Liveness: the real teardown ran to the end.
       expect(runtimeRows(), JSON.stringify(runtimeRows())).toEqual(ARCHIVED_ROWS);
       expect(getSession(projectDataSql(), CHAT_SESSION_ID)).toMatchObject({
@@ -2361,7 +2366,7 @@ describe('Instant session wake after idle sleep', () => {
         expect(await wake).toMatchObject({ ok: false, status: 'stopped' });
         expect(vmAgent.running).toBe(false);
         expect(vmAgent.starts).toBe(0);
-        expect(vmAgent.signalsDuringDestroy).toBe(0);
+        expect(vmAgent.strayCommands).toBe(0);
         expect(runtimeRows()).toMatchObject(ARCHIVED_RUNTIME);
       });
     });

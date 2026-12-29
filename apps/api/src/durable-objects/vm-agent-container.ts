@@ -528,6 +528,9 @@ export class VmAgentContainer extends Container<Env> {
       await this.ctx.storage.delete(SOURCE_TASK_WAKE_GUARD_KEY);
       await this.ctx.storage.delete(SAM_TOOLS_AUTH_KEY);
     });
+    // Cloudflare assigns a new, empty machine to an object that commands a container it does not
+    // have, and that machine holds one of the installation's slots. A slept chat has none to end.
+    if (this.ctx.container?.running === false) return;
     this.destroying = true;
     try {
       await this.destroy();
@@ -538,7 +541,7 @@ export class VmAgentContainer extends Container<Env> {
 
   /**
    * A start or restore that a delete ended also stops its container. That signal must not cross
-   * `destroy()`: on staging, Cloudflare then kept a new, empty machine assigned to this object.
+   * `destroy()`: it can arrive when the container is already gone (see `destroyForUser`).
    */
   override async stop(...args: Parameters<Container['stop']>): Promise<void> {
     if (this.destroying) return;

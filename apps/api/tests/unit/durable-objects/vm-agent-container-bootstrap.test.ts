@@ -63,11 +63,24 @@ describe('SAM tools tokens held for an earlier container', () => {
   it('are cleared by a delete', async () => {
     const f = fixture();
     f.values.set(SAM_TOOLS_AUTH_KEY, earlier);
+    f.physical.running = true;
     const destroy = vi.spyOn(Container.prototype, 'destroy').mockResolvedValue(undefined);
 
     await f.instance.destroyForUser();
 
     expect(destroy).toHaveBeenCalledTimes(1);
+    expect(f.values.has(SAM_TOOLS_AUTH_KEY)).toBe(false);
+  });
+
+  it('are cleared by a delete that finds no container to destroy', async () => {
+    const f = fixture();
+    f.values.set(SAM_TOOLS_AUTH_KEY, earlier);
+    const destroy = vi.spyOn(Container.prototype, 'destroy').mockResolvedValue(undefined);
+
+    await f.instance.destroyForUser();
+
+    expect(destroy).not.toHaveBeenCalled();
+    expect(f.values.get('lifecycleStatus')).toBe('stopping');
     expect(f.values.has(SAM_TOOLS_AUTH_KEY)).toBe(false);
   });
 });
