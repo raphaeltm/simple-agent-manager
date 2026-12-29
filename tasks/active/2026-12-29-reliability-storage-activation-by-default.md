@@ -78,7 +78,8 @@ operation. After this change the record is always present, so a per-isolate cach
 - [x] Worker tests through the real migration chain: fresh install, update from no record,
       hand-activated unchanged byte for byte, idempotent re-run, post-cutover burst exact on the DO
       with no KV write, boot log DO-only after cutover
-- [x] Discrimination: no-op migration → 5 tests red; `NOT EXISTS` removed → 2 tests red
+- [x] Discrimination, re-run 14:20Z on the final seven-case file: no-op migration → 6 red (all but
+      the hand-activated case); `NOT EXISTS` removed → 2 red (hand-activated, re-run)
 - [x] Runbook section (`docs/architecture/reliability-c-storage-rollout.md`)
 - [x] Public docs: `recent-product-changes.md` self-hoster note
 - [x] Staging reference (`.agent-instructions/reference/rules/13-staging-verification-full.md`)
@@ -94,7 +95,8 @@ operation. After this change the record is always present, so a per-isolate cach
 - [x] Follow-up Ideas filed: KV bridge removal `01MB10RMKJDGXQ7GPKT4BWYPRR`, per-isolate cache of a
       present record `01MB10RR45BTB6JCKK6V9BDR32`, first self-host (celld) run of both Durable
       Objects, unverified here, `01MB11E3X55RY21SE1FNF8Y7W9`
-- [ ] Full Worker suite green with the record now present in every test file
+- [ ] Full Worker suite green (local run timed out at 50 min on a shared machine without a summary;
+      CI's sharded suite on the ready PR is the record. Reliability files: 27/27 locally) with the record now present in every test file
 - [ ] Staging2 live proof: burst fails before deploy (KV), record read back after deploy (rule 70),
       burst passes after cutover
 
