@@ -1252,6 +1252,74 @@ describe('VmAgentContainer wake concurrency and persistence', () => {
     });
   });
 
+  describe('a request whose caller stopped waiting', () => {
+    function interrupt(fake: unknown): Promise<unknown> {
+      return VmAgentContainer.prototype.markRequestInterrupted.call(fake as VmAgentContainer, {
+        method: 'POST',
+        errorName: 'request_timeout',
+      });
+    }
+
+    function answerHealth(fake: ReturnType<typeof makeRecoveryFake>['fake']) {
+      const health = vi.fn(async () => Response.json({ status: 'healthy' }));
+      const { getTcpPort } = fake.ctx.container;
+      fake.ctx.container.getTcpPort = (port) => ({
+        fetch: (url, request) =>
+          url.endsWith('/health') ? health() : getTcpPort(port).fetch(url, request),
+      });
+      return health;
+    }
+
+    it('joins the recovery in progress, although the new container already answers', async () => {
+      const { fake, values } = makeRecoveryFake();
+      answerHealth(fake);
+      const restore = fake.containerFetch.getMockImplementation()!;
+      let interrupted: unknown;
+      fake.containerFetch.mockImplementation(async (request) => {
+        if (request.url.endsWith('/restore')) {
+          interrupted = await interrupt(fake);
+          expect(values.get('runtimeRecovery')).toMatchObject({
+            phase: 'restoring',
+            promptDisposition: 'manual_retry',
+          });
+        }
+        return restore(request);
+      });
+
+      expect(await callEnsureAwake(fake)).toMatchObject({ ok: true, status: 'running' });
+
+      expect(interrupted).toMatchObject({ ok: false, code: 'RUNTIME_REQUEST_INTERRUPTED' });
+    });
+
+    it('does not retire the container whose recovery is committed while it waits', async () => {
+      const { fake, values } = makeRecoveryFake();
+      answerHealth(fake);
+      let interrupted: Promise<unknown> | undefined;
+      recoveryMocks.persistRecovered.mockImplementation(async () => {
+        interrupted = interrupt(fake);
+        return true;
+      });
+
+      await callEnsureAwake(fake);
+
+      expect(await interrupted).toEqual({ ok: true, status: 'running' });
+      expect(recoveryMocks.persistRecovering).toHaveBeenCalledOnce(); // the wake itself
+      expect(values.get('lifecycleStatus')).toBe('running');
+      expect(values.has('runtimeRecovery')).toBe(false);
+    });
+
+    it('does not ask a container that is not running', async () => {
+      const { fake, values } = makeRecoveryFake({ lifecycle: 'running' });
+      const health = answerHealth(fake);
+      fake.ctx.container.running = false;
+
+      expect(await interrupt(fake)).toMatchObject({ ok: false, status: 'recovering' });
+
+      expect(health).not.toHaveBeenCalled();
+      expect(values.get('lifecycleStatus')).toBe('recovering');
+    });
+  });
+
   it('S6: re-invoking an exhausted recovery returns degraded without re-running the D1 batch', async () => {
     const { fake, values } = makeRecoveryFake({
       maxAttempts: 1,
