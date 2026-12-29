@@ -118,6 +118,8 @@ func testWakeFirstPrompt(t *testing.T, wake string, restored, versioned bool) {
 	f := newWakePromptFixture(t, restored, modelPrompts, releaseModel)
 	s := f.server
 	receiptDB := prepareWakeReceiptClaim(t, s, wake, versioned)
+	mirror := &wakeMirrorReporter{}
+	s.acpConfig.MessageReporter = mirror
 	restoreWakePromptFixture(t, s, restored)
 	if !restored {
 		unblock := startHeldWakeBootstrap(t, s, versioned)
@@ -162,6 +164,10 @@ func testWakeFirstPrompt(t *testing.T, wake string, restored, versioned bool) {
 		t.Fatal("second prompt never reached the harness")
 	}
 	waitUntil(t, func() bool { return host.Status() == acp.HostReady }, "second prompt completion")
+	// Successful restore installs its own real reporter; its native no-warning control is above.
+	if !restored {
+		assertWakeMirrors(t, mirror, prompt)
+	}
 	s.shutdownReporter("workspace-1")
 }
 
@@ -280,5 +286,37 @@ func restoreWakePromptFixture(t *testing.T, s *Server, restored bool) {
 	}
 	if response.Code != http.StatusOK || outcome.Status != wantStatus {
 		t.Fatalf("restore=%d %s", response.Code, response.Body)
+	}
+}
+
+type wakeMirrorReporter struct {
+	mu       sync.Mutex
+	messages []acp.MessageReportEntry
+}
+
+func (r *wakeMirrorReporter) Enqueue(message acp.MessageReportEntry) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.messages = append(r.messages, message)
+	return nil
+}
+func assertWakeMirrors(t *testing.T, r *wakeMirrorReporter, prompt string) {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	visible, system := 0, 0
+	for _, m := range r.messages {
+		if m.Content == prompt && m.Origin == "" {
+			visible++
+		}
+		if strings.Contains(m.Content, "recover_saved_files") {
+			if m.Origin != acp.OriginSystem {
+				t.Fatalf("startup instructions lost system origin: %+v", m)
+			}
+			system++
+		}
+	}
+	if visible != 1 || system != 1 {
+		t.Fatalf("mirrors visible=%d system=%d; want one of each", visible, system)
 	}
 }

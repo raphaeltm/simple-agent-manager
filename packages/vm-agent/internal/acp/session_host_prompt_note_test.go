@@ -98,6 +98,7 @@ func TestOptionalMachineNoteWaitsPastACommandButStartupInstructionsDoNot(t *test
 			if len(prompts) != 2 || strings.Contains(prompts[0], "pending instructions") != commands || strings.Contains(prompts[1], "pending instructions") == commands {
 				t.Fatalf("commands=%t: wrong note delivery: %v", commands, prompts)
 			}
+			assertPendingNoteMirrors(t, host, commands)
 		})
 	}
 }
@@ -137,5 +138,49 @@ func TestDuplicateStartupNoteCannotRearmBetweenConsumptionAndStatus(t *testing.T
 	prompts := nativeNotePrompts(peer)
 	if len(prompts) != 2 || !strings.Contains(prompts[0], "machine warning") || strings.Contains(prompts[1], "warning") {
 		t.Fatalf("duplicate setup rearmed note before status publication: %v", prompts)
+	}
+}
+
+func TestFirstStartupInstructionsMayArriveAfterAdmission(t *testing.T) {
+	for _, abort := range []bool{false, true} {
+		t.Run(map[bool]string{false: "invoke", true: "abort"}[abort], func(t *testing.T) {
+			host, peer := newPromptRetryTestHost(t, promptRetryScript{responses: []promptRetryResponse{{}, {}}})
+			accepted, ok := host.AcceptPrompt(context.Background(), json.RawMessage(`1`), promptRetryParams(), "control-plane", false, "first", nil)
+			if !ok {
+				t.Fatal("first prompt not admitted")
+			}
+			host.SetNextPromptNote("late first startup instructions", true)
+			if abort {
+				accepted.Abort(errors.New("receipt refused"))
+				host.HandlePrompt(context.Background(), json.RawMessage(`2`), promptRetryParams(), "control-plane", false)
+			} else {
+				accepted.Run()
+			}
+			host.HandlePrompt(context.Background(), json.RawMessage(`3`), promptRetryParams(), "control-plane", false)
+			prompts := nativeNotePrompts(peer)
+			if len(prompts) != 2 || !strings.Contains(prompts[0], "late first startup instructions") || strings.Contains(prompts[1], "late first startup instructions") {
+				t.Fatalf("late setup must reach first invocation once: %v", prompts)
+			}
+		})
+	}
+}
+
+func assertPendingNoteMirrors(t *testing.T, host *SessionHost, commands bool) {
+	t.Helper()
+	mirrors := 0
+	for _, message := range host.config.MessageReporter.(*mockMessageReporter).Messages() {
+		if message.Content == "pending instructions" {
+			if message.Origin != OriginSystem {
+				t.Fatal("startup mirror lost system origin")
+			}
+			mirrors++
+		}
+	}
+	wantMirrors := 0
+	if commands {
+		wantMirrors = 1
+	}
+	if mirrors != wantMirrors {
+		t.Fatalf("commands=%t mirrors=%d want=%d", commands, mirrors, wantMirrors)
 	}
 }
