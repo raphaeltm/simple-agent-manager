@@ -110,7 +110,51 @@ describe('expired saves of finished chats (real SQLite)', () => {
     }
   );
 
+  it.each(['vm', 'cf-container'])('purges a finished terminal_failed %s save', async (runtime) => {
+    seed('terminal', runtime);
+    sqlite.exec("UPDATE session_snapshots SET sleep_status='terminal_failed'");
+    const result = await runScheduledSessionSnapshotPurge(env, now);
+    expect(result).toMatchObject({ deletedFinishedSnapshots: 1, deletedObjects: 3, errors: 0 });
+    expect(exists('terminal')).toBe(false);
+    expect(deleted).toHaveBeenCalledWith(['terminal/home', 'terminal/wip', 'terminal/manifest']);
+  });
+
+  const terminalGuards = [
+    ['live chat', "UPDATE session_summaries SET status='active' WHERE id='protected'"],
+    ['live workspace', "UPDATE workspaces SET status='running' WHERE id='protected-current'"],
+    [
+      'live task',
+      "INSERT INTO tasks(id,chat_session_id,status) VALUES('live','protected','queued')",
+    ],
+    [
+      'pending reconciliation',
+      "UPDATE session_snapshots SET sleep_after='2026-12-29T13:00:00.000Z' WHERE id='protected'",
+    ],
+  ] as const;
+  it.each(
+    ['vm', 'cf-container'].flatMap((runtime) =>
+      terminalGuards.map(([guard, mutation]) => ({ runtime, guard, mutation }))
+    )
+  )(
+    'terminal_failed $runtime with $guard survives beside a purged control',
+    async ({ runtime, mutation }) => {
+      seed('protected', runtime);
+      seed('control', runtime);
+      sqlite.exec("UPDATE session_snapshots SET sleep_status='terminal_failed'");
+      sqlite.exec(mutation);
+      const result = await runScheduledSessionSnapshotPurge(env, now);
+      expect(result).toMatchObject({ deletedFinishedSnapshots: 1, deletedObjects: 3, errors: 0 });
+      expect(exists('protected')).toBe(true);
+      expect(exists('control')).toBe(false);
+      expect(deleted).toHaveBeenCalledWith(['control/home', 'control/wip', 'control/manifest']);
+    }
+  );
+
   const guards = [
+    [
+      'reconciliation deadline without a sleep marker',
+      "UPDATE session_snapshots SET sleep_after='2026-12-29T13:00:00.000Z' WHERE id='protected'",
+    ],
     [
       'awake current binding',
       `UPDATE workspaces SET chat_session_id=NULL WHERE id='protected-current';
@@ -213,6 +257,37 @@ describe('expired saves of finished chats (real SQLite)', () => {
     } as D1Database;
     return () => expect(fired).toBe(true);
   }
+  it.each(
+    ['vm', 'cf-container'].flatMap((runtime) =>
+      ['resume', 'capture'].map((race) => ({ runtime, race }))
+    )
+  )(
+    'terminal_failed $runtime survives a $race before final deletion',
+    async ({ runtime, race }) => {
+      seed('a-racing', runtime);
+      seed('z-control', runtime);
+      sqlite.exec("UPDATE session_snapshots SET sleep_status='terminal_failed'");
+      const check = beforeStatement('delete from "session_snapshots"', () => {
+        sqlite.exec(
+          race === 'resume'
+            ? "UPDATE session_summaries SET status='active' WHERE id='a-racing'"
+            : "UPDATE session_snapshots SET capture_generation='new',updated_at='2026-12-29T12:00:00.000Z' WHERE id='a-racing'"
+        );
+      });
+      const result = await runScheduledSessionSnapshotPurge(env, now);
+      check();
+      expect(result).toMatchObject({ deletedFinishedSnapshots: 1, errors: 0 });
+      expect(exists('a-racing')).toBe(true);
+      expect(exists('z-control')).toBe(false);
+      expect(deleted).toHaveBeenCalledTimes(1);
+      expect(deleted).toHaveBeenCalledWith([
+        'z-control/home',
+        'z-control/wip',
+        'z-control/manifest',
+      ]);
+    }
+  );
+
   it.each(['update', 'delete'])(
     'a wake before the %s keeps the metadata and objects',
     async (boundary) => {
