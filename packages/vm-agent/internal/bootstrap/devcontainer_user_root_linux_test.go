@@ -346,7 +346,10 @@ func openTempTree(t *testing.T, path string, mode os.FileMode) {
 // build whose cache source it cannot read, and the agent then retries without the cache.
 func TestRootlessNode_DevcontainerCLIReadsTheRestoredCache(t *testing.T) {
 	requireRootForDevcontainerUser(t)
-	n := newCacheNode(t, `echo c1 > "$STATE/running"; echo c1 > "$STATE/created"`)
+	// Like buildx, lock the cache for writing before importing it; a failed lock means the
+	// cache is skipped, which the fake reports as a build that did not use it.
+	n := newCacheNode(t, `if [ -n "$CACHED" ] && ! : >> "$source/index.json.lock" 2>/dev/null; then CACHED=; echo uncached >> "$STATE/up"; fi
+echo c1 > "$STATE/running"; echo c1 > "$STATE/created"`)
 	n.cfg.Docker = config.DockerConfig{Mode: config.DockerModeRootless, RootlessUser: "nobody"}
 	t.Setenv("DOCKER_HOST", "unix:///run/user/65534/docker.sock")
 	openTempTree(t, n.state, 0o777)

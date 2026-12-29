@@ -294,6 +294,10 @@ func TestDevcontainerLockfileArgs(t *testing.T) {
 		t.Fatal(err)
 	}
 	missing := filepath.Join(dir, "absent", "devcontainer-lock.json")
+	empty := filepath.Join(dir, "empty-lock.json")
+	if err := os.WriteFile(empty, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	rootless := rootlessCLIConfig("sam-docker")
 	cases := []struct {
 		name string
@@ -305,6 +309,7 @@ func TestDevcontainerLockfileArgs(t *testing.T) {
 		{"root node, default config", &config.Config{}, "", ""},
 		{"rootless, committed lockfile is read", rootless, committed, ""},
 		{"rootless, no lockfile", rootless, missing, "--no-lockfile"},
+		{"rootless, empty lockfile pins nothing", rootless, empty, "--no-lockfile"},
 		{"rootless, default config", rootless, "", "--no-lockfile"},
 	}
 	for _, tc := range cases {

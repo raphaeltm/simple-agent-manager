@@ -79,6 +79,11 @@ func runRepoDevcontainerUp(ctx context.Context, cfg *config.Config, args []strin
 		if grantErr == nil {
 			grantErr = grantToDevcontainerUser(cfg, build.Dir())
 		}
+		if grantErr == nil {
+			// buildx locks the cache before importing it, and skips the cache (still exiting 0)
+			// if it cannot; the folder itself stays read-only.
+			grantErr = grantLockFileToDevcontainerUser(cfg, filepath.Join(build.Dir(), "index.json.lock"))
+		}
 		if grantErr != nil {
 			slog.Warn("Cannot give the restored devcontainer cache to the Docker user; building without it",
 				"workspaceId", cfg.WorkspaceID, "error", grantErr)

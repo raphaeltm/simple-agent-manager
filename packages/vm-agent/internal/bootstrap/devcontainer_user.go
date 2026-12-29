@@ -184,6 +184,23 @@ func grantToDevcontainerUser(cfg *config.Config, path string) error {
 	})
 }
 
+// grantLockFileToDevcontainerUser creates path for the Docker user's group to open for writing,
+// as a lock file the CLI's tools need beside files they otherwise only read. It must not exist.
+func grantLockFileToDevcontainerUser(cfg *config.Config, path string) error {
+	u, err := devcontainerUserFor(cfg)
+	if err != nil || u == nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return fmt.Errorf("create %s for Docker user %s: %w", path, u.name, err)
+	}
+	if err := errors.Join(f.Chown(0, int(u.gid)), f.Chmod(0o660), f.Close()); err != nil {
+		return fmt.Errorf("give %s to Docker user %s: %w", path, u.name, err)
+	}
+	return nil
+}
+
 // openFolderToDevcontainerUser lets the Docker user pass through dir, which root created 0700,
 // to reach something granted inside it, without listing it. Every folder above it must already
 // be passable by others; if one is not, the Docker user still could not reach it, so this fails.
@@ -221,7 +238,8 @@ func devcontainerLockfileArgs(cfg *config.Config, lockfilePath string) []string 
 		return nil
 	}
 	if lockfilePath != "" {
-		if _, err := os.Lstat(lockfilePath); err == nil {
+		// An empty lockfile asks the CLI to fill it in, which it cannot here; it pins nothing.
+		if info, err := os.Lstat(lockfilePath); err == nil && info.Size() > 0 {
 			return nil
 		}
 	}

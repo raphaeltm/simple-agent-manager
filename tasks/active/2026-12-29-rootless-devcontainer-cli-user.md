@@ -58,14 +58,19 @@ root fallback when the user lookup fails).
       passing only, ancestors checked) and granted read-only, root keeping ownership; root test
       through `PrepareWorkspace` with the CLI reading the cache as that user
 - [x] Review fix: the build error log in the clone is replaced, not written through
+- [x] Re-review fix: buildx locks the cache folder before importing it (and skips the cache with
+      exit 0 if it cannot), so `index.json.lock` is created for the Docker user's group; an empty
+      committed lockfile is treated as none
 - [x] Review fix: docs list the whole built environment and keep the not-yet-re-tested caveat
 - [ ] Review finding, pre-existing and outside the CLI change: which agent files on the node the
       Docker user can read. Details on idea `01M4ER0YBMJ03NN592BYBY6VSR`; fix-here-or-follow-up
       decision asked of the coordinator
 - [ ] Live staging run on a fresh node with the switch on, with a repository whose
       `initializeCommand` records its user and environment and tries to write in the repository
-- [ ] Local reviewers: go-specialist ADDRESSED, security-auditor ADDRESSED except the item above;
-      re-review of the fixes and task-completion-validator to run
+- [ ] Local reviewers: go-specialist ADDRESSED (two rounds), security-auditor ADDRESSED (re-review
+      clean) except the item above; task-completion-validator to run
+- [ ] Staging run records the installed devcontainer CLI version, a successful build with
+      `--no-lockfile`, and a real cache hit on a rootless node
 - [ ] PR opened after #3338 merges; CodeRabbit requested; staging MP4; merge with the switch off
 
 ## Acceptance criteria
