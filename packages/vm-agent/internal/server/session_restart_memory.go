@@ -46,8 +46,11 @@ type rememberedSession struct {
 	UnreportedCutOff int64 `json:",omitempty"`
 }
 
-// maxCutOffTurns bounds the record. SAM's own limit is far below it.
-const maxCutOffTurns = 20
+// maxCutOffTurns bounds the record. It must stay above the highest continuation limit an admin can
+// set (chat.restartContinuationLimit, max 20 in admin-settings-agent-restart-definitions.ts): SAM
+// counts this turn plus the earlier ones it is sent, so a record of only 20 would never reach 21 and
+// a limit of 20 would never stop a chat.
+const maxCutOffTurns = 21
 
 // remembersSessions is true where workspaces outlive the agent: on a rented VM and on someone's own
 // machine, but not in an Instant container. RESUME_SESSIONS_ON_START marks an own machine only.
@@ -56,7 +59,13 @@ func (s *Server) remembersSessions() bool {
 }
 
 func (s *Server) rememberedSessionsDir() string {
-	return filepath.Join(filepath.Dir(s.config.PersistenceDBPath), "sessions")
+	return rememberedSessionsFolder(s.config.PersistenceDBPath)
+}
+
+// rememberedSessionsFolder is where remembered chats live, beside the state store. The state-folder
+// sweep (secureStateFolder) also makes it owner-only, for files an earlier run left looser.
+func rememberedSessionsFolder(persistenceDBPath string) string {
+	return filepath.Join(filepath.Dir(persistenceDBPath), "sessions")
 }
 
 // rememberSession is called when SAM starts a chat, once its settings are registered.

@@ -452,12 +452,14 @@ containers do not keep these files.
 
 **What is kept, and where.** `<dir of PERSISTENCE_DB_PATH>/sessions/<sessionId>.json` (on a rented
 VM `/var/lib/vm-agent/sessions/`), directory `0700`, files `0600`, owned by the user the agent runs
-as. On a rented VM that is root, outside every container, so the coding agent cannot read the file.
+as. Each start also makes the folder and every file in it owner-only, in case an earlier run left
+them looser (`secureStateFolder`). On a rented VM that is root, outside every container, so the coding agent cannot read the file.
 On a person's own machine the workspace's agent runs as the same user as the coding agent, so the
 file is not out of the coding agent's reach there. Each file holds ids (workspace, chat, project,
 task), the chat's settings (agent type, model, permission mode, effort, interaction deadlines, the
 worktree if not the main checkout), its last requested status, the coding agent's conversation id,
-and, on a rented VM, when the current turn began and which turns a restart cut off. It holds no credential: the agent fetches the chat's keys from SAM
+and, on a rented VM, when the current turn began and the last 21 turns a restart cut off (one more than the highest
+continuation limit, so a limit of 20 can still stop a chat; `maxCutOffTurns`). It holds no credential: the agent fetches the chat's keys from SAM
 when it starts the coding agent, as it does for any start. A chat whose model endpoint address
 carries a user name, password or query is not kept at all, on a rented VM or an own machine, and
 ends with the agent (`urlCarriesCredential`; an own machine used to keep and resume it); the node page shows an `agent_session.not_kept` event for it. On a rented VM a file is deleted when its chat is stopped, also when it

@@ -40,3 +40,25 @@ func TestRestartReportsHaveTheAgreedShape(t *testing.T) {
 		}
 	}
 }
+
+// The record keeps one more cut-off turn than the highest continuation limit an admin can set (20),
+// so SAM's count (this turn plus the earlier ones) can pass that limit and stop the chat.
+func TestRememberedCutOffTurnsOutlastTheHighestLimit(t *testing.T) {
+	s := &Server{}
+	remembered := &rememberedSession{}
+	for turn := int64(1); turn <= 25; turn++ {
+		remembered.TurnStartedAt = turn
+		if !s.rememberCutOff(remembered) {
+			t.Fatalf("turn %d was not recorded as cut off", turn)
+		}
+	}
+	if got := len(remembered.CutOffTurns); got != 21 {
+		t.Fatalf("kept %d cut-off turns, want 21", got)
+	}
+	if first, last := remembered.CutOffTurns[0], remembered.CutOffTurns[20]; first != 5 || last != 25 {
+		t.Fatalf("kept turns %d..%d, want the newest 5..25", first, last)
+	}
+	if remembered.UnreportedCutOff != 25 || remembered.TurnStartedAt != 0 {
+		t.Fatalf("latest cut-off %d, running turn %d", remembered.UnreportedCutOff, remembered.TurnStartedAt)
+	}
+}
