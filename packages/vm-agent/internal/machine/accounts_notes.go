@@ -69,6 +69,9 @@ type accountNote struct {
 	State    string    `json:"state,omitempty"`
 	Attempts int       `json:"attempts,omitempty"`
 	LastTry  time.Time `json:"lastTry,omitzero"`
+	// Soon: the walk for the user's files got further in the last try, which does not count as a try
+	// that failed, and the next one comes after sweepRetryPause.
+	Soon bool `json:"soon,omitempty"`
 }
 
 // retryAfter is how long a number waits after its attempts-th try.
@@ -83,7 +86,12 @@ func retryAfter(attempts int) time.Duration {
 }
 
 // nextTry is when a number may be tried again.
-func (n accountNote) nextTry() time.Time { return n.LastTry.Add(retryAfter(n.Attempts)) }
+func (n accountNote) nextTry() time.Time {
+	if n.Soon {
+		return n.LastTry.Add(sweepRetryPause)
+	}
+	return n.LastTry.Add(retryAfter(n.Attempts))
+}
 
 // waiting says whether a number must not be tried before its next try is due. A note that is there
 // but cannot be read counts as due later.
@@ -153,7 +161,11 @@ func (l Layout) settle(number int, failed error, now time.Time) error {
 	if !ok {
 		note = accountNote{Since: now}
 	}
-	note.Reason, note.Attempts, note.LastTry = failed.Error(), note.Attempts+1, now
+	var walking sweepPending
+	note.Reason, note.LastTry, note.Soon = failed.Error(), now, errors.As(failed, &walking) && walking.progress
+	if !note.Soon {
+		note.Attempts++
+	}
 	if note.State = stateCouldNotLook; isFound(failed) {
 		note.State = stateFound
 	}

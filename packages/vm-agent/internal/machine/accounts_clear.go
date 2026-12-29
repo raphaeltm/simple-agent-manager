@@ -8,10 +8,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -47,48 +45,8 @@ func (a accountLauncher) clearAccount(ctx context.Context, number int) error {
 			}
 		}
 	}
-	return clearShared(ctx, strconv.Itoa(firstUserID+number))
+	return sweepShared(ctx, firstUserID+number)
 }
-
-// clearShared deletes what the user left in folders that someone else opened to everybody. find holds on
-// to the folder it is in, so nobody can send it elsewhere. A folder with files of others in it stays.
-// find complains where macOS does not let it in, so what counts is what it still sees. The Mac's keychain
-// service has a file for every user in mds/messages, where the user can make no other.
-func clearShared(ctx context.Context, id string) error {
-	find := func(what ...string) (string, error) {
-		args := slices.Concat([]string{"-P", "-x"}, sharedFolders, []string{"-mindepth", "2", "-uid", id, "!", "-path", "/private/var/db/mds/messages/*"}, what)
-		found, err := exec.CommandContext(ctx, "/usr/bin/find", args...).Output()
-		var ended *exec.ExitError
-		if errors.As(err, &ended) && ctx.Err() == nil {
-			err = nil
-		}
-		return string(found), err
-	}
-	if _, err := find("-delete"); err != nil {
-		return err
-	}
-	left, err := find("!", "-type", "d")
-	if err != nil || left == "" {
-		return err
-	}
-	// Whoever has the folder may have locked it since.
-	if _, err := find("!", "-type", "d", "-execdir", "/bin/sh", "-c", deleteFromLocked, "sh", "{}", ";"); err != nil {
-		return err
-	}
-	if _, err := find("-delete"); err != nil {
-		return err
-	}
-	if left, err = find("!", "-type", "d"); err != nil || left == "" {
-		return err
-	}
-	first, _, _ := strings.Cut(left, "\n")
-	return fmt.Errorf("files of the workspace are still there, such as %s", first)
-}
-
-// deleteFromLocked deletes a file from the current folder, which is as locked afterwards as before.
-const deleteFromLocked = `locks=$(/usr/bin/stat -f %Of .) || exit
-/usr/bin/chflags nouchg,nouappnd . && /bin/rm -f "$1"
-/usr/bin/chflags "$locks" .`
 
 // RemoveAll also deletes the users, which macOS allows only a person's own terminal.
 func (a accountLauncher) RemoveAll(ctx context.Context) error {
