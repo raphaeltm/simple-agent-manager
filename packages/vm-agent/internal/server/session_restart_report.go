@@ -157,6 +157,12 @@ func (s *Server) confirmRestart(name string, m rememberedSession, report agentRe
 				remembered.UnreportedCutOff = 0
 				return true
 			})
+			if report.Restored {
+				// The send may take seconds, and the chat may have been suspended and resumed meanwhile.
+				s.sessionHostMu.Lock()
+				host = s.sessionHosts[m.WorkspaceID+":"+m.SessionID]
+				s.sessionHostMu.Unlock()
+			}
 			return host
 		}
 		if try >= restartReportTries {

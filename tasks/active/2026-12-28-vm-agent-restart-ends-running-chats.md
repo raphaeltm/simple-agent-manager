@@ -81,7 +81,7 @@ to `tasks/backlog/2026-12-28-workspace-without-chats-after-agent-restart.md`.
   continuation prompt (`queueRestoredSessionPrompt`, `services/restored-session-prompt.ts`).
 - **A prompt outlives the restore.** SAM retries a prompt that finds no agent for 60 minutes
   (`DEFAULT_PROMPT_DELIVERY_TTL_MS`), at most 5 minutes apart. Host setup is limited to 15 minutes
-  (`DefaultSystemProvisioningTimeout`), so the worst case is 15 + 31.5 = 46.5 minutes.
+  (`DefaultSystemProvisioningTimeout`), so the worst case is 15 + 31.5 = 46.5 minutes of attempts, about 48 with each attempt's report (up to 10 s each, `ACP_ACTIVITY_REPORT_TIMEOUT`).
 - **The verdict reads what the node lists** (`probeTaskAgentHost`): `starting`, `ready` and
   `prompting` are live, a missing entry or a session without a host is conclusive death, and an
   unreachable node is inconclusive. A restarted agent serves HTTP at once and lists nothing.
@@ -113,7 +113,8 @@ One record per chat on the VM (`rememberedSession`), written by the agent only. 
 | Opening (last attempt) | conversation cannot be opened              | Running, new conversation | new conversation id saved           | host status                           |
 | Opening (last attempt) | agent cannot start at all                  | Lost                      | none                                | no host: the existing verdict applies |
 | Lost                   | prompt arrives                             | Opening                   | none                                | `starting`                            |
-| Pending, Opening       | owner stops or suspends the chat           | Stopped                   | record status saved                 | not running                           |
+| Pending, Opening       | owner stops or suspends the chat           | Stopped                   | record status saved; SAM told a plain `idle` (`noteReturnEnded`), also when host setup then fails | not running |
+| Opening                | conversation opened in another checkout    | Running                   | cut-off turn given up for good (`restoredReport`) | host status |
 | Any                    | workspace deleted, evicted or put to sleep | Gone                      | record deleted                      | absent                                |
 
 Refused, each needing a test:
@@ -125,7 +126,7 @@ Refused, each needing a test:
 - Opening a conversation while the previous agent process still runs in the container.
 - Opening anything before host setup ends (setup restarts Docker, which cuts every `docker exec`).
 
-Bound (rule 81): host setup (at most 15 minutes), then 10 attempts of at most 3 minutes, 10 seconds apart: 15 + 30 + 1.5 = 46.5 minutes, under the 60-minute prompt expiry.
+Bound (rule 81): host setup (at most 15 minutes), then 10 attempts of at most 3 minutes, 10 seconds apart: 15 + 30 + 1.5 = 46.5 minutes, about 48 with each attempt's report (up to 10 s each), under the 60-minute prompt expiry.
 
 ## Implementation Checklist
 
@@ -337,11 +338,9 @@ Still to do:
   agent) kept by design. LOW2 deferred to
   `tasks/backlog/2026-12-29-leftover-agent-cleanup-without-privileged-exec.md`.
 - [x] Validator on the final diff: no CRITICAL or HIGH.
-- [ ] Follow-up, not for this PR: `TestStoppingAChatOnItsWayBackHoldsUpNoOther` takes about 15 s under
-  `-race` because it sets the hanging conversation load's `LoadSessionTimeoutMs` and `InitTimeoutMs` to
-  4000 and waits them out. Shorter timeouts (for example 1500) may prove the same thing (a stop during
-  one chat's return holds up no other chat), provided the test still stops the chat while its load
-  hangs. Measure under `-race` before changing.
+- [x] Follow-up, not for this PR: `TestStoppingAChatOnItsWayBackHoldsUpNoOther` takes about 15 s under
+  `-race` (it waits out 4000 ms load and init timeouts). Tracked in
+  `tasks/backlog/2026-12-29-stopping-chat-restart-test-duration.md`.
 - [ ] Race time: internal/server under `-race` takes about 69 s longer than on main (local, back to back:
   688.6 s against 619.6 s), which would push CI past go test's 600 s per-package limit. The final head
   waits for #3377 (internal/server race shards ^Test[A-M] / ^Test[N-Z]); this branch adds 26 tests,
@@ -359,3 +358,24 @@ Still to do:
 - [x] Marked ready 14:18Z; CodeRabbit dispatched (run 52539612692).
 - [ ] PR body refresh, CodeRabbit outcome, report to the coordinator before merging.
 - [ ] Rootless Docker restart check, owed by whichever of #3338 and #3351 merges second (#3338 not on main yet).
+
+2026-12-29 late afternoon (review round after the PR went ready; heads fcaa32991 to 1eb953083):
+
+- [x] CodeRabbit (14:43Z, 16 inline incl. one MAJOR, 4 in review bodies): every finding fixed or answered,
+  0 unresolved threads; review-body answers in PR comment 8191017475. Fixes: fcaa32991 (repeat and late
+  reports decide the same; a late give-up says nothing), a2a568644 (capsule stays while a message waits and
+  counts from the restart), d374936fd (an expired message that may already be running asks for no resend),
+  927e7239d (docs: privileged-devcontainer caveat, own machines, open-task condition, ~48 min bound).
+- [x] Codex: 02ec88ac1 (a repeated "chat is back" report speaks for the current agent), c52feb5ed (a refused
+  report logs SAM's answer, redacted), c7c3f6617 (the settled activity is reported by the chat's current
+  agent), each with a test proven red on revert.
+- [x] Earlier review fixes: bf002014f (another checkout does not continue the cut-off turn), bbb4d6c7d
+  (`noteReturnEnded` for a chat stopped or slept on its way back), c646073c7 (turn start reported only while
+  its attempt is open; a given-up report not repeated over a chat that came back).
+- [x] Validator on 927e7239d: H1 flaky `TestAChatStoppedDuringItsReturnStaysStopped` fixed in c7c3f6617
+  (80 of 80 under `-race`); L5 (a chat stopped while host setup fails was told it could not start) fixed in
+  1eb953083 with two subtests proven red; L4 docs fixed. M1 (the second `noteReturnEnded` call has no test of
+  its own): reports from the host's reporter and the restart path race in the harness, so a final-report
+  assertion did not discriminate; see the PR's Untested Gaps.
+- [x] Security deltas: cad04661e..927e7239d PASS (0 findings); c52feb5ed PASS (2 LOW, noted in the PR).
+

@@ -419,7 +419,8 @@ func (s *Server) recordResume(m rememberedSession, attempt int, took time.Durati
 // chatStillWanted says whether a returning chat is still to come back: its record is kept, its owner
 // has not stopped it or put it to sleep since, and its workspace takes agents.
 func (s *Server) chatStillWanted(name string, m rememberedSession) bool {
-	if _, gone := s.recallAgain(name, m); gone || !s.workspaceTakesAgents(m.WorkspaceID) {
+	latest, gone := s.recallAgain(name, m)
+	if gone || latest.Status == agentsessions.StatusStopped || latest.Status == agentsessions.StatusSuspended || !s.workspaceTakesAgents(m.WorkspaceID) {
 		return false
 	}
 	if session, ok := s.agentSessions.Get(m.WorkspaceID, m.SessionID); ok {

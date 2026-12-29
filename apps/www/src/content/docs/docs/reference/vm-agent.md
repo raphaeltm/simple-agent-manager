@@ -506,7 +506,9 @@ shape is pinned for both sides by `packages/shared/tests/fixtures/agent-restart-
 While attempts remain the activity is `recovering`, and the chat shows **Agent restarting.
 Messages will wait.** The final report is `idle`, whether the chat came back or was given up,
 because SAM ends a chat whose agent reports an error, and this one can still be started. A chat
-that is back can take messages while that report is repeated, so each repeat says what its agent
+whose owner stopped it or put it to sleep during its return ends with a plain `idle` and no
+`agentRestart` (`noteReturnEnded`), which only ends the capsule: neither "back" nor "could not be
+started" is said. A chat that is back can take messages while that report is repeated, so each repeat says what its agent
 is doing at that moment: `prompting`, with the turn's start, while it works on one
 (`restartReportActivity`). SAM settles the return on a report that says `restored`, or on `idle`
 (`handleAgentRestartReport`), so a late report never marks a working chat idle. The agent
@@ -514,13 +516,17 @@ repeats the final report, 10 times over about 7 minutes (`restartReportTries`); 
 it, the node event `agent_session.restart_unreported` records that, and a cut-off turn stays to be
 reported after the next restart, unless a later turn finishes first. A repeat sent after a turn
 finished, or after the chat was stopped, names no cut-off turn (`confirmRestart`). SAM redacts the reported reason
-again before it shows and stores it. SAM keeps every report as an `agent.restart` activity
-event (`apps/api/src/services/agent-restart-report.ts`), so a stuck restore can be found from data.
+again before it shows and stores it. SAM keeps each report it acts on as an `agent.restart`
+activity event (`apps/api/src/services/agent-restart-report.ts`), so a stuck restore can be found
+from data. A try or give-up that arrives after a later report already settled the return changes
+nothing and is not recorded (`handleAcpActivityCallback`).
 
 **A turn that was cut off.** If the restart cut off a turn, SAM sends the chat one continuation
 message through the same durable delivery as after an eviction (`queueRestoredSessionPrompt`), with
 a line in the chat saying the agent restarted. The message that was being answered is never sent
-again. SAM stops continuing by itself after `chat.restartContinuationLimit` cut-off turns (3) within
+again. A chat that came back in another checkout than the one it worked in (its worktree was
+removed meanwhile) is not continued: the turn is given up for good, so no later restart reports it
+either (`restoredReport`). SAM stops continuing by itself after `chat.restartContinuationLimit` cut-off turns (3) within
 `chat.restartContinuationWindowMinutes` (60), and says so in the chat: the work itself may be what
 brings the agent down. The window counts when each restart cut the work off, not when the turn began,
 so a long turn cut off twice in a minute counts twice (`rememberCutOff`, `continueCutOffTurn`). The count starts over only when a turn finishes normally. A chat that has no
