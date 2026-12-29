@@ -8,18 +8,14 @@ package machine
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -287,47 +283,6 @@ func (s *fileSweeper) settlePass(p *sweepPass) {
 	p.record()
 }
 
-// sweepRecord is what the last walk that ended did, for the service's log and `machine accounts`.
-type sweepRecord struct {
-	Ended     time.Time `json:"ended"`
-	Began     time.Time `json:"began"`
-	Numbers   []int     `json:"numbers"`
-	Places    int       `json:"places"`
-	Entries   int       `json:"entries"`
-	Checks    int       `json:"checks"`
-	Removed   int       `json:"removed"`
-	Emptied   int       `json:"emptied"`
-	TakenAway int       `json:"takenAway"`
-	Stuck     int       `json:"stuck"`
-	Blind     int       `json:"blind"`
-	Skipped   int       `json:"skipped"`
-	SkippedAt []string  `json:"skippedAt,omitempty"`
-}
-
-func (l Layout) sweepRecord() string { return filepath.Join(l.State(), "sweep.json") }
-
-func (p *sweepPass) record() {
-	r := sweepRecord{Ended: time.Now(), Began: p.started, Numbers: p.numbers, Places: len(p.roots), Entries: p.entries,
-		Checks: p.round, Blind: len(p.blind), Skipped: len(p.skipped)}
-	for _, t := range p.tally {
-		r.Removed, r.Emptied, r.Stuck, r.TakenAway = r.Removed+t.removed, r.Emptied+t.emptied, r.Stuck+t.stuckN, r.TakenAway+t.takenAway
-	}
-	skipped := slices.Sorted(maps.Keys(p.skipped))
-	r.SkippedAt = skipped[:min(len(skipped), sweepRecordSkippedLimit)]
-	slog.Info("machine: a walk for files of released workspaces ended", "numbers", r.Numbers, "places", r.Places,
-		"entries", r.Entries, "checks", r.Checks, "removed", r.Removed, "emptied", r.Emptied, "takenAway", r.TakenAway, "stuck", r.Stuck,
-		"blind", r.Blind, "skipped", r.Skipped, "took", r.Ended.Sub(r.Began).Round(time.Second))
-	data, err := json.Marshal(r)
-	if err == nil {
-		if err = os.MkdirAll(p.layout.State(), 0o700); err == nil {
-			err = writePrivate(p.layout.sweepRecord(), append(data, '\n'))
-		}
-	}
-	if err != nil {
-		slog.Warn("machine: could not record the walk for files", "error", err)
-	}
-}
-
 // result is what the last walk that ended says of a number, if it says anything.
 func (s *fileSweeper) result(number int) (error, bool) {
 	if why, ok := s.waits[number]; ok {
@@ -409,39 +364,6 @@ func (p *sweepPass) run() {
 	}
 }
 
-func (l Layout) sweepTaken() string { return filepath.Join(l.State(), "sweep-taken.json") }
-
-// tidyTaken removes the folders earlier passes took away that are empty by now, and records those of
-// this pass, for the next one.
-func (p *sweepPass) tidyTaken() {
-	var earlier, kept []takenFolder
-	if data, err := os.ReadFile(p.layout.sweepTaken()); err == nil {
-		if err := json.Unmarshal(data, &earlier); err != nil {
-			slog.Warn("machine: could not read the folders taken away", "error", err)
-		}
-	}
-	seen := map[takenFolder]bool{}
-	for _, f := range slices.Concat(earlier, p.taken) {
-		if !seen[f] && !removeTakenAway(f) {
-			kept = append(kept, f)
-		}
-		seen[f] = true
-	}
-	var err error
-	if len(kept) == 0 {
-		if err = os.Remove(p.layout.sweepTaken()); errors.Is(err, os.ErrNotExist) {
-			err = nil
-		}
-	} else if data, marshalErr := json.Marshal(kept); marshalErr != nil {
-		err = marshalErr
-	} else if err = os.MkdirAll(p.layout.State(), 0o700); err == nil {
-		err = writePrivate(p.layout.sweepTaken(), data)
-	}
-	if err != nil {
-		slog.Warn("machine: could not record the folders taken away", "error", err)
-	}
-}
-
 func (p *sweepPass) add(walk *sweepWalk) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -510,86 +432,6 @@ func skippedBySweep() func(path string, st *unix.Stat_t) bool {
 	return func(path string, st *unix.Stat_t) bool {
 		return files[keyOf(st)] || slices.Contains(sweepSkipped, strings.TrimPrefix(path, dataVolume))
 	}
-}
-
-// protectedFromSweep says whether a folder the walk could not open is one macOS keeps from every
-// program that is not its own, root included (its system folders, data vaults and sandboxes), that no
-// chat's user can write in either. That holds when macOS does not even let root look at the folder,
-// which it does to every program without Apple's permission (no chat's user could make a file in any
-// of the 23 such folders of the test Mac, macOS 27.3), or when the folder's owner, group and mode keep
-// every chat's user out. The folders macOS keeps for a chat's user in /private/var/folders are the
-// exception: macOS's own programs write there as that user. Any other folder that keeps the walk out
-// makes the numbers wait, with the folder named.
-func protectedFromSweep(path string, st *unix.Stat_t, err error) bool {
-	switch {
-	case !errors.Is(err, syscall.EPERM):
-		return false
-	case st == nil || !chatsMay(st, 0o2):
-		return true
-	}
-	return inChatsTemp(path)
-}
-
-// protectedIn is protectedFromSweep for the chat folders under chats, and also leaves out a folder in
-// the Library of a chat's home that macOS keeps even from root, as Apple's developer tools make them
-// (vacate leaves them too, onlyGuardedLeft). Unlike the others, the chat's own user can write there,
-// so this holds only while nobody else can get to it: the folder, and each one from the chat's folder
-// down to it, is the chat's own and closed to everybody else. Otherwise the numbers wait, with the
-// folder named.
-func protectedIn(chats string) func(path string, st *unix.Stat_t, err error) bool {
-	return func(path string, st *unix.Stat_t, err error) bool {
-		return protectedFromSweep(path, st, err) || (errors.Is(err, syscall.EPERM) && st != nil && inClosedLibrary(chats, path, st))
-	}
-}
-
-// inClosedLibrary says whether path is a folder below chats/N/home/Library that, like every folder on
-// its way from chats/N, belongs to N's user and lets nobody else in.
-func inClosedLibrary(chats, path string, st *unix.Stat_t) bool {
-	sep := string(filepath.Separator)
-	rest, ok := strings.CutPrefix(strings.TrimPrefix(path, dataVolume), chats+sep)
-	parts := strings.Split(rest, sep)
-	if !ok || len(parts) < 4 || parts[1] != "home" || parts[2] != "Library" {
-		return false
-	}
-	number, err := strconv.Atoi(parts[0])
-	if err != nil || number < 0 || number >= accountLimit || strconv.Itoa(number) != parts[0] {
-		return false
-	}
-	owner := sweepUserOf(number)
-	closed := func(st *unix.Stat_t) bool { return isDir(st) && st.Uid == owner && uint32(st.Mode)&0o077 == 0 }
-	if !closed(st) {
-		return false
-	}
-	folder := strings.TrimSuffix(path, sep+rest)
-	for _, name := range parts[:len(parts)-1] {
-		folder = filepath.Join(folder, name)
-		var on unix.Stat_t
-		if unix.Lstat(folder, &on) != nil || !closed(&on) {
-			return false
-		}
-	}
-	return true
-}
-
-// chatsMay says whether a chat's user has the access in bits (0o2 write) to a folder, by its owner,
-// group and mode.
-func chatsMay(st *unix.Stat_t, bits uint16) bool {
-	return uint16(st.Mode)&bits != 0 || (isChatID(st.Uid) && uint16(st.Mode)&(bits<<6) != 0) ||
-		(isChatID(st.Gid) && uint16(st.Mode)&(bits<<3) != 0)
-}
-
-func isChatID(id uint32) bool { return id >= firstUserID && id <= firstUserID+accountLimit }
-
-// inChatsTemp says whether a path is below a folder that macOS keeps in /private/var/folders for a
-// chat's user.
-var inChatsTemp = func(path string) bool {
-	rest, ok := strings.CutPrefix(strings.TrimPrefix(path, dataVolume), "/private/var/folders/")
-	parts := strings.SplitN(rest, "/", 3)
-	if !ok || len(parts) < 3 {
-		return false
-	}
-	var st unix.Stat_t
-	return unix.Lstat(filepath.Join("/private/var/folders", parts[0], parts[1]), &st) == nil && isChatID(st.Uid)
 }
 
 // sweepShared walks the shared folders for what a user left before a new chat has its number: once,
