@@ -349,5 +349,13 @@ Still to do:
 - [ ] Staging turn on the final head (after #3377 is on main and merged in): a Claude chat on a fresh node, VM agent killed, capsule shown
   and cleared, a follow-up answered; #3366's "Agent state file modes" log line owner-only before and after
   the restart. Record, new MP4 for the final head, clean up, release staging.
-- [ ] PR body refresh, mark ready, CodeRabbit, report to the coordinator before merging.
+- [x] Codex review (two P2s, both real), fixed in 2601514af with tests proven red on revert:
+  - The continuation window counted when cut-off turns began, so a long turn cut off twice within a
+    minute could be continued for ever. The agent now records when each cut-off happened
+    (`rememberCutOff`), and SAM counts those (`continueCutOffTurn`).
+  - The repeated settling report always said `idle`. A message the restored agent took meanwhile was
+    then shown as idle. Each repeat now says what the agent is doing (`restartReportActivity`), and SAM
+    settles on a report that says `restored`, or on `idle`. New contract case `backDuringTurn`.
+- [x] Marked ready 14:18Z; CodeRabbit dispatched (run 52539612692).
+- [ ] PR body refresh, CodeRabbit outcome, report to the coordinator before merging.
 - [ ] Rootless Docker restart check, owed by whichever of #3338 and #3351 merges second (#3338 not on main yet).
