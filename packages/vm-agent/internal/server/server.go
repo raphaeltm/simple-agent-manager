@@ -91,9 +91,14 @@ type Server struct {
 	acpConfig              acp.GatewayConfig
 	sessionHostMu          sync.Mutex
 	sessionHosts           map[string]*acp.SessionHost
+	stoppingSessionHosts   map[*acp.SessionHost]string       // taken from sessionHosts, still stopping; see takeSessionHostsLocked
 	sessionRestores        map[string]*sessionRestoreAttempt // guarded by sessionHostMu
 	sessionCreations       map[string]chan struct{}          // guarded by sessionHostMu
-	rememberedSessionsMu   sync.Mutex                        // the files of session_restart_memory.go
+	rememberedSessionsMu   sync.Mutex                        // the files of session_restart_memory.go, and agentsEnding
+	agentsEnding           atomic.Bool                       // this agent is shutting down; set while holding rememberedSessionsMu
+	resumingSessions       map[string]bool                   // chats session_restart_resume.go is bringing back; sessionHostMu
+	restartBegan           atomic.Int64                      // Unix ms when this agent began to bring back the chats of the previous one
+	resumes                sync.WaitGroup                    // every return of a chat, until SAM is told how it went
 	sessionMcpServers      map[string][]acp.McpServerEntry   // hostKey → MCP servers for ACP injection
 	sessionProfileOvr      map[string]profileOverrides       // hostKey → model/permissionMode/effort overrides from agent profiles
 	sessionTaskCtx         map[string]taskCallbackContext    // hostKey → task callback ownership context
@@ -231,6 +236,7 @@ type WorkspaceRuntime struct {
 	ChatSessionID          string
 	EvictionGeneration     string // Durable fence for callbacks from a previous workspace run.
 	MetadataUnavailable    bool   // Refuse recovery when the durable eviction state could not be read.
+	PreviousAgents         bool   // An earlier run of this agent may have left coding agents in the container. workspaceMu; cleared only under the lifecycle lock.
 	TaskID                 string
 	GitUserName            string
 	GitUserEmail           string

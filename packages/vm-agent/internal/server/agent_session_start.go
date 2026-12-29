@@ -221,7 +221,7 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 			})
 			return
 		}
-		host.ConfigureAcpInteractions(body.AcpInteractions)
+		s.configureStartInteractions(host, workspaceID, sessionID, body.AcpInteractions)
 		observer := s.promptReceiptObserver(workspaceID, sessionID, body.DeliveryID)
 		go s.startAgentWithPromptObserved(host, workspaceID, sessionID, body.AgentType,
 			body.InitialPrompt, body.InjectedInstructions, body.MessageID, observer, startFingerprint)
@@ -233,13 +233,28 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 
 	// Start agent and send initial prompt in a background goroutine.
 	// The endpoint returns 202 immediately — the agent runs asynchronously.
-	host.ConfigureAcpInteractions(body.AcpInteractions)
+	s.configureStartInteractions(host, workspaceID, sessionID, body.AcpInteractions)
 	go s.startAgentWithPrompt(host, workspaceID, sessionID, body.AgentType, body.InitialPrompt, body.InjectedInstructions, startFingerprint)
 
 	writeJSON(w, http.StatusAccepted, map[string]interface{}{
 		"status":    "starting",
 		"sessionId": sessionID,
 	})
+}
+
+// configureStartInteractions gives the host the start's interaction settings, and keeps them for
+// every later host of the chat (a wake, a host made after a restart), so none of them gets older ones.
+func (s *Server) configureStartInteractions(host *acp.SessionHost, workspaceID, sessionID string, interactions acp.AcpInteractionRuntimeConfig) {
+	// One unit under sessionHostMu, so two overlapping starts cannot leave the host and the kept
+	// settings with different values. The host factory calls ConfigureAcpInteractions under the same
+	// lock, so the order is the existing one.
+	s.sessionHostMu.Lock()
+	defer s.sessionHostMu.Unlock()
+	host.ConfigureAcpInteractions(interactions)
+	if s.sessionManualInteractionConfig == nil {
+		s.sessionManualInteractionConfig = make(map[string]acp.AcpInteractionRuntimeConfig)
+	}
+	s.sessionManualInteractionConfig[workspaceID+":"+sessionID] = interactions
 }
 
 func buildInitialPromptParams(initialPrompt, injectedInstructions string) ([]byte, error) {
@@ -290,9 +305,17 @@ func (s *Server) startAgentWithPromptObserved(host *acp.SessionHost, workspaceID
 		slog.Info("Agent already running, skipping SelectAgent",
 			"workspace", workspaceID, "session", sessionID)
 	} else {
+		s.rememberTurnStarted(sessionID) // a restart from here on loses the first message as well
 		host.SelectAgent(ctx, agentType)
 
 		if host.Status() != acp.HostReady {
+			if s.agentsAreEnding() && s.isRemembered(sessionID) {
+				// The restart cut the start short; the next agent continues the first turn. A chat
+				// with no record (not kept, or not saved) ends with this agent, so it fails as before.
+				slog.Info("Agent start cut short by a restart", "workspace", workspaceID, "session", sessionID)
+				return
+			}
+			s.rememberTurnEnded(sessionID, false)
 			errMsg := "Agent failed to start for task-driven session"
 			slog.Error(errMsg, "workspace", workspaceID, "session", sessionID, "status", string(host.Status()))
 			s.appendNodeEvent(workspaceID, "error", "agent_session.start_failed", errMsg, map[string]interface{}{
