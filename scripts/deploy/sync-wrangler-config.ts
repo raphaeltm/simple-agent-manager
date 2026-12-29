@@ -34,6 +34,7 @@ import {
   reportEnvironmentVarOverrides,
 } from './environment-var-overrides.js';
 import { fakeAiUpstreamWorkerVars } from './fake-ai-upstream-plan.js';
+import { assertMcpRateWindowMatchesActivation } from './mcp-rate-window-guard.js';
 import { generateSetupToken } from './setup-token.js';
 import type {
   AIBinding,
@@ -763,6 +764,7 @@ export function generateApiWorkerEnv(
   };
 
   assertWorkerTextBindingLimit(envConfig);
+  assertMcpRateWindowMatchesActivation(envConfig.vars);
 
   return envConfig;
 }
