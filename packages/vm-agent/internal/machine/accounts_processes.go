@@ -19,9 +19,14 @@ type process struct {
 	started int64
 }
 
-// runsAs matches all three user IDs. launchd (1) and the kernel (0) are never a chat's.
+// runsAs matches all three user IDs. launchd (1) and the kernel (0) are never a chat's, nor is a
+// process whose real and saved IDs are root's: only root makes that, such as a daemon of the Mac that
+// borrows the user's ID for a while.
 func (p processInfo) runsAs(uid int) bool {
-	return !p.zombie && p.pid > 1 && (p.ruid == uid || p.euid == uid || p.svuid == uid)
+	if p.zombie || p.pid <= 1 || (p.ruid == 0 && p.svuid == 0) {
+		return false
+	}
+	return p.ruid == uid || p.euid == uid || p.svuid == uid
 }
 
 // stillTheSame says whether a process read again is the one that was listed: a process ID can be

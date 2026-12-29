@@ -32,9 +32,11 @@ const (
 	// killTimeout bounds kill: a user whose processes outlast it is not cleared, and its number is not
 	// given to another chat.
 	killTimeout = 20 * time.Second
-	// bootoutTimeout bounds launchd's stop of the user's jobs, before killTimeout starts.
+	// bootoutTimeout bounds each of launchd's two stops of the user's jobs.
 	bootoutTimeout = 5 * time.Second
 	killPause      = 100 * time.Millisecond
+	// emptyLooks is how many lists in a row must hold none of the user's processes.
+	emptyLooks = 3
 	// killAllTimeout bounds the user's own kill -1.
 	killAllTimeout = 2 * time.Second
 	shareTimeout   = 10 * time.Second
@@ -397,19 +399,30 @@ func trimLog(path string) {
 
 // kill ends everything the user runs: every process with its user ID as its real, effective or
 // saved one (processesOf). macOS has no control groups, and an agent's children can leave its process
-// group but not its user. launchd would start again what the user left with it. It takes at most
-// killTimeout, and says the user is gone only when two lists in a row hold none of its processes:
-// a process that forks and ends at once can be missing from one.
+// group but not its user. launchd would start again what the user left with it, so its jobs go first
+// and once more after the processes, when nothing of the user is left to register a new one. Each
+// round ends when emptyLooks lists in a row, a pause apart, hold none of the user's processes: a
+// process that forks and ends at once can be missing from one list, and fewer looks make that likelier.
+// It takes at most killTimeout, plus bootoutTimeout for each of launchd's stops.
 func (a accountLauncher) kill(ctx context.Context, number int) error {
 	id := firstUserID + number
-	// launchd may wait for a job that ignores the signal to stop, so this has a bound of its own and the
-	// loop below always gets its time.
-	stop, stopped := context.WithTimeout(ctx, bootoutTimeout)
-	_ = bootOut(stop, id)
-	stopped()
-	ctx, cancel := context.WithTimeout(ctx, killTimeout)
+	deadline, cancel := context.WithTimeout(ctx, killTimeout)
 	defer cancel()
-	for empty := 0; empty < 2; {
+	for range 2 {
+		// launchd may wait for a job that ignores the signal to stop, so this has a bound of its own.
+		stop, stopped := context.WithTimeout(ctx, bootoutTimeout)
+		_ = bootOut(stop, id)
+		stopped()
+		if err := a.endProcesses(deadline, number); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a accountLauncher) endProcesses(ctx context.Context, number int) error {
+	id := firstUserID + number
+	for empty := 0; empty < emptyLooks; {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("processes of %s may still run: %w", accountName(number), err)
 		}
@@ -422,11 +435,11 @@ func (a accountLauncher) kill(ctx context.Context, number int) error {
 		}
 		if len(found) == 0 {
 			empty++
-			continue
-		}
-		empty = 0
-		for _, p := range found {
-			_ = endProcess(id, p) // one that ended since is gone already
+		} else {
+			empty = 0
+			for _, p := range found {
+				_ = endProcess(id, p) // one that ended since is gone already
+			}
 		}
 		pause(ctx, killPause)
 	}

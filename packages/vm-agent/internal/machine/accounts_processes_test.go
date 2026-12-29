@@ -22,9 +22,10 @@ type onTheProcessList struct {
 
 func (p *onTheProcessList) use(t *testing.T) {
 	t.Helper()
-	wasList, wasEnd, wasAll := userProcesses, endProcess, endAllAs
-	t.Cleanup(func() { userProcesses, endProcess, endAllAs = wasList, wasEnd, wasAll })
+	wasList, wasEnd, wasAll, wasBootOut := userProcesses, endProcess, endAllAs, bootOut
+	t.Cleanup(func() { userProcesses, endProcess, endAllAs, bootOut = wasList, wasEnd, wasAll, wasBootOut })
 	endAllAs = func(context.Context, accountLauncher, int) {}
+	bootOut = func(context.Context, int) error { return nil }
 	userProcesses = func(uid int) ([]process, error) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
@@ -89,17 +90,19 @@ func TestKillSaysSoWhenAProcessOfTheUserStays(t *testing.T) {
 	}
 }
 
-func TestKillLooksTwiceBeforeItSaysTheUserIsGone(t *testing.T) {
+func TestKillStopsLaunchdAgainOnceTheProcessesAreGone(t *testing.T) {
 	procs := &onTheProcessList{running: map[int]int{}}
 	procs.use(t)
 	wasList := userProcesses
-	looks := 0
-	userProcesses = func(uid int) ([]process, error) { looks++; return wasList(uid) }
+	var steps []string
+	userProcesses = func(uid int) ([]process, error) { steps = append(steps, "look"); return wasList(uid) }
+	bootOut = func(context.Context, int) error { steps = append(steps, "bootout"); return nil }
 	if err := (accountLauncher{}).kill(t.Context(), 3); err != nil {
 		t.Fatal(err)
 	}
-	if looks != 2 {
-		t.Errorf("kill looked %d times at an empty list, want 2", looks)
+	round := append([]string{"bootout"}, slices.Repeat([]string{"look"}, emptyLooks)...)
+	if want := slices.Concat(round, round); !slices.Equal(steps, want) {
+		t.Errorf("kill did %v, want %v", steps, want)
 	}
 }
 
@@ -151,6 +154,8 @@ func TestAProcessOfTheUserIsOneWithItsIDInAnyPlace(t *testing.T) {
 		{"ended", processInfo{pid: 70, ruid: uid, euid: uid, svuid: uid, zombie: true}, false},
 		{"launchd", processInfo{pid: 1, ruid: uid, euid: uid, svuid: uid}, false},
 		{"the kernel", processInfo{pid: 0, ruid: uid, euid: uid, svuid: uid}, false},
+		{"a daemon of root that borrows the ID", processInfo{pid: 70, ruid: 0, euid: uid, svuid: 0}, false},
+		{"set-user-ID of the user, run by root", processInfo{pid: 70, ruid: 0, euid: uid, svuid: uid}, true},
 	} {
 		if got := c.p.runsAs(uid); got != c.want {
 			t.Errorf("%s: runsAs = %v", c.name, got)
@@ -161,13 +166,13 @@ func TestAProcessOfTheUserIsOneWithItsIDInAnyPlace(t *testing.T) {
 func TestOnlyTheListedProcessIsEnded(t *testing.T) {
 	const uid = 5203
 	listed := process{pid: 70, started: 1000}
-	if !stillTheSame(listed, processInfo{pid: 70, started: 1000, euid: uid}, uid) {
+	if !stillTheSame(listed, processInfo{pid: 70, started: 1000, ruid: 501, euid: uid}, uid) {
 		t.Error("the listed process is not ended")
 	}
-	if stillTheSame(listed, processInfo{pid: 70, started: 2000, euid: uid}, uid) {
+	if stillTheSame(listed, processInfo{pid: 70, started: 2000, ruid: 501, euid: uid}, uid) {
 		t.Error("a new process with the same ID is ended")
 	}
-	if stillTheSame(listed, processInfo{pid: 70, started: 1000, euid: 501}, uid) {
+	if stillTheSame(listed, processInfo{pid: 70, started: 1000, ruid: 501, euid: 501}, uid) {
 		t.Error("a process that no longer runs as the user is ended")
 	}
 }
