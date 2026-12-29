@@ -279,9 +279,11 @@ func TestCheckNamespaceFileRefusesWhatIsNotTheDockerUsersNetwork(t *testing.T) {
 // The owner check alone, on a namespace that is not the agent's own: a user namespace
 // created by another uid is refused.
 func TestNamespaceOwnedByAnotherUserIsRefused(t *testing.T) {
-	_, pid := startRootlessKitChild(t, `exec nsenter --net="$1" sleep 60`)
+	// The bound file exists before the child reports ready; the child's own
+	// /proc/<pid>/ns/net would not show the detached namespace until it had entered it.
+	h, pid := startRootlessKitChild(t, `exec sleep 60`)
 	open := func() *os.File {
-		f, err := os.Open("/proc/" + strconv.Itoa(pid) + "/ns/net")
+		f, err := os.Open("/proc/" + strconv.Itoa(pid) + "/root" + namespaceFile(t, h))
 		if err != nil {
 			t.Fatal(err)
 		}
