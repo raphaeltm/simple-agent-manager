@@ -401,6 +401,20 @@ export function processPromptDeliveryAlarm(
     const expired = hooks.transactionSync(() =>
       delivery.expireDuePromptDeliveries(sql, config, now, (id) => retiredIds.push(id))
     );
+    for (const id of retiredIds) {
+      const message = mailbox.getMessage(sql, id);
+      if (message)
+        hooks.broadcastEvent(
+          'mailbox.delivery_updated',
+          {
+            messageId: message.id,
+            promptMessageId: message.promptMessageId,
+            deliveryIntent: message.deliveryIntent,
+            deliveryState: message.deliveryState,
+          },
+          message.targetSessionId
+        );
+    }
     if (retiredIds.length > 0)
       hooks.waitUntil(syncInboxReplyDeliveryVisibility(sql, env, hooks.getProjectId(), retiredIds));
     if (expired.expiredWakeFailures.length > 0) {

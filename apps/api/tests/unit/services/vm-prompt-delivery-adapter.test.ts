@@ -1411,18 +1411,26 @@ describe('attachment delivery ordering', () => {
       mocks.sendPromptToAgentOnNode.mock.invocationCallOrder.at(-1)!
     );
   });
-  it('does not submit the prompt if the file transfer fails', async () => {
-    vi.clearAllMocks();
-    const env = envWithTarget();
-    env.R2 = { head: vi.fn().mockResolvedValue({ size: 4 }) } as unknown as R2Bucket;
-    const request = input(false);
-    request.claim.message.metadata = { attachments: [attachment] };
-    mocks.nodeAgentRequest.mockResolvedValue(promptProtocolCapabilities);
-    mocks.transferWorkspaceAttachments.mockRejectedValue(new Error('transfer unavailable'));
-    const result = await new DefaultVmPromptDeliveryAdapter(env).submit(request);
-    expect(result.kind).toBe('retry');
-    expect(mocks.sendPromptToAgentOnNode).not.toHaveBeenCalled();
-  });
+  it.each([false, true])(
+    'does not submit when file transfer fails (permanent=%s)',
+    async (permanent) => {
+      vi.clearAllMocks();
+      const env = envWithTarget();
+      env.R2 = { head: vi.fn().mockResolvedValue({ size: 4 }) } as unknown as R2Bucket;
+      const request = input(false);
+      request.claim.message.metadata = { attachments: [attachment] };
+      mocks.nodeAgentRequest.mockResolvedValue(promptProtocolCapabilities);
+      mocks.transferWorkspaceAttachments.mockRejectedValue(
+        Object.assign(new Error('transfer unavailable'), { permanent })
+      );
+      const result = await new DefaultVmPromptDeliveryAdapter(env).submit(request);
+      expect(result).toMatchObject({
+        kind: permanent ? 'failed' : 'retry',
+        reason: 'attachment_transfer',
+      });
+      expect(mocks.sendPromptToAgentOnNode).not.toHaveBeenCalled();
+    }
+  );
   it('rejects attachments from a sender other than the workspace owner', async () => {
     vi.clearAllMocks();
     const request = input(false);

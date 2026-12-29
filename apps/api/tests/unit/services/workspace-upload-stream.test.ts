@@ -83,13 +83,16 @@ function upload(
 describe('streamed workspace multipart upload', () => {
   it('lets a slow progressing source finish within the transfer budget', async () => {
     let pulled = 0;
-    const source = new ReadableStream<Uint8Array>({
-      async pull(controller) {
-        await new Promise((resolve) => setTimeout(resolve, 5));
-        if (pulled++ === 6) controller.close();
-        else controller.enqueue(new Uint8Array(64 * 1024).fill(7));
+    const source = new ReadableStream<Uint8Array>(
+      {
+        async pull(controller) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          if (pulled++ === 6) controller.close();
+          else controller.enqueue(new Uint8Array(64 * 1024).fill(7));
+        },
       },
-    }, { highWaterMark: 0 });
+      { highWaterMark: 0 }
+    );
     let bytes = 0;
     await sendWorkspaceMultipart(source, 'slow.bin', '.private', 1000, async (body) => {
       expect(pulled).toBe(0);
@@ -105,13 +108,17 @@ describe('streamed workspace multipart upload', () => {
   });
 
   it.each(['rejection', 'cancellation', 'deadline'])(
-    'cancels the R2 source after %s, including a stalled read', async (kind) => {
+    'cancels the R2 source after %s, including a stalled read',
+    async (kind) => {
       vi.useFakeTimers();
       const cancel = vi.fn();
-      const source = new ReadableStream<Uint8Array>({
-        pull: () => new Promise<void>(() => {}),
-        cancel,
-      }, { highWaterMark: 0 });
+      const source = new ReadableStream<Uint8Array>(
+        {
+          pull: () => new Promise<void>(() => {}),
+          cancel,
+        },
+        { highWaterMark: 0 }
+      );
       const operation = sendWorkspaceMultipart(source, 'file.bin', '.private', 10, async (body) => {
         if (kind === 'rejection') throw new Error('receiver unavailable');
         if (kind === 'cancellation') {
@@ -123,7 +130,9 @@ describe('streamed workspace multipart upload', () => {
         void reader.read().catch(() => undefined); // stalled R2 read
         return new Response(null);
       });
-      const rejected = expect(operation).rejects.toThrow(kind === 'deadline' ? 'timed out' : 'receiver');
+      const rejected = expect(operation).rejects.toThrow(
+        kind === 'deadline' ? 'timed out' : 'receiver'
+      );
       try {
         await vi.advanceTimersByTimeAsync(11);
         await rejected;

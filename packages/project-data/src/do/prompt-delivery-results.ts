@@ -31,7 +31,7 @@ export type PromptDeliveryResult =
   | SteerDeliveryResult
   | {
       kind: 'retry';
-      reason: 'busy' | 'not_ready' | 'receipt_not_found';
+      reason: 'busy' | 'not_ready' | 'receipt_not_found' | 'attachment_transfer';
       error: string;
       runtimeIdentity: string | null;
       capabilities: VmPromptDeliveryCapabilities | null;
@@ -44,6 +44,7 @@ export type PromptDeliveryResult =
         | 'wake_refused'
         | 'unsupported_capability'
         | 'delivery_conflict'
+        | 'attachment_transfer'
         // The human sender is no longer the session owner or an active grantee.
         | 'sender_unauthorized';
       error: string;
@@ -163,7 +164,10 @@ export function applyPromptDeliveryResult(
     // retain the capped attempt ordinal for backoff, while the delivery TTL
     // remains the hard bound. Rows stranded at the cap without an applied
     // result are still failed by expireDuePromptDeliveries above.
-    const retryAttemptOrdinal = Math.max(0, config.maxAttempts - 1);
+    const retryAttemptOrdinal =
+      result.reason === 'attachment_transfer'
+        ? config.maxAttempts
+        : Math.max(0, config.maxAttempts - 1);
     return (
       sql.exec(
         `UPDATE session_inbox

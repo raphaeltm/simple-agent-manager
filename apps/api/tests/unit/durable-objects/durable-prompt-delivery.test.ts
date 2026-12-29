@@ -15,6 +15,7 @@ import {
   acceptPromptDelivery,
   applyPromptDeliveryResult,
   claimDuePromptDeliveries,
+  computePromptDeliveryAlarmTime,
   expireDuePromptDeliveries,
   markPromptDeliverySubmitting,
   nudgePromptDeliveriesForTarget,
@@ -973,7 +974,7 @@ describe('ProjectData durable prompt delivery', () => {
 
     const [reconciliation] = claimDuePromptDeliveries(sql, config, 20_000);
     expect(reconciliation?.mode).toBe('reconcile');
-    expect(reconciliation?.message.deliveryAttempts).toBe(1);
+    expect(reconciliation?.message.deliveryAttempts).toBe(2);
     expect(claimDuePromptDeliveries(sql, config, 20_000)).toHaveLength(0);
   });
 
@@ -982,7 +983,7 @@ describe('ProjectData durable prompt delivery', () => {
     const original = claimDuePromptDeliveries(sql, config, 10_000)[0]!;
     const replacement = claimDuePromptDeliveries(sql, config, 20_000)[0]!;
     expect(replacement.mode).toBe('submit');
-    expect(replacement.message.deliveryAttempts).toBe(1);
+    expect(replacement.message.deliveryAttempts).toBe(2);
     expect(replacement.attemptId).not.toBe(original.attemptId);
     expect(markPromptDeliverySubmitting(sql, original, capabilities)).toBe(false);
     expect(markPromptDeliverySubmitting(sql, replacement, capabilities)).toBe(true);
@@ -1221,6 +1222,20 @@ describe('ProjectData durable prompt delivery', () => {
     expect(claimDuePromptDeliveries(sql, config, 10_100)).toHaveLength(0);
   });
 
+  it('gives a live attachment its transfer budget before reclaim, including a configured override', () => {
+    acceptPromptDelivery(sql, {}, {
+      deliveryId: 'large-file', targetSessionId: 'chat-1', displayContent: 'Read the synthetic file',
+      senderType: 'human', senderId: 'user-1', sourceKind: 'user_followup', ttlMs: 300_000,
+      metadata: { attachments: [{ uploadId: 'synthetic', filename: 'synthetic.bin', size: 50 * 1024 * 1024, contentType: 'application/octet-stream' }] },
+    }, Date.now());
+    const attachmentConfig = { ...config, attachmentTransferTimeoutMs: 90_000 };
+    claimDuePromptDeliveries(sql, attachmentConfig, Date.now());
+    // 90s file transfer + 5s target preparation; a 10s receipt probe must not reclaim it.
+    expect(computePromptDeliveryAlarmTime(sql, attachmentConfig, Date.now())).toBe(105_000);
+    expect(claimDuePromptDeliveries(sql, attachmentConfig, 104_999)).toEqual([]);
+    expect(claimDuePromptDeliveries(sql, attachmentConfig, 105_000)[0]?.message.deliveryAttempts).toBe(2);
+  });
+
   it('raises a visible wake failure when the real alarm expires a sleeping wake delivery', async () => {
     sql.exec(
       "UPDATE chat_sessions SET status = 'sleeping', task_id = 'task-1' WHERE id = 'chat-1'"
@@ -1279,6 +1294,53 @@ describe('ProjectData durable prompt delivery', () => {
     );
     expect(alarmHooks.scheduleSummarySync).toHaveBeenCalled();
   });
+
+  it.each([false, true])(
+    'the real alarm broadcasts an exhausted no-result claim once (possibleSend=%s)',
+    async (possibleSend) => {
+      const accepted = accept();
+      let claim = claimDuePromptDeliveries(sql, config, Date.now())[0]!;
+      if (possibleSend) expect(markPromptDeliverySubmitting(sql, claim, capabilities)).toBe(true);
+      for (let attempt = 2; attempt <= config.maxAttempts; attempt++) {
+        vi.setSystemTime(10_000 + config.receiptTimeoutMs * (attempt - 1));
+        claim = claimDuePromptDeliveries(sql, config, Date.now())[0]!;
+      }
+      const waitUntil = vi.fn((promise: Promise<unknown>) => void promise.catch(() => undefined));
+      const broadcastEvent = vi.fn();
+      const alarmHooks = {
+        getProjectId: () => 'project-1',
+        transactionSync: <T>(callback: () => T) => callback(),
+        waitUntil,
+        recalculateAlarm: vi.fn(async () => {}),
+        scheduleSummarySync: vi.fn(),
+        broadcastEvent,
+        armIdleCleanup: vi.fn(),
+        nudgeDeliveries: vi.fn(() => 0),
+      };
+      const alarmEnv = {
+        PROMPT_DELIVERY_MAX_ATTEMPTS: String(config.maxAttempts),
+        PROMPT_DELIVERY_RECEIPT_TIMEOUT_MS: String(config.receiptTimeoutMs),
+      };
+      vi.setSystemTime(10_000 + config.receiptTimeoutMs * config.maxAttempts);
+      processPromptDeliveryAlarm(sql, alarmEnv, alarmHooks);
+      await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+      expect(broadcastEvent).toHaveBeenCalledExactlyOnceWith(
+        'mailbox.delivery_updated',
+        expect.objectContaining({
+          promptMessageId: accepted.transcriptMessageId,
+          deliveryState: possibleSend ? 'ambiguous' : 'failed',
+        }),
+        'chat-1'
+      );
+      expect(mailbox.getMessage(sql, 'delivery-1')?.deliveryAttempts).toBe(config.maxAttempts);
+      broadcastEvent.mockClear();
+      processPromptDeliveryAlarm(sql, alarmEnv, alarmHooks);
+      expect(broadcastEvent).not.toHaveBeenCalled();
+      expect(claimDuePromptDeliveries(sql, config)).toEqual([]);
+      accept('next-message');
+      expect(claimDuePromptDeliveries(sql, config)[0]?.message.id).toBe('next-message');
+    }
+  );
 
   it('keeps durable delivery states out of the legacy mailbox expiry sweep', () => {
     accept('durable-expired', 100, 'agent_mailbox');

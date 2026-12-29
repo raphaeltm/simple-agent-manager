@@ -1,8 +1,8 @@
 /** Real prompt route -> durable runner -> production adapter -> R2 -> streamed VM HTTP. */
-import { buildVmPromptDeliveryCapabilitiesPath } from '@simple-agent-manager/shared';
 import { resolveDurableExecutionConfig } from '@simple-agent-manager/project-data/internal/do/durable-execution-config';
 import { claimDuePromptDeliveries } from '@simple-agent-manager/project-data/internal/do/prompt-delivery';
 import { runPromptDeliveryClaim } from '@simple-agent-manager/project-data/internal/do/prompt-delivery-runner';
+import { buildVmPromptDeliveryCapabilitiesPath } from '@simple-agent-manager/shared';
 import { env, runInDurableObject } from 'cloudflare:test';
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -79,6 +79,10 @@ describe('large chat attachments through durable delivery', () => {
         let maxChunk = 0;
         let first = '';
         let tail = '';
+        let header = new Uint8Array(0);
+        let payloadStarted = false;
+        let payloadBytes = 0;
+        let footer = '';
         const reader = request.body!.getReader();
         for (;;) {
           const next = await reader.read();
@@ -88,7 +92,33 @@ describe('large chat attachments through durable delivery', () => {
           if (first.length < 1024)
             first += new TextDecoder().decode(next.value.subarray(0, 1024 - first.length));
           tail = new TextDecoder().decode(next.value.slice(-128));
+          let data = next.value;
+          if (!payloadStarted) {
+            const combined = new Uint8Array(header.byteLength + data.byteLength);
+            combined.set(header);
+            combined.set(data, header.byteLength);
+            expect(combined.byteLength).toBeLessThanOrEqual(128 * 1024);
+            const text = new TextDecoder().decode(combined);
+            const filenameAt = text.indexOf('filename="synthetic.bin"');
+            const end = filenameAt < 0 ? -1 : text.indexOf('\r\n\r\n', filenameAt);
+            if (end < 0) {
+              header = combined;
+              continue;
+            }
+            data = combined.subarray(new TextEncoder().encode(text.slice(0, end + 4)).byteLength);
+            payloadStarted = true;
+            header = new Uint8Array(0);
+          }
+          const count = Math.min(FILE_BYTES - payloadBytes, data.byteLength);
+          // Verify every synthetic payload byte without materializing the file or a parser part.
+          expect(data.subarray(0, count).every((byte) => byte === 7)).toBe(true);
+          payloadBytes += count;
+          expect(footer.length + data.byteLength - count).toBeLessThan(2048);
+          footer += new TextDecoder().decode(data.subarray(count));
         }
+        expect(payloadBytes).toBe(FILE_BYTES);
+        const boundary = request.headers.get('Content-Type')!.split('boundary=')[1];
+        expect(footer).toMatch(new RegExp(`^\\r\\n--${boundary}--(?:\\r\\n)?$`));
         uploads.push({ bytes, maxChunk, first, tail });
         return Response.json({ ok: true });
       }

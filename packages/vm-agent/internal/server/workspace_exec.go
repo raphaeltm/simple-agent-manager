@@ -21,11 +21,11 @@ func (s *Server) isStandaloneWorkspaceExec() bool {
 // workspace.
 var standaloneWorkspaceCommands = map[string]bool{
 	"cat": true, "cp": true, "find": true, "git": true, "id": true, "mkdir": true, "printenv": true,
-	"pwd": true, "realpath": true, "stat": true, "rm": true, "tar": true, "tee": true,
+	"pwd": true, "realpath": true, "stat": true, "rm": true, "mv": true, "tar": true, "tee": true,
 }
 
 // macCommandsInBin are the ones of them that a Mac has in /bin. Linux images have all in /usr/bin.
-var macCommandsInBin = map[string]bool{"cat": true, "cp": true, "mkdir": true, "pwd": true, "realpath": true, "rm": true}
+var macCommandsInBin = map[string]bool{"cat": true, "cp": true, "mkdir": true, "pwd": true, "realpath": true, "rm": true, "mv": true}
 
 // standaloneWorkspaceCommandPath never consults PATH: the workspace can write to directories on it.
 func standaloneWorkspaceCommandPath(system, command string) (string, error) {

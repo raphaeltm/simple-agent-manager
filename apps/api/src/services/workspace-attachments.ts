@@ -60,8 +60,13 @@ export async function transferWorkspaceAttachments(input: {
           void response.body?.cancel().catch(() => undefined);
           throw Object.assign(
             new Error(`Attachment transfer failed for ${attachment.filename}: ${response.status}`),
-            // A deadline or throttled receiver can succeed on the next bounded attempt.
-            { permanent: response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429 }
+            // Deadlines, lifecycle conflicts and throttling can succeed on a bounded retry.
+            {
+              permanent:
+                response.status >= 400 &&
+                response.status < 500 &&
+                ![408, 409, 429].includes(response.status),
+            }
           );
         }
         return response;

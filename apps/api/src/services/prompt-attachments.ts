@@ -1,11 +1,47 @@
+import { recordInitialAttachmentDelivery } from '@simple-agent-manager/project-data';
 import * as v from 'valibot';
 
 import type { PromptDeliveryClaim } from '../durable-objects/project-data/prompt-delivery';
 import type { Env } from '../env';
+import { log } from '../lib/logger';
 import { TaskAttachmentSchema } from '../schemas/tasks';
 import { validateAttachments } from './attachment-upload';
 import type { VmPromptDeliveryTarget } from './vm-prompt-delivery-target';
 import { transferWorkspaceAttachments } from './workspace-attachments';
+
+/** Both initial-prompt orchestrators use the same transfer and message-level feedback. */
+export async function transferInitialPromptAttachments(
+  input: Parameters<typeof transferWorkspaceAttachments>[0] & {
+    projectId: string;
+    chatSessionId: string | null;
+  }
+): Promise<void> {
+  if (input.attachments.length === 0) return;
+  const record = async (state: 'failed' | 'queued') => {
+    if (!input.chatSessionId) return;
+    try {
+      await recordInitialAttachmentDelivery(
+        input.env,
+        input.projectId,
+        input.chatSessionId,
+        input.workspaceId,
+        state
+      );
+    } catch {
+      // Feedback cannot turn a successful upload whose source was cleaned into a failed startup,
+      // or replace the original transport error. The task/session also records startup failure.
+      log.warn('attachment.initial_delivery_feedback_failed', { deliveryState: state });
+    }
+  };
+  try {
+    await transferWorkspaceAttachments(input);
+  } catch (error) {
+    await record('failed');
+    throw error;
+  }
+  // A TaskRunner retry that succeeds clears its earlier file-transfer failure.
+  await record('queued');
+}
 
 /**
  * Whose uploads a prompt's attachments are: the sender's, who must be the target workspace's
@@ -29,7 +65,8 @@ export async function transferPromptAttachments(
   target: VmPromptDeliveryTarget,
   beforeTransfer: () => Promise<void>
 ): Promise<void> {
-  if (claim.message.sourceKind !== 'user_followup' && claim.message.sourceKind !== 'inbox_reply') return;
+  if (claim.message.sourceKind !== 'user_followup' && claim.message.sourceKind !== 'inbox_reply')
+    return;
   const raw = claim.message.metadata?.attachments;
   if (raw === undefined) return;
   const attachments = v.parse(v.array(TaskAttachmentSchema), raw);

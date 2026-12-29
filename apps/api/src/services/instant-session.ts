@@ -27,6 +27,7 @@ import {
 } from './node-agent';
 import { createNodeRecord } from './nodes';
 import * as projectDataService from './project-data';
+import { transferInitialPromptAttachments } from './prompt-attachments';
 import { transitionTaskToTerminal } from './task-terminal-transition';
 import { truncateTitle } from './task-title';
 import {
@@ -37,7 +38,6 @@ import {
   requireVmAgentContainer,
   runContainerPhase,
 } from './vm-agent-container';
-import { transferWorkspaceAttachments } from './workspace-attachments';
 import { ensureWorkspaceBranchOnRemote, logWorkspaceBranchResult } from './workspace-branch';
 import { resolveWorkspaceGitSource } from './workspace-git-source';
 import { finalizeWorkspaceLifecycleClosure } from './workspace-lifecycle-finalizer';
@@ -520,8 +520,10 @@ export async function continueInstantSessionLaunch(
     );
     const workspaceCreateDurationMs = Date.now() - workspaceCreateStart;
 
-    await transferWorkspaceAttachments({
+    await transferInitialPromptAttachments({
       env,
+      projectId: input.project.id,
+      chatSessionId,
       userId: input.userId,
       nodeId,
       workspaceId,

@@ -80,12 +80,24 @@ describe('runtime-aware workspace attachments', () => {
     });
     expect(remove).not.toHaveBeenCalled();
   });
-  it.each([408, 429, 503])('retains a bounded retry for receiver status %s', async (status) => {
-    const { env, remove } = fixture();
-    mocks.fetchNodeAgent.mockResolvedValue(new Response('private diagnostics', { status }));
-    await expect(transferWorkspaceAttachments({
-      env, userId: 'owner', nodeId: 'node', workspaceId: 'workspace', attachments: [attachment],
-    })).rejects.toMatchObject({ permanent: false, message: `Attachment transfer failed for debug.txt: ${status}` });
-    expect(remove).not.toHaveBeenCalled();
-  });
+  it.each([408, 409, 429, 503])(
+    'retains a bounded retry for receiver status %s',
+    async (status) => {
+      const { env, remove } = fixture();
+      mocks.fetchNodeAgent.mockResolvedValue(new Response('private diagnostics', { status }));
+      await expect(
+        transferWorkspaceAttachments({
+          env,
+          userId: 'owner',
+          nodeId: 'node',
+          workspaceId: 'workspace',
+          attachments: [attachment],
+        })
+      ).rejects.toMatchObject({
+        permanent: false,
+        message: `Attachment transfer failed for debug.txt: ${status}`,
+      });
+      expect(remove).not.toHaveBeenCalled();
+    }
+  );
 });

@@ -14,6 +14,11 @@ import { ulid } from '@simple-agent-manager/worker-core';
 import type { DurableExecutionConfig } from './durable-execution-config';
 import * as mailbox from './mailbox';
 import * as messages from './messages';
+import {
+  PROMPT_DELIVERY_LEASE_DEADLINE_SQL,
+  promptPreparationLeaseMs,
+} from './prompt-delivery-lease';
+import { labelPromptDeliveryStateOnTranscript } from './prompt-delivery-transcript';
 import { parseMailboxMessageRow } from './row-schemas';
 import { promptDeliveryToolMetadata } from './sam-notice-metadata';
 import type { Env } from './types';
@@ -185,13 +190,36 @@ export function expireDuePromptDeliveries(
       config.maxAttempts
     )
     .toArray();
-  if (expired.length + failed.length > 0) {
+  // Only preparation proves no prompt could have started. A possible-send claim exhausts
+  // as ambiguous: never claim failure or blindly replay a prompt whose receipt is unknown.
+  const abandoned = sql
+    .exec(
+      `UPDATE session_inbox SET delivery_state = CASE WHEN prompt_delivery_phase = 'preparing' THEN 'failed' ELSE 'ambiguous' END,
+       terminal_reason = 'max_attempts_exceeded',
+       last_error = CASE WHEN prompt_delivery_phase = 'preparing'
+         THEN 'File or prompt preparation ended without recording a result'
+         ELSE 'Prompt receipt could not be confirmed after maximum attempts' END,
+       next_attempt_at = NULL
+     WHERE delivery_state = 'delivering'
+       AND delivery_attempts >= ? AND attempt_started_at IS NOT NULL
+       AND ${PROMPT_DELIVERY_LEASE_DEADLINE_SQL} <= ? RETURNING id, delivery_state`,
+      config.maxAttempts,
+      config.receiptTimeoutMs,
+      now
+    )
+    .toArray();
+  failed.push(...abandoned.filter((row) => row.delivery_state === 'failed'));
+  const ambiguous = abandoned.filter((row) => row.delivery_state === 'ambiguous');
+  if (expired.length + failed.length + ambiguous.length > 0) {
     sql.exec(`DELETE FROM prompt_delivery_target_backoff
       WHERE NOT EXISTS (SELECT 1 FROM session_inbox INDEXED BY idx_inbox_active_target_head
         WHERE target_session_id = prompt_delivery_target_backoff.target_session_id
           AND delivery_state IN ('queued', 'retry_wait', 'delivering'))`);
   }
-  for (const row of [...expired, ...failed]) onRetired?.(String(row.id));
+  for (const row of [...expired, ...failed, ...ambiguous]) {
+    labelPromptDeliveryStateOnTranscript(sql, String(row.id));
+    onRetired?.(String(row.id));
+  }
   return { expired: expired.length, failed: failed.length, expiredWakeFailures };
 }
 
@@ -300,7 +328,7 @@ const CLAIM_DUE_PROMPT_DELIVERIES_SQL = `SELECT * FROM (
   UNION ALL
   SELECT inbox.*, inbox.rowid AS queue_order FROM session_inbox inbox
     WHERE delivery_state = 'delivering'
-      AND attempt_started_at IS NOT NULL AND attempt_started_at <= ?
+      AND attempt_started_at IS NOT NULL AND ${PROMPT_DELIVERY_LEASE_DEADLINE_SQL} <= ?
 ) ORDER BY ${deliveryPrioritySql('')} DESC, created_at, queue_order LIMIT ?`;
 
 const PROMPT_DELIVERY_ALARM_SQL = `SELECT MIN(due_at) AS due_at FROM (
@@ -308,7 +336,7 @@ const PROMPT_DELIVERY_ALARM_SQL = `SELECT MIN(due_at) AS due_at FROM (
     FROM session_inbox inbox INDEXED BY idx_inbox_pending_due
     WHERE delivery_state IN ('queued', 'retry_wait') AND ${noEarlierDeliverySql()}
   UNION ALL
-  SELECT MIN(attempt_started_at) + ? AS due_at FROM session_inbox
+  SELECT MIN(${PROMPT_DELIVERY_LEASE_DEADLINE_SQL}) AS due_at FROM session_inbox
     WHERE delivery_state = 'delivering' AND attempt_started_at IS NOT NULL
   UNION ALL
   SELECT MIN(expires_at) AS due_at FROM session_inbox INDEXED BY idx_inbox_active_expiry
@@ -322,14 +350,14 @@ export function claimDuePromptDeliveries(
   now = Date.now()
 ): PromptDeliveryClaim[] {
   expireDuePromptDeliveries(sql, config, now);
-  const staleBefore = now - config.receiptTimeoutMs;
   const rows = sql
     .exec(
       CLAIM_DUE_PROMPT_DELIVERIES_SQL,
       now,
       config.maxAttempts,
       now,
-      staleBefore,
+      config.receiptTimeoutMs,
+      now,
       config.maxCandidatesPerAlarm
     )
     .toArray();
@@ -357,6 +385,9 @@ export function claimDuePromptDeliveries(
     const mode: DeliveryClaimMode =
       wasDelivering && row.prompt_delivery_phase !== 'preparing' ? 'reconcile' : 'submit';
     const attemptId = ulid();
+    const leaseUntil =
+      now +
+      (mode === 'submit' ? promptPreparationLeaseMs(message, config) : config.receiptTimeoutMs);
     const result = !wasDelivering
       ? sql.exec(
           `UPDATE session_inbox
@@ -366,6 +397,7 @@ export function claimDuePromptDeliveries(
                delivery_attempts = delivery_attempts + 1,
                attempt_id = ?,
                attempt_started_at = ?,
+               next_attempt_at = ?,
                last_delivery_at = ?,
                last_error = NULL
            WHERE id = ?
@@ -373,20 +405,24 @@ export function claimDuePromptDeliveries(
              AND COALESCE(next_attempt_at, created_at) <= ?`,
           attemptId,
           now,
+          leaseUntil,
           now,
           message.id,
           now
         )
       : sql.exec(
           `UPDATE session_inbox
-           SET attempt_id = ?, attempt_started_at = ?
+           SET attempt_id = ?, attempt_started_at = ?, next_attempt_at = ?,
+               delivery_attempts = delivery_attempts + 1
            WHERE id = ?
              AND delivery_state = 'delivering'
-             AND attempt_started_at <= ?`,
+             AND ${PROMPT_DELIVERY_LEASE_DEADLINE_SQL} <= ?`,
           attemptId,
           now,
+          leaseUntil,
           message.id,
-          staleBefore
+          config.receiptTimeoutMs,
+          now
         );
     if (result.rowsWritten === 0) continue;
     const claimed = mailbox.getMessage(sql, message.id);
@@ -441,18 +477,21 @@ export function promptDeliveryClaimSubmissionCheckpoint(
 export function markPromptDeliverySubmitting(
   sql: SqlStorage,
   claim: PromptDeliveryClaim,
-  capabilities: VmPromptDeliveryCapabilities
+  capabilities: VmPromptDeliveryCapabilities,
+  receiptDeadlineAt?: number
 ): boolean {
   return (
     sql.exec(
       `UPDATE session_inbox
      SET prompt_delivery_phase = 'submitting', runtime_identity = ?,
-         adapter_protocol_version = ?, receipt_supported = ?
+         adapter_protocol_version = ?, receipt_supported = ?,
+         next_attempt_at = COALESCE(?, next_attempt_at)
      WHERE id = ? AND delivery_state = 'delivering' AND attempt_id = ?
        AND prompt_delivery_phase = 'preparing'`,
       capabilities.runtimeIdentity,
       capabilities.protocolVersion,
       capabilities.promptReceipts.supported ? 1 : 0,
+      receiptDeadlineAt ?? null,
       claim.message.id,
       claim.attemptId
     ).rowsWritten > 0

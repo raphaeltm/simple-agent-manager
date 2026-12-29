@@ -72,7 +72,8 @@ function multipartBody(
           }
           if (segments[0] === null) {
             try {
-              const next = await source!.read();
+              if (!source) throw new Error('Workspace upload source is missing');
+              const next = await source.read();
               if (terminated) return;
               if (next.done) segments.shift();
               else segments.unshift(next.value);
@@ -83,7 +84,8 @@ function multipartBody(
             }
             continue;
           }
-          const segment = segments[0]!;
+          const segment = segments[0];
+          if (!segment) throw new Error('Workspace upload segment is missing');
           const end = Math.min(offset + 64 * 1024, segment.byteLength);
           // The byte stream transfers this bounded COPY to its consumer. Never detach or
           // reuse consumer-owned chunks; opaque container RPCs may retain them after timeout.

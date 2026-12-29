@@ -185,8 +185,14 @@ export class DefaultVmPromptDeliveryAdapter implements VmPromptDeliveryAdapter {
     } catch (error) {
       if (error instanceof PromptDeliveryGuardError) return error.result;
       return {
-        kind: 'retry',
-        reason: 'not_ready',
+        kind:
+          error !== null &&
+          typeof error === 'object' &&
+          'permanent' in error &&
+          error.permanent === true
+            ? 'failed'
+            : 'retry',
+        reason: 'attachment_transfer',
         error: `Attachment transfer failed: ${errorMessage(error)}`,
         runtimeIdentity: target.runtimeIdentity,
         capabilities,
