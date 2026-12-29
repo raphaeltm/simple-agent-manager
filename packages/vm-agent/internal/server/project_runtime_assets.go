@@ -23,14 +23,18 @@ type projectRuntimeFilePayload struct {
 }
 
 type projectRuntimeAssetsPayload struct {
-	WorkspaceID string                        `json:"workspaceId"`
-	EnvVars     []projectRuntimeEnvVarPayload `json:"envVars"`
-	Files       []projectRuntimeFilePayload   `json:"files"`
+	NetworkAudit        bool                          `json:"networkAudit"`
+	NetworkAuditMaxRows int                           `json:"networkAuditMaxRows"`
+	WorkspaceID         string                        `json:"workspaceId"`
+	EnvVars             []projectRuntimeEnvVarPayload `json:"envVars"`
+	Files               []projectRuntimeFilePayload   `json:"files"`
 }
 
 type projectRuntimeAssets struct {
-	EnvVars []bootstrap.ProjectRuntimeEnvVar
-	Files   []bootstrap.ProjectRuntimeFile
+	NetworkAudit        bool
+	NetworkAuditMaxRows int
+	EnvVars             []bootstrap.ProjectRuntimeEnvVar
+	Files               []bootstrap.ProjectRuntimeFile
 }
 
 func (s *Server) fetchProjectRuntimeAssetsForWorkspace(
@@ -87,8 +91,10 @@ func (s *Server) fetchProjectRuntimeAssetsForWorkspace(
 	}
 
 	return projectRuntimeAssets{
-		EnvVars: envVars,
-		Files:   files,
+		NetworkAudit:        payload.NetworkAudit,
+		NetworkAuditMaxRows: payload.NetworkAuditMaxRows,
+		EnvVars:             envVars,
+		Files:               files,
 	}, nil
 }
 
@@ -115,6 +121,9 @@ func (s *Server) runtimeAssetsProviderForWorkspaceSession(workspaceID, sessionID
 				IsSecret: item.IsSecret,
 			})
 		}
-		return acp.RuntimeAssets{EnvVars: envVars, Files: files}, nil
+		return acp.RuntimeAssets{
+			EnvVars: envVars, Files: files,
+			NetworkAudit: assets.NetworkAudit, NetworkAuditMaxRows: assets.NetworkAuditMaxRows,
+		}, nil
 	}
 }

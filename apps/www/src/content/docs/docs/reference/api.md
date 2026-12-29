@@ -87,7 +87,7 @@ The read-only `ops_*` tools (`ops_find_anomalies`, `ops_list_nodes`, `ops_get_no
 
 Project eventing uses a pull loop over the canonical ProjectData `project_event_*` tables. Agents create a short-lived subscription with `create_project_event_subscription`, using v1 exact/set filters for `source`, `eventType`, `subjectType`, `subjectId`, and `severity`; recover existing subscriptions with `list_project_event_subscriptions`; inspect or cancel with `get_project_event_subscription` and `cancel_project_event_subscription`. Project, task, session, workspace, owner, and agent identity come from the verified MCP token, not tool arguments.
 
-`dispatch_task` accepts modern VM workload input through `resourceRequirements` with optional `minVcpu`, `minMemoryGb`, `minDiskGb`, and `exclusiveNode`. Known numeric fields must be finite and non-negative; `exclusiveNode: false` is preserved. Deprecated `vmSize` remains accepted as a legacy compatibility hint and is not expanded into hardware by the client or MCP handler.
+`dispatch_task` accepts `resourceRequirements` with optional `minVcpu`, `minMemoryGb`, `minDiskGb`, `exclusiveNode` and `requiredOs`. Omit `requiredOs` to inherit, use `"any"` to clear a restriction, or require `"linux"` or `"macos"`. Known numeric fields must be finite and non-negative. SAM preserves `exclusiveNode: false`. Deprecated `vmSize` remains accepted as a legacy compatibility hint.
 
 `dispatch_task` also accepts an optional `coordinationChannel`: an ordinary project event channel name (`agent-dm.` is reserved) shared by a feature's agents. When omitted, the child inherits the dispatching task's channel, so every descendant shares one channel; `retry_subtask` and session recovery copy it onto replacement tasks. The child's description gains a short "Coordination channel" section and `get_instructions` returns `task.coordinationChannel` with guidance. Channels stay project-visible, so this routes work and is not an access boundary. Implementation: `parseCoordinationChannelParam` in `apps/api/src/routes/mcp/dispatch-coordination-channel.ts`.
 
@@ -518,6 +518,26 @@ All three return `{ summary, chunks }`, where `summary` carries the session's pe
 Samples cover a whole workspace (its cgroup, or all processes of the chat on a person's own Mac), not single processes. A Mac reports no disk I/O and no out-of-memory kills: those fields are `0` there, which means unknown. Stored payloads deliberately exclude prompts, tool-call titles, commands, tool inputs and arguments, tool output, file paths, environment values, and secrets; tool-call IDs are hashed. A tool name identifies the tool implementation, such as `Bash`, without exposing what it ran. Instant (Cloudflare Container) sessions have no resource history: the response is `200` with `summary: null` and an empty `chunks` array.
 
 ### Session timeline
+
+Linux workspace samples can include `networkReceivedBytes` and `networkSentBytes`. Missing values
+mean unmeasured intervals. Totals cover measured intervals only.
+
+`GET /api/projects/:id/network-audit` requires project access and returns `retentionDays`, `coverage`,
+`truncated`, `rows` (HTTPS destinations) and `previews` (incoming web preview counts). Timestamps
+are epoch milliseconds. See [Network activity](/docs/guides/session-resources/#network-activity)
+for automatic collection, scope and retention.
+
+Use the optional `filter` query parameter to match a host substring, preview country or exact port
+within the latest 100 uploads. `matchingDestinations` and `matchingSources` count matches before
+the display limit. In `sessions_read`, use `method: "resource_history"`, `projectNetworkAudit: true`
+and optional `networkAuditFilter`.
+
+`POST /api/projects/:id/workspace-network-audit` accepts a node or workspace callback token.
+The JSON body carries `workspaceId`, `nodeId` (required for node tokens), `chunkSequence`,
+`startedAt`, `endedAt` and `networkAudit` with `rows`, optional `previews` and `truncated`.
+Each outgoing row may include its originating `sessionId`. Preview counts are workspace-wide.
+A successful write returns 200. Retry the same batch on 503 (clock ahead) or storage failure.
+A 410 means the report has expired. This callback is independent of resource history uploads.
 
 The Resources drawer reads a whole chat session through two endpoints, both scoped to the project and session in the path.
 
@@ -1490,12 +1510,20 @@ Submit an idea for autonomous execution. This is the chat-first path used by the
   "resourceRequirements": {
     "minVcpu": 4,
     "minMemoryGb": 16,
-    "exclusiveNode": false
+    "exclusiveNode": false,
+    "requiredOs": "linux"
   }
 }
 ```
 
-`resourceRequirements` is additive modern workload input. The API validates known fields and persists the normalized JSON through task launch inputs. Legacy `vmSize` is still accepted for old clients as a deprecated compatibility hint; clients should not infer provider hardware from it. Profiles, skills, and triggers persist the same modern data as `resourceRequirementsJson` for compatibility, with explicit `null` clearing that layer and omitted fields preserving inherited behavior.
+`resourceRequirements.requiredOs` accepts `"linux"`, `"macos"` or `"any"`. Omit it to
+[inherit the next default](/docs/guides/compute-pools/#where-you-can-set-them). Use `"any"` to
+override a default without restricting placement. A Mac must belong to the caller and the active
+pool. A pinned node must also match. Instant containers accept Linux or any OS and reject macOS.
+
+The API validates known fields and saves the normalized JSON with the task. Legacy `vmSize` remains
+a compatibility hint. Profiles, skills, and triggers store `resourceRequirementsJson`, with explicit
+`null` clearing that layer and omitted fields preserving inherited behavior.
 
 Optional `nodeId` pins VM execution to a node owned by the caller. Nodes in `creating` or `running` status are accepted; a booting agent waits before workspace creation within the existing agent-ready deadline (default 15 minutes). A reported different VM agent build is refused, and a deadline failure identifies missing version or readiness. Ownership and placement admission are rechecked by `handleNodeSelection()` (`apps/api/src/durable-objects/task-runner/node-steps.ts`) before a workspace is allocated.
 

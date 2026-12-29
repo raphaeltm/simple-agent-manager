@@ -148,6 +148,15 @@ func (h hostTools) report(ctx context.Context) ([]toolReport, error) {
 	return h.macReport(ctx)
 }
 
+// xcode is the version of the Mac's Xcode, or empty: Apple's smaller command line tools are enough for
+// some work.
+func (h hostTools) xcode(ctx context.Context) string {
+	if _, version, selection := readMacInstalled(ctx, h.run); selection == "xcode" {
+		return version
+	}
+	return ""
+}
+
 func (h hostTools) dockerVersion(ctx context.Context) (string, error) {
 	version, err := h.run(ctx, "docker", "version", "--format", "{{.Server.Version}}")
 	if err != nil {

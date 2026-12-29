@@ -548,9 +548,13 @@ describe.skipIf(skipWithoutDocker)('the box Caddy routes (live)', () => {
     });
 
     it('drops a Set-Cookie the workspace app sends on its 101 upgrade', async () => {
-      decide = () => allowTo('/workspaces/W/ports/3000/hmr');
+      decide = () => {
+        const decision = allowTo('/workspaces/W/ports/3000/hmr');
+        return { ...decision, headers: { ...decision.headers, 'X-SAM-Preview-Country': 'BE' } };
+      };
       nodeUpgradeHeaders = { 'Set-Cookie': 'sam_port_access=from-the-app; Path=/' };
-      const reply = await send(PORT_HOST, '/hmr', {}, true);
+      const reply = await send(PORT_HOST, '/hmr', { 'X-SAM-Preview-Country': 'XX' }, true);
+      expect(nodeSeen[0]?.headers['x-sam-preview-country']).toBe('BE');
       expect(reply.status).toBe(101);
       expect(nodeSeen).toHaveLength(1);
       expect(reply.headers['set-cookie']).toBeUndefined();

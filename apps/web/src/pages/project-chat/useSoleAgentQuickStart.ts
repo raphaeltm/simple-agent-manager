@@ -16,7 +16,7 @@ export function soleAgentQuickStart(
     instantAvailable === null ? null : resolveWizardRuntime('conversation', null, instantAvailable);
   let runtimeLabel: string | null = null;
   if (runtime !== null) {
-    runtimeLabel = runtime === 'cf-container' ? 'in an Instant container' : 'on a Cloud VM';
+    runtimeLabel = runtime === 'cf-container' ? 'in an Instant container' : 'in your compute pool';
   }
   return {
     agentName: soleAgent.name,

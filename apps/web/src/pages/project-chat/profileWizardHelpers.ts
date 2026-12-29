@@ -8,7 +8,8 @@ import { DEFAULT_VM_SIZE } from '@simple-agent-manager/shared';
 
 /**
  * The runtime a new profile gets. A chat defaults to Instant only where this installation can
- * run it (`GET /api/config/instant-runtime`); otherwise, and for task work, a Cloud VM.
+ * run it (`GET /api/config/instant-runtime`) and the project permits Linux. Otherwise,
+ * and for task work, the profile uses the compute pool.
  */
 export function resolveWizardRuntime(
   workType: TaskMode,
@@ -17,6 +18,12 @@ export function resolveWizardRuntime(
 ): AgentProfileRuntime {
   if (runtime) return runtime;
   return workType === 'conversation' && instantAvailable ? 'cf-container' : 'vm';
+}
+
+export function getRuntimeSummary(runtime: AgentProfileRuntime | null) {
+  if (runtime === 'cf-container') return 'Instant container';
+  if (runtime === 'vm') return 'Compute pool';
+  return 'Auto runtime';
 }
 
 export function resolveWizardWorkspaceProfile(
@@ -63,7 +70,7 @@ export interface NoProfilesQuickStart {
   agentName: string;
   /** Name of the profile the click creates, shown so nothing is created invisibly. */
   profileName: string;
-  /** Where it will run ("in an Instant container", "on a Cloud VM"), once that is known. */
+  /** Where it will run ("in an Instant container", "in your compute pool"), once known. */
   runtimeLabel: string | null;
   onCreate: () => Promise<unknown>;
 }

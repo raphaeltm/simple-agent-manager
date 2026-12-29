@@ -3,7 +3,11 @@
  * reservation on a real SQLite engine. Only Cloudflare (the tunnel) and the machine are stand-ins.
  */
 import { resolveWorkspaceAdmissionPolicy } from '@simple-agent-manager/scheduler-core';
-import { classifyFailure } from '@simple-agent-manager/shared';
+import {
+  classifyFailure,
+  type RequiredOs,
+  resolveResourceReservation,
+} from '@simple-agent-manager/shared';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/d1';
 import { Hono } from 'hono';
@@ -50,7 +54,10 @@ vi.mock('../../../src/services/jwt', async (original) => ({
 }));
 
 import { trySelectReusableNodeForProvisioning } from '../../../src/durable-objects/task-runner/node-provisioning-reuse';
-import { handleNodeSelection } from '../../../src/durable-objects/task-runner/node-steps';
+import {
+  handleNodeProvisioning,
+  handleNodeSelection,
+} from '../../../src/durable-objects/task-runner/node-steps';
 import { machinesRoutes } from '../../../src/routes/machines';
 import { nodeLifecycleRoutes } from '../../../src/routes/node-lifecycle';
 import { toNodeResponse } from '../../../src/routes/nodes/response';
@@ -99,12 +106,12 @@ const METRICS = {
 };
 
 /** Joins a machine and lets it report for the first time, all through the routes it calls. */
-async function joinedMachine(pool: object): Promise<string> {
+async function joinedMachine(pool: object, os: 'linux' | 'darwin' = 'linux'): Promise<string> {
   const { code } = await post('/machines', { name: 'Box', pool });
   const facts = {
     hostname: 'b',
-    os: 'linux',
-    arch: 'amd64',
+    os,
+    arch: os === 'darwin' ? 'arm64' : 'amd64',
     vcpu: 4,
     memoryMb: 16384,
     diskGb: 100,
@@ -164,6 +171,7 @@ async function selectNode(
   projectId = 'project-1',
   preferredNodeId?: string,
   options: {
+    requiredOs?: RequiredOs;
     rented?: boolean;
     /** The pool rents a new VM for each chat while it may. */
     spread?: boolean;
@@ -174,6 +182,10 @@ async function selectNode(
   } = {}
 ) {
   const db = drizzle(env.DATABASE, { schema });
+  const resolvedReservation = resolveResourceReservation({
+    task: { exclusiveNode: false },
+    skill: options.requiredOs ? { requiredOs: options.requiredOs } : undefined,
+  });
   const selection = await resolveTaskStartCapacityPoolSelection(
     db,
     {
@@ -182,11 +194,15 @@ async function selectNode(
       projectId,
       workloadRole: 'workspace',
       runtime: { isInstantRuntime: false },
+      resolvedReservation,
       vmSize: 'medium',
     } as unknown as TaskStartPlacement,
     { env, ensure: false, failOpen: false }
   );
-  if (options.rented) selection!.candidates = [RENTED as never];
+  if (options.rented) {
+    selection!.hasCloudAccount = true;
+    selection!.candidates = [RENTED as never];
+  }
   if (options.spread) Object.assign(selection!, { strategy: 'spread', maxNodes: 3 });
   const state = (options.again ?? {
     version: 1,
@@ -199,6 +215,7 @@ async function selectNode(
     config: {
       vmSize: 'medium',
       vmLocation: 'nbg1',
+      resolvedReservation,
       capacityPoolSelection: selection,
       preferredNodeId,
       sleptIn: options.sleptIn,
@@ -255,6 +272,7 @@ function reserve(id: string, nodeId: string, state: TaskRunnerState) {
       devcontainerConfigName: null,
       agentProfileHint: null,
       resourceRequirementsJson: null,
+      resolvedReservation: state.config.resolvedReservation,
       capacityPlacementSnapshot: state.stepResults.capacityPlacementSnapshot ?? null,
       createdAt: new Date().toISOString(),
     },
@@ -543,6 +561,145 @@ describe('a chat in a pool that holds only a machine', () => {
     await post(`/machines/${machine}`, { pool }, undefined, 'PATCH');
     expect((await selectNode('project-2')).state.stepResults.nodeId).toBe(machine);
     expect((await selectNode('project-1')).state.stepResults.nodeId).toBeNull();
+  });
+});
+
+describe('an operating system required by a skill in a mixed pool', () => {
+  const pool = { scope: 'user' };
+  function queuedTask(claimedWarmNodeId: string | null = null) {
+    sqlite
+      .prepare(
+        `INSERT INTO tasks (id, project_id, user_id, title, status, created_by, created_at, updated_at, claimed_warm_node_id)
+      VALUES ('task-1', 'project-1', 'user-1', 'Task', 'queued', 'user-1', '', '', ?)`
+      )
+      .run(claimedWarmNodeId);
+  }
+  it.each(['macos', 'linux'] as const)(
+    'uses only %s even if the chat slept elsewhere',
+    async (requiredOs) => {
+      const mac = await joinedMachine(pool, 'darwin');
+      const linux = await joinedMachine(pool);
+      const target = requiredOs === 'macos' ? mac : linux;
+      const other = requiredOs === 'macos' ? linux : mac;
+      const options = { requiredOs, sleptIn: { workspaceId: 'ws-old', nodeId: other } };
+      const { state, next, error } = await selectNode('project-1', undefined, options);
+      expect(error).toBeNull();
+      expect(next).toBe('workspace_creation');
+      expect(state.stepResults.nodeId).toBe(target);
+      expect(await reserve('ws-1', target, state)).toBe(true);
+      const pinned = await selectNode('project-1', other, options);
+      expect(pinned.error).toMatchObject({ permanent: true });
+      expect(pinned.error?.message.toLowerCase()).toContain(requiredOs);
+      expect(pinned.state.stepResults.nodeId).toBeNull();
+    }
+  );
+
+  it('keeps a Mac requirement on a spread plan that still offers a cloud VM', async () => {
+    const mac = await joinedMachine(pool, 'darwin');
+    await joinedMachine(pool);
+    const options = { requiredOs: 'macos', rented: true, spread: true } as const;
+    const start = await selectNode('project-1', undefined, options);
+    expect(start.state.stepResults.nodeId).toBe(mac);
+    expect(start.next).toBe('workspace_creation');
+    sqlite.prepare("UPDATE nodes SET health_status = 'unhealthy' WHERE id = ?").run(mac);
+    const unavailable = await selectNode('project-1', undefined, options);
+    expect(unavailable.next).toBeUndefined();
+    expect(unavailable.error).toMatchObject({ permanent: true });
+    expect(unavailable.error?.message).toContain('macOS');
+    expect(classifyFailure(unavailable.error?.message, 'node_selection').code).toBe('own-machine');
+    expect((await selectNode('project-1', undefined, { ...options, requiredOs: 'any' })).next).toBe(
+      'node_provisioning'
+    );
+  });
+
+  it('explains why the only Mac cannot take the run instead of renting Linux', async () => {
+    const mac = await joinedMachine(pool, 'darwin');
+    await joinedMachine(pool);
+    sqlite
+      .prepare('UPDATE nodes SET last_metrics = ? WHERE id = ?')
+      .run(JSON.stringify({ ...METRICS, memoryPercent: 99 }), mac);
+    const { error, next } = await selectNode('project-1', undefined, {
+      requiredOs: 'macos',
+      rented: true,
+    });
+    expect(next).toBeUndefined();
+    expect(error?.message).toContain('enough free memory');
+    expect(error?.message).toContain('macOS');
+  });
+
+  it.each(['linux', 'macos'] as const)(
+    'requires known registration facts for %s at selection, without breaking unrestricted work',
+    async (requiredOs) => {
+      const id = await joinedMachine(pool, requiredOs === 'macos' ? 'darwin' : 'linux');
+      const { error, next } = await selectNode('project-1', undefined, {
+        requiredOs,
+        step: async (state, rc) => {
+          sqlite
+            .prepare("UPDATE machine_enrollments SET facts_json = 'bad' WHERE node_id = ?")
+            .run(id);
+          await handleNodeSelection(state, rc);
+        },
+      });
+      expect(next).toBeUndefined();
+      expect(error?.message.toLowerCase()).toContain(requiredOs);
+      expect((await selectNode()).state.stepResults.nodeId).toBe(id);
+    }
+  );
+
+  it('never rebuilds a damaged reservation without its inherited OS', async () => {
+    await joinedMachine(pool, 'darwin');
+    await joinedMachine(pool);
+    const { error, next } = await selectNode('project-1', undefined, {
+      requiredOs: 'macos',
+      step: async (state, rc) => {
+        state.config.resolvedReservation!.cpuMillis = -1;
+        await handleNodeSelection(state, rc);
+      },
+    });
+    expect(next).toBeUndefined();
+    expect(error).toMatchObject({
+      permanent: true,
+      message: expect.stringContaining('reservation'),
+    });
+  });
+
+  it('releases a stale Mac claim and skips the warm Mac for Linux work', async () => {
+    const mac = await joinedMachine(pool, 'darwin');
+    const linux = await joinedMachine(pool);
+    queuedTask(mac);
+    sqlite
+      .prepare('UPDATE nodes SET warm_since = ? WHERE id = ?')
+      .run(new Date().toISOString(), mac);
+    sqlite.prepare("UPDATE nodes SET status = 'stopped' WHERE id = ?").run(linux);
+    const tryClaim = vi.fn(async () => ({ claimed: true }));
+    const releaseClaim = vi.fn(async () => ({ released: true }));
+    env.NODE_LIFECYCLE = {
+      idFromName: (id: string) => id,
+      get: () => ({ tryClaim, releaseClaim }),
+    } as never;
+    const { error, next } = await selectNode('project-1', undefined, {
+      requiredOs: 'linux',
+      rented: true,
+    });
+    expect(error).toBeNull();
+    expect(next).toBe('node_provisioning');
+    expect(releaseClaim).toHaveBeenCalledWith('task-1');
+    expect(tryClaim).not.toHaveBeenCalled();
+    const unrestricted = await selectNode('project-1', undefined, { rented: true });
+    expect(unrestricted.state.stepResults.nodeId).toBe(mac);
+    expect(tryClaim).toHaveBeenCalledOnce();
+  });
+
+  it('refuses cloud provisioning even on direct replay of a stale step', async () => {
+    await joinedMachine(pool, 'darwin');
+    queuedTask();
+    const { next, error } = await selectNode('project-1', undefined, {
+      requiredOs: 'macos',
+      rented: true,
+      step: handleNodeProvisioning,
+    });
+    expect(next).toBeUndefined();
+    expect(error).toMatchObject({ permanent: true, message: expect.stringContaining('macOS') });
   });
 });
 

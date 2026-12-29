@@ -7,11 +7,9 @@
  * workspace-MCP dispatch path in `routes/mcp/dispatch-tool.ts`).
  */
 import {
-  collectStoredResourceRequirementLayers,
   createPersistedTaskResourcePlanJson,
   firstResourceRequirementLayer,
   firstResourceRequirementLayerJson,
-  mergeResourceRequirementLayers,
   normalizeResourceRequirementsInput,
   ResourceRequirementsValidationError,
 } from '@simple-agent-manager/scheduler-core';
@@ -31,6 +29,7 @@ import { log } from '../../../lib/logger';
 import { ulid } from '../../../lib/ulid';
 import { AppError } from '../../../middleware/error';
 import { requireProjectCapability } from '../../../middleware/project-auth';
+import { RESOURCE_REQUIREMENTS_FIELD_PROPERTIES } from '../../../routes/mcp/tool-definitions-shared-fields';
 import { requireRepositoryOwnerAccess } from '../../../routes/projects/_helpers';
 import { samAssistantAttribution } from '../../../services/agent-authorship';
 import { generateBranchName } from '../../../services/branch-name';
@@ -40,6 +39,7 @@ import { resolveProjectAgentDefault } from '../../../services/project-agent-defa
 import * as projectDataService from '../../../services/project-data';
 import { resolveSkillProfile } from '../../../services/skills';
 import { markTaskFailedIfNonTerminal } from '../../../services/task-failure';
+import { taskResourceLayers } from '../../../services/task-resource-layers';
 import { startTaskRunnerDO } from '../../../services/task-runner-do';
 import { generateTaskTitle, getTaskTitleConfig } from '../../../services/task-title';
 import type { AnthropicToolDef, ToolContext } from '../types';
@@ -87,13 +87,8 @@ export const dispatchTaskDef: AnthropicToolDef = {
       resourceRequirements: {
         type: 'object',
         description:
-          'Modern workload requirements for this task. Known fields: minVcpu, minMemoryGb, minDiskGb, and exclusiveNode. Placement uses explicit CPU, memory, and disk reservations. Omitted fields inherit; explicit false is preserved.',
-        properties: {
-          minVcpu: { type: 'number', exclusiveMinimum: 0 },
-          minMemoryGb: { type: 'number', exclusiveMinimum: 0 },
-          minDiskGb: { type: 'number', minimum: 0 },
-          exclusiveNode: { type: 'boolean' },
-        },
+          'Modern workload requirements for this task. Known fields: minVcpu, minMemoryGb, minDiskGb, exclusiveNode, and requiredOs. Placement uses explicit CPU, memory, and disk reservations. Omitted fields inherit; explicit false is preserved.',
+        properties: RESOURCE_REQUIREMENTS_FIELD_PROPERTIES,
         additionalProperties: true,
       },
       workspaceProfile: {
@@ -284,22 +279,11 @@ export async function dispatchTask(input: DispatchTaskInput, ctx: ToolContext): 
           env
         )
       : null;
-  let resourceRequirementLayers: ReturnType<typeof collectStoredResourceRequirementLayers>;
+  let resourceRequirementLayers: ReturnType<typeof taskResourceLayers>;
   try {
-    resourceRequirementLayers = mergeResourceRequirementLayers(
-      collectStoredResourceRequirementLayers({
-        skill: resolvedProfile?.skillId ? resolvedProfile.resourceRequirementsJson : null,
-        agentProfile:
-          resolvedProfile?.agentProfileResourceRequirementsJson ??
-          (resolvedProfile?.skillId ? null : resolvedProfile?.resourceRequirementsJson),
-        project: project.resourceRequirementsJson,
-      }),
-      {
-        task: resourceRequirements,
-      }
-    );
+    resourceRequirementLayers = taskResourceLayers(project, resolvedProfile, resourceRequirements);
   } catch (err) {
-    if (err instanceof ResourceRequirementsValidationError) {
+    if (err instanceof AppError) {
       return { error: err.message };
     }
     throw err;

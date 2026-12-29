@@ -497,6 +497,8 @@ On Linux every workspace gets two containers of its own (`packages/vm-agent/inte
 - The packet filter refuses these users the cloud metadata network, as on Linux. A workspace's agent listens on a socket in the workspace's own folder. For every connection the service asks macOS which user is listening, and sends nothing if it is another one (`Dial`). A workspace's own secret is needed to use its connection to SAM. All workspaces share the Mac's network otherwise.
 - The service runs as root next to folders that a workspace can change at any moment. It gives a workspace folders only, never what a link or a second name of a file points to (`giveFolder`, `give`), and writes nothing in there itself while the workspace could redirect it.
 - There is no sandbox around the user: Xcode runs Swift macros in a sandbox of its own, and macOS refuses one inside another.
+- Chats on the same project reuse what Xcode compiled (`packages/vm-agent/internal/machine/mac_build_cache.go`). Each builds with a cache of its own. When it sleeps and its processes are gone, the service moves the cache to a folder that only root can open (`leave`), and then takes over only folders and plain files with one name (`takeOver`). No workspace can open or change what is kept; a new one gets a copy (`giveBuilds`). The project comes from SAM's own record of the workspace, so a workspace cannot name another project. Within a project a chat can leave wrong results, which later chats build into their apps. Unlike a commit, nobody sees them, and they outlive the chat. A cache ends a week after it was new, however often it grew, except for what an open chat still has a copy of. A chat that is deleted adds nothing, but what it left at an earlier sleep stays. The help page says how to delete everything at once. With Docker on, a chat on another project could get there too (see the next point).
+- Docker is off until the owner runs `machine docker on` on the Mac as root (`packages/vm-agent/internal/machine/mac_docker.go`). SAM's API and pages cannot switch it on. One virtual Linux machine then serves all workspaces. It runs as one more hidden user, without administrator rights, from programs with pinned checksums. Its only shared folder is the one with the workspaces. Whoever can use Docker can put any part of that folder into a container, so workspaces can reach each other's containers and change each other's project folders. Their homes, agent sockets and state stay closed to Docker's user (`openToDocker`). This does not keep workspaces apart: one can leave a Git hook or a script in another's project, which then runs as that workspace's user and reaches its sign-ins. The command and the help page say so. SAM's own files, its credentials and the Mac's other users stay out of reach. SAM's service runs the Docker client only as Docker's user, and the packet filter's rule for the metadata network covers it as well. Only workspaces get into the group that may open Docker's socket. Because only the owner's own chats run on a machine, this does not cross people.
 
 **Limits to know about:**
 
@@ -703,6 +705,17 @@ A node keeps built devcontainer images in the installation's R2 bucket through p
   on that VM. A replaced image is what that person's next workspace for that project starts from, on any
   branch. It cannot reach another person's images. If you open a branch you do not trust, open it in a
   project of its own on its own machine.
+
+### Coding agents kept on a rented VM
+
+After a rented VM first installs Claude Code or Codex from the network, it prepares its own copy in the background. Later workspace containers on that VM that can use it get the agent without downloading it (`AgentCopies` in `packages/vm-agent/internal/acp/agent_copy.go`).
+
+- The copy is made in a throwaway container from SAM's default image, with the same pinned versions and checks as the ordinary install. The image is run by the digest its registry reports at that moment, because a workspace that builds images on the VM can give its own image the default one's name (`pullImageByDigest`). The container gets no mounts and no Linux capabilities, and nothing is read from a workspace container (`agentCopyRunArgs`).
+- Each workspace container receives its own files, never a shared mount: a privileged container could make a read-only mount writable. A change to the agent in one container therefore stays there.
+- The stored file is readable only by root on the VM. Its name contains its SHA-256, which is compared with the bytes sent before the agent is put into place. A damaged file is deleted.
+- When there is no copy, or the container cannot use it, the agent is installed from the network as before.
+
+As with everything on the VM, code that [escapes its container](#one-node-belongs-to-one-user) can reach the stored files. That includes a devcontainer that mounts the VM's Docker socket or folders. A file changed that way reaches later containers on the VM, also after the workspace that changed it is gone, until the VM is deleted. The VM belongs to one user.
 
 ### Where security review should focus
 

@@ -200,7 +200,8 @@ rename, move or remove it.
   no cloud account, and it fails at once with a clear message when no machine is online or has room.
   Everyone else's work, and app deployments, use the next pool as if this one did not exist.
 - **In a pool with cloud accounts**, your machine is used when it has room, and otherwise the pool
-  rents one as usual. A pool does not choose by operating system: give a Mac a project of its own.
+  rents one if the work can run on Linux. For work that needs a Mac, set **Required OS** to
+  **macOS** in [Chat options or your defaults](#where-you-can-set-them).
 - Joining creates the pool if there is none. Removing the last machine from a pool that never had a
   cloud account removes the pool again.
 - The pool's page lists the machines you have in it, and has a link to add one. In a pool that has only
@@ -610,6 +611,15 @@ _needs_. SAM resolves them, then keeps only the offerings and nodes that satisfy
 | **Memory (GB)**    | Minimum RAM                              | 4                |
 | **Disk (GB)**      | Minimum disk                             | 15               |
 | **Exclusive node** | The work must have the machine to itself | Off              |
+| **Required OS**    | Which operating system the work needs    | Any              |
+
+For example, set **Required OS** to **macOS** on a skill that builds an iPhone app. SAM can use
+any available Mac of yours in the active pool. Other skills in the same project can still use
+Linux. Choose **Linux** for work that needs a Linux machine or a cloud VM.
+
+**Inherit** uses the next setting below. **Any** clears an inherited restriction for this run
+without changing memory, disk or CPU. If no suitable machine is available, SAM tells you why.
+It never sends work that requires macOS to a Linux machine. Instant containers run Linux.
 
 The disk default reserves 15 GB, leaving growth room over measured full SAM workspaces
 (about 4.4 GB including caches) while fitting a 20 GB offering. It remains configurable

@@ -2,6 +2,7 @@ import type {
   AgentInfo,
   AgentProfileRuntime,
   CreateAgentProfileRequest,
+  RequiredOs,
   TaskMode,
   UpdateAgentProfileRequest,
   VMSize,
@@ -11,13 +12,17 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { selectProfileId } from '../../components/project-chat/profile-picker/model';
 import {
+  deserializeResourceRequirements,
   EMPTY_RESOURCE_STATE,
   type ResourceRequirementsFormState,
   serializeResourceRequirements,
 } from '../../components/resource-requirements';
 import { useAgentProfiles } from '../../hooks/useAgentProfiles';
 import { useProfilePicker } from '../../hooks/useProfilePicker';
-import { instantRuntimeEnabledQueryOptions } from '../../lib/query-options';
+import {
+  instantRuntimeEnabledQueryOptions,
+  projectDetailQueryOptions,
+} from '../../lib/query-options';
 import {
   resolveWizardRuntime,
   resolveWizardTaskMode,
@@ -27,6 +32,7 @@ import {
 export type ProfileWizardStep = 'agent' | 'work-type' | 'runtime' | 'resources' | 'name';
 
 export interface ProfileWizardState {
+  projectOs?: RequiredOs;
   open: boolean;
   step: ProfileWizardStep;
   selectedAgentType: string | null;
@@ -38,8 +44,7 @@ export interface ProfileWizardState {
   saving: boolean;
   error: string | null;
   /**
-   * Whether Instant can run on this installation (`null` while unknown). Read live from the
-   * shared query, never stored, so a wizard opened on a cold cache still learns the answer.
+   * Whether we can offer Instant. Wait for the project default so a Mac override is explicit.
    */
   instantAvailable: boolean | null;
 }
@@ -71,11 +76,15 @@ const CLOSED_WIZARD: ProfileWizardState = {
  */
 export function useProfileChoice({
   projectId,
+  projectOs,
+  projectDetailsPending,
   queryScope,
   configuredAgents,
   selectedAgentType,
 }: Readonly<{
   projectId: string;
+  projectOs?: RequiredOs;
+  projectDetailsPending: boolean;
   queryScope: string;
   configuredAgents: AgentInfo[];
   selectedAgentType: string | null;
@@ -102,7 +111,7 @@ export function useProfileChoice({
     ...instantRuntimeEnabledQueryOptions(queryScope),
     enabled: Boolean(queryScope),
   });
-  const instantAvailable = instantQuery.data ?? null;
+  const instantAvailable = projectDetailsPending ? null : (instantQuery.data ?? null);
 
   // Fill in a default once profiles and picker state are known. Guarded on the current
   // selection, so it never overrides a profile the person picked
@@ -151,7 +160,17 @@ export function useProfileChoice({
   }, []);
 
   const updateProfileWizard = useCallback((patch: Partial<ProfileWizardState>) => {
-    setProfileWizard((current) => ({ ...current, ...patch, error: null }));
+    setProfileWizard((current) => ({
+      ...current,
+      // Discard the Instant-specific Linux override when leaving that runtime.
+      ...(current.runtime === 'cf-container' &&
+      patch.runtime !== undefined &&
+      patch.runtime !== current.runtime
+        ? { resourceReqs: { ...EMPTY_RESOURCE_STATE } }
+        : {}),
+      ...patch,
+      error: null,
+    }));
   }, []);
 
   const createProfile = useCallback(
@@ -174,10 +193,21 @@ export function useProfileChoice({
   const createDefaultChatProfile = useCallback(async () => {
     const soleAgent = configuredAgents.length === 1 ? configuredAgents[0] : null;
     if (!soleAgent) return null;
-    const instantEnabled = await queryClient.fetchQuery({
-      ...instantRuntimeEnabledQueryOptions(queryScope),
-      staleTime: 0,
-    });
+    // The device's saved copy omits OS requirements. Join the route's project read
+    // before deciding whether Instant is compatible.
+    let requiredOs = projectOs;
+    if (projectDetailsPending) {
+      const detail = await queryClient.ensureQueryData(
+        projectDetailQueryOptions(queryScope, projectId)
+      );
+      requiredOs = deserializeResourceRequirements(detail.resourceRequirementsJson).requiredOs;
+    }
+    const instantEnabled =
+      requiredOs !== 'macos' &&
+      (await queryClient.fetchQuery({
+        ...instantRuntimeEnabledQueryOptions(queryScope),
+        staleTime: 0,
+      }));
     const runtime = resolveWizardRuntime('conversation', null, instantEnabled);
     return createProfile({
       name: suggestProfileName(soleAgent.id, 'conversation'),
@@ -187,7 +217,16 @@ export function useProfileChoice({
       workspaceProfile: resolveWizardWorkspaceProfile(runtime, 'conversation'),
       taskMode: resolveWizardTaskMode(runtime, 'conversation'),
     });
-  }, [configuredAgents, createProfile, queryClient, queryScope, suggestProfileName]);
+  }, [
+    configuredAgents,
+    createProfile,
+    projectDetailsPending,
+    projectId,
+    projectOs,
+    queryClient,
+    queryScope,
+    suggestProfileName,
+  ]);
 
   const createProfileFromWizard = useCallback(async () => {
     const name = profileWizard.profileName.trim();
@@ -222,10 +261,7 @@ export function useProfileChoice({
     );
     setProfileWizard((current) => ({ ...current, saving: true, error: null }));
     try {
-      const resourceJson =
-        runtime === 'cf-container'
-          ? null
-          : serializeResourceRequirements(profileWizard.resourceReqs);
+      const resourceJson = serializeResourceRequirements(profileWizard.resourceReqs);
       const profile = await createProfile({
         name,
         description:
@@ -261,8 +297,8 @@ export function useProfileChoice({
   ]);
 
   const profileWizardView = useMemo(
-    () => ({ ...profileWizard, instantAvailable }),
-    [profileWizard, instantAvailable]
+    () => ({ ...profileWizard, instantAvailable, projectOs }),
+    [profileWizard, instantAvailable, projectOs]
   );
 
   return {

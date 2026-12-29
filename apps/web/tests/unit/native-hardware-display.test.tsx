@@ -60,6 +60,18 @@ describe('hardware provenance at the public display boundary', () => {
       })
     ).toBe('2.5 vCPU · 5 GB RAM · 0 GB disk');
   });
+  it('shows the resolved OS and only recognized OS labels', () => {
+    expect(
+      requestedResources({
+        resourceRequirementsJson: '{"requiredOs":"linux"}',
+        resolvedReservationJson: '{"requiredOs":"macos"}',
+      })
+    ).toBe('macOS');
+    expect(requestedResources({ resourceRequirementsJson: '{"requiredOs":"any"}' })).toBe('Any OS');
+    expect(
+      requestedResources({ resourceRequirementsJson: '{"requiredOs":"private"}' })
+    ).not.toContain('private');
+  });
   it.each([
     [250, '0.25'],
     [1, '0.001'],
