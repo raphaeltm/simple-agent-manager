@@ -9,7 +9,6 @@
  * host, which is also where each test makes the concurrent write land.
  */
 import Database from 'better-sqlite3';
-import { drizzle } from 'drizzle-orm/d1';
 import { Hono } from 'hono';
 import { exportPKCS8, exportSPKI, generateKeyPair } from 'jose';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -18,11 +17,6 @@ import * as schema from '../../src/db/schema';
 import type { Env } from '../../src/env';
 import { AppError } from '../../src/middleware/error';
 import { nodeLifecycleRoutes } from '../../src/routes/node-lifecycle';
-import { requireProjectTaskById, setTaskStatus } from '../../src/routes/tasks/_helpers';
-import {
-  assertWorkspaceCallbackResourceById,
-  transitionWorkspaceFromCallback,
-} from '../../src/routes/workspaces/_helpers';
 import { runtimeRoutes } from '../../src/routes/workspaces/runtime';
 import {
   signCurrentNodeCallbackToken,
@@ -131,7 +125,6 @@ async function reportNodeReady(): Promise<void> {
 }
 
 const nodeStatus = () => sqlite.prepare('SELECT status FROM nodes').pluck().get();
-const workspaceStatus = () => sqlite.prepare('SELECT status FROM workspaces').pluck().get();
 
 describe('a node that becomes ready while its workspace asks for Git credentials', () => {
   it.each([
@@ -154,8 +147,17 @@ describe('a node that becomes ready while its workspace asks for Git credentials
   it.each([
     ['the node is stopping', `UPDATE nodes SET status = 'stopping'`],
     ['the node was deleted', `UPDATE nodes SET status = 'deleted'`],
+    ['the node went to sleep', `UPDATE nodes SET status = 'sleeping'`],
+    ['the node row is gone', `DELETE FROM nodes WHERE id = '${NODE}'`],
     ['the workspace is stopping', `UPDATE workspaces SET status = 'stopping'`],
     ['the workspace moved to another node', `UPDATE workspaces SET node_id = 'node-2'`],
+    [
+      'a new runtime replaced this one and is ready',
+      `UPDATE nodes SET status = 'running', callback_generation = 'runtime-2';
+       UPDATE workspaces SET callback_generation = 'runtime-2'`,
+    ],
+    ['the workspace belongs to another user', `UPDATE workspaces SET user_id = 'user-2'`],
+    ['the workspace belongs to another project', `UPDATE workspaces SET project_id = 'project-2'`],
     [
       'a new runtime replaced this one',
       `UPDATE nodes SET callback_generation = 'runtime-2';
@@ -179,10 +181,33 @@ describe('a node that becomes ready while its workspace asks for Git credentials
   });
 });
 
+describe('another workspace on the same node', () => {
+  it("cannot ask for this one's credentials", async () => {
+    sqlite.exec(`INSERT INTO workspaces
+        (id, user_id, node_id, project_id, chat_session_id, name, status, callback_generation)
+      VALUES ('workspace-2', 'user-1', '${NODE}', 'project-1', 'chat-2', 'workspace', 'creating',
+              'runtime-1')`);
+    whileAskingGitHost = reportNodeReady;
+
+    const response = await post(
+      `/api/workspaces/${WORKSPACE}/git-token`,
+      await signCurrentWorkspaceCallbackToken('workspace-2', env)
+    );
+
+    expect(response.status).toBe(403);
+    expect(mintedTokens).toBe(0);
+  });
+});
+
 describe('a token that is already made', () => {
   it.each([
     ['the node is stopping', `UPDATE nodes SET status = 'stopping'`],
     ['the node is gone', `DELETE FROM nodes`],
+    [
+      'a new runtime replaced this one and is ready',
+      `UPDATE nodes SET status = 'running', callback_generation = 'runtime-2';
+       UPDATE workspaces SET callback_generation = 'runtime-2'`,
+    ],
   ])('is not handed over when %s', async (_change, sql) => {
     whileGitHostMintsToken = async () => {
       sqlite.exec(sql);
@@ -193,61 +218,5 @@ describe('a token that is already made', () => {
     expect(mintedTokens).toBe(1);
     expect(response.status).toBe(410);
     expect(await response.text()).not.toContain('clone-credential');
-  });
-});
-
-describe('a node that becomes ready while its workspace reports a task status', () => {
-  const reportTaskStatus = async (change: () => Promise<void> | void) => {
-    sqlite.exec(`INSERT INTO tasks (id, project_id, user_id, workspace_id, title, status)
-      VALUES ('task-1', 'project-1', 'user-1', '${WORKSPACE}', 'Task', 'in_progress')`);
-    const db = drizzle(env.DATABASE, { schema });
-    const task = await requireProjectTaskById(db, 'project-1', 'task-1');
-    const expected = await assertWorkspaceCallbackResourceById(env, WORKSPACE, 'task_status');
-    await change();
-    return setTaskStatus(db, task, 'failed', 'workspace_callback', WORKSPACE, {
-      callbackFence: { env, expected },
-    });
-  };
-  const taskStatus = () => sqlite.prepare('SELECT status FROM tasks').pluck().get();
-
-  it('does not lose the report', async () => {
-    await reportTaskStatus(reportNodeReady);
-    expect(taskStatus()).toBe('failed');
-  });
-
-  it('refuses the report when the node ended', async () => {
-    await expect(
-      reportTaskStatus(() => void sqlite.exec(`UPDATE nodes SET status = 'stopping'`))
-    ).rejects.toMatchObject({ statusCode: 410 });
-    expect(taskStatus()).toBe('in_progress');
-  });
-});
-
-describe('a node that becomes ready while its workspace reports ready', () => {
-  const readReportingWorkspace = () => assertWorkspaceCallbackResourceById(env, WORKSPACE, 'ready');
-  const reportWorkspaceReady = (workspace: Awaited<ReturnType<typeof readReportingWorkspace>>) =>
-    transitionWorkspaceFromCallback(env, workspace, 'ready', {
-      status: 'running',
-      updatedAt: new Date().toISOString(),
-    });
-
-  it('does not lose the workspace report', async () => {
-    const workspace = await readReportingWorkspace();
-    await reportNodeReady();
-
-    await reportWorkspaceReady(workspace);
-
-    expect(workspaceStatus()).toBe('running');
-  });
-
-  it.each([
-    ['the node is stopping', `UPDATE nodes SET status = 'stopping'`],
-    ['a new runtime replaced this one', `UPDATE workspaces SET callback_generation = 'runtime-2'`],
-  ])('refuses the report when %s', async (_change, sql) => {
-    const workspace = await readReportingWorkspace();
-    sqlite.exec(sql);
-
-    await expect(reportWorkspaceReady(workspace)).rejects.toMatchObject({ statusCode: 410 });
-    expect(workspaceStatus()).toBe('creating');
   });
 });

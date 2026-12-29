@@ -49,11 +49,6 @@ export const NODE_CALLBACK_TERMINAL_STATUSES = [
   'stopping',
 ] as const satisfies readonly (NodeStatus | 'destroyed')[];
 
-/** The same condition for a final write: `<node status column> ${NODE_STATUS_ACCEPTS_CALLBACKS_SQL}`. */
-export const NODE_STATUS_ACCEPTS_CALLBACKS_SQL = `NOT IN (${NODE_CALLBACK_TERMINAL_STATUSES.map(
-  (status) => `'${status}'`
-).join(', ')})`;
-
 const NODE_STATUSES_TERMINATING_CALLBACKS: ReadonlySet<string> = new Set(
   NODE_CALLBACK_TERMINAL_STATUSES
 );

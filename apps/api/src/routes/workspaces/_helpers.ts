@@ -10,12 +10,10 @@ import { expectJsonRecord } from '../../lib/runtime-validation';
 import { errors } from '../../middleware/error';
 import { signCurrentWorkspaceCallbackToken, verifyCallbackToken } from '../../services/jwt';
 import { createWorkspaceOnNode } from '../../services/node-agent';
-import {
-  NODE_STATUS_ACCEPTS_CALLBACKS_SQL,
-  nodeStatusTerminatesCallbacks,
-} from '../../services/node-callback-auth';
+import { nodeStatusTerminatesCallbacks } from '../../services/node-callback-auth';
 import {
   sameWorkspaceCallbackIdentity,
+  sameWorkspaceCallbackIdentityWhileStarting,
   WORKSPACE_CALLBACK_ACTIVE_STATUSES,
   type WorkspaceCallbackIdentitySnapshot,
 } from '../../services/workspace-callback-identity';
@@ -128,10 +126,7 @@ interface WorkspaceCallbackTransitionValues {
   workspaceProfile?: 'full' | 'lightweight';
 }
 
-/**
- * Exact D1 CAS for callback-driven workspace transitions. The node only has to be alive, as in
- * `sameWorkspaceCallbackIdentity`: its own ready call may land between the read and this write.
- */
+/** Exact D1 CAS for callback-driven workspace transitions. */
 export async function transitionWorkspaceFromCallback(
   env: Env,
   expected: WorkspaceCallbackIdentitySnapshot,
@@ -167,7 +162,7 @@ export async function transitionWorkspaceFromCallback(
         AND EXISTS (
           SELECT 1 FROM nodes
            WHERE nodes.id = workspaces.node_id
-             AND nodes.status ${NODE_STATUS_ACCEPTS_CALLBACKS_SQL}
+             AND nodes.status = ?
         )`
   )
     .bind(
@@ -178,7 +173,8 @@ export async function transitionWorkspaceFromCallback(
       expected.chatSessionId,
       expected.nodeId,
       expected.status,
-      expected.callbackGeneration
+      expected.callbackGeneration,
+      expected.nodeStatus
     )
     .run();
   if ((result.meta.changes ?? 0) !== 1) {
@@ -207,7 +203,12 @@ export async function assertWorkspaceCallbackIdentityCurrent(
     callback,
     allowedStatuses
   );
-  if (!sameWorkspaceCallbackIdentity(active, expected)) {
+  // The clone at start asks for Git credentials while the node reports ready.
+  const sameRuntime =
+    callback === 'git_token'
+      ? sameWorkspaceCallbackIdentityWhileStarting
+      : sameWorkspaceCallbackIdentity;
+  if (!sameRuntime(active, expected)) {
     log.info('workspace_callback.incarnation_changed', {
       workspaceId: expected.workspaceId,
       expectedUserId: expected.userId,

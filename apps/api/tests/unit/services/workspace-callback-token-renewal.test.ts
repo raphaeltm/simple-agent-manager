@@ -145,24 +145,6 @@ describe('mintWorkspaceCallbackTokenForNodeDelivery', () => {
     ).resolves.toBeNull();
   });
 
-  it.each([
-    ['withholds the token when the node ends', 'running', 'destroying', false],
-    ['mints when the node becomes ready', 'creating', 'running', true],
-  ])('%s after the first read', async (_name, before, after, delivered) => {
-    const setNodeStatus = sqlite.prepare('UPDATE nodes SET status = ? WHERE id = ?');
-    setNodeStatus.run(before, NODE);
-    const reads = bindingReadCount();
-    reads.mutateOn = (n) => {
-      if (n === 2) setNodeStatus.run(after, NODE);
-    };
-    const token = await mintWorkspaceCallbackTokenForNodeDelivery(makeEnv(), {
-      workspaceId: WS,
-      nodeId: NODE,
-    });
-    expect(reads.count).toBe(2);
-    expect(token !== null).toBe(delivered);
-  });
-
   it('withholds the token when the workspace moves to another node after the first read', async () => {
     const reads = bindingReadCount();
     reads.mutateOn = (n) => {

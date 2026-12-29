@@ -38,23 +38,15 @@ Code: `apps/api/src/routes/workspaces/runtime-git-token.ts`,
 
 ## Fix
 
-`sameWorkspaceCallbackIdentity` required the node's status not to have moved at all. A replaced runtime
-has another node or another `callback_generation`, so a status that moved says nothing about that. The
-comparison now accepts a node whose status moved, unless it moved to one that has ended or the node row
-is gone. Local review found that two paths had relied on the old comparison to notice an ended node:
-the last read before an agent key is returned (`assertProviderLimitCredentialPin`) and the token made
-for a hibernate request (`mintWorkspaceCallbackTokenForNodeDelivery`). Both have tests now.
+`sameWorkspaceCallbackIdentity` required the node's status not to have moved at all. The last checks of
+the Git-token route now accept one move, `creating` to `running`
+(`sameWorkspaceCallbackIdentityWhileStarting`). Node status says how far a runtime has come, not which
+runtime it is: a replacement has another node or another `callback_generation`, and both are still
+compared, as are the workspace, its owner, project, chat and status. Any other move of the node's status
+is refused as before.
 
-Four final writes had the same fault in SQL and now use the same rule
-(`NODE_STATUS_ACCEPTS_CALLBACKS_SQL`): the workspace's ready and provisioning-failed reports
-(`transitionWorkspaceFromCallback`), a task status report (`setTaskStatus`), a refreshed agent login
-(`agent-credential-sync.ts`, which now also checks `callback_generation`) and an approved account for a
-task that waits on a provider limit (`scopedPinPredicate`).
-
-Left as they are, because they have their own identity type and refuse, never leak: the publish callbacks
-(`routes/projects/_callback-auth.ts`) and the eviction report
-(`routes/projects/workspace-eviction-callback.ts`). Both come from a workspace that has been working for
-a while, so the first ready call cannot land inside them. A later status change still can.
+The comparison is shared by about 18 callers. They keep the exact comparison:
+`tasks/backlog/2026-12-29-other-callbacks-refused-while-node-becomes-ready.md`.
 
 ## Decisions
 
@@ -68,8 +60,8 @@ a while, so the first ready call cannot land inside them. A later status change 
       still does.
 - [x] Test through the real route on a real SQL engine: the node's ready write lands between the
       snapshot and the re-check (controlled ordering, rule 62), and the token is returned.
-      `apps/api/tests/integration/workspace-callback-node-start-race.test.ts`; three of its cases fail
-      on the previous code.
+      `apps/api/tests/integration/workspace-callback-node-start-race.test.ts`; its two cases, one for
+      each moment the route checks again, fail on the previous code.
 - [x] Control: a terminal node status in the same window is still refused.
 - [x] Consider whether the standalone clone should fail with a clear "could not get clone
       credentials" error instead of trying an anonymous clone after a 410. Decided above.

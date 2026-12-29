@@ -11,7 +11,6 @@ import { log } from '../lib/logger';
 import { errors } from '../middleware/error';
 import { resolveProfileCredentialContext } from './composable-credentials/profile-context';
 import { credentialLimitReferenceKey } from './credential-limit-events/values';
-import { NODE_STATUS_ACCEPTS_CALLBACKS_SQL } from './node-callback-auth';
 import { resolveProviderLimitProfileId } from './provider-limit-approval-context';
 import {
   sameWorkspaceCallbackIdentity,
@@ -329,7 +328,7 @@ function scopedPinPredicate(task: ProviderLimitPinTask, request: ProviderLimitPi
         AND t.user_id=w.user_id AND t.project_id=w.project_id
         AND w.id=? AND w.user_id=? AND w.project_id IS ? AND w.chat_session_id IS ?
         AND w.status=? AND w.node_id IS ? AND w.callback_generation IS ?
-        AND (SELECT status FROM nodes WHERE id=w.node_id) ${NODE_STATUS_ACCEPTS_CALLBACKS_SQL}
+        AND (SELECT status FROM nodes WHERE id=w.node_id) IS ?
         AND (? IS NULL OR a.id=?) AND a.status IN ('running','recovery')
         AND a.agent_profile_id IS json_extract(t.provider_limit_wait_json,'$.ownerOverride.profileId')
         AND a.skill_id IS t.skill_id
@@ -359,6 +358,7 @@ function scopedPinPredicate(task: ProviderLimitPinTask, request: ProviderLimitPi
       task.status,
       task.nodeId,
       task.callbackGeneration,
+      task.nodeStatus,
       request.requestedAgentSessionId ?? null,
       request.requestedAgentSessionId ?? null,
     ],

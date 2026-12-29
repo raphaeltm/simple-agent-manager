@@ -12,7 +12,6 @@ import type { Env } from '../../env';
 import { log } from '../../lib/logger';
 import { ulid } from '../../lib/ulid';
 import { errors } from '../../middleware/error';
-import { NODE_STATUS_ACCEPTS_CALLBACKS_SQL } from '../../services/node-callback-auth';
 import { getBlockedTaskIds, isTaskBlocked } from '../../services/task-graph';
 import { taskRecoveryCancellationQuery } from '../../services/task-recovery-cancellation';
 import { triggerExecutionSyncableWhere } from '../../services/trigger-execution-sync';
@@ -38,7 +37,7 @@ function taskWorkspaceCallbackCondition(expected: WorkspaceCallbackIdentitySnaps
        AND callback_workspace.node_id IS ${expected.nodeId}
        AND callback_workspace.status IS ${expected.status}
        AND callback_workspace.callback_generation IS ${expected.callbackGeneration ?? null}
-       AND callback_node.status ${sql.raw(NODE_STATUS_ACCEPTS_CALLBACKS_SQL)}
+       AND callback_node.status IS ${expected.nodeStatus}
   )`;
 }
 

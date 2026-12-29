@@ -111,6 +111,6 @@ describe('workspace lifecycle callback deletion races', () => {
     expect(mocks.preparedSql[0]).toContain('AND chat_session_id IS ?');
     expect(mocks.preparedSql[0]).toContain('AND node_id IS ?');
     expect(mocks.preparedSql[0]).toContain('AND status = ?');
-    expect(mocks.preparedSql[0]).toContain('AND nodes.status NOT IN (');
+    expect(mocks.preparedSql[0]).toContain('AND nodes.status = ?');
   });
 });

@@ -131,42 +131,6 @@ describe('provider wait credential pin at the authenticated secret injection rou
     expect(await response.json()).toMatchObject({ apiKey: key.secret });
   });
 
-  /** Moves the node on just before the nth query that contains `text`. */
-  function moveNodeBefore(text: string, nth: number, status: string | null) {
-    const prepare = env.DATABASE.prepare.bind(env.DATABASE);
-    const seen = { count: 0 };
-    env.DATABASE.prepare = ((query: string) => {
-      if (query.includes(text) && ++seen.count === nth) {
-        sqlite.exec(
-          status === null ? 'DELETE FROM nodes' : `UPDATE nodes SET status = '${status}'`
-        );
-      }
-      return prepare(query);
-    }) as typeof env.DATABASE.prepare;
-    return seen;
-  }
-
-  // The last of these reads is the last look at the node before the key is returned.
-  it.each([1, 2].flatMap((nth) => ['destroying', 'stopped', null].map((s) => [s, nth] as const)))(
-    'withholds the secret when the node turns %s before pin read %i',
-    async (status, nth) => {
-      const reads = moveNodeBefore('SELECT t.id, t.admission_state', nth, status);
-      const response = await inject();
-      expect(reads.count).toBe(nth);
-      expect(response.status).toBe(410);
-      expect(await response.text()).not.toContain(key.secret);
-    }
-  );
-
-  it.each([1, 2])('injects when the node becomes ready before pin read %i', async (nth) => {
-    sqlite.exec("UPDATE nodes SET status = 'creating'");
-    const reads = moveNodeBefore('SELECT t.id, t.admission_state', nth, 'running');
-    const response = await inject();
-    expect(reads.count).toBe(2);
-    expect(response.status, await response.clone().text()).toBe(200);
-    expect(await response.json()).toMatchObject({ apiKey: key.secret });
-  });
-
   describe('scoped callback approval at credential injection', () => {
     function scopedApproval() {
       pin('cc_credentials:pinned');
@@ -382,19 +346,6 @@ describe('provider wait credential pin at the authenticated secret injection rou
         admission_state: null,
         provider_limit_wait_json: approved,
       });
-    });
-
-    it.each([
-      ['injects when the node becomes ready', 'creating', 'running', 200],
-      ['withholds the secret when the node ends', 'running', 'destroying', 409],
-    ])('%s while the approval is checked', async (_name, before, after, status) => {
-      scopedApproval();
-      sqlite.exec(`UPDATE nodes SET status = '${before}'`);
-      const reads = moveNodeBefore('SELECT a.agent_credential_generation', 1, after);
-      const response = await inject();
-      expect(reads.count).toBeGreaterThan(0);
-      expect(response.status, await response.clone().text()).toBe(status);
-      expect((await response.text()).includes(key.secret)).toBe(status === 200);
     });
 
     it('injects only the approved account and records final authorization without editing the rejected window', async () => {

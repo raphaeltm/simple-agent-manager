@@ -726,28 +726,6 @@ describe('agent-credential-sync writes into the seeded account', () => {
     expect(await secret('cc_credentials', 'cred-project')).toBe(codexAuth('project'));
   });
 
-  it('the node becoming ready between read and write: the refreshed login is kept', async () => {
-    sqlite.exec(`UPDATE nodes SET status = 'creating' WHERE id = 'n1'`);
-    beforeNextBatch = () => sqlite.exec(`UPDATE nodes SET status = 'running' WHERE id = 'n1'`);
-
-    const res = await sync(codexAuth('project', 3));
-
-    expect(res.body).toMatchObject({ success: true });
-    expect(await secret('cc_credentials', 'cred-project')).toBe(codexAuth('project', 3));
-  });
-
-  it.each([
-    ['the node ending', `UPDATE nodes SET status = 'stopping' WHERE id = 'n1'`],
-    ['a new runtime', `UPDATE workspaces SET callback_generation = 'runtime-2' WHERE id = 'w1'`],
-  ])('%s between read and write: nothing is written (410)', async (_change, sql) => {
-    beforeNextBatch = () => sqlite.exec(sql);
-
-    const res = await sync(codexAuth('project', 3));
-
-    expect(res.status).toBe(410);
-    expect(await secret('cc_credentials', 'cred-project')).toBe(codexAuth('project'));
-  });
-
   it('the credential rotating between read and write: credential_changed, nothing overwritten', async () => {
     const rotated = await encrypt(codexAuth('project', 2), ENCRYPTION_KEY);
     beforeNextBatch = () =>

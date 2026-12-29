@@ -1,11 +1,10 @@
 /**
  * Workspace callback identity: the D1 facts a VM-agent workspace callback is
- * authorized against. Kept apart so lightweight callers (for example the
+ * authorized against. Dependency-free so lightweight callers (for example the
  * hibernate token delivery in node-agent-session-snapshots.ts) can share them
  * without importing the route helpers that re-export them
  * (routes/workspaces/_helpers.ts).
  */
-import { nodeStatusTerminatesCallbacks } from './node-callback-auth';
 
 export const WORKSPACE_CALLBACK_ACTIVE_STATUSES: ReadonlySet<string> = new Set([
   'creating',
@@ -29,12 +28,6 @@ export interface WorkspaceCallbackIdentitySnapshot {
   callbackGeneration: string | null;
 }
 
-/**
- * Whether `current` is still the runtime that `expected` was read from. A node status that moved is
- * not a new runtime: a starting node reports ready (`creating` to `running`) while its workspace is
- * already asking for Git credentials. A node that has ended, or is gone, since the first read is.
- * A replaced runtime differs in `nodeId` or `callbackGeneration`.
- */
 export function sameWorkspaceCallbackIdentity(
   current: WorkspaceCallbackIdentitySnapshot,
   expected: WorkspaceCallbackIdentitySnapshot
@@ -46,8 +39,24 @@ export function sameWorkspaceCallbackIdentity(
     current.chatSessionId === expected.chatSessionId &&
     current.status === expected.status &&
     current.nodeId === expected.nodeId &&
-    current.callbackGeneration === expected.callbackGeneration &&
-    (current.nodeStatus === expected.nodeStatus ||
-      (current.nodeStatus !== null && !nodeStatusTerminatesCallbacks(current.nodeStatus)))
+    current.nodeStatus === expected.nodeStatus &&
+    current.callbackGeneration === expected.callbackGeneration
+  );
+}
+
+/**
+ * The same comparison, except that the node may have reported ready since `expected` was read.
+ * `creating` to `running` is one runtime starting, not another runtime: a replacement has another
+ * `nodeId` or `callbackGeneration`, and both are still compared. Only for a request that a runtime
+ * makes while it starts.
+ */
+export function sameWorkspaceCallbackIdentityWhileStarting(
+  current: WorkspaceCallbackIdentitySnapshot,
+  expected: WorkspaceCallbackIdentitySnapshot
+): boolean {
+  const becameReady = expected.nodeStatus === 'creating' && current.nodeStatus === 'running';
+  return sameWorkspaceCallbackIdentity(
+    current,
+    becameReady ? { ...expected, nodeStatus: current.nodeStatus } : expected
   );
 }
