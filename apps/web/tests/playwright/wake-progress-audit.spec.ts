@@ -147,7 +147,9 @@ async function setupApiMocks(
         ? {
             recoveryStatus: null,
             activity: options.awake === 'prompting' ? 'prompting' : 'recovering',
-            promptStartedAt: Date.now() - 42_000,
+            // A restart keeps the start of the turn it cut off, here 45 minutes old; the
+            // restart capsule counts from the restart itself.
+            promptStartedAt: Date.now() - (options.awake === 'restart' ? 45 * 60_000 : 42_000),
             agentRestartStartedAt: options.awake === 'restart' ? Date.now() - 42_000 : null,
           }
         : {}),
@@ -261,6 +263,11 @@ for (const viewport of [
         await expect(page.getByText('Agent restarting. Messages will wait.')).toHaveCount(
           awake === 'restart' ? 1 : 0
         );
+        if (awake === 'restart') {
+          const capsule = page.getByText('Agent restarting. Messages will wait.').locator('../..');
+          await expect(capsule).toContainText(/\(4\ds\)/);
+          await expect(capsule).not.toContainText('45m');
+        }
         await assertNoOverflow(page);
         await screenshot(page, `agent-${awake}-${viewport.name.toLowerCase()}`);
       });

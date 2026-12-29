@@ -1020,15 +1020,38 @@ describe('useSessionLifecycle loading semantics', () => {
     // A start that is not a restart.
     act(() => socket.onAgentActivity?.('recovering', null, undefined, null));
     expect(result.current.agentActivity).toBe('recovering');
-    expect(result.current.agentRestarting).toBe(false);
+    expect(result.current.agentRestartStartedAt).toBeNull();
 
     act(() => socket.onAgentActivity?.('recovering', null, undefined, 999));
-    expect(result.current.agentRestarting).toBe(true);
+    expect(result.current.agentRestartStartedAt).toBe(999);
 
     // The restart settles.
     act(() => socket.onAgentActivity?.('idle', null, undefined, null));
     expect(result.current.agentActivity).toBe('idle');
-    expect(result.current.agentRestarting).toBe(false);
+    expect(result.current.agentRestartStartedAt).toBeNull();
+  });
+
+  // A message sent while the chat comes back is queued, not a turn: the restart is still going on,
+  // and only the server's next activity says otherwise.
+  it('keeps the restart while a message sent meanwhile waits in the queue', async () => {
+    mocks.getChatSession.mockResolvedValue(detail([msg('a', 1000)], false, 'active'));
+    mocks.sendFollowUpPrompt.mockResolvedValue({ accepted: true, status: 'queued' });
+    const { result } = renderHook(() => useSessionLifecycle('proj-1', 'sess-1', false), {
+      wrapper,
+    });
+    await waitFor(() => expect(result.current.session?.status).toBe('active'));
+    const socket = mocks.wsOptions.at(-1)!;
+    act(() => socket.onAgentActivity?.('recovering', null, undefined, 999));
+
+    act(() => result.current.setFollowUp('Are you back?'));
+    await act(async () => result.current.handleSendFollowUp());
+    expect(mocks.sendFollowUpPrompt).toHaveBeenCalled();
+    expect(result.current.agentActivity).toBe('prompting');
+    expect(result.current.agentRestartStartedAt).toBe(999);
+
+    // The chat is back and takes the message.
+    act(() => socket.onAgentActivity?.('prompting', Date.now(), undefined, null));
+    expect(result.current.agentRestartStartedAt).toBeNull();
   });
 
   it('takes the agent restart marker from the loaded state', async () => {
@@ -1040,7 +1063,7 @@ describe('useSessionLifecycle loading semantics', () => {
     const { result } = renderHook(() => useSessionLifecycle('proj-1', 'sess-1', false), {
       wrapper,
     });
-    await waitFor(() => expect(result.current.agentRestarting).toBe(true));
+    await waitFor(() => expect(result.current.agentRestartStartedAt).toBe(999));
     expect(result.current.agentActivity).toBe('recovering');
   });
 

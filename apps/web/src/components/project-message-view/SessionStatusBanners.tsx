@@ -209,11 +209,10 @@ export function SessionStatusCapsules({ lc }: Readonly<{ lc: UseSessionLifecycle
     !providerHeld && lc.sessionState === 'sleeping' && (lc.isWaking || lc.agentActivity !== 'idle');
   // Its VM agent restarted: the workspace is there and the chat comes back. `recovering` alone
   // also covers every agent start (a wake, a first start), so the restart report's marker decides.
-  const showRestart =
-    !lc.isResuming &&
-    lc.sessionState === 'active' &&
-    lc.agentActivity === 'recovering' &&
-    lc.agentRestarting;
+  // The marker alone: the server clears it with any activity but `recovering`, while a message
+  // sent meanwhile sets the local activity to `prompting` though it only waits in the queue.
+  const restartStartedAt = lc.agentRestartStartedAt;
+  const showRestart = !lc.isResuming && lc.sessionState === 'active' && restartStartedAt != null;
   if (!showConnection && !lc.isResuming && !showWake && !showRestart) return null;
 
   return (
@@ -232,12 +231,7 @@ export function SessionStatusCapsules({ lc }: Readonly<{ lc: UseSessionLifecycle
         </StatusCapsule>
       )}
       {showRestart && (
-        <StatusCapsule
-          tone="progress"
-          trailing={
-            lc.promptStartedAt != null ? <ElapsedTime startedAt={lc.promptStartedAt} /> : undefined
-          }
-        >
+        <StatusCapsule tone="progress" trailing={<ElapsedTime startedAt={restartStartedAt} />}>
           <span role="status">Agent restarting. Messages will wait.</span>
         </StatusCapsule>
       )}

@@ -88,8 +88,8 @@ export function useSessionLifecycle(
     setPromptStartedAt,
     steeringSupported,
     setSteeringSupported,
-    agentRestarting,
-    setAgentRestarting,
+    agentRestartStartedAt,
+    setAgentRestartStartedAt,
     clearActivity,
     currentPlan,
     setCurrentPlan,
@@ -126,7 +126,9 @@ export function useSessionLifecycle(
       // same commit that flips activity to 'recovering'.
       if (isCurrent('wake')) hydrateWakeProgress(s);
       if (isCurrent('activity')) {
-        setAgentRestarting(typeof s.agentRestartStartedAt === 'number');
+        setAgentRestartStartedAt(
+          typeof s.agentRestartStartedAt === 'number' ? s.agentRestartStartedAt : null
+        );
         if (isWorkingActivity(s.activity)) {
           setAgentActivity(s.activity);
           setPromptStartedAt(s.promptStartedAt ?? null);
@@ -250,7 +252,11 @@ export function useSessionLifecycle(
       ) => {
         if (reportedSteeringSupported !== undefined)
           setSteeringSupported(reportedSteeringSupported);
-        setAgentRestarting(activity === 'recovering' && typeof agentRestartStartedAt === 'number');
+        setAgentRestartStartedAt(
+          activity === 'recovering' && typeof agentRestartStartedAt === 'number'
+            ? agentRestartStartedAt
+            : null
+        );
         const working = activity === 'prompting' || activity === 'recovering';
         setAgentActivity(working ? activity : 'idle');
         setPromptStartedAt(working ? (promptStartedAt ?? Date.now()) : null);
@@ -462,7 +468,7 @@ export function useSessionLifecycle(
     retryWs,
     agentActivity,
     steeringSupported,
-    agentRestarting,
+    agentRestartStartedAt,
     completionDockWorking,
     /** True while a wake is in flight (hydrated from D1 or pushed over the socket). */
     isWaking: wake.isWaking,

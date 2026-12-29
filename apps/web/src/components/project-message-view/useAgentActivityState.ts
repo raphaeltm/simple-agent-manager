@@ -10,13 +10,14 @@ export function useAgentActivityState() {
   // Whether the agent's adapter can take a message mid-turn. Null until the VM agent says;
   // older VM agents never do, so null keeps Steer on offer as before.
   const [steeringSupported, setSteeringSupported] = useState<boolean | null>(null);
-  // Whether the chat is coming back from a restart of its VM agent. Every agent start reports
-  // `recovering` (a wake, a first start), so only the restart report's marker says "restarting".
-  const [agentRestarting, setAgentRestarting] = useState(false);
+  // When the chat began coming back from a restart of its VM agent, or null. Every agent start
+  // reports `recovering` (a wake, a first start), so only the restart report's marker says
+  // "restarting"; its time, not the cut-off turn's, is how long the restart has taken.
+  const [agentRestartStartedAt, setAgentRestartStartedAt] = useState<number | null>(null);
   const clearActivity = useCallback(() => {
     setAgentActivity('idle');
     setPromptStartedAt(null);
-    setAgentRestarting(false);
+    setAgentRestartStartedAt(null);
   }, []);
   const [currentPlan, setCurrentPlan] = useState<SessionStateSnapshot['currentPlan']>(null);
   // Every state snapshot (load, fallback poll, activity verification) also carries the
@@ -33,8 +34,8 @@ export function useAgentActivityState() {
     setPromptStartedAt,
     steeringSupported,
     setSteeringSupported,
-    agentRestarting,
-    setAgentRestarting,
+    agentRestartStartedAt,
+    setAgentRestartStartedAt,
     clearActivity,
     currentPlan,
     setCurrentPlan,
