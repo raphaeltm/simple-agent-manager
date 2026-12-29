@@ -239,7 +239,10 @@ describe.each([
     if (saves === 'no save yet') runtime.sqlite.exec('DELETE FROM session_snapshots');
   });
 
-  it('is accepted from the current runtime', async () => {
+  it.each(['runtime-1', null])('is accepted from the current runtime %s', async (generation) => {
+    runtime.sqlite.prepare('UPDATE workspaces SET callback_generation = ?').run(generation);
+    runtime.sqlite.prepare('UPDATE nodes SET callback_generation = ?').run(generation);
+
     const response = await send(route);
 
     expect(response.status, await response.text()).toBeLessThan(300);
