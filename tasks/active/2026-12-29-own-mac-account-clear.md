@@ -80,6 +80,48 @@ CREATOR ...` with names or uids. Checked on the test Mac on 2026-12-29.
   folder with files) makes numbers wait, not retire; they come back once its own release
   deletes its files.
 
+## Files of a released chat
+
+The release walks every place a chat's user can write besides its own home, and removes what
+that user left there, before the number goes to another chat.
+
+- Where: the shared folders every Mac has, the chats folder, the `/private/var/folders` folders
+  of SAM's users, and every folder open to everybody elsewhere on the data volume
+  (`/System/Volumes/Data`). That last set comes from a list of the whole volume
+  (`sweepInventory.list`, `accounts_sweep_inventory.go`), and a release waits for one that began
+  after its chat started. One list serves every release waiting at the time. A list that fails
+  clears nothing, and the next one may begin 10 min later.
+- How: one walk for all waiting numbers (`fileSweeper.try`, `accounts_sweeper.go`), through
+  open descriptors, never following a link (`sweepWalk`, `accounts_sweep.go`). Each removed
+  file is first closed to all and emptied. Flags are cleared before delete. A walk is followed
+  by check rounds over the folders that changed since it began, until a round finds none.
+- Bounds: each try runs at most `sweepTryTimeout` (60 s) and goes on where the last one stopped.
+  A try that got further is followed after 15 s and does not count as a failed try. The list
+  and the walk run at background I/O priority, on the data volume only.
+- Fail closed: a folder the walk cannot look into makes every number of that walk wait
+  (`could not look`). The only exceptions are folders macOS keeps from root itself (the count
+  is in `machine accounts` and `state/sweep.json`) and a short fixed list of places left out.
+- The home is deleted by the account removal; flags are cleared there as well.
+
+## Arithmetic for the walk (rule 81)
+
+Measured on the test Mac (macOS 27.3, as root, background priority):
+
+| What was walked | Entries | Walk | Check round |
+| --- | --- | --- | --- |
+| Shared places, chats, `/private/var/folders` | 9,425 | 0.59 s | 0.24 s |
+| 200k-file test tree (warm) | 200,600 | ~1.4 s (~140k/s) | 0.25-0.39 s |
+| Whole data volume (the list) | 873,161 | 28-34 s (~26k/s) | - |
+
+- Outer limit: a Mac whose shared places hold 50M entries. Walk ~360 s warm, so about 6 tries of
+  60 s, each followed 15 s later; the check rounds ~100 s, about 2 more tries. About 10 min
+  from release to a free number, warm; perhaps 4x that cold. The number waits meanwhile, it is
+  never handed out early.
+- The list of the whole volume: 30 s on the test Mac; at 50M entries about 30 min at the same
+  rate, which is its `inventoryTimeout`. A list that times out fails closed (the number waits,
+  the next list 10 min later).
+- One walk serves every waiting number, so N releases at once cost one walk, not N.
+
 ## Acceptance criteria
 
 - A job left for a number is cleared before the next chat gets that number
@@ -97,6 +139,24 @@ CREATOR ...` with names or uids. Checked on the test Mac on 2026-12-29.
 - Waiting numbers are tried at spaced times, a full Mac refuses a new chat at once, and
   `machine accounts` tells the three states apart (`TestRetriesOfANumberAreSpaced`,
   `TestAFullMacRefusesANewChatAtOnce`, `TestMachineAccountsTellsTheThreeStatesApart`).
+- What a removed chat left in shared places goes, a second name of a file is closed and
+  emptied, and a link is not followed (`TestARemovedChatsFilesGoFromThePlacesOthersReach`,
+  `TestTheWalkLeavesTheFilesOfOthers`).
+- A file moved past the walk is found by the check (`TestAFileMovedPastTheWalkIsFoundByTheCheck`);
+  a walk that runs out of time goes on where it stopped
+  (`TestAWalkThatRunsOutOfTimeGoesOnWhereItStopped`); one walk serves every waiting release
+  (`TestOneWalkServesEveryWaitingRelease`); a try that got further is followed soon
+  (`TestATryThatGotFurtherIsFollowedSoon`).
+- A walk that cannot look everywhere keeps the number waiting
+  (`TestAWalkThatCannotLookEverywhereKeepsTheNumberWaiting`, `TestAFolderTooDeepCouldNotLook`).
+- Folders open to everybody elsewhere are walked, from a list newer than the chat; a failed list
+  clears nothing (`TestAFolderOpenToEverybodyElsewhereIsWalkedToo`,
+  `TestTheOpenFoldersAreListedAfterTheChatStarted`,
+  `TestAListThatFailedClearsNothingAndWaitsToTryAgain`,
+  `TestAPlaceLeftOutIsLeftOutUnderEveryPath`).
+- Flags are cleared before delete, in shared places and in the chat folder (darwin, as root:
+  `TestWhatAUserLockedGoesWithTheWalk`, `TestAChatFolderGoesWithWhatItsUserLocked`); the walk
+  runs at background priority (`TestTheSweepThreadReadsAndWritesAtTheLowestPriority`).
 - Live proof on the test Mac as listed in the checklist below.
 
 ## Checklist (open)
@@ -109,7 +169,9 @@ CREATOR ...` with names or uids. Checked on the test Mac on 2026-12-29.
 - [ ] Live: kept folders refuse a marker written by the chat user
 - [ ] Live: a waiting number recovers once its leftover is gone
 - [ ] Live: uninstall removes what SAM wrote to the deny lists of cron and at
-- [ ] Remeasure the sweep with SAM and Docker installed
+- [x] Measure the walk and the list of the whole volume on the test Mac (table above)
+- [ ] Live: files with flags set, in the home and in a shared place, go with the release
+- [ ] Live: `machine accounts` shows the last walk and the count left out by macOS
 - [ ] Task-completion-validator re-review; final full security review on the final diff
 
 ## What the check before a new chat does after a failed release
