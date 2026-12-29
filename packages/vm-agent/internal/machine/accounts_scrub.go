@@ -189,14 +189,12 @@ func ownedIn(folder string, id int) ([]string, error) {
 	return owned, nil
 }
 
-// launchdLeft lists launchd's records of the user (the jobs it turned off, and its login items) and its
-// mailbox.
-func launchdLeft(name string, id int) []string {
+// launchdLeft lists launchd's records of the user: the jobs it turned off, and its login items.
+func launchdLeft(id int) []string {
 	var found []string
 	for _, path := range []string{
 		filepath.Join(launchdRecords, "disabled."+strconv.Itoa(id)+".plist"),
 		filepath.Join(launchdRecords, "loginitems."+strconv.Itoa(id)+".plist"),
-		filepath.Join(mailRoot, name),
 	} {
 		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 			found = append(found, path) // one that cannot be looked at counts
@@ -219,6 +217,9 @@ func ipcObjects(listing string, number int) (made, given []ipcObject) {
 	for line := range strings.Lines(listing) {
 		fields := strings.Fields(line)
 		if len(fields) < 7 || (fields[0] != "q" && fields[0] != "m" && fields[0] != "s") {
+			continue
+		}
+		if _, err := strconv.Atoi(fields[1]); err != nil {
 			continue
 		}
 		switch object := (ipcObject{fields[0], fields[1]}); {
@@ -265,7 +266,8 @@ func (macJanitor) clear(ctx context.Context, a accountLauncher, number int) erro
 	failed := a.kill(ctx, number)
 	found, err := scheduled(name, id)
 	failed = errors.Join(failed, err)
-	for _, path := range append(found, launchdLeft(name, id)...) {
+	// Any user can send mail to another, so the clear deletes the mailbox but the check does not count it.
+	for _, path := range slices.Concat(found, launchdLeft(id), []string{filepath.Join(mailRoot, name)}) {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			failed = errors.Join(failed, err)
 		}
@@ -293,6 +295,19 @@ func isLeftover(err error) bool {
 	return errors.As(err, &found)
 }
 
+// planted is something of a user that the check found, but that another chat could have put there: a
+// file in a place open to every user, since macOS lets anyone give a file of another user a second
+// name there. It keeps the number from the next chat until the clear deletes it, and retires nothing.
+type planted struct{ what string }
+
+func (p planted) Error() string { return p.what }
+
+// isFound says whether the check found something, rather than could not look.
+func isFound(err error) bool {
+	var put planted
+	return isLeftover(err) || errors.As(err, &put)
+}
+
 // leftovers says what of a user is still on this Mac: a process, a job, a System V object it made, a
 // mount, a file in the places open to every user, or an entry that lets it into SAM's folders. A number
 // with any of it goes to no new chat.
@@ -302,7 +317,7 @@ func (macJanitor) leftovers(ctx context.Context, a accountLauncher, number int) 
 	var ended *exec.ExitError
 	switch {
 	case err == nil:
-		return leftover{fmt.Sprintf("processes of %s are still running: %s", name, strings.Join(strings.Fields(running), " "))}
+		return leftover{fmt.Sprintf("processes of %s are still running: %q", name, strings.Join(strings.Fields(running), " "))}
 	case !errors.As(err, &ended) || ended.ExitCode() != 1: // 1: none
 		return fmt.Errorf("could not list the processes of %s: %w", name, err)
 	}
@@ -310,8 +325,8 @@ func (macJanitor) leftovers(ctx context.Context, a accountLauncher, number int) 
 	if err != nil {
 		return err
 	}
-	if found = append(found, launchdLeft(name, id)...); len(found) > 0 {
-		return leftover{fmt.Sprintf("jobs of %s are still there, such as %s", name, found[0])}
+	if found = append(found, launchdLeft(id)...); len(found) > 0 {
+		return leftover{fmt.Sprintf("jobs of %s are still there, such as %q", name, found[0])}
 	}
 	listing, err := hostOutput(ctx, "/usr/bin/ipcs", "-a")
 	if err != nil {
@@ -353,7 +368,7 @@ func sharedLeftArgs(id string) []string {
 // ends with 1; anything else, such as a time out or another complaint, means it could not look.
 func foundShared(out, complaints string, err error) error {
 	if first, _, _ := strings.Cut(strings.TrimSpace(out), "\n"); first != "" {
-		return leftover{"files of the workspace are still there, such as " + first}
+		return planted{fmt.Sprintf("files of the workspace are still there, such as %q", first)}
 	}
 	var ended *exec.ExitError
 	if err == nil {

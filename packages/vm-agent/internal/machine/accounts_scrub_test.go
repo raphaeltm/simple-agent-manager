@@ -254,9 +254,9 @@ func TestJobsAndRecordsOfAUserAreFound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found = append(found, launchdLeft(name, me)...)
+	found = append(found, launchdLeft(me)...)
 	slices.Sort(found)
-	want := []string{table, job, output, turnedOff, items, mail}
+	want := []string{table, job, output, turnedOff, items} // any user can send mail, so the check does not count it
 	slices.Sort(want)
 	if !slices.Equal(found, want) {
 		t.Errorf("found %q, want %q", found, want)
@@ -551,8 +551,9 @@ func TestFindTellsALeftoverFromACheckThatCouldNotLook(t *testing.T) {
 		{name: "timed out", err: context.DeadlineExceeded, blind: true},
 	} {
 		err := foundShared(c.out, c.complaints, c.err)
-		if isLeftover(err) != c.found || (err != nil && !c.found) != c.blind {
-			t.Errorf("%s: %v (leftover %v)", c.name, err, isLeftover(err))
+		// Another chat could have given the file a second name there: found, but it retires nothing.
+		if isFound(err) != c.found || isLeftover(err) || (err != nil && !c.found) != c.blind {
+			t.Errorf("%s: %v (found %v, leftover %v)", c.name, err, isFound(err), isLeftover(err))
 		}
 	}
 }
@@ -648,11 +649,13 @@ func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
 	broken := exec.Command("/bin/sh", "-c", "exit 3").Run()
 	ipcsHeader := "IPC status from <running system>\nT     ID     KEY        MODE       OWNER    GROUP  CREATOR   CGROUP\nSemaphores:\n"
 	for _, c := range []struct {
-		name  string
-		check onTheCheck
-		entry bool
-		found bool
-		blind bool
+		name    string
+		check   onTheCheck
+		entry   bool
+		mail    bool
+		found   bool
+		planted bool
+		blind   bool
 	}{
 		{name: "clear", check: onTheCheck{pgrepErr: none}},
 		{name: "a process", check: onTheCheck{processes: "4242", pgrepErr: nil}, found: true},
@@ -662,7 +665,8 @@ func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
 		{name: "a disk image it mounted", check: onTheCheck{pgrepErr: none, mounts: map[int][]mounted{firstUserID + 2: {{point: "/private/tmp/m", from: "/dev/disk5s1"}}}}, found: true},
 		{name: "a disk image another user mounted", check: onTheCheck{pgrepErr: none, mounts: map[int][]mounted{firstUserID + 5: {{point: "/private/tmp/m", from: "/dev/disk5s1"}}}}},
 		{name: "an entry on SAM's folder", check: onTheCheck{pgrepErr: none}, entry: true, found: true},
-		{name: "a file in a shared folder", check: onTheCheck{pgrepErr: none, files: "/private/tmp/x\n"}, found: true},
+		{name: "a file in a shared folder", check: onTheCheck{pgrepErr: none, files: "/private/tmp/x\n"}, planted: true},
+		{name: "mail another chat sent it", check: onTheCheck{pgrepErr: none}, mail: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			l, r := onAMac(t)
@@ -670,9 +674,16 @@ func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
 			if c.entry {
 				r.lists.lists[l.layout.Chats()] = append(r.lists.lists[l.layout.Chats()], accountName(2))
 			}
+			if c.mail {
+				box := filepath.Join(mailRoot, accountName(2))
+				if err := os.WriteFile(box, []byte("From x\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Remove(box) })
+			}
 			err := macJanitor{}.leftovers(t.Context(), l, 2)
-			if isLeftover(err) != c.found || (err != nil && !c.found) != c.blind {
-				t.Errorf("the check says %v (leftover %v)", err, isLeftover(err))
+			if isLeftover(err) != c.found || isFound(err) != (c.found || c.planted) || (err != nil && !c.found && !c.planted) != c.blind {
+				t.Errorf("the check says %v (leftover %v, found %v)", err, isLeftover(err), isFound(err))
 			}
 		})
 	}
