@@ -218,23 +218,65 @@ func TestSamMcpTokenRenewal_ProxiedAgentIsNeverRestartedOrReported(t *testing.T)
 	}
 }
 
-func TestSamToolsConfigIsOnlyEnabledForDevcontainerAgents(t *testing.T) {
+func TestSamToolsConfigFollowsTheRuntimeAndTheSwitches(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		cfg    config.Config
+		want   bool
+		wantAI bool
+	}{
+		{"rented VM", config.Config{SamToolsProxyEnabled: true, SamAIProxyLocalEnabled: true}, true, true},
+		{"SAM tools switched off", config.Config{SamAIProxyLocalEnabled: true}, false, true},
+		{"AI route switched off", config.Config{SamToolsProxyEnabled: true}, true, false},
+		// The AI setting is the operator's choice alone: each start finds out that it has no
+		// devcontainer (acp.prepareAIRoute) and records that, not the switch, as its reason.
+		{"standalone (Instant, own machine)", config.Config{SamToolsProxyEnabled: true, SamAIProxyLocalEnabled: true, Role: config.RoleStandalone}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := samToolsConfig(&tc.cfg)
+			if got.Enabled != tc.want || got.AIRoute != tc.wantAI {
+				t.Fatalf("Enabled = %v, AIRoute = %v, want %v, %v", got.Enabled, got.AIRoute, tc.want, tc.wantAI)
+			}
+			if got.Proxy.Transport == nil || got.Inspector == nil {
+				t.Fatal("proxy transport or container inspector missing")
+			}
+		})
+	}
+}
+
+// Only a standalone agent whose machine service offers the route asks it for one; every other agent
+// keeps its starts as they were. The route it asks presents the slot's secret to the broker.
+func TestSamToolsConfigAsksTheMachineServiceOnlyWhenItOffersTheRoute(t *testing.T) {
+	var auth, path string
+	broker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth, path = r.Header.Get("Authorization"), r.URL.Path
+		_, _ = w.Write([]byte(`{"url":"http://127.0.0.1:1/ai/v1","key":"fixture-chat-key"}`))
+	}))
+	defer broker.Close()
 	for _, tc := range []struct {
 		name string
 		cfg  config.Config
 		want bool
 	}{
-		{"rented VM", config.Config{SamToolsProxyEnabled: true}, true},
-		{"switched off", config.Config{SamToolsProxyEnabled: false}, false},
-		{"standalone (Instant, own machine)", config.Config{SamToolsProxyEnabled: true, Role: config.RoleStandalone}, false},
+		{"own machine offering the route", config.Config{Role: config.RoleStandalone, SlotAIRoute: true}, true},
+		{"standalone without the offer (Instant)", config.Config{Role: config.RoleStandalone}, false},
+		{"rented VM with the variable set", config.Config{SlotAIRoute: true}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := samToolsConfig(&tc.cfg)
-			if got.Enabled != tc.want {
-				t.Fatalf("Enabled = %v, want %v", got.Enabled, tc.want)
+			tc.cfg.NodeControlPlaneURL, tc.cfg.CallbackToken, tc.cfg.SlotAIRouteTimeout = broker.URL+"/slots/ws-1", "fixture-slot-secret", time.Second
+			got := samToolsConfig(&tc.cfg).MachineAIRoute
+			if (got != nil) != tc.want {
+				t.Fatalf("MachineAIRoute set = %v, want %v", got != nil, tc.want)
 			}
-			if got.Proxy.Transport == nil || got.Inspector == nil {
-				t.Fatal("proxy transport or container inspector missing")
+			if got == nil {
+				return
+			}
+			grant, err := got(context.Background(), samtools.MachineRouteRequest{SessionID: "chat-1", Use: samtools.MachineRouteModels, Base: "https://api.example.test/ai/v1"})
+			if err != nil || grant.Key != "fixture-chat-key" {
+				t.Fatalf("grant = %+v, %v", grant, err)
+			}
+			if auth != "Bearer fixture-slot-secret" || path != "/slots/ws-1"+samtools.MachineRoutePath {
+				t.Fatalf("broker got %q at %q", auth, path)
 			}
 		})
 	}
@@ -284,6 +326,7 @@ func TestNewServerWiresTheSamToolsProxyIntoSessionHosts(t *testing.T) {
 		HTTPCallbackTimeout:         time.Second,
 		WorkspaceBuildQueueDepth:    1,
 		SamToolsProxyEnabled:        true,
+		SamAIProxyLocalEnabled:      true,
 		SamToolsProxyInspectTimeout: 7 * time.Second,
 	})
 	if err != nil {
@@ -298,6 +341,9 @@ func TestNewServerWiresTheSamToolsProxyIntoSessionHosts(t *testing.T) {
 		_ = srv.Stop(ctx)
 	})
 	got := srv.acpConfig.SamTools
+	if !got.AIRoute {
+		t.Fatal("session hosts are not told to use the local AI route")
+	}
 	if !got.Enabled || got.Inspector == nil || got.Proxy.Transport == nil || got.InspectTimeout != 7*time.Second {
 		t.Fatalf("session hosts get SAM tools config enabled=%v inspector=%v transport=%v inspect=%v",
 			got.Enabled, got.Inspector != nil, got.Proxy.Transport != nil, got.InspectTimeout)

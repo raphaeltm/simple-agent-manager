@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 
@@ -16,14 +17,17 @@ import (
 //
 // HostNamespaceID is this agent's own network namespace, so a devcontainer that shares the VM's
 // network is recognised and refused the proxy: a listener there would be reachable from the host.
-// If it cannot be read it stays empty, and every start falls back to the direct configuration.
+// If it cannot be read it stays empty: SAM tools fall back to the direct configuration, and an agent
+// that needs the local AI route does not start.
 func samToolsConfig(cfg *config.Config) acp.SamToolsConfig {
 	hostNamespace, err := samtools.NamespaceID(ownNetworkNamespacePath)
-	if err != nil && cfg.SamToolsProxyEnabled && !cfg.IsStandaloneMode() {
-		slog.Warn("SAM tools proxy off: own network namespace unreadable", "error", err)
+	if err != nil && (cfg.SamToolsProxyEnabled || cfg.SamAIProxyLocalEnabled) && !cfg.IsStandaloneMode() {
+		slog.Warn("Local SAM routes off: own network namespace unreadable", "error", err)
 	}
 	return acp.SamToolsConfig{
 		Enabled: cfg.SamToolsProxyEnabled && !cfg.IsStandaloneMode(),
+		// Standalone agents have no container to open the listener in; acp records such starts.
+		AIRoute: cfg.SamAIProxyLocalEnabled,
 		Proxy: samtools.Config{
 			Transport:         config.NewSamToolsProxyTransport(cfg.SamToolsProxyResponseHeaderTimeout, cfg.SamToolsProxyMaxIdleConnsPerHost),
 			ReadHeaderTimeout: cfg.SamToolsProxyReadHeaderTimeout,
@@ -32,6 +36,21 @@ func samToolsConfig(cfg *config.Config) acp.SamToolsConfig {
 		Inspector:       samtools.DockerInspector(acp.DefaultDockerExecutable),
 		InspectTimeout:  cfg.SamToolsProxyInspectTimeout,
 		HostNamespaceID: hostNamespace,
+		MachineAIRoute:  machineAIRoute(cfg),
+	}
+}
+
+// machineAIRoute asks this slot's machine service for a chat's local AI route, when the service
+// offers it (config.EnvSlotAIRoute): through the broker that answers this agent's node-level calls,
+// presenting the slot's own secret. Nil everywhere else, so those starts are unchanged.
+func machineAIRoute(cfg *config.Config) func(context.Context, samtools.MachineRouteRequest) (samtools.MachineRouteGrant, error) {
+	if !cfg.IsStandaloneMode() || !cfg.SlotAIRoute {
+		return nil
+	}
+	// The broker listens on loopback; no proxy from the environment may stand in between.
+	client := &http.Client{Timeout: cfg.SlotAIRouteTimeout, Transport: &http.Transport{Proxy: nil}}
+	return func(ctx context.Context, req samtools.MachineRouteRequest) (samtools.MachineRouteGrant, error) {
+		return samtools.RequestMachineRoute(ctx, client, cfg.NodeControlPlaneURL, cfg.CallbackToken, req)
 	}
 }
 

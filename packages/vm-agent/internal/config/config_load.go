@@ -298,11 +298,14 @@ func Load() (*Config, error) {
 		McpTokenRenewalSettlingWindow: positiveDurationOr(getEnvDuration("MCP_TOKEN_RENEWAL_SETTLING_WINDOW", DefaultMcpTokenRenewalSettlingWindow), DefaultMcpTokenRenewalSettlingWindow),
 
 		SamToolsProxyEnabled:               getEnvBool("SAM_TOOLS_PROXY_ENABLED", DefaultSamToolsProxyEnabled),
+		SamAIProxyLocalEnabled:             getEnvBool("SAM_AI_PROXY_LOCAL_ENABLED", DefaultSamAIProxyLocalEnabled),
 		SamToolsProxyResponseHeaderTimeout: positiveDurationOr(getEnvDuration("SAM_TOOLS_PROXY_RESPONSE_HEADER_TIMEOUT", DefaultSamToolsProxyResponseHeaderTimeout), DefaultSamToolsProxyResponseHeaderTimeout),
 		SamToolsProxyReadHeaderTimeout:     positiveDurationOr(getEnvDuration("SAM_TOOLS_PROXY_READ_HEADER_TIMEOUT", DefaultSamToolsProxyReadHeaderTimeout), DefaultSamToolsProxyReadHeaderTimeout),
 		SamToolsProxyMaxIdleConnsPerHost:   getEnvInt("SAM_TOOLS_PROXY_MAX_IDLE_CONNS_PER_HOST", DefaultSamToolsProxyMaxIdleConnsPerHost),
 		SamToolsProxyInspectTimeout:        positiveDurationOr(getEnvDuration("SAM_TOOLS_PROXY_INSPECT_TIMEOUT", DefaultSamToolsProxyInspectTimeout), DefaultSamToolsProxyInspectTimeout),
 		SamToolsProxyIdleTimeout:           positiveDurationOr(getEnvDuration("SAM_TOOLS_PROXY_IDLE_TIMEOUT", DefaultSamToolsProxyIdleTimeout), DefaultSamToolsProxyIdleTimeout),
+		SlotAIRoute:                        getEnv(EnvSlotAIRoute, "") == "1",
+		SlotAIRouteTimeout:                 positiveDurationOr(getEnvDuration("SAM_SLOT_AI_ROUTE_TIMEOUT", DefaultSlotAIRouteTimeout), DefaultSlotAIRouteTimeout),
 
 		// Error reporting settings - configurable per constitution principle XI
 		ErrorReportFlushInterval:  getEnvDuration("ERROR_REPORT_FLUSH_INTERVAL", 30*time.Second),

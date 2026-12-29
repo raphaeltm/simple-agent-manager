@@ -19,9 +19,10 @@ import "log/slog"
 // The replacement process starts with the current credentials because every
 // agent (re)start reads them at start time, not from host construction:
 //   - the callback token through h.callbackToken() (updated by SetCallbackToken):
-//     the platform AI proxy key and base URL (injectPlatformProxyCredential,
+//     the platform AI proxy key and base URL where the agent holds them (not
+//     through the local AI route, prepareAIRoute; injectPlatformProxyCredential,
 //     proxyBaseURL), the Codex refresh proxy URL (codexRefreshProxyEnv) and the
-//     Codex proxy provider config (writeCodexStartupConfig), and the agent-key
+//     Codex proxy provider config (writeCodexStartupConfig) in the same case, and the agent-key
 //     and runtime-asset fetches;
 //   - the MCP servers through h.mcpServers() (updated by SetMcpServers): the
 //     NewSession/LoadSession MCP list (session_host_handshake.go) and Codex

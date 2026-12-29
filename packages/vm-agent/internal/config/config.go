@@ -294,11 +294,15 @@ type Config struct {
 	McpTokenRenewalSettlingWindow time.Duration
 	// Local SAM tools proxy (sam_tools_proxy.go).
 	SamToolsProxyEnabled               bool
+	SamAIProxyLocalEnabled             bool
 	SamToolsProxyResponseHeaderTimeout time.Duration
 	SamToolsProxyReadHeaderTimeout     time.Duration
 	SamToolsProxyMaxIdleConnsPerHost   int
 	SamToolsProxyInspectTimeout        time.Duration
 	SamToolsProxyIdleTimeout           time.Duration
+	// The machine service's local AI route for a slot's chats (EnvSlotAIRoute).
+	SlotAIRoute        bool
+	SlotAIRouteTimeout time.Duration
 
 	// Error reporting settings - configurable per constitution principle XI
 	ErrorReportFlushInterval  time.Duration // Background flush interval (default: 30s)

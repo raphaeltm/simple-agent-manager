@@ -244,6 +244,7 @@ func (m *slotManager) environment(slot *Slot, at place) []string {
 		brokerSocketEnv + "=" + m.layout.BrokerSocket(),
 		brokerPortEnv + "=" + strconv.Itoa(at.Ports.Broker),
 		"NODE_CONTROL_PLANE_URL=" + broker,
+		config.EnvSlotAIRoute + "=" + m.aiRouteFlag(),
 		"CALLBACK_TOKEN=" + slot.Secret,
 		"CONTAINER_MODE=false",
 		"PORT_SCAN_ENABLED=false",
