@@ -5,6 +5,7 @@ import {
 import * as v from 'valibot';
 
 import { MAX_RESOURCE_ID_LENGTH } from './_validator';
+import { ResourceRequirementsSchema } from './resource-requirements';
 import { TaskAgentOverrideFields, TaskAttachmentSchema } from './tasks';
 
 // Workspace connections (chat, boot logs, files and Git)
@@ -66,6 +67,7 @@ export const ResolveAttentionAnswerSchema = v.object({
 });
 
 export const StartChatSessionSchema = v.object({
+  resourceRequirements: v.optional(ResourceRequirementsSchema),
   message: v.optional(v.string()),
   agentProfileId: v.optional(v.string()),
   skillId: v.optional(v.string()),

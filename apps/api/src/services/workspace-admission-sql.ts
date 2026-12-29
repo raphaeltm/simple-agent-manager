@@ -4,12 +4,13 @@
  * Split out of `workspace-placement.ts` (`.claude/rules/18-file-size-limits.md`).
  */
 import { type WorkspaceAdmissionPolicy } from '@simple-agent-manager/scheduler-core';
-import { resolveResourceReservation } from '@simple-agent-manager/shared';
+import { REQUIRED_OS_VALUES, resolveResourceReservation } from '@simple-agent-manager/shared';
 
 import { NODE_DOCKER_MODE_ADMISSION_SQL } from './node-docker-mode';
 import { lifetimeAdmissionCutoffSql } from './node-lifetime-admission';
 import { buildPlacementAuthoritySqlPredicate } from './placement-authority';
 import { buildProvisionedNodeHoldSqlPredicate } from './provisioned-node-ownership';
+import { requiredOsConditionSql } from './required-os';
 import type { WorkspacePlacementInput } from './workspace-placement';
 import {
   ACTIVE_WORKSPACE_RESERVATION_STATUS_SQL,
@@ -111,6 +112,7 @@ export function buildWorkspaceAdmissionSql(
            AND n.status = 'running'
            AND n.node_role = 'workspace'
            ${NODE_DOCKER_MODE_ADMISSION_SQL}
+           AND ${requiredOsConditionSql(resolvedReservation.requiredOs, 'n')}
             ${capacityPredicate.sql}
             ${hold.sql}
            ${lifetimeCutoff.sql}
@@ -263,6 +265,8 @@ function validReservationJsonSql(expression: string): string {
     AND json_type(${expression}, '$.diskMb') = 'integer'
     AND json_extract(${expression}, '$.diskMb') >= 0
     AND json_type(${expression}, '$.exclusiveNode') IN ('true', 'false')
+    AND (json_type(${expression}, '$.requiredOs') IS NULL OR
+      json_extract(${expression}, '$.requiredOs') IN ('${REQUIRED_OS_VALUES.join("','")}'))
     AND json_type(${expression}, '$.source') = 'text'
     AND json_extract(${expression}, '$.source') IN (${RESOURCE_REQUIREMENTS_SOURCE_SQL}))`;
 }

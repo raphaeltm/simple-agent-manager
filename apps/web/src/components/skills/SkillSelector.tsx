@@ -3,6 +3,7 @@ import { Zap } from 'lucide-react';
 import { type FC } from 'react';
 
 import { expectJsonRecord } from '../../lib/runtime-validation';
+import { formatRequiredOs } from '../resource-requirements';
 
 interface SkillSelectorProps {
   skills: AgentSkill[];
@@ -30,6 +31,7 @@ function formatResourceSummary(skill: AgentSkill | null) {
     );
     return (
       [
+        formatRequiredOs(req.requiredOs),
         typeof req.minVcpu === 'number' ? `${req.minVcpu} vCPU` : null,
         typeof req.minMemoryGb === 'number' ? `${req.minMemoryGb} GB RAM` : null,
         typeof req.minDiskGb === 'number' ? `${req.minDiskGb} GB disk` : null,
@@ -73,7 +75,7 @@ export const SkillSelector: FC<SkillSelectorProps> = ({
           onChange={(event) => onChange(event.target.value || null)}
           disabled={disabled}
           aria-label="Skill"
-          className={`${classes} ${compact ? 'pl-7' : 'pl-9'}`}
+          className={`min-w-0 max-w-full ${classes} ${compact ? 'pl-7' : 'pl-9'}`}
         >
           <option value="">No skill</option>
           {skills.map((skill) => (

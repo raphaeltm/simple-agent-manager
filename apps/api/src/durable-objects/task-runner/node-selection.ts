@@ -14,6 +14,7 @@ import {
   pastLifetimeAdmissionCutoffColumnSql,
   resolvePlacementAdmissionPolicy,
 } from '../../services/node-lifetime-admission';
+import { requiredOsConditionSql } from '../../services/required-os';
 import { trustedWorkspaceNodeCapacityColumnsSql } from '../../services/workspace-admission-sql';
 import { loadActiveWorkspaceReservationUsage } from '../../services/workspace-reservation-usage';
 import { evaluateReusableNodeCandidate, type RankedReusableNode } from './node-placement-candidate';
@@ -99,7 +100,8 @@ export async function findNodeWithCapacity(
        ${lifetimeCutoff.sql}
      FROM nodes
      WHERE user_id = ? AND status = 'running' AND health_status != 'unhealthy' AND node_role = 'workspace'
-       AND (runtime IS NULL OR runtime != 'cf-container')`
+       AND (runtime IS NULL OR runtime != 'cf-container')
+       AND ${requiredOsConditionSql(requestedReservation.requiredOs)}`
   )
     .bind(...lifetimeCutoff.binds, state.userId)
     .all<NodeDockerModeState & {

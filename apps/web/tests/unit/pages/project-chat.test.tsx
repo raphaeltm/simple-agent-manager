@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   listAgents: vi.fn(),
   listAgentProfiles: vi.fn(),
   getInstantRuntimeEnabled: vi.fn().mockResolvedValue(true),
+  getProject: vi.fn(),
   listSkills: vi.fn().mockResolvedValue([]),
   createAgentProfile: vi
     .fn()
@@ -89,6 +90,7 @@ vi.mock('../../../src/lib/api', async (importOriginal) => ({
   listSkills: mocks.listSkills,
   createAgentProfile: mocks.createAgentProfile,
   getInstantRuntimeEnabled: mocks.getInstantRuntimeEnabled,
+  getProject: mocks.getProject,
   getProfilePickerState: mocks.getProfilePickerState,
   updateProfilePicker: mocks.updateProfilePicker,
   listChatSessions: mocks.listChatSessions,
@@ -211,6 +213,8 @@ vi.mock('../../../src/components/project-message-view', () => ({
 }));
 
 import { prefetchProjectRoute } from '../../../src/lib/project-route-prefetch';
+import { projectQueryKeys } from '../../../src/lib/query-options';
+import { Project } from '../../../src/pages/Project';
 import { ProjectChat } from '../../../src/pages/project-chat';
 import { ProvisioningIndicator } from '../../../src/pages/project-chat/ProvisioningIndicator';
 import { ProjectContext, type ProjectContextValue } from '../../../src/pages/ProjectContext';
@@ -254,14 +258,22 @@ const SESSION_WITH_TASK = {
   },
 };
 
-function renderProjectChat(path = `/projects/${PROJECT_ID}/chat`, multiplayer = false) {
+function renderProjectChat(
+  path = `/projects/${PROJECT_ID}/chat`,
+  multiplayer = false,
+  resourceRequirementsJson?: string
+) {
   const contextValue: ProjectContextValue = {
     projectId: PROJECT_ID,
-    project: multiplayer
-      ? ({ id: PROJECT_ID, name: 'Project', multiplayerActive: true } as NonNullable<
-          ProjectContextValue['project']
-        >)
-      : null,
+    project:
+      multiplayer || resourceRequirementsJson
+        ? ({
+            id: PROJECT_ID,
+            name: 'Project',
+            multiplayerActive: multiplayer,
+            resourceRequirementsJson,
+          } as NonNullable<ProjectContextValue['project']>)
+        : null,
     installations: [],
     reload: vi.fn(),
   };
@@ -2112,6 +2124,107 @@ describe('ProjectChat profile setup wizard', () => {
     await waitFor(() => expect(composer).toHaveFocus());
   });
 
+  function openSavedProjectChat() {
+    mocks.listAgents.mockResolvedValue(AGENTS_SINGLE);
+    const saved = { id: PROJECT_ID, name: 'Project', repository: 'owner/repo' };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(projectQueryKeys.savedCopy('user-1', PROJECT_ID), saved);
+    let resolve!: (value: object) => void;
+    mocks.getProject.mockReturnValueOnce(
+      new Promise((done) => {
+        resolve = done;
+      })
+    );
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[`/projects/${PROJECT_ID}/chat`]}>
+          <Routes>
+            <Route path="/projects/:id" element={<Project />}>
+              <Route path="chat" element={<ProjectChat />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    return (requiredOs: 'macos' | 'linux') =>
+      resolve({ ...saved, resourceRequirementsJson: JSON.stringify({ requiredOs }) });
+  }
+
+  it.each([
+    ['macos', 'vm'],
+    ['linux', 'cf-container'],
+  ] as const)(
+    'joins the pending project read before choosing the quick-start runtime for %s',
+    async (os, runtime) => {
+      const loadDefault = openSavedProjectChat();
+      const quickStart = await screen.findByRole('button', {
+        name: /Start chatting with Claude Code/,
+      });
+      await waitFor(() => expect(mocks.getInstantRuntimeEnabled).toHaveBeenCalled());
+      fireEvent.click(quickStart);
+      await screen.findByRole('button', { name: /Creating profile/ });
+      expect(mocks.createAgentProfile).not.toHaveBeenCalled();
+      await act(async () => loadDefault(os));
+      await waitFor(() =>
+        expect(mocks.createAgentProfile).toHaveBeenCalledWith(
+          PROJECT_ID,
+          expect.objectContaining({ runtime })
+        )
+      );
+      expect(mocks.getProject).toHaveBeenCalledTimes(1);
+      expect(mocks.createAgentProfile).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('waits for the project default before offering Instant in the open wizard', async () => {
+    const loadDefault = openSavedProjectChat();
+    await openProfileWizardFromGate();
+    chooseWorkType(/Chat and explore/i);
+    const instant = screen.getByRole('button', { name: /Instant container/i });
+    expect(instant).toBeDisabled();
+    await act(async () => loadDefault('macos'));
+    await waitFor(() => expect(instant).toBeEnabled());
+    expect(instant).toHaveTextContent(/Use Linux instead of the project’s macOS default/);
+  });
+
+  it('respects a project Mac requirement in quick start even when Instant is available', async () => {
+    mocks.listAgents.mockResolvedValue(AGENTS_SINGLE);
+    mocks.getInstantRuntimeEnabled.mockResolvedValue(true);
+    renderProjectChat(undefined, false, '{"requiredOs":"macos"}');
+
+    await screen.findByText(/that runs in your compute pool/);
+    fireEvent.click(screen.getByRole('button', { name: /Start chatting with Claude Code/ }));
+    await waitFor(() =>
+      expect(mocks.createAgentProfile).toHaveBeenCalledWith(
+        PROJECT_ID,
+        expect.objectContaining({ runtime: 'vm' })
+      )
+    );
+  });
+
+  it('makes an explicit Instant choice override a Mac default, but only on Instant', async () => {
+    mocks.listAgents.mockResolvedValue(AGENTS_SINGLE);
+    mocks.getInstantRuntimeEnabled.mockResolvedValue(true);
+    renderProjectChat(undefined, false, '{"requiredOs":"macos"}');
+
+    await openProfileWizardFromGate();
+    chooseWorkType(/Chat and explore/i);
+    chooseRuntime(/Use Linux instead of the project’s macOS default/);
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    chooseRuntime(/Cloud VM/i);
+    expect(screen.getByRole('combobox', { name: 'Required OS' })).toHaveValue('');
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    chooseRuntime(/Instant container/i);
+    await createProfileFromWizard({
+      defaultName: 'Claude Code Chat',
+      profileName: 'Linux chat',
+      expectedPayload: {
+        runtime: 'cf-container',
+        resourceRequirementsJson: '{"requiredOs":"linux"}',
+      },
+    });
+  });
+
   it('one click creates a Cloud VM chat profile where Instant is unavailable', async () => {
     mocks.listAgents.mockResolvedValue(AGENTS_SINGLE);
     mocks.getInstantRuntimeEnabled.mockResolvedValue(false);
@@ -2178,9 +2291,7 @@ describe('ProjectChat profile setup wizard', () => {
       chooseWorkType(/Chat and explore/i);
       const instant = screen.getByRole('button', { name: /Instant container/i });
       expect(instant).toBeDisabled();
-      expect(instant).toHaveAccessibleDescription(
-        'Checking whether this installation can run Instant…'
-      );
+      expect(instant).toHaveAccessibleDescription('Checking whether this project can run Instant…');
 
       await act(async () => answer(enabled));
       if (enabled) {
@@ -2341,7 +2452,7 @@ describe('ProjectChat profile setup wizard', () => {
 
     const cpu = screen.getByRole('spinbutton', { name: /^vCPU/i });
     fireEvent.change(cpu, { target: { value: '2' } });
-    fireEvent.click(screen.getByRole('button', { name: /Inherit platform default/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Inherit project default/i }));
     expect(cpu).toHaveValue(null);
     fireEvent.click(screen.getByRole('button', { name: /Next/i }));
     await createProfileFromWizard({
@@ -3551,7 +3662,7 @@ describe('ProjectChat compute gate (installation machines, AI proxy off)', () =>
     });
   });
 
-  it('still refuses when there is neither a user cloud account nor installation machines', async () => {
+  it('sends a macOS request without a cloud account and keeps the draft on placement failure', async () => {
     mocks.getTrialStatus.mockResolvedValue({
       available: false,
       agentType: null,
@@ -3561,10 +3672,11 @@ describe('ProjectChat compute gate (installation machines, AI proxy off)', () =>
       dailyTokenUsage: null,
     });
 
+    const failure = 'No Mac is available in this pool.';
+    mocks.submitTask.mockRejectedValueOnce(new Error(failure));
     renderProjectChat();
 
-    // Let both compute reads settle before sending, so the refusal comes from their answers
-    // and not from a send that raced them.
+    // Both cloud reads are negative. Only the server knows whether a Mac is available.
     await waitFor(() => {
       expect(mocks.getTrialStatus).toHaveBeenCalled();
       expect(mocks.listCredentials).toHaveBeenCalled();
@@ -3572,12 +3684,48 @@ describe('ProjectChat compute gate (installation machines, AI proxy off)', () =>
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
-    // Liveness: the composer and its profile rendered, so an absent submit is the gate.
     expect(getProfileControl()).toHaveTextContent('Conversation profile');
-    await typeAndSend('Say hello');
-
-    expect(await screen.findByText(GATE_MESSAGE)).toBeInTheDocument();
-    expect(mocks.submitTask).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Chat options' }));
+    const os = screen.getByRole('combobox', { name: 'Required OS' });
+    fireEvent.change(os, { target: { value: 'macos' } });
+    await typeAndSend('Run Xcode');
+    expect(await screen.findByText(failure)).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Run Xcode')).toBeInTheDocument();
+    expect(os).toHaveValue('macos');
+    expect(mocks.submitTask).toHaveBeenCalledWith(
+      PROJECT_ID,
+      expect.objectContaining({ resourceRequirements: { requiredOs: 'macos' } })
+    );
     expect(mocks.getProviderCatalog).not.toHaveBeenCalled();
+  });
+
+  it('shows inherited macOS on Instant, then sends Any as an explicit override', async () => {
+    mocks.startInstantChatSession.mockRejectedValueOnce(new Error('Instant requires Linux.'));
+    mocks.listAgentProfiles.mockResolvedValue([
+      makeAgentProfile({ id: 'prof-gate', name: 'Instant', runtime: 'cf-container' }),
+    ]);
+    mocks.listSkills.mockResolvedValue([
+      { id: 'apple', name: 'iOS build', resourceRequirementsJson: '{"requiredOs":"macos"}' },
+    ]);
+    renderProjectChat();
+    await waitFor(() => expect(getProfileControl()).toHaveTextContent('Instant'));
+    fireEvent.click(screen.getByRole('button', { name: 'Chat options' }));
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Skill' }), {
+      target: { value: 'apple' },
+    });
+    const os = screen.getByRole('combobox', { name: 'Required OS' });
+    expect(os).toHaveDisplayValue(/Inherit.*macOS/);
+    await typeAndSend('Run build');
+    expect(await screen.findByText('Instant requires Linux.')).toBeInTheDocument();
+    expect(mocks.startInstantChatSession).toHaveBeenCalledOnce();
+    expect(mocks.submitTask).not.toHaveBeenCalled();
+    fireEvent.change(os, { target: { value: 'any' } });
+    await typeAndSend('Run build');
+    await waitFor(() =>
+      expect(mocks.submitTask).toHaveBeenCalledWith(
+        PROJECT_ID,
+        expect.objectContaining({ skillId: 'apple', resourceRequirements: { requiredOs: 'any' } })
+      )
+    );
   });
 });

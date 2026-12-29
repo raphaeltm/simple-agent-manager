@@ -3,6 +3,7 @@
 package acp
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -78,9 +79,13 @@ func mustStartContainer(t *testing.T, image, labelKey, labelValue string, extraA
 	args := []string{"run", "-d", "--label", label}
 	args = append(args, extraArgs...)
 	args = append(args, image, "sleep", "infinity")
-	out, err := exec.Command("docker", args...).CombinedOutput()
+	// Not CombinedOutput: Docker reports pulling a missing image on stderr, which is not part of the ID.
+	var stderr bytes.Buffer
+	run := exec.Command("docker", args...)
+	run.Stderr = &stderr
+	out, err := run.Output()
 	if err != nil {
-		t.Fatalf("docker run %s failed: %v\n%s", image, err, string(out))
+		t.Fatalf("docker run %s failed: %v\n%s", image, err, stderr.String())
 	}
 	containerID := strings.TrimSpace(string(out))
 	t.Cleanup(func() {

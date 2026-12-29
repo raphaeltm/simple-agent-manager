@@ -1047,6 +1047,8 @@ func validConfig() *Config {
 		MCPShortCommandTimeout:                  DefaultMCPShortCommandTimeout,
 		MCPDiffCommandTimeout:                   DefaultMCPDiffCommandTimeout,
 		MCPBuildPrepareTimeout:                  DefaultMCPBuildPrepareTimeout,
+		AgentCopyPrepareTimeout:                 DefaultAgentCopyPrepareTimeout,
+		AgentCopyInstallTimeout:                 DefaultAgentCopyInstallTimeout,
 		JWKSFetchTimeout:                        DefaultJWKSFetchTimeout,
 		ACPCredentialSyncTimeout:                DefaultACPCredentialSyncTimeout,
 		ACPRestartAttemptTimeout:                DefaultACPRestartAttemptTimeout,

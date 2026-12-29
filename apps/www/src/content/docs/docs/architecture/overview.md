@@ -416,6 +416,18 @@ graph TD
 
 CI runs lint, typecheck, tests, and build on pull requests and on canonical-repository `main` pushes. A merge to `main` does not deploy production. The daily **Create Release** workflow (`release.yml`) tags the newest `main` commit whose own `main` push CI run succeeded, and every installation, SAM's production installation included, updates to a release through its installation service when its operator approves the update. Releases come on three channels, chosen per installation in its service (`apps/installer/src/service/release-channels.ts`, default Daily): **Edge**, the `edge` branch that **Advance Edge** (`edge.yml`) fast-forwards to the newest green `main` commit after each `main` CI run; **Daily**, the `vYYYY.MM.DD[.N]` tags above; and **Versioned**, `vMAJOR.MINOR.PATCH` tags with a GitHub Release that **Cut Version** (`cut-version.yml`) creates by hand from a green `main` commit, by default the newest Daily release. Every channel passes the same forward-only, installer-protocol and owner-approval checks. **Deploy Production** (`deploy.yml`) runs only when someone dispatches it by hand on `main`: it is the audited emergency path, and it deploys only the current `main` tip, which must have its own successful `main` push CI run unless an audited emergency override reason is given (`validateProductionDispatch()` in `scripts/deploy/validate-production-dispatch.ts`). Do not run it while an installation service may be updating the same installation, because both deploy the same Pulumi state. In self-host forks, `main` push CI is intentionally skipped, so a fork that has not moved to an installation service redeploys by manually running **Deploy Production** on the fork's `main`; forks no longer sync with SAM's releases after the 19 December 2026 history restart, so installations update from the installer's installation service instead. The production GitHub Environment must separately restrict deployments to the selected `main` branch so other refs cannot access its secrets with modified workflow code.
 
+### Rolling out Required OS
+
+Deploy the API and its TaskRunner together before exposing **Required OS** in the web app.
+Once a project, profile, skill, trigger or task uses this setting, keep OS enforcement in every
+release that can start or resume work. To undo a release, roll forward with a fix or use a
+revision that still enforces the OS during both selection and reservation.
+
+Tasks with an OS setting save a version 2 resource plan. A version 1 reader rejects that plan
+on retry or wake. This check alone cannot protect an alarm that resumes from the TaskRunner’s
+own saved reservation. A pre-feature runner can ignore the OS there, even if the web control
+has been hidden. Keep those runners out of service while restoring an installation.
+
 ## Key Design Decisions
 
 | Decision                             | Rationale                                                                                                                                                                                                                                         |

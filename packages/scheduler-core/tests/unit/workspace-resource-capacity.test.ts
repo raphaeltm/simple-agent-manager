@@ -95,6 +95,9 @@ describe('workspace resource capacity accounting', () => {
       })
     ).toBe(true);
     expect(isResolvedResourceReservation(reservation({ version: 3 }))).toBe(true);
+    expect(isResolvedResourceReservation(reservation({ requiredOs: 'macos' }))).toBe(true);
+    expect(isResolvedResourceReservation({ ...reservation(), requiredOs: 'windows' })).toBe(false);
+    expect(isResolvedResourceReservation({ ...reservation(), requiredOs: null })).toBe(false);
     // Legacy rows may still carry the retired co-tenant cap; it is ignored whatever its value.
     expect(isResolvedResourceReservation({ ...reservation({ version: 1 }), maxCoTenants: 2 })).toBe(
       true

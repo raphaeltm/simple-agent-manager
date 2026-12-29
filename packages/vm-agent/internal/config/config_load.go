@@ -128,6 +128,10 @@ func Load() (*Config, error) {
 		CodexRuntimeInstallTimeout:        getEnvDuration("CODEX_RUNTIME_INSTALL_TIMEOUT", DefaultCodexRuntimeInstallTimeout),
 		GitHubCLIInstallTimeout:           getEnvDuration("GH_CLI_INSTALL_TIMEOUT", DefaultGitHubCLIInstallTimeout),
 		CodexRuntimeInstallKillGrace:      getEnvDuration("CODEX_RUNTIME_INSTALL_KILL_GRACE", DefaultCodexRuntimeInstallKillGrace),
+		AgentCopyDir:                      getEnv("AGENT_COPY_DIR", DefaultAgentCopyDir),
+		AgentCopyPrepareTimeout:           getEnvDuration("AGENT_COPY_PREPARE_TIMEOUT", DefaultAgentCopyPrepareTimeout),
+		AgentCopyInstallTimeout:           getEnvDuration("AGENT_COPY_INSTALL_TIMEOUT", DefaultAgentCopyInstallTimeout),
+		AgentCopyMinFreeBytes:             getEnvInt64("AGENT_COPY_MIN_FREE_BYTES", DefaultAgentCopyMinFreeBytes),
 		ACPInitTimeoutMs:                  getEnvInt("ACP_INIT_TIMEOUT_MS", 30000),
 		ACPInitializeTimeoutMs:            getEnvInt("ACP_INITIALIZE_TIMEOUT_MS", 0),   // 0 = use ACPInitTimeoutMs
 		ACPNewSessionTimeoutMs:            getEnvInt("ACP_NEW_SESSION_TIMEOUT_MS", 0),  // 0 = use ACPInitTimeoutMs

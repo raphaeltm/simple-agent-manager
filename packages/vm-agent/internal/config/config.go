@@ -112,6 +112,10 @@ type Config struct {
 	CodexRuntimeInstallTimeout        time.Duration // CODEX_RUNTIME_INSTALL_TIMEOUT, default 5m
 	GitHubCLIInstallTimeout           time.Duration // GH_CLI_INSTALL_TIMEOUT, default 5m: one background GitHub CLI install attempt
 	CodexRuntimeInstallKillGrace      time.Duration // CODEX_RUNTIME_INSTALL_KILL_GRACE, default 5s
+	AgentCopyDir                      string        // AGENT_COPY_DIR, default /var/lib/vm-agent/agent-copies
+	AgentCopyPrepareTimeout           time.Duration // AGENT_COPY_PREPARE_TIMEOUT, default 10m
+	AgentCopyInstallTimeout           time.Duration // AGENT_COPY_INSTALL_TIMEOUT, default 2m
+	AgentCopyMinFreeBytes             int64         // AGENT_COPY_MIN_FREE_BYTES, default 5 GiB
 	ACPInitTimeoutMs                  int           // Fallback timeout for all ACP init phases (default: 30000ms)
 	ACPInitializeTimeoutMs            int           // Per-phase timeout for Initialize RPC; 0 = use ACPInitTimeoutMs (default: 0)
 	ACPNewSessionTimeoutMs            int           // Per-phase timeout for NewSession RPC; 0 = use ACPInitTimeoutMs (default: 0)

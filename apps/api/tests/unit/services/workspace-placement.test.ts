@@ -787,6 +787,24 @@ describe('reserveWorkspacePlacement', () => {
     ).resolves.toBe(true);
   });
 
+  it.each([
+    ['linux', true],
+    ['any', true],
+    ['windows', false],
+    [null, false],
+  ] as const)(
+    'checks the OS of an active reservation (%s) before sharing capacity',
+    async (requiredOs, admitted) => {
+      const database = createDb();
+      const snapshot = capacitySnapshot();
+      seedNode();
+      seedActiveWorkspace('workspace-existing', JSON.stringify({ ...reservationV3(), requiredOs }));
+      await expect(
+        reserveWorkspacePlacement(database, reserveInput(snapshot), admissionPolicy())
+      ).resolves.toBe(admitted);
+    }
+  );
+
   it('vetoes disk pressure and malformed occupied reservations', async () => {
     const database = createDb();
     const snapshot = capacitySnapshot();

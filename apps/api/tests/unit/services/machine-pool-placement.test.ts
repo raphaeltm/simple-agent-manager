@@ -3,7 +3,10 @@
  * so a mocked `.where()` would pass with it deleted (rule 28). Every refusal has the owner control.
  */
 import { resolveWorkspaceAdmissionPolicy } from '@simple-agent-manager/scheduler-core';
-import type { CapacityPlacementSnapshot } from '@simple-agent-manager/shared';
+import {
+  type CapacityPlacementSnapshot,
+  resolveResourceReservation,
+} from '@simple-agent-manager/shared';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/d1';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -166,6 +169,42 @@ beforeEach(() => {
 afterEach(() => sqlite.close());
 
 describe('placing a workspace on a registered machine', () => {
+  it.each([
+    ['darwin', 'macos', true],
+    ['darwin', 'linux', false],
+    ['linux', 'macos', false],
+    ['linux', 'linux', true],
+    ['other', 'macos', false],
+    ['corrupt', 'linux', false],
+    ['corrupt', 'any', true],
+    [null, 'macos', false],
+  ] as const)(
+    'checks enrollment OS %s against %s at the final write',
+    async (os, requiredOs, matches) => {
+      seedPool('user');
+      seedMachine('user');
+      if (os) {
+        insert('machine_enrollments', {
+          id: 'enrollment',
+          user_id: USER,
+          name: 'machine',
+          pool_scope: 'user',
+          code_hash: 'used',
+          expires_at: NOW,
+          node_id: 'machine-1',
+          facts_json: os === 'corrupt' ? '{' : JSON.stringify({ os }),
+          created_at: NOW,
+          updated_at: NOW,
+        });
+      }
+      const resolvedReservation = { ...resolveResourceReservation({}), requiredOs };
+      expect(await place('user', { resolvedReservation })).toBe(matches);
+      expect(
+        await countPoolMachines(drizzle(database, { schema }), 'pool-user', USER, requiredOs)
+      ).toBe(matches ? 1 : 0);
+    }
+  );
+
   it.each(['user', 'project', 'installation'] as const)(
     'admits a machine in the effective %s pool',
     async (scope) => {

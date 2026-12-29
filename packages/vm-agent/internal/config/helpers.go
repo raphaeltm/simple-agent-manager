@@ -385,6 +385,8 @@ func (c *Config) Validate() error {
 		{"MCP_SHORT_COMMAND_TIMEOUT", c.MCPShortCommandTimeout},
 		{"MCP_DIFF_COMMAND_TIMEOUT", c.MCPDiffCommandTimeout},
 		{"MCP_BUILD_PREPARE_TIMEOUT", c.MCPBuildPrepareTimeout},
+		{"AGENT_COPY_PREPARE_TIMEOUT", c.AgentCopyPrepareTimeout},
+		{"AGENT_COPY_INSTALL_TIMEOUT", c.AgentCopyInstallTimeout},
 		{"DEPLOY_PREFLIGHT_COMMAND_TIMEOUT", c.DeployPreflightCommandTimeout},
 		{"LOG_STREAM_PING_WRITE_TIMEOUT", c.LogStreamPingWriteTimeout},
 		{"DEVCONTAINER_CACHE_DOWNLOAD_TIMEOUT", c.DevcontainerCacheDownloadTimeout},
@@ -415,6 +417,9 @@ func (c *Config) Validate() error {
 
 	if c.DevcontainerCacheMinFreeBytes < 0 {
 		errs = append(errs, fmt.Errorf("DEVCONTAINER_CACHE_MIN_FREE_BYTES must be >= 0"))
+	}
+	if c.AgentCopyMinFreeBytes < 0 {
+		errs = append(errs, fmt.Errorf("AGENT_COPY_MIN_FREE_BYTES must be >= 0"))
 	}
 	if c.ResourceEventBufferSize <= 0 {
 		errs = append(errs, fmt.Errorf("%s must be > 0", EnvDefaultResourceEventBufferSize))
