@@ -831,6 +831,11 @@ Generated deployments validate and pass these values through cloud-init to newly
 - `SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT` — Timeout for each best-effort progress callback to the control plane (default: `5s`)
 - `SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT` — Wait for response headers after a snapshot artifact upload body; progress is reported while waiting (default: `2m`)
 
+These additional settings apply directly to the VM-agent process (VM or standalone/Instant). They use the same code defaults in both runtimes and are not Worker bindings or forwarded launch settings:
+
+- `SESSION_SNAPSHOT_HOME_RETRY_TIMEOUT` — Extra required-HOME consistency retry window after the first changed file or incomplete required JSONL record (default: `2m`). The original operation deadline still wins; every failed attempt is discarded before re-inventorying (`session_snapshot_home_consistency.go:captureConsistentHome`)
+- `SESSION_SNAPSHOT_HOME_RETRY_INTERVAL` — Quiet wait between required-HOME consistency attempts (default: `250ms`). Optional files and repository bundles are not repeated
+
 ### Workspace Callback Token Renewal
 
 The agent renews each workspace callback token after a successful node heartbeat once the token is past the refresh ratio (`internal/server/workspace_callback_token_renewal.go`). These use their defaults unless set in the agent service environment.

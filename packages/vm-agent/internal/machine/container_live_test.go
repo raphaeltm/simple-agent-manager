@@ -54,7 +54,7 @@ func TestContainersOnRealDocker(t *testing.T) {
 		}
 	})
 	r := newRigAt(t, l, layout)
-	listener, err := listenForSlots(layout.BrokerSocket())
+	listener, err := listenForSlots(ctx, layout)
 	if err != nil {
 		t.Fatal(err)
 	}

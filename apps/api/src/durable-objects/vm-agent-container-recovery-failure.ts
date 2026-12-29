@@ -18,6 +18,11 @@ import {
 
 const ACTIVE_TASK_STATUSES = ['in_progress', 'delegated', 'awaiting_followup'] as const;
 
+/**
+ * Accepts `running` as well as `recovery`, like `persistRuntimeRecovered`: a container that
+ * started but could not be restored has already reported its node and workspace ready. The
+ * incarnation fence keeps this from ending any runtime but the one being recovered.
+ */
 export async function persistRuntimeRecoveryFailed(
   env: Env,
   target: RuntimeRecoveryTarget
@@ -44,7 +49,7 @@ export async function persistRuntimeRecoveryFailed(
          AND user_id = ?
          AND runtime = 'cf-container'
          AND runtime_incarnation_id IS ?
-         AND status = 'recovery'
+         AND status IN ('running', 'recovery')
          AND EXISTS (
            SELECT 1 FROM workspaces w
             WHERE w.id = ?
@@ -52,7 +57,7 @@ export async function persistRuntimeRecoveryFailed(
               AND w.user_id = ?
               AND w.project_id IS ?
               AND w.chat_session_id IS ?
-              AND w.status = 'recovery'
+              AND w.status IN ('running', 'recovery')
               AND w.runtime_deletion_confirmed_at IS NULL
          )`
     ).bind(
@@ -74,7 +79,7 @@ export async function persistRuntimeRecoveryFailed(
           AND user_id = ?
           AND project_id IS ?
           AND chat_session_id IS ?
-          AND status = 'recovery'
+          AND status IN ('running', 'recovery')
           AND runtime_deletion_confirmed_at IS NULL
           AND EXISTS (
             SELECT 1 FROM nodes

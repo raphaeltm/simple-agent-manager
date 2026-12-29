@@ -447,6 +447,9 @@ func TestSessionSnapshotOperationTimeoutDefault(t *testing.T) {
 	if cfg.SessionSnapshotOperationTimeout != DefaultSessionSnapshotOperationTimeout {
 		t.Fatalf("SessionSnapshotOperationTimeout=%v, want %v", cfg.SessionSnapshotOperationTimeout, DefaultSessionSnapshotOperationTimeout)
 	}
+	if cfg.SessionSnapshotHomeRetryTimeout != DefaultSessionSnapshotHomeRetryTimeout || cfg.SessionSnapshotHomeRetryInterval != DefaultSessionSnapshotHomeRetryInterval {
+		t.Fatalf("HOME retry = %s/%s, want defaults", cfg.SessionSnapshotHomeRetryTimeout, cfg.SessionSnapshotHomeRetryInterval)
+	}
 	if cfg.SessionSnapshotProgressReportInterval != DefaultSessionSnapshotProgressReportInterval {
 		t.Fatalf("SessionSnapshotProgressReportInterval=%v, want %v", cfg.SessionSnapshotProgressReportInterval, DefaultSessionSnapshotProgressReportInterval)
 	}
@@ -462,6 +465,8 @@ func TestSessionSnapshotOperationTimeoutOverride(t *testing.T) {
 	t.Setenv("CONTROL_PLANE_URL", "https://api.example.com")
 	t.Setenv("WORKSPACE_ID", "ws-123")
 	t.Setenv("SESSION_SNAPSHOT_OPERATION_TIMEOUT", "7m")
+	t.Setenv("SESSION_SNAPSHOT_HOME_RETRY_TIMEOUT", "12s")
+	t.Setenv("SESSION_SNAPSHOT_HOME_RETRY_INTERVAL", "80ms")
 	t.Setenv("SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL", "3s")
 	t.Setenv("SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT", "750ms")
 	t.Setenv("SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT", "90s")
@@ -472,6 +477,9 @@ func TestSessionSnapshotOperationTimeoutOverride(t *testing.T) {
 	}
 	if cfg.SessionSnapshotOperationTimeout != 7*time.Minute {
 		t.Fatalf("SessionSnapshotOperationTimeout=%v, want %v", cfg.SessionSnapshotOperationTimeout, 7*time.Minute)
+	}
+	if cfg.SessionSnapshotHomeRetryTimeout != 12*time.Second || cfg.SessionSnapshotHomeRetryInterval != 80*time.Millisecond {
+		t.Fatalf("HOME retry = %s/%s, want 12s/80ms", cfg.SessionSnapshotHomeRetryTimeout, cfg.SessionSnapshotHomeRetryInterval)
 	}
 	if cfg.SessionSnapshotProgressReportInterval != 3*time.Second {
 		t.Fatalf("SessionSnapshotProgressReportInterval=%v, want %v", cfg.SessionSnapshotProgressReportInterval, 3*time.Second)

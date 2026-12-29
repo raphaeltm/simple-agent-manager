@@ -117,7 +117,26 @@ Interactive Instant requests use `CF_CONTAINER_WAKE_TIMEOUT_MS` (two minutes by 
 
 Runtime compute is not the durable session. Cloudflare can reclaim an Instant container, and SAM intentionally stops and later deletes sleeping VM workspaces. SAM keeps a **session snapshot** in R2 so either runtime can continue where it left off.
 
-A snapshot captures:
+In short, when a chat sleeps and wakes with the default settings:
+
+| Kept                                                         | Not kept                                                            |
+| ------------------------------------------------------------ | ------------------------------------------------------------------- |
+| The conversation, and the agent's own memory of it           | Running programs, such as a dev server                              |
+| The repository, with commits and changes that are not pushed | Files Git ignores, such as `.env`, `node_modules` and build output  |
+| Files you attached to the chat, and the folder `~/keep`      | Caches and tools the agent installed                                |
+| The rest of the home folder, as far as it fits               | Sign-in files such as `.ssh` and `.npmrc`, and everything in `/tmp` |
+
+**To make sure of a file, ask the agent to push it or to upload it to the [Library](/docs/guides/library/).**
+A save can take 1 GiB (256 MiB up to `v2026.12.28`) and is kept for 7 days. After that the chat expires: you can still read it, but its files
+are gone. `~/keep` and attached files are saved before the rest of the home folder, but only if they fit. A
+repository in the middle of a merge or rebase is not saved.
+
+A chat on [your own machine](/docs/guides/own-machines/#when-a-chat-sleeps) also keeps its repository and home
+folder there, with what a save leaves out, for 7 days by default or until the disk is nearly full.
+If that machine is off or full, the chat can go on from its save on another one. What the save left out is then gone
+as soon as the chat falls asleep there.
+
+The rest of this section has the details. A snapshot captures:
 
 - **The agent's own session state** (its transcript and settings). This is what lets Claude Code or Codex resume the conversation rather than forget it.
 - **The exact Git checkout** — the saved `HEAD` commit, branch or detached state, canonical upstream metadata, working tree, and index. Clean local-only commits are bundled too. Restore verifies the final `HEAD`; if it cannot recreate the saved commit and ref state, wake reports degraded recovery instead of silently continuing on a different commit.
@@ -162,13 +181,13 @@ Launching an Instant session takes several steps. SAM does the bookkeeping up fr
 
 If the agent rejects its first start in a new Instant workspace—for example, because its
 credential has expired—SAM fails the task and schedules the workspace for snapshot and sleep.
-This preserves files you may have changed through a terminal while the agent was starting.
-SAM closes terminal connections and blocks further workspace changes before the final capture.
+This preserves files that changed while the agent was starting, such as files you uploaded.
+SAM blocks further workspace changes before the final capture.
 After verifying the saved workspace, SAM releases the container. When you fix the credential
 and wake the saved chat, SAM restores its files and starts a fresh agent. If SAM cannot safely
 stop writers or complete capture within the sleep-episode budget, it retains the workspace
 and alerts the operator. This startup path never discards unsaved files through the
-transcript-only fallback. While preservation is fenced, terminal and file access stay closed.
+transcript-only fallback. While SAM preserves them, you cannot open the workspace's files.
 After the capture problem is resolved, use **Sleep** to retry preservation; this explicit action
 starts a fresh retry budget. Follow-ups use the normal delivery queue while startup
 preservation finishes, then wake the saved chat. Fix an expired credential before sending

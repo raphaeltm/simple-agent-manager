@@ -244,6 +244,24 @@ afterEach(() => {
 });
 
 describe('project schedules — real migrations, CRUD and canonical admission', () => {
+  it.each([
+    'model',
+    'effort',
+    'agentConfigurationId',
+    'systemPromptAppend',
+    'permissionMode',
+    'maxTurns',
+    'timeoutMinutes',
+  ])('scheduled starts explicitly reject unsupported per-run %s', (field) => {
+    const f = fixture();
+    expect(() =>
+      f.create(`unsupported-${field}`, {
+        ...startAction,
+        [field]: 'override',
+      } as ProjectScheduledAction)
+    ).toThrow('action');
+    expect(() => f.create('supported-profile-start', startAction)).not.toThrow();
+  });
   it('replays the original normalized key after expiry and rejects a changed payload', async () => {
     const f = fixture();
     const request = {

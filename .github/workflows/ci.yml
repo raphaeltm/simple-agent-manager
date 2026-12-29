@@ -1314,8 +1314,9 @@ jobs:
     needs: [changes]
     if: (github.event_name == 'push' || needs.changes.outputs.vm-agent == 'true' || needs.changes.outputs.ci-workflow == 'true') && !github.event.pull_request.draft
     # Observed: ~10m35s without reproducibility; slow checkout adds 3m36s.
-    # 20m leaves ~5m49s for test growth and runner variance.
-    timeout-minutes: 20
+    # The 2 GiB capture/restore proof adds ~2m25s plus a normal-build compile; 25m
+    # leaves headroom for that volume check and runner variance.
+    timeout-minutes: 25
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1336,6 +1337,12 @@ jobs:
       - name: Run VM Agent tests
         working-directory: packages/vm-agent
         run: go test -race ./...
+
+      # Match the production codec's throughput at the 2 GiB input limit. Smaller writer,
+      # cancellation and error interleavings remain in the race suite above.
+      - name: Run snapshot input-limit capture and restore tests
+        working-directory: packages/vm-agent
+        run: go test ./internal/server -run '^TestSleepRetriesConversationAtUncompressedLimit$' -count=1 -timeout=8m
 
       # The SAM tools listener opens inside a container's network namespace, which needs root.
       # These tests skip as an ordinary user; here they run as root and fail on a missing prerequisite.
