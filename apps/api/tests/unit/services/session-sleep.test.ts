@@ -1137,7 +1137,10 @@ describe('sleepWorkspaceSession', () => {
         status: 'pending',
         degradation: 'none',
         snapshotGeneration: null,
-        captureGeneration: 'generation-stalled',
+        // The final save registers itself only after it was asked for.
+        captureGeneration: mocks.hibernateAgentSessionOnNode.mock.calls.length
+          ? 'generation-stalled'
+          : null,
         updatedAt: '2026-08-15T00:00:00.000Z',
       };
     });

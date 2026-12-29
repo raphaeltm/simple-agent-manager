@@ -138,7 +138,8 @@ func (s *Server) isEvictionFinalizing(workspaceID string) bool {
 }
 
 // requireWorkspaceNotEvicting is checked by ordinary snapshot entry points under the
-// workspace lifecycle lock, before anything is prepared on the control plane.
+// workspace lifecycle lock, before anything is prepared on the control plane. A sleep also
+// checks it before that lock, so that an eviction's own capture is not reported as busy.
 func (s *Server) requireWorkspaceNotEvicting(workspaceID string) error {
 	if s.isEvictionFinalizing(workspaceID) {
 		return errWorkspaceEvicting

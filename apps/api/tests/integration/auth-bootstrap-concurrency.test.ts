@@ -178,6 +178,36 @@ describe('real-route auth configuration bootstrap', () => {
     assertSafe();
   });
 
+  it.each([1, 9])(
+    'recovers or safely rejects %i native session lookup failures through BetterAuth',
+    async (failures) => {
+      let lookups = 0;
+      const prepare = sqlite.prepare.bind(sqlite);
+      vi.spyOn(sqlite, 'prepare').mockImplementation((sql) => {
+        const stmt = prepare(sql);
+        if (/from ["`]?sessions["`]?/i.test(sql)) {
+          for (const method of ['all', 'get'] as const) {
+            const execute = stmt[method].bind(stmt);
+            vi.spyOn(stmt, method).mockImplementation((...params: unknown[]) => {
+              if (++lookups <= failures) throw nativeFailure();
+              return execute(...params);
+            });
+          }
+        }
+        return stmt;
+      });
+      const response = await request();
+      if (failures === 1) {
+        expect(response.status).toBe(200);
+        expect(fetch).toHaveBeenCalled();
+      } else {
+        await assertUnavailable(response);
+        expect(lookups).toBe(2);
+      }
+      assertSafe();
+    }
+  );
+
   it('retains the cause when a second request starts the terminal attempt shared flight', async () => {
     const terminalReady = barrier();
     const joinTerminal = barrier();

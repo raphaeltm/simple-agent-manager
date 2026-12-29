@@ -1,20 +1,27 @@
 import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
 import { Hono } from 'hono';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppError } from '../../../src/middleware/error';
 import * as projectHelpers from '../../../src/routes/projects/_helpers';
+import { invalidateAdminSettings, updateAdminSettings } from '../../../src/services/admin-settings';
+import { createAdminSettingsEnv } from '../../helpers/admin-settings-env';
+import { createSamToolsContainers } from '../../helpers/sam-tools-containers';
 
 const {
   createAgentSessionOnNodeMock,
   storeMcpTokenMock,
   revokeMcpTokenMock,
   insertAgentSessionMock,
+  nodeAgentRequestMock,
+  getVmAgentContainerMock,
 } = vi.hoisted(() => ({
   createAgentSessionOnNodeMock: vi.fn(async () => undefined),
   storeMcpTokenMock: vi.fn(async () => undefined),
   revokeMcpTokenMock: vi.fn(async () => undefined),
   insertAgentSessionMock: vi.fn(async (_value: Record<string, unknown>) => undefined),
+  nodeAgentRequestMock: vi.fn(async (): Promise<unknown> => ({ samToolsLocalAddress: true })),
+  getVmAgentContainerMock: vi.fn(),
 }));
 
 vi.mock('../../../src/auth', () => ({
@@ -46,9 +53,15 @@ vi.mock('../../../src/services/mcp-token', () => ({
 
 vi.mock('../../../src/services/node-agent', () => ({
   createAgentSessionOnNode: createAgentSessionOnNodeMock,
+  nodeAgentRequest: nodeAgentRequestMock,
   resumeAgentSessionOnNode: vi.fn(),
   stopAgentSessionOnNode: vi.fn(),
   suspendAgentSessionOnNode: vi.fn(),
+}));
+
+vi.mock('../../../src/services/vm-agent-container', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/services/vm-agent-container')>()),
+  getVmAgentContainer: getVmAgentContainerMock,
 }));
 
 vi.mock('../../../src/routes/projects/_helpers', () => ({
@@ -229,10 +242,12 @@ async function createTestApp(): Promise<Hono> {
 describe('Amp project-chat MCP wiring', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    nodeAgentRequestMock.mockResolvedValue({ samToolsLocalAddress: true });
     testProfileRows = [];
     testConversationTaskRow = { id: 'task-123', taskMode: 'conversation' };
     insertedAgentSession = null;
     nodeRow.agentVersion = 'current-agent';
+    nodeRow.runtime = 'vm';
     testWorkspaceRow = {
       id: 'workspace-123',
       userId: 'user-123',
@@ -494,6 +509,128 @@ describe('Amp project-chat MCP wiring', () => {
       'conversation'
     );
     expect(revokeMcpTokenMock).not.toHaveBeenCalled();
+  });
+
+  describe('SAM tools entry per runtime', () => {
+    let settings: ReturnType<typeof createAdminSettingsEnv>;
+    let containers: ReturnType<typeof createSamToolsContainers>;
+
+    beforeEach(() => {
+      settings = createAdminSettingsEnv({ BASE_DOMAIN: 'example.com' });
+      invalidateAdminSettings(settings.env);
+      containers = createSamToolsContainers('example.com');
+      getVmAgentContainerMock.mockImplementation((_env: unknown, nodeId: string) =>
+        containers.of(nodeId)
+      );
+    });
+    afterEach(() => settings.sqlite.close());
+
+    async function createSession(): Promise<Response> {
+      const app = await createTestApp();
+      return app.request(
+        '/api/workspaces/workspace-123/agent-sessions',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ label: 'Amp', agentType: 'amp' }),
+        },
+        settings.env
+      );
+    }
+    const sentEntries = () => createAgentSessionOnNodeMock.mock.lastCall?.at(8);
+    const directEntry = {
+      url: 'https://api.example.com/mcp',
+      token: 'mcp-token-123',
+      name: 'sam-mcp',
+    };
+    const internalEntry = {
+      url: 'http://sam-tools.internal/s/agent-session-123/mcp',
+      token: 'sam-slot-stand-in.internal',
+      name: 'sam-mcp',
+    };
+
+    it('Instant: records the token outside the container first and delivers only the address', async () => {
+      nodeRow.runtime = 'cf-container';
+      const res = await createSession();
+
+      expect(res.status).toBe(201);
+      const { recordSamToolsAuth } = containers.of('node-123');
+      expect(recordSamToolsAuth).toHaveBeenCalledWith('agent-session-123', 'mcp-token-123');
+      expect(recordSamToolsAuth.mock.invocationCallOrder[0]).toBeLessThan(
+        createAgentSessionOnNodeMock.mock.invocationCallOrder[0]!
+      );
+      expect(sentEntries()).toEqual([internalEntry]);
+      expect(JSON.stringify(createAgentSessionOnNodeMock.mock.lastCall)).not.toContain(
+        'mcp-token-123'
+      );
+      expect(nodeAgentRequestMock).toHaveBeenCalledExactlyOnceWith(
+        'node-123',
+        settings.env,
+        '/workspaces/workspace-123/agent-capabilities',
+        expect.objectContaining({ userId: 'user-123', workspaceId: 'workspace-123' })
+      );
+    });
+
+    it('Instant: the added session’s first call is answered with its own token', async () => {
+      nodeRow.runtime = 'cf-container';
+      expect((await createSession()).status).toBe(201);
+
+      expect((await containers.callFrom('node-123', internalEntry.url)).status).toBe(200);
+      const [forwarded] = containers.loopback.mock.calls[0]!;
+      expect(forwarded.headers.get('authorization')).toBe('Bearer mcp-token-123');
+    });
+
+    it('Instant: what the container’s own Durable Object holds decides before the container', async () => {
+      nodeRow.runtime = 'cf-container';
+      nodeAgentRequestMock.mockResolvedValue({});
+      await containers.of('node-123').recordSamToolsAuth('first-session', 'first-token');
+
+      expect((await createSession()).status).toBe(201);
+      expect(sentEntries()).toEqual([internalEntry]);
+      expect(nodeAgentRequestMock).not.toHaveBeenCalled();
+    });
+
+    it('Instant: an agent without the capability keeps the direct entry', async () => {
+      nodeRow.runtime = 'cf-container';
+      nodeAgentRequestMock.mockResolvedValue({});
+
+      expect((await createSession()).status).toBe(201);
+      expect(sentEntries()).toEqual([directEntry]);
+    });
+
+    it('Instant: starts nothing when the token cannot be recorded', async () => {
+      nodeRow.runtime = 'cf-container';
+      containers
+        .of('node-123')
+        .recordSamToolsAuth.mockRejectedValueOnce(new Error('object unavailable'));
+      const res = await createSession();
+
+      expect(res.status).toBe(500);
+      expect(createAgentSessionOnNodeMock).not.toHaveBeenCalled();
+      expect(revokeMcpTokenMock).toHaveBeenCalledWith(settings.env.KV, 'mcp-token-123');
+    });
+
+    it('Instant with the setting off keeps the direct entry', async () => {
+      nodeRow.runtime = 'cf-container';
+      await updateAdminSettings(settings.env, {
+        changes: [{ name: 'chat.instantSamToolsLocalAddressEnabled', value: false }],
+        actorUserId: 'admin',
+      });
+      const res = await createSession();
+
+      expect(res.status).toBe(201);
+      expect(containers.of('node-123').recordSamToolsAuth).not.toHaveBeenCalled();
+      expect(sentEntries()).toEqual([directEntry]);
+    });
+
+    it('VM: is never asked and keeps the direct entry', async () => {
+      const res = await createSession();
+
+      expect(res.status).toBe(201);
+      expect(nodeAgentRequestMock).not.toHaveBeenCalled();
+      expect(getVmAgentContainerMock).not.toHaveBeenCalled();
+      expect(sentEntries()).toEqual([directEntry]);
+    });
   });
 
   it('refuses a direct new session on an incompatible existing VM before minting a token', async () => {
