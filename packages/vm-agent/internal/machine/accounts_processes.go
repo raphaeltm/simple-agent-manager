@@ -49,8 +49,11 @@ func complete(all []processInfo) ([]processInfo, error) {
 	return nil, errIncompleteProcessList
 }
 
+// kernelProcesses reads the kernel's list of every process; tests replace it.
+var kernelProcesses = readProcesses
+
 func processesOf(uid int) ([]process, error) {
-	all, err := readProcesses()
+	all, err := kernelProcesses()
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +68,7 @@ func processesOf(uid int) ([]process, error) {
 
 // usersOfProcesses are the real, effective and saved user IDs of every process that runs.
 func usersOfProcesses() ([]int, error) {
-	all, err := readProcesses()
+	all, err := kernelProcesses()
 	if err != nil {
 		return nil, err
 	}

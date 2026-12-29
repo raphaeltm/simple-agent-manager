@@ -188,3 +188,43 @@ func TestAListOfProcessesWithoutThisProgramIsRefused(t *testing.T) {
 		t.Errorf("a whole list: %v %v", all, err)
 	}
 }
+
+// TestTheProcessListMatchesEveryIDOfAUser drives both readers of the kernel's list with processes that
+// hold the user's ID in one place only, so a reader that went back to the effective ID alone fails.
+func TestTheProcessListMatchesEveryIDOfAUser(t *testing.T) {
+	const uid = firstUserID + 7
+	was, wasUsers := kernelProcesses, processUsers
+	t.Cleanup(func() { kernelProcesses, processUsers = was, wasUsers })
+	kernelProcesses = func() ([]processInfo, error) {
+		return []processInfo{
+			{pid: 71, started: 1, ruid: uid, euid: 501, svuid: 501},               // real only
+			{pid: 72, started: 2, ruid: 501, euid: uid, svuid: 501},               // effective only
+			{pid: 73, started: 3, ruid: 501, euid: 501, svuid: uid},               // saved only
+			{pid: 74, started: 4, ruid: 501, euid: 501, svuid: 501},               // another user
+			{pid: 75, started: 5, ruid: uid, euid: uid, svuid: uid, zombie: true}, // ended
+		}, nil
+	}
+	found, err := processesOf(uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []process{{pid: 71, started: 1}, {pid: 72, started: 2}, {pid: 73, started: 3}}
+	if !slices.Equal(found, want) {
+		t.Errorf("processesOf = %v, want %v", found, want)
+	}
+	// running reads the same list: a chat whose ID is real-only or saved-only still runs.
+	for _, c := range []struct {
+		name string
+		p    processInfo
+	}{
+		{"real", processInfo{pid: 81, ruid: firstUserID + 2, euid: 501, svuid: 501}},
+		{"saved", processInfo{pid: 82, ruid: 501, euid: 501, svuid: firstUserID + 2}},
+	} {
+		kernelProcesses = func() ([]processInfo, error) { return []processInfo{c.p}, nil }
+		processUsers = usersOfProcesses
+		running, err := (accountLauncher{}).running()
+		if err != nil || !slices.Equal(running, []int{2}) {
+			t.Errorf("%s ID only: running = %v, %v; want [2]", c.name, running, err)
+		}
+	}
+}

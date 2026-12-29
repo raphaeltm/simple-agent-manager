@@ -412,7 +412,10 @@ func (a accountLauncher) kill(ctx context.Context, number int) error {
 	for range 2 {
 		// launchd may wait for a job that ignores the signal to stop, so this has a bound of its own.
 		stop, stopped := context.WithTimeout(deadline, bootoutTimeout)
-		_ = bootOut(stop, id)
+		if err := bootOut(stop, id); err != nil && errors.Is(stop.Err(), context.DeadlineExceeded) {
+			// The processes below are still ended and counted; this says why a job may come back.
+			slog.Warn("machine: launchd did not stop the user's jobs in time", "user", accountName(number), "timeout", bootoutTimeout)
+		}
 		stopped()
 		if err := a.endProcesses(deadline, number); err != nil {
 			return err
@@ -442,7 +445,9 @@ func (a accountLauncher) endProcesses(ctx context.Context, number int) error {
 				_ = endProcess(id, p) // one that ended since is gone already
 			}
 		}
-		pause(ctx, killPause)
+		if empty < emptyLooks {
+			pause(ctx, killPause)
+		}
 	}
 	return nil
 }
