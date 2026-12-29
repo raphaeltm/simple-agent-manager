@@ -14,7 +14,11 @@ import {
   type SessionSnapshotStatus,
 } from '../../services/session-snapshots';
 import type { WorkspaceDeletionCallbackKind } from '../../services/workspace-deletion-callback-signal';
-import { assertWorkspaceCallbackResourceById, verifyWorkspaceCallbackAuth } from './_helpers';
+import {
+  assertWorkspaceCallbackResourceById,
+  verifyWorkspaceCallbackAuth,
+  WORKSPACE_CALLBACK_ACTIVE_STATUSES,
+} from './_helpers';
 
 export type SnapshotRouteContext = Context<{ Bindings: Env }>;
 
@@ -84,10 +88,12 @@ export function checksumHex(value: ArrayBuffer | undefined): string | null {
   return Array.from(new Uint8Array(value), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+/** Read the body first and pass the token's generation, so that the check holds for what was sent. */
 export async function requireWorkspace(
   c: SnapshotRouteContext,
   workspaceId: string,
-  callback: WorkspaceDeletionCallbackKind = 'session_snapshot'
+  callback: WorkspaceDeletionCallbackKind = 'session_snapshot',
+  callbackGeneration?: string | null
 ) {
   const db = drizzle(c.env.DATABASE, { schema });
   const rows = await db
@@ -100,14 +106,21 @@ export async function requireWorkspace(
     await assertWorkspaceCallbackResourceById(c.env, workspaceId, callback);
     throw errors.gone('Workspace is missing; callback resource is gone');
   }
-  await assertWorkspaceCallbackResourceById(c.env, workspaceId, callback);
+  await assertWorkspaceCallbackResourceById(
+    c.env,
+    workspaceId,
+    callback,
+    WORKSPACE_CALLBACK_ACTIVE_STATUSES,
+    callbackGeneration
+  );
   return { db, workspace };
 }
 
-export async function requireSnapshotArtifactTarget(c: SnapshotRouteContext) {
+/** `readsJson`: the route has a JSON body. It is read here, before the workspace is looked up. */
+export async function requireSnapshotArtifactTarget(c: SnapshotRouteContext, readsJson = false) {
   const workspaceId = c.req.param('id');
   if (!workspaceId) throw errors.badRequest('workspace id is required');
-  await verifyWorkspaceCallbackAuth(c, workspaceId);
+  const callbackGeneration = await verifyWorkspaceCallbackAuth(c, workspaceId);
   const artifact = artifactFromParam(c.req.param('artifact'));
   if (artifact === 'manifest') {
     throw errors.badRequest('Manifest is written by the complete endpoint');
@@ -116,9 +129,15 @@ export async function requireSnapshotArtifactTarget(c: SnapshotRouteContext) {
   if (!chatSessionId) throw errors.badRequest('chatSessionId is required');
   const generation = c.req.query('generation')?.trim();
   if (!generation) throw errors.badRequest('generation is required');
-  const { db, workspace } = await requireWorkspace(c, workspaceId, 'session_snapshot_artifact');
+  const body = readsJson ? await readJsonBody(c) : {};
+  const { db, workspace } = await requireWorkspace(
+    c,
+    workspaceId,
+    'session_snapshot_artifact',
+    callbackGeneration
+  );
   if (!workspace.chatSessionId || workspace.chatSessionId !== chatSessionId) {
     throw errors.forbidden('Snapshot chat session does not match workspace');
   }
-  return { artifact, chatSessionId, generation, db, workspace };
+  return { artifact, body, chatSessionId, generation, db, workspace };
 }

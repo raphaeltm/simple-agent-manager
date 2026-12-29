@@ -149,6 +149,14 @@ A chat has no desktop, so an app for the Mac itself can be built and its code te
 Files that a chat makes on a Mac can only be read by that chat. If an agent packs a Mac app for other
 people, ask it to run `umask 022` before it builds, so that they can read the app's files.
 
+SAM signs its own program on the Mac with Apple's hardened runtime, so a debugger cannot attach to the
+program that runs a chat, not even from the chat itself, and that program writes no core file. A chat that
+is running when the Mac updates keeps the program it started with, unprotected, until that program next
+starts, for example when the Mac restarts; stopping and resuming the chat does not restart it. If SAM cannot
+sign its program this way, chats on the Mac do not start and say why. If an update is undone to a release
+from before this protection, the Mac runs without it until it updates again. This relies on System Integrity
+Protection, which macOS has on unless you turned it off.
+
 ### Ports and ids that SAM keeps for itself on a Mac
 
 You only need this if a program of yours cannot get a port, or if you manage the Mac's accounts yourself.
