@@ -63,6 +63,17 @@ describe('the 2026-12-29 incident: a red SonarCloud result on the head', () => {
     expect((await runGate({ runs: regressed })).exitCode).toBe(1);
   });
 
+  it('a newer run without a verdict (cancelled, running) cannot hide a completed failure', async () => {
+    for (const newer of [sonarRun({ id: 101, conclusion: 'cancelled' }), runningRun({ id: 101 })]) {
+      const result = await runGate({ runs: [failedRun({ id: 100 }), newer] });
+      expect(result.state?.kind).toBe('failure');
+      expect(result.exitCode).toBe(1);
+    }
+    // Control: with no verdict at all, the newest run decides.
+    const noVerdict = [sonarRun({ id: 100, conclusion: 'cancelled' }), runningRun({ id: 101 })];
+    expect((await runGate({ runs: noVerdict })).state?.kind).toBe('pending');
+  });
+
   it('prints the exact command that re-runs this job', async () => {
     const result = await runGate({ runs: [failedRun()] });
     expect(result.output).toContain(`gh run rerun 42 --job ${JOB_ID}`);
@@ -119,7 +130,7 @@ describe('no SonarCloud result on the head', () => {
     expect(result.exitCode).toBe(1);
     expect(result.state?.kind).toBe('missing');
     expect(result.output).toContain(
-      'SonarCloud has not analysed this commit: no SonarCloud result 120 minutes after the push'
+      'SonarCloud has not analysed this commit: no SonarCloud result 120 minutes after SonarCloud could start'
     );
     expect(result.output).toContain('this is not a finding against your code');
     expect(result.output).toContain('SonarCloud exception: never ran');
@@ -129,7 +140,7 @@ describe('no SonarCloud result on the head', () => {
     const result = await runGate({ runs: [] }, {}, T0 + 5 * MINUTE);
     expect(result.exitCode).toBe(1);
     expect(result.output).toContain(
-      'SonarCloud has not started on this commit yet (5 minutes after the push)'
+      'SonarCloud has not started on this commit yet (5 minutes after SonarCloud could start)'
     );
     expect(result.output).toContain('re-run this job');
     expect(result.sleeps).toEqual([]);
@@ -158,18 +169,18 @@ describe('no SonarCloud result on the head', () => {
       T0 + 60 * MINUTE
     );
     expect(result.exitCode).toBe(1);
-    expect(result.output).toContain('no SonarCloud result 30 minutes after the push');
+    expect(result.output).toContain('no SonarCloud result 30 minutes after SonarCloud could start');
     expect(result.output).toContain('chance to run began: 2026-12-29T10:30:00Z');
   });
 
-  it('says it cannot tell when the push happened if no clock is available', async () => {
+  it('says it cannot tell when SonarCloud could start if no clock is available', async () => {
     const result = await runGate(
       { runs: [], suiteCreatedAt: null },
       { GITHUB_RUN_ID: undefined },
       T0 + 60 * MINUTE
     );
     expect(result.exitCode).toBe(1);
-    expect(result.output).toContain('the job cannot tell when the push happened');
+    expect(result.output).toContain('the job cannot tell when SonarCloud could start');
   });
 
   it('report mode warns on a missing result instead of failing', async () => {
@@ -238,14 +249,41 @@ describe('fails closed', () => {
     expect(result.sleeps).toEqual([5000, 5000]);
   });
 
-  it('names a GitHub rate limit, and a failed read of the comments is not green', async () => {
+  it('names a GitHub rate limit; a failed read of the comments keeps the known red result', async () => {
     const limited = { status: 403, headers: { 'x-ratelimit-remaining': '0' } };
     const blocked = await runGate({ runs: [failedRun()], commentsFailure: limited });
     expect(blocked.exitCode).toBe(1);
+    expect(blocked.state?.kind).toBe('failure');
     expect(blocked.output).toContain('HTTP 403 (rate limit reached)');
+    expect(blocked.output).toContain('The exception comments could not be checked');
     const reported = await runGate({ runs: [failedRun()], commentsFailure: limited }, REPORT);
     expect(reported.exitCode).toBe(0);
-    expect(reported.output).toContain("SonarCloud's result on this commit is unknown");
+    // Report mode names the red result it knows, not "unknown".
+    expect(reported.output).toContain('SonarCloud quality gate failed on this commit');
+    expect(reported.output).toContain('::warning title=SonarCloud (report-only)::');
+  });
+
+  it("names GitHub GraphQL's rate limit (HTTP 200 with a RATE_LIMITED error)", async () => {
+    const result = await runGate({ runs: [failedRun()], commentsGraphqlError: 'RATE_LIMITED' });
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain('returned errors (rate limit reached)');
+  });
+
+  it('blocks on an API failure when only one switch is block (report needs both)', async () => {
+    for (const env of [
+      { SONARCLOUD_GATE_ON_FAILURE: 'block', SONARCLOUD_GATE_ON_MISSING: 'report' },
+      { SONARCLOUD_GATE_ON_FAILURE: 'report', SONARCLOUD_GATE_ON_MISSING: 'block' },
+    ]) {
+      const result = await runGate({ runs: [], failingRunCalls: 10 }, env);
+      expect(result.exitCode).toBe(1);
+      expect(result.output).toContain('::error title=SonarCloud gate could not decide::');
+    }
+  });
+
+  it('still prints a re-run command when the job id cannot be looked up', async () => {
+    const result = await runGate({ runs: [failedRun()], jobsDown: true });
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain('gh run view <run-id> --json jobs');
   });
 
   it('rejects an abbreviated head SHA', async () => {

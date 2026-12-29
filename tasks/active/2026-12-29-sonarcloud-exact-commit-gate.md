@@ -29,6 +29,8 @@ Coordinator: task 01MAT689Y04HJPDHQ1PPS3RB9H. Do not merge without its OK.
   time (P(skip | previous push skipped) = 0.49 vs 0.25 base), which points at windows on
   SonarCloud's side. After a skip, the PR's next push was analysed 43% of the time.
 - SonarCloud's last `main` analysis is 2026-12-15 (`navigation/component.analysisDate`).
+  Not acted on here: main pushes are not gated (deploy.yml), and SonarCloud's analysis of `main`
+  is a SonarCloud project setting the brief forbids changing. Stated in the PR for the owner.
 - Timing over 860 analyses: start lag median 17 s, p99 838 s, max 878 s; duration median
   497 s, p99 879 s, max 885 s.
 - Last 100 merged PRs (merged 2026-12-25T23:00 .. 2026-12-29T13:01): 84 success, **14
@@ -48,7 +50,7 @@ Coordinator: task 01MAT689Y04HJPDHQ1PPS3RB9H. Do not merge without its OK.
 - New job `sonarcloud` (`SonarCloud on PR head`), ready PRs only, in the gate's `needs`. It
   `needs` the same jobs as the gate (minus itself) and runs with `!cancelled()`, so it reads
   SonarCloud once, after the rest of the suite, and never sleeps on a runner (coordinator
-  request: runners are congested). "Re-run failed jobs" is the retry.
+  request: runners are congested). Re-running this one job is the retry.
 - Reads the check runs on `github.event.pull_request.head.sha` filtered to app id 12526 /
   slug `sonarqubecloud` / the check name; the newest run decides.
 - Two switches in ci.yml: `SONARCLOUD_GATE_ON_FAILURE` (red, other non-success, still
@@ -81,7 +83,14 @@ Coordinator: task 01MAT689Y04HJPDHQ1PPS3RB9H. Do not merge without its OK.
 - [x] Discrimination: delete each guard once, confirm its test goes red (33 guards after the redesign)
 - [x] Staging reference + PR template + scripts/quality/README.md + /do merge step updated
 - [x] Findings reported to coordinator before any blocking switch
-- [x] Live run of the real script against all open ready PRs (report: 11/11 exit 0)
+- [x] Review round 2 (security, tests, task validation, docs, constitution) fixed: marker must be
+      the first line; linear-time parsing; rule keys removed; unknown metrics, empty findings and
+      no failed condition refused; "never ran" waits for every no-verdict run; a newer run without
+      a verdict cannot hide a failure; lone CR quoting; a failed comment read keeps the known
+      result; GraphQL rate limit named; memoised SonarCloud reads; strict fakes; CLI exit-status,
+      ci.yml wiring and job-name tests; docs and other written rules aligned
+- [ ] Live run of the real script against open ready PRs on the final code (first run, 11/11
+      exit 0 in report mode, was on the superseded design)
 - [ ] Real CI run on this PR shows the job reading the real SonarCloud run
 
 ## Acceptance Criteria
@@ -101,3 +110,6 @@ Coordinator: task 01MAT689Y04HJPDHQ1PPS3RB9H. Do not merge without its OK.
 
 - An agent can pass SonarCloud by design; the check makes the reasoning complete and visible in
   the job summary, not true. Readers judge it.
+- A pass is read once: a later SonarCloud result or a hidden exception counts only on the next run
+  of the job, and a comment's author can edit its commit line to a new head.
+- The job runs the PR's own code (normal for `pull_request` CI); review catches tampering.

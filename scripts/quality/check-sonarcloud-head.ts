@@ -15,8 +15,9 @@
  * legs or halve N; neither matches what is measured.
  *
  * Cost: one job of about a minute (checkout, cached install, 1 API call when green; a
- * few more when not, plus up to 4 SonarCloud reads for a "finding incorrect" exception)
- * per ready-PR run, with no waiting.
+ * few more when not, plus at most 6 SonarCloud reads, made once per run, when a "finding
+ * incorrect" comment is examined) per ready-PR run, with no waiting. Only the newest 100
+ * PR comments are read for exceptions.
  */
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, readFileSync } from 'node:fs';
@@ -28,7 +29,9 @@ import { GitHubReader, SonarCloudReader, type SonarIdentity } from './sonarcloud
 import {
   evaluateException,
   type ExceptionEvaluation,
+  LINE_BREAK,
   readSonarFindings,
+  type SonarFindingsReport,
 } from './sonarcloud-exception';
 import {
   classifySonarRuns,
@@ -93,7 +96,7 @@ function describeRun(state: SonarState): string {
 
 /** Untrusted text, rendered so no line can start a workflow command or break the layout. */
 function quoted(text: string): string[] {
-  return text.split(/\r?\n/).map((line) => `>     ${line}`);
+  return text.split(LINE_BREAK).map((line) => `>     ${line}`);
 }
 
 function exceptionHelp(waitMinutes: number, minReasonChars: number, bots: string): string[] {
@@ -105,11 +108,12 @@ function exceptionHelp(waitMinutes: number, minReasonChars: number, bots: string
     '    SonarCloud exception: never ran            (or: finding incorrect)',
     '    Commit: <the full 40-character head SHA>',
     '    Reason: <why SonarCloud failed to run>     ("never ran")',
-    '    <metricKey or issue key or rule key>: <why it is wrong>   (one line each, "finding incorrect")',
+    '    <metricKey or issue key>: <why it is wrong>   (one line each, "finding incorrect")',
     '',
-    `"never ran" counts only after SonarCloud has had ${waitMinutes} minutes to start and ${waitMinutes} to finish, and`,
-    'never when it completed with a result. "finding incorrect" needs a line for every failed condition',
-    'and every finding behind a failed rating or hotspot condition. Each reason needs',
+    'The marker must be the first line of the comment. "never ran" counts only when SonarCloud gave no',
+    `verdict: no run ${waitMinutes} minutes after it could start, or a run without a result ${waitMinutes} minutes after`,
+    'that run started; never when it completed with a result. "finding incorrect" needs a line for every',
+    'failed condition and every finding behind it, by issue key. Each reason needs',
     `${minReasonChars}+ characters, no two alike. Writers: users with write or admin permission, and the app`,
     `account(s) ${bots} (shared by every agent). A comment edited by anyone but its author, or naming`,
     'another commit, does not count; a push needs a new comment. For "never ran", re-run this job right',
@@ -132,6 +136,7 @@ interface SummaryInput {
   exception: ExceptionEvaluation;
   rerun: string;
   help: string[];
+  readProblem: string | null;
 }
 
 function renderSummary(input: SummaryInput): string[] {
@@ -156,7 +161,14 @@ function renderSummary(input: SummaryInput): string[] {
   for (const item of exception.ignored) {
     lines.push(`- Ignored exception from ${item.login}: ${item.why} (${item.url})`);
   }
+  if (input.readProblem) {
+    lines.push(`- The exception comments could not be checked: ${input.readProblem}`);
+  }
   if (decision.verdict === 'pass') return lines;
+  if (decision.verdict === 'pass-with-exception') {
+    lines.push('', 'A later SonarCloud result is read on the next run of this job.', input.rerun);
+    return lines;
+  }
   let next = 'Fix the findings SonarCloud lists at the check run link and push.';
   if (state.kind === 'missing' || state.kind === 'pending') {
     next = 'When SonarCloud posts its result on the PR, re-run this job; it reads the live result.';
@@ -171,7 +183,7 @@ export async function runSonarcloudGate(runtime: GateRuntime): Promise<GateOutco
   const sleep = runtime.sleep ?? ((ms: number) => delay(ms).then(() => undefined));
   const log = runtime.log ?? ((line: string) => console.log(line));
   const annotate = (level: 'error' | 'warning' | 'notice', title: string, message: string) =>
-    log(`::${level} title=${title}::${message.replace(/\r?\n/g, ' ')}`);
+    log(`::${level} title=${title}::${message.replace(/[\r\n]+/g, ' ')}`);
   const modes: { onFailure: GateMode; onMissing: GateMode } = {
     onFailure: parseGateMode(env.SONARCLOUD_GATE_ON_FAILURE),
     onMissing: parseGateMode(env.SONARCLOUD_GATE_ON_MISSING),
@@ -223,7 +235,7 @@ export async function runSonarcloudGate(runtime: GateRuntime): Promise<GateOutco
         .map((login) => login.trim())
         .filter(Boolean)
     );
-    const jobName = env.SONARCLOUD_JOB_NAME?.trim() || DEFAULT_JOB_NAME;
+    const jobName = DEFAULT_JOB_NAME;
     const attempts = positiveInt(env.SONARCLOUD_API_ATTEMPTS, DEFAULT_API_ATTEMPTS);
     const retryDelayMs = positiveInt(env.SONARCLOUD_API_RETRY_DELAY_MS, DEFAULT_API_RETRY_DELAY_MS);
     const timeoutMs = positiveInt(env.SONARCLOUD_API_TIMEOUT_MS, DEFAULT_API_TIMEOUT_MS);
@@ -267,32 +279,48 @@ export async function runSonarcloudGate(runtime: GateRuntime): Promise<GateOutco
     // run's creation, which a re-run does not reset.
     let waitStartedAt: string | null = null;
     let exception: ExceptionEvaluation = { grant: null, ignored: [] };
+    let readProblem: string | null = null;
     if (state.kind !== 'success') {
       const suiteCreated = await withRetry(() => github.sonarSuiteCreatedAt(headSha, identity));
       const pushed =
         suiteCreated ?? (runId ? await withRetry(() => github.workflowRunCreatedAt(runId)) : null);
       waitStartedAt = pushed ? latest(pushed, env.SONARCLOUD_PR_CREATED_AT) : null;
 
-      const comments = await withRetry(() => github.listComments(prNumber));
-      exception = await evaluateException(comments, {
-        headSha,
-        state,
-        waitStartedAt,
-        now: now(),
-        waitMs,
-        minReasonChars,
-        allowedBots,
-        permissionOf: (login) => withRetry(() => github.permissionOf(login)),
-        sonarFindings: () => {
-          const sonar = new SonarCloudReader({
-            apiUrl: env.SONARCLOUD_API_URL?.trim() || DEFAULT_SONARCLOUD_API_URL,
-            projectKey: sonarProjectKey(env, runtime),
-            timeoutMs,
-            fetchImpl: runtime.fetchImpl,
-          });
-          return withRetry(() => readSonarFindings(sonar, prNumber));
-        },
-      });
+      // Read once per run, and only if a "finding incorrect" comment is examined.
+      let findings: Promise<SonarFindingsReport> | null = null;
+      const sonarFindings = () => {
+        findings ??= withRetry(() =>
+          readSonarFindings(
+            new SonarCloudReader({
+              apiUrl: env.SONARCLOUD_API_URL?.trim() || DEFAULT_SONARCLOUD_API_URL,
+              projectKey: sonarProjectKey(env, runtime),
+              timeoutMs,
+              fetchImpl: runtime.fetchImpl,
+            }),
+            prNumber
+          )
+        );
+        return findings;
+      };
+      // A failed read of the comments loses only the exception, never the known result:
+      // the verdict is then decided on SonarCloud's state alone, which is not green.
+      try {
+        const comments = await withRetry(() => github.listComments(prNumber));
+        exception = await evaluateException(comments, {
+          headSha,
+          state,
+          waitStartedAt,
+          now: now(),
+          waitMs,
+          minReasonChars,
+          allowedBots,
+          permissionOf: (login) => withRetry(() => github.permissionOf(login)),
+          sonarFindings,
+        });
+      } catch (error) {
+        readProblem = error instanceof Error ? error.message : String(error);
+        exception = { grant: null, ignored: [] };
+      }
     }
     const waited = waitStartedAt === null ? null : now() - Date.parse(waitStartedAt);
     const decision = decide(state, exception.grant, modes, {
@@ -312,6 +340,7 @@ export async function runSonarcloudGate(runtime: GateRuntime): Promise<GateOutco
       exception,
       rerun: rerunHelp(runId, jobId, jobName),
       help: exceptionHelp(Math.round(waitMs / 60_000), minReasonChars, botList),
+      readProblem,
     }).join('\n');
     // The summary quotes comment text; stop workflow-command parsing while it is printed.
     const stopToken = randomUUID();
@@ -322,6 +351,9 @@ export async function runSonarcloudGate(runtime: GateRuntime): Promise<GateOutco
 
     for (const item of exception.ignored) {
       annotate('warning', 'SonarCloud exception ignored', `${item.login}: ${item.why}`);
+    }
+    if (readProblem) {
+      annotate('warning', 'SonarCloud exception comments could not be read', readProblem);
     }
     const outcome = (exitCode: 0 | 1): GateOutcome => ({ exitCode, decision, state, exception });
     switch (decision.verdict) {
@@ -334,7 +366,7 @@ export async function runSonarcloudGate(runtime: GateRuntime): Promise<GateOutco
         annotate(
           'warning',
           'SonarCloud (report-only)',
-          `${decision.headline} This check is report-only for now and does not block the merge.`
+          `${decision.headline} This job only warns for now, so CI will not stop the merge, but SonarCloud is not green on this commit: do not merge without fixing it or an accepted "SonarCloud exception:" comment.`
         );
         return outcome(0);
       case 'block':

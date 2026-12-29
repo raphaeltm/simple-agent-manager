@@ -111,20 +111,24 @@ Analysis`; no workflow produced it before, so a red or absent result never faile
 on ready PRs after every other job except PR Evidence (the gate's `needs`, minus itself; the gate
 depends on it), reads the newest run from that app on `github.event.pull_request.head.sha` once,
 and never waits for SonarCloud on a runner. The retry is re-running this one job: its summary
-prints `gh run rerun <run-id> --job <job-id>`, which re-runs the gate too (`--failed` does not
-pick it up while it only warns). Main pushes are not gated (`deploy.yml`: SonarCloud must not hold
+prints `gh run rerun <run-id> --job <job-id>`, which re-runs the gate too (`--failed` re-runs it
+only when a job it depends on failed, not because it warned). Main pushes are not gated (`deploy.yml`: SonarCloud must not hold
 back a release).
 
-| SonarCloud on the head                    | Switch in ci.yml             | Message                                                        |
-| ----------------------------------------- | ---------------------------- | -------------------------------------------------------------- |
-| success                                   | none                         | passes                                                         |
-| failure or another non-success conclusion | `SONARCLOUD_GATE_ON_FAILURE` | quality gate failed / not success                              |
-| analysis still running                    | `SONARCLOUD_GATE_ON_FAILURE` | still analysing; re-run this job when it finishes              |
-| no run, under 20 min                      | `SONARCLOUD_GATE_ON_MISSING` | not started yet; re-run when it posts                          |
-| no run, 20+ min                           | `SONARCLOUD_GATE_ON_MISSING` | SonarCloud skipped this commit; not a finding against the code |
+| SonarCloud on the head                   | Switch in ci.yml             | Message                                                        |
+| ---------------------------------------- | ---------------------------- | -------------------------------------------------------------- |
+| success                                  | none                         | passes                                                         |
+| failure (the newest run with a verdict)  | `SONARCLOUD_GATE_ON_FAILURE` | quality gate failed                                            |
+| another conclusion, no verdict on record | `SONARCLOUD_GATE_ON_FAILURE` | not success                                                    |
+| analysis still running                   | `SONARCLOUD_GATE_ON_FAILURE` | still analysing; re-run this job when it finishes              |
+| no run, under 20 min                     | `SONARCLOUD_GATE_ON_MISSING` | not started yet; re-run when it posts                          |
+| no run, 20+ min                          | `SONARCLOUD_GATE_ON_MISSING` | SonarCloud skipped this commit; not a finding against the code |
 
-Each switch is `block` or `report`; any other value blocks. An API failure fails closed unless
-both switches are `report`, and then the warning says the result is unknown.
+Each switch is `block` or `report`; any other value blocks. A run without a verdict (cancelled,
+still running) never hides an earlier completed failure on the same head. An API failure fails
+closed unless both switches are `report`, and then the warning says the result is unknown. A
+failed read of the comments loses only the exception: the job still decides on the SonarCloud
+result it read, and says the comments could not be checked.
 
 The 20 minutes (`SONARCLOUD_GATE_START_WAIT_SECONDS`) are counted from when SonarCloud's chance to
 run began: the later of the push (GitHub's creation of the SonarCloud check suite; when there is no
@@ -136,20 +140,26 @@ head pushed before its PR was opened is analysed when the PR opens). A run that 
 **Exception.** An agent-written PR conversation comment, `SonarCloud exception: never ran` or
 `SonarCloud exception: finding incorrect`, with `Commit: <full head SHA>`; the format and the rules
 for agents are in the staging reference (`.agent-instructions/reference/rules/13-staging-verification-full.md`,
-"SonarCloud exception"). What the job checks: the author is a user with `write`/`admin`
+"SonarCloud exception"). What the job checks: the marker is the comment's first line (a fenced,
+quoted or embedded example never counts); the author is a user with `write`/`admin`
 permission or an allowed app account (`SONARCLOUD_EXCEPTION_BOTS`, default `simple-agent-manager`,
 shared by every agent); nobody else edited it; it is not hidden; it names the exact head; "never
-ran" only when SonarCloud produced no verdict after the window (a live result always wins);
-"finding incorrect" only on a failed result whose latest SonarCloud analysis is the head, with a
-line per failed condition and per finding behind a rating or hotspot condition (read from
+ran" only when SonarCloud produced no verdict: no run 20 minutes after it could start, or a run
+without a result 20 minutes after that run started (a live result always wins); "finding
+incorrect" only on a failed result whose latest SonarCloud analysis is the head, with a line per
+failed condition and per finding, by issue or hotspot key, behind a rating or hotspot condition (read from
 SonarCloud's public API: `project_pull_requests/list`, `qualitygates/project_status`,
 `issues/search`, `hotspots/search`), each reason at least `SONARCLOUD_EXCEPTION_MIN_REASON_CHARS`
-(40) characters, no two alike. Whether a reason is true is left to the reader: the job prints the
+(40) characters, no two alike. A condition whose findings the job cannot list is refused rather
+than accepted on one line: a metric that is neither mapped to findings nor a coverage or
+duplication metric, a failed rating with no open findings returned, or more than 500 findings.
+Comment lines are parsed in linear time, since anyone can comment. Only the newest 100 PR comments
+are read. Whether a reason is true is left to the reader: the job prints the
 whole comment, quoted, with workflow commands suspended while it prints. Labels and the PR body
 are never read.
 
 Other overrides, all with code defaults: `SONARCLOUD_APP_ID`, `SONARCLOUD_APP_SLUG`,
-`SONARCLOUD_CHECK_NAME`, `SONARCLOUD_JOB_NAME`, `SONARCLOUD_API_URL`, `SONARCLOUD_PROJECT_KEY`
+`SONARCLOUD_CHECK_NAME`, `SONARCLOUD_API_URL`, `SONARCLOUD_PROJECT_KEY`
 (default: `sonar.projectKey` in `sonar-project.properties`), `SONARCLOUD_API_TIMEOUT_MS`,
 `SONARCLOUD_API_ATTEMPTS`, `SONARCLOUD_API_RETRY_DELAY_MS`.
 
@@ -164,11 +174,17 @@ Other overrides, all with code defaults: `SONARCLOUD_APP_ID`, `SONARCLOUD_APP_SL
 - SonarCloud's last analysis of `main` is 2026-12-15.
 - Open ready PRs at the time: 6 success, 5 no result, 0 failure.
 
-Both switches ship as `report` (project policy f9ae7f88). Blocking on failure has measured noise
-of zero beyond the incident class (every red merge is an instance of it); blocking on a missing
-result would stop about a quarter of pushes, so it is the owner's call (idea
-01MB12PSTTZ6ZQ5RFVAN1V8SGY). Before blocking on a missing result, note the job has no repository
+Both switches ship as `report` (project policy f9ae7f88). Blocking on failure would have stopped
+14 of the last 100 merges, every one an instance of the incident class (a red result merged), but
+a review of the distinct findings behind those 14 judged most of them false positives or hardening
+already done, so most such blocks would end in a "finding incorrect" exception rather than a code
+change. Blocking on a missing result would stop about a quarter of pushes until a "never ran"
+exception. Both are the owner's call (idea 01MB12PSTTZ6ZQ5RFVAN1V8SGY). Before blocking on a missing result, note the job has no repository
 guard: a fork without SonarCloud would see every ready PR as missing.
+
+Limits. The job runs on `pull_request` with the PR's own code, so a PR can edit this script, its
+switches or the project key; review catches that, as for every CI job. A pass is read once: a later
+SonarCloud result, or a hidden exception, counts on the next run of the job.
 
 ## Agent instruction delivery and budget
 

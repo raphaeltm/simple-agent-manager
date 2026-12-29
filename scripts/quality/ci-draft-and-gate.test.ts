@@ -13,6 +13,7 @@ import { spawnSync } from 'node:child_process';
 
 import { describe, expect, it } from 'vitest';
 
+import { DEFAULT_JOB_NAME } from './check-sonarcloud-head';
 import {
   allFilters,
   changesOutputs,
@@ -475,6 +476,26 @@ describe('SonarCloud on PR head', () => {
     expect(step.env?.SONARCLOUD_PR_NUMBER).toBe('${{ github.event.pull_request.number }}');
     expect(['block', 'report']).toContain(step.env?.SONARCLOUD_GATE_ON_FAILURE);
     expect(['block', 'report']).toContain(step.env?.SONARCLOUD_GATE_ON_MISSING);
+  });
+
+  it('hands the script what it needs: the token, the PR clock, read-only permissions', () => {
+    const job = loadWorkflow().jobs[id]!;
+    const step = job.steps!.find((s) => s.run === 'pnpm quality:sonarcloud-head')!;
+    // Without the token report mode only warns "could not decide", so the check does nothing.
+    expect(step.env?.GITHUB_TOKEN).toBe('${{ github.token }}');
+    expect(step.env?.SONARCLOUD_PR_CREATED_AT).toBe('${{ github.event.pull_request.created_at }}');
+    // No repository secret reaches this job.
+    expect(JSON.stringify(job)).not.toContain('secrets.');
+    expect((job as { permissions?: Record<string, string> }).permissions).toEqual({
+      contents: 'read',
+      checks: 'read',
+      'pull-requests': 'read',
+      actions: 'read',
+    });
+  });
+
+  it('keeps the job name the script prints in its re-run command', () => {
+    expect(loadWorkflow().jobs[id]!.name).toBe(DEFAULT_JOB_NAME);
   });
 
   it('a failing SonarCloud job fails the required gate (the 2026-12-29 incident)', () => {

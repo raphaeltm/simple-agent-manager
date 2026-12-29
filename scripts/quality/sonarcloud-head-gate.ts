@@ -41,7 +41,9 @@ export type SonarState =
 
 /**
  * Classify the check runs on one commit. Only runs created by the SonarCloud app, with
- * the SonarCloud check name, on the exact head SHA count; the newest of those decides.
+ * the SonarCloud check name, on the exact head SHA count. The newest run that reached a
+ * verdict (success or failure) decides; a newer run without one (cancelled, still
+ * running) cannot hide a completed failure. With no verdict at all, the newest run does.
  */
 export function classifySonarRuns(
   runs: readonly CheckRun[],
@@ -56,11 +58,16 @@ export function classifySonarRuns(
       run.head_sha === headSha
   );
   // Newest first. A re-analysis of the same commit creates a new run with a higher id.
-  const run = [...genuine].sort((a, b) => b.id - a.id)[0];
+  const newestFirst = [...genuine].sort((a, b) => b.id - a.id);
+  const verdict = newestFirst.find(
+    (run) =>
+      run.status === 'completed' && (run.conclusion === 'success' || run.conclusion === 'failure')
+  );
+  if (verdict)
+    return { kind: verdict.conclusion === 'success' ? 'success' : 'failure', run: verdict };
+  const run = newestFirst[0];
   if (!run) return { kind: 'missing' };
   if (run.status !== 'completed') return { kind: 'pending', run };
-  if (run.conclusion === 'success') return { kind: 'success', run };
-  if (run.conclusion === 'failure') return { kind: 'failure', run };
   return { kind: 'not-green', run };
 }
 
@@ -98,8 +105,8 @@ export function decide(
   }
   const since =
     timing.minutesWaited === null
-      ? 'the job cannot tell when the push happened'
-      : `${timing.minutesWaited} minutes after the push`;
+      ? 'the job cannot tell when SonarCloud could start'
+      : `${timing.minutesWaited} minutes after SonarCloud could start`;
   let headline: string;
   switch (state.kind) {
     case 'missing':

@@ -9,7 +9,7 @@
 - [ ] `pnpm typecheck`
 - [ ] `pnpm test`
 - [ ] Additional validation run (if applicable)
-- [ ] SonarCloud green on the head commit: the `SonarCloud on PR head` CI job reads it for you; quote its summary line (check run, conclusion, completion time), or link the `SonarCloud exception:` comment it accepted (staging reference, "SonarCloud exception"). A warning from that job is not green.
+- [ ] SonarCloud green on the head commit: the `SonarCloud on PR head` CI job reads it for you; quote its summary line (check run, conclusion, completion time), or link the `SonarCloud exception:` comment it accepted (staging reference, "SonarCloud exception"); put it in a PR comment or your final body edit. A `report-only` or `could not decide` warning from that job is not green.
 - [ ] If this PR changes candidate selection for a sweep/cron/alarm loop (WHERE clause, status set, join, or equivalent), expected candidate volume and worst-case per-candidate cost are stated in the summary or validation notes (see `.claude/rules/47-control-loop-io-budget.md`)
 
 ## Staging Verification (REQUIRED for all code changes — merge-blocking)

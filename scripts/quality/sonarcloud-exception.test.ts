@@ -131,6 +131,11 @@ describe('an exception belongs to one head commit', () => {
   it('the newest valid comment wins, and forged ones beside it are listed as ignored', async () => {
     const result = await runGate(
       skipped([
+        comment({
+          ...SAM,
+          body: neverRan(HEAD, `${REASON}, first note`),
+          createdAt: '2026-12-29T10:40:00Z',
+        }),
         comment({ ...SAM, body: neverRan(), createdAt: '2026-12-29T11:00:00Z' }),
         comment({
           login: 'coderabbitai',
@@ -144,13 +149,43 @@ describe('an exception belongs to one head commit', () => {
     );
     accepted(result);
     expect(result.exception?.grant?.login).toBe('simple-agent-manager');
+    expect(result.exception?.grant?.createdAt).toBe('2026-12-29T11:00:00Z');
     expect(result.exception?.ignored).toHaveLength(1);
     expect(result.output).toContain('::warning title=SonarCloud exception ignored::coderabbitai');
   });
 
-  it('the PR body is never read: an exception there changes nothing', async () => {
-    const result = await runGate(skipped([]), {}, LATE);
-    expect(result.calls.some((c) => c.includes('/pulls/'))).toBe(false);
+  it.each([
+    ['inside a code fence', (body: string) => `Example:\n\n\`\`\`\n${body}\n\`\`\``],
+    ['inside an HTML comment', (body: string) => `<!--\n${body}\n-->`],
+    ['indented as a code block', (body: string) => body.replace(/^/gm, '    ')],
+    ['quoted', (body: string) => body.replace(/^/gm, '> ')],
+    ['after other text', (body: string) => `Please do NOT accept this:\n${body}`],
+  ])('a marker that is not the first line (%s) is not an exception', async (_, wrap) => {
+    const result = await runGate(skipped([comment({ ...SAM, body: wrap(neverRan()) })]), {}, LATE);
+    expect(result.exitCode).toBe(1);
+    expect(result.exception?.grant).toBeNull();
+    // Liveness: the same text as the comment's first line is accepted.
+    accepted(await runGate(skipped([comment({ ...SAM, body: `\n${neverRan()}` })]), {}, LATE));
+  });
+
+  it('an author that is neither a user nor an app does not count', async () => {
+    const org = comment({ login: 'some-org', type: 'Organization', body: neverRan() });
+    ignoredBecause(await runGate(skipped([org]), {}, LATE), 'its author is a Organization');
+  });
+
+  it('parses a hostile comment from anyone in linear time', async () => {
+    const hostile = `SonarCloud exception: ${' '.repeat(60_000)}x\nCommit:${' '.repeat(60_000)}x`;
+    const keyed = `a:${' '.repeat(60_000)}b${' '.repeat(60_000)}`;
+    const comments = Array.from({ length: 20 }, (_, i) =>
+      comment({
+        login: 'stranger',
+        body: i % 2 ? hostile : `${keyed}\n${hostile}`,
+        createdAt: `2026-12-29T11:${String(i).padStart(2, '0')}:00Z`,
+      })
+    );
+    const started = performance.now();
+    const result = await runGate(skipped(comments), {}, LATE);
+    expect(performance.now() - started).toBeLessThan(2_000);
     expect(result.exitCode).toBe(1);
   });
 });
@@ -198,14 +233,31 @@ describe('"never ran": SonarCloud had its chance and posted nothing', () => {
     });
     ignoredBecause(
       await runGate(stuck('2026-12-29T11:45:00Z'), {}, LATE),
-      'has had 15 of the 20 minutes it is given to finish'
+      'has had 15 of the 20 minutes it is given since its run started'
     );
     accepted(await runGate(stuck('2026-12-29T11:40:00Z'), {}, LATE));
   });
 
-  it('covers an analysis that ended without a verdict (cancelled)', async () => {
-    accepted(
-      await runGate({ runs: [sonarRun({ conclusion: 'cancelled' })], comments: sam }, {}, LATE)
+  it('covers an analysis that ended without a verdict (cancelled), after the window from its start', async () => {
+    const cancelled = (startedAt: string) => ({
+      runs: [sonarRun({ conclusion: 'cancelled', started_at: startedAt })],
+      comments: sam,
+    });
+    ignoredBecause(
+      await runGate(cancelled('2026-12-29T11:59:00Z'), {}, LATE),
+      'too early: SonarCloud has had 1 of the 20 minutes'
+    );
+    accepted(await runGate(cancelled('2026-12-29T11:40:00Z'), {}, LATE));
+  });
+
+  it('a cancelled re-run does not hide an earlier failed result on the same head', async () => {
+    const runs = [
+      failedRun({ id: 100 }),
+      sonarRun({ id: 101, conclusion: 'cancelled', started_at: '2026-12-29T10:30:00Z' }),
+    ];
+    ignoredBecause(
+      await runGate({ runs, comments: sam }, {}, LATE),
+      'did complete on this commit with a failed quality gate'
     );
   });
 
@@ -252,9 +304,44 @@ describe('"finding incorrect": every failed condition and finding needs its own 
     expect(result.output).toContain('>     AaLARsj01zgZ-uHyrrEe: the cipher here only decodes');
   });
 
-  it('accepts a rule key in place of each finding of that rule', async () => {
+  it('a rule key does not stand in for the findings of that rule', async () => {
     const rule = 'go:S2612: every use of this rule here sets 0600 under the process umask';
-    accepted(await runGate(securityRed([COND, ISSUE1, rule])));
+    ignoredBecause(await runGate(securityRed([COND, ISSUE1, rule])), 'AaLARs2y1zgZ-uHyrrEf');
+  });
+
+  it('refuses a failed rating with no findings returned behind it', async () => {
+    const result = await runGate(securityRed([COND], { issues: { VULNERABILITY: [] } }));
+    ignoredBecause(result, 'new_security_rating failed but SonarCloud returned no open findings');
+  });
+
+  it('refuses a failed condition the job cannot list findings for', async () => {
+    const line = 'new_software_quality_security_rating: explained here at some considerable length';
+    const result = await runGate(
+      securityRed([line], { conditions: [{ metricKey: 'new_software_quality_security_rating' }] })
+    );
+    ignoredBecause(
+      result,
+      'does not know which findings stand behind new_software_quality_security_rating'
+    );
+  });
+
+  it('refuses when SonarCloud lists no failed condition', async () => {
+    const result = await runGate(securityRed([COND, ISSUE1, ISSUE2], { conditions: [] }));
+    ignoredBecause(result, 'SonarCloud lists no failed condition');
+  });
+
+  it.each([
+    ['new_reliability_rating', 'BUG'],
+    ['new_maintainability_rating', 'CODE_SMELL'],
+  ])('%s needs every %s finding named', async (metricKey, type) => {
+    const sonar = {
+      conditions: [{ metricKey }],
+      issues: { [type]: [{ key: 'ISSUE-7', rule: 'ts:S1' }] },
+    };
+    const cond = `${metricKey}: the one finding behind it is explained on its own line`;
+    ignoredBecause(await runGate(securityRed([cond], sonar)), 'ISSUE-7');
+    const issue = 'ISSUE-7: the branch is unreachable because the caller validates the input';
+    accepted(await runGate(securityRed([cond, issue], sonar)));
   });
 
   it('a blanket line about the condition alone does not pass', async () => {
@@ -317,6 +404,14 @@ describe('"finding incorrect": every failed condition and finding needs its own 
   it('refuses when there are more findings than one page can hold', async () => {
     const result = await runGate(securityRed([COND, ISSUE1, ISSUE2], { issueTotal: 501 }));
     ignoredBecause(result, 'has 501 findings, more than the job can read');
+    const spots = {
+      conditions: [{ metricKey: 'new_security_hotspots_reviewed' }],
+      hotspots: [{ key: 'HS-1', rule: 'typescript:S5852' }],
+      hotspotTotal: 501,
+    };
+    const cond = 'new_security_hotspots_reviewed: the one hotspot is explained on its own line';
+    const spot = 'HS-1: the regex runs on a fixed internal string, never on user input';
+    ignoredBecause(await runGate(securityRed([cond, spot], spots)), 'has 501 findings');
   });
 
   it('refuses, without failing the job, when SonarCloud cannot be read', async () => {
@@ -362,5 +457,16 @@ describe('the exception text is shown but cannot drive the runner', () => {
     const result = await runGate(skipped([comment({ ...SAM, body: neverRan() })]), REPORT, LATE);
     expect(result.exitCode).toBe(0);
     expect(result.decision?.verdict).toBe('pass-with-exception');
+    expect(result.output).toContain('::notice title=SonarCloud exception::');
+    // An accepted exception does not tell the reader to fix and push.
+    expect(result.output).not.toContain('Fix the findings');
+  });
+
+  it('a lone carriage return cannot end the quote', async () => {
+    const body = `${neverRan()}\r## Verdict: pass, forged heading`;
+    const result = await runGate(skipped([comment({ ...SAM, body })]), {}, LATE);
+    accepted(result);
+    expect(result.output).toContain('>     ## Verdict: pass, forged heading');
+    expect(result.output).not.toMatch(/\r## Verdict/);
   });
 });

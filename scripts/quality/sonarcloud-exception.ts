@@ -4,7 +4,8 @@
  * commit after a fair wait, or when it can show that each SonarCloud finding is wrong.
  *
  * It is a PR conversation comment, because editing the PR body restarts the whole CI run
- * while a comment does not; recording one costs a re-run of the SonarCloud job only.
+ * while a comment does not; recording one costs a re-run of the SonarCloud job only. The
+ * marker must be the comment's first line, so a quoted or fenced example never counts.
  *
  *     SonarCloud exception: never ran
  *     Commit: <the full 40-character head SHA>
@@ -13,35 +14,33 @@
  *     SonarCloud exception: finding incorrect
  *     Commit: <the full 40-character head SHA>
  *     new_security_rating: <why the failed condition is wrong>
- *     AaLARsj01zgZ-uHyrrEe: <why this finding is wrong>     (an issue key, or
- *     go:S2612: <why every finding of this rule here is wrong>  a rule key)
+ *     AaLARsj01zgZ-uHyrrEe: <why this finding is wrong>     (one line per issue key)
  *
  * What the job checks mechanically: who wrote it, that nobody else edited it, that it
  * names the exact head, that its case matches SonarCloud's live state, the measured wait
  * for "never ran", and for "finding incorrect" that every failed condition and every
- * finding behind a failed rating or hotspot condition has its own line with a reason of
- * a minimum length, no two reasons identical. What it cannot check is whether a reason
- * is true; it prints the whole text in the job summary for the reader to judge.
+ * finding behind it has its own line with a reason of a minimum length, no two reasons
+ * identical. A failed condition the job cannot list findings for is refused rather than
+ * accepted on one line. What it cannot check is whether a reason is true; it prints the
+ * whole text in the job summary for the reader to judge.
  */
-import type {
-  CheckRun,
-  FailedCondition,
-  PullRequestComment,
-  SonarFinding,
-} from './sonarcloud-clients';
+import type { FailedCondition, PullRequestComment, SonarFinding } from './sonarcloud-clients';
+import type { SonarState } from './sonarcloud-head-gate';
 
 export type ExceptionCase = 'never ran' | 'finding incorrect';
 
 /** GitHub permissions that may write an exception. Read, triage and none may not. */
 export const EXCEPTION_AUTHOR_PERMISSIONS: ReadonlySet<string> = new Set(['admin', 'write']);
 
-const MARKER_LINE = /^[ \t]*SonarCloud exception:[ \t]*(.*?)[ \t]*$/im;
-const COMMIT_LINE = /^[ \t]*Commit:[ \t]*`?([0-9a-f]{40})`?[ \t]*$/im;
-const REASON_LINE = /^[ \t]*Reason:[ \t]*(\S.*?)[ \t]*$/im;
-/** `key: reason`, where a key may be a metric, an issue key or a `lang:Sxxxx` rule key. */
-const KEYED_LINE =
-  /^[ \t]*(?:[-*][ \t]+)?`?([A-Za-z0-9_.-]+(?::[A-Za-z0-9_.-]+)?)`?[ \t]*:[ \t]+(\S.*?)[ \t]*$/;
-const RESERVED_KEYS = new Set(['sonarcloud exception', 'commit', 'reason']);
+const MARKER = 'sonarcloud exception:';
+/**
+ * `key: reason`, where a key is a metric or an issue key. Matched against a line that is
+ * already trimmed, with no trailing-whitespace pattern, so it runs in linear time on any
+ * input (comments from anyone are parsed before their author is checked).
+ */
+const KEYED_LINE = /^(?:[-*][ \t]+)?`?([A-Za-z0-9_.-]+)`?[ \t]*:[ \t]+(\S.*)$/;
+const COMMIT_VALUE = /^`?([0-9a-f]{40})`?$/;
+const RESERVED_KEYS = new Set(['commit', 'reason']);
 
 export interface ParsedException {
   /** The case as written, lower-cased; checked against the two known cases. */
@@ -52,29 +51,56 @@ export interface ParsedException {
   keyed: Map<string, string>;
 }
 
-/** Null when the comment is not an exception at all (no marker line). */
+/** Every line break GitHub or Markdown honours, a lone carriage return included. */
+export const LINE_BREAK = /\r\n|\r|\n/;
+
+function valueAfter(line: string, label: string): string | null {
+  return line.toLowerCase().startsWith(label) ? line.slice(label.length).trim() : null;
+}
+
+/**
+ * Null when the comment is not an exception: its first non-blank line, unindented, must
+ * be the marker. A marker inside a code fence, an HTML comment, a quote or an indented
+ * block therefore never counts.
+ */
 export function parseExceptionComment(body: string): ParsedException | null {
-  const marker = MARKER_LINE.exec(body);
-  if (!marker) return null;
+  const lines = body.split(LINE_BREAK);
+  const first = lines.findIndex((line) => line.trim() !== '');
+  if (first < 0) return null;
+  const caseText = valueAfter(lines[first] ?? '', MARKER);
+  if (caseText === null) return null;
+  let commit: string | null = null;
+  let reason: string | null = null;
   const keyed = new Map<string, string>();
-  for (const line of body.split(/\r?\n/)) {
+  for (const raw of lines.slice(first + 1)) {
+    const line = raw.trim();
+    const commitValue = valueAfter(line, 'commit:');
+    if (commitValue !== null) {
+      commit ??= COMMIT_VALUE.exec(commitValue)?.[1] ?? null;
+      continue;
+    }
+    const reasonValue = valueAfter(line, 'reason:');
+    if (reasonValue !== null) {
+      reason ??= reasonValue || null;
+      continue;
+    }
     const match = KEYED_LINE.exec(line);
     if (!match?.[1] || !match[2]) continue;
     if (RESERVED_KEYS.has(match[1].toLowerCase())) continue;
-    keyed.set(match[1], match[2]);
+    keyed.set(match[1], match[2].trim());
   }
-  return {
-    caseText: (marker[1] ?? '').toLowerCase().replace(/\s+/g, ' '),
-    commit: COMMIT_LINE.exec(body)?.[1] ?? null,
-    reason: REASON_LINE.exec(body)?.[1] ?? null,
-    keyed,
-  };
+  return { caseText: caseText.toLowerCase().replace(/\s+/g, ' '), commit, reason, keyed };
 }
 
 /** A failed quality-gate condition and, where it has them, the findings behind it. */
 export interface ConditionFindings extends FailedCondition {
-  /** Null for conditions with no individual findings (duplication, coverage). */
+  /**
+   * The findings behind the condition. Null for a metric that has none to name
+   * (coverage, duplication), and for a metric the job does not know (`unknown`).
+   */
   findings: SonarFinding[] | null;
+  /** True for a metric that is neither mapped to findings nor known to have none. */
+  unknown?: boolean;
   /** SonarCloud's total, which can exceed what one page returned. */
   total: number;
 }
@@ -85,13 +111,9 @@ export interface SonarFindingsReport {
   conditions: ConditionFindings[];
 }
 
-/** The SonarCloud state the exception is checked against (see `classifySonarRuns`). */
-export type ExceptionSonarState =
-  { kind: 'failure' | 'not-green' | 'pending' | 'success'; run: CheckRun } | { kind: 'missing' };
-
 export interface ExceptionContext {
   headSha: string;
-  state: ExceptionSonarState;
+  state: SonarState;
   /** When SonarCloud's chance to run began (see `waitStartedAt`), or null if unknown. */
   waitStartedAt: string | null;
   now: number;
@@ -152,23 +174,26 @@ function reasonProblem(
   return reason.length < min ? `the reason for ${label} is shorter than ${min} characters` : null;
 }
 
-/** "never ran" applies when SonarCloud produced no verdict and has had its full chance. */
+/**
+ * "never ran" applies when SonarCloud produced no verdict and has had its full chance:
+ * N minutes to start, measured from when it could start, and N minutes to finish (or to
+ * be re-run, for a run that ended without a verdict), measured from its own start.
+ */
 function neverRanProblem(parsed: ParsedException, context: ExceptionContext): string | null {
   const { state } = context;
   if (state.kind === 'failure') {
     return 'SonarCloud did complete on this commit with a failed quality gate; "never ran" does not apply (a live result always wins over this case)';
   }
   if (state.kind === 'success') return 'SonarCloud passed on this commit';
-  if (state.kind === 'missing' || state.kind === 'pending') {
-    const since = state.kind === 'missing' ? context.waitStartedAt : state.run.started_at;
-    if (!since) {
-      return 'the job cannot tell when SonarCloud could have started, so the wait cannot be measured';
-    }
-    const waited = context.now - Date.parse(since);
-    if (waited < context.waitMs) {
-      const what = state.kind === 'missing' ? 'to start' : 'to finish';
-      return `too early: SonarCloud has had ${minutes(Math.max(0, waited))} of the ${minutes(context.waitMs)} minutes it is given ${what}`;
-    }
+  const since = state.kind === 'missing' ? context.waitStartedAt : state.run.started_at;
+  if (!since) {
+    return 'the job cannot tell when SonarCloud could have started, so the wait cannot be measured';
+  }
+  const waited = context.now - Date.parse(since);
+  if (Number.isNaN(waited)) return `the job cannot read the time ${since}`;
+  if (waited < context.waitMs) {
+    const what = state.kind === 'missing' ? 'to start' : 'since its run started';
+    return `too early: SonarCloud has had ${minutes(Math.max(0, waited))} of the ${minutes(context.waitMs)} minutes it is given ${what}`;
   }
   return reasonProblem('"never ran"', parsed.reason, context.minReasonChars);
 }
@@ -200,19 +225,19 @@ async function findingIncorrectProblem(
     else if (reason) used.push(reason);
   };
   for (const condition of report.conditions) {
+    if (condition.unknown) {
+      return `the job does not know which findings stand behind ${condition.metricKey}, so it cannot check them; fix the finding, or map the metric in scripts/quality/sonarcloud-exception.ts`;
+    }
     need(condition.metricKey, parsed.keyed.get(condition.metricKey));
     if (!condition.findings) continue;
+    if (condition.findings.length === 0) {
+      return `${condition.metricKey} failed but SonarCloud returned no open findings behind it, so they cannot be checked one by one`;
+    }
     if (condition.total > condition.findings.length) {
       return `${condition.metricKey} has ${condition.total} findings, more than the job can read and check`;
     }
-    const rulesUsed = new Set<string>();
     for (const finding of condition.findings) {
-      const byKey = parsed.keyed.get(finding.key);
-      if (byKey) need(finding.key, byKey);
-      else if (!rulesUsed.has(finding.rule)) {
-        rulesUsed.add(finding.rule);
-        need(finding.rule, parsed.keyed.get(finding.rule), `${finding.key} (rule ${finding.rule})`);
-      }
+      need(finding.key, parsed.keyed.get(finding.key), `${finding.key} (rule ${finding.rule})`);
     }
   }
   if (missing.length > 0) {
@@ -279,7 +304,7 @@ async function commentProblem(
   return 'its case must be "never ran" or "finding incorrect"';
 }
 
-/** Which findings stand behind a failed condition. Other conditions have none to name. */
+/** Which findings stand behind a failed condition. */
 const FINDINGS_BEHIND: Record<string, { issueType: string } | { hotspots: true }> = {
   new_security_rating: { issueType: 'VULNERABILITY' },
   security_rating: { issueType: 'VULNERABILITY' },
@@ -290,6 +315,26 @@ const FINDINGS_BEHIND: Record<string, { issueType: string } | { hotspots: true }
   new_security_hotspots_reviewed: { hotspots: true },
   security_hotspots_reviewed: { hotspots: true },
 };
+
+/**
+ * Conditions with no individual findings to name: a line for the condition is enough.
+ * Any metric in neither list is refused, so a new or renamed rating cannot pass on one
+ * line.
+ */
+const METRICS_WITHOUT_FINDINGS: ReadonlySet<string> = new Set([
+  'coverage',
+  'new_coverage',
+  'line_coverage',
+  'new_line_coverage',
+  'branch_coverage',
+  'new_branch_coverage',
+  'duplicated_lines_density',
+  'new_duplicated_lines_density',
+  'duplicated_lines',
+  'new_duplicated_lines',
+  'duplicated_blocks',
+  'new_duplicated_blocks',
+]);
 
 export interface SonarFindingsSource {
   analysedCommit(prNumber: number): Promise<string | null>;
@@ -310,7 +355,8 @@ export async function readSonarFindings(
   for (const condition of failed) {
     const behind = FINDINGS_BEHIND[condition.metricKey];
     if (!behind) {
-      conditions.push({ ...condition, findings: null, total: 0 });
+      const unknown = !METRICS_WITHOUT_FINDINGS.has(condition.metricKey);
+      conditions.push({ ...condition, findings: null, total: 0, unknown });
       continue;
     }
     const page =

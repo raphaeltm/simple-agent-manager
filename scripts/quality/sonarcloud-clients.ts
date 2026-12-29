@@ -11,7 +11,6 @@
  */
 import * as v from 'valibot';
 
-const DEFAULT_API_TIMEOUT_MS = 10_000;
 /** SonarCloud's maximum page size for issues and hotspots. More findings than this cannot be checked. */
 export const SONARCLOUD_MAX_PAGE = 500;
 
@@ -59,6 +58,9 @@ const commentsResponseSchema = v.object({
     }),
   }),
 });
+const graphqlErrorsSchema = v.object({
+  errors: v.optional(v.array(v.object({ type: v.optional(v.string()) }))),
+});
 const permissionResponseSchema = v.object({ permission: v.string() });
 
 export interface SonarIdentity {
@@ -68,7 +70,8 @@ export interface SonarIdentity {
 }
 
 interface ClientOptions {
-  timeoutMs?: number;
+  /** Per-request timeout; the caller owns the default (`check-sonarcloud-head.ts`). */
+  timeoutMs: number;
   fetchImpl?: typeof fetch;
 }
 
@@ -100,7 +103,7 @@ export class GitHubReader {
         'User-Agent': 'sam-sonarcloud-head-gate',
         ...(init.body ? { 'Content-Type': 'application/json' } : {}),
       },
-      signal: AbortSignal.timeout(this.options.timeoutMs ?? DEFAULT_API_TIMEOUT_MS),
+      signal: AbortSignal.timeout(this.options.timeoutMs),
     });
     if (!response.ok) {
       throw new Error(
@@ -161,6 +164,14 @@ export class GitHubReader {
       method: 'POST',
       body: JSON.stringify({ query, variables: { owner, name, number: prNumber } }),
     });
+    // GraphQL reports a rate limit as HTTP 200 with an error of type RATE_LIMITED.
+    const errors = v.safeParse(graphqlErrorsSchema, raw);
+    if (errors.success && errors.output.errors && errors.output.errors.length > 0) {
+      const limited = errors.output.errors.some((error) => error.type === 'RATE_LIMITED');
+      throw new Error(
+        `GitHub GraphQL comments query returned errors${limited ? ' (rate limit reached)' : ''}`
+      );
+    }
     return v.parse(commentsResponseSchema, raw).data.repository.pullRequest?.comments.nodes ?? [];
   }
 
@@ -232,7 +243,7 @@ export class SonarCloudReader {
     const query = new URLSearchParams(params);
     const response = await fetchImpl(`${this.options.apiUrl}${path}?${query}`, {
       headers: { Accept: 'application/json', 'User-Agent': 'sam-sonarcloud-head-gate' },
-      signal: AbortSignal.timeout(this.options.timeoutMs ?? DEFAULT_API_TIMEOUT_MS),
+      signal: AbortSignal.timeout(this.options.timeoutMs),
     });
     if (!response.ok) {
       throw new Error(

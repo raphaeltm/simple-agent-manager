@@ -7,9 +7,19 @@
  *
  * The GitHub fake deliberately ignores the `app_id` and `check_name` query filters and
  * returns every run it holds, so the client-side identity checks are exercised as if the
- * server filter were absent.
+ * server filter were absent. Every other parameter that selects data is enforced the way
+ * the real service would: the SonarCloud fake answers only for project `o_r` and, for
+ * PR-scoped calls, `pullRequest=1` and unresolved issues (anything else gets main-branch
+ * data or a 400); the GraphQL fake answers only for o/r PR 1 and the newest 100 comments.
  */
+import * as v from 'valibot';
+
 import { runSonarcloudGate } from './check-sonarcloud-head';
+
+const graphqlRequestSchema = v.object({
+  query: v.string(),
+  variables: v.object({ owner: v.string(), name: v.string(), number: v.number() }),
+});
 
 export const HEAD = 'a'.repeat(40);
 export const OLDER = 'b'.repeat(40);
@@ -91,6 +101,8 @@ export interface SonarState {
   /** Override SonarCloud's reported total (to exceed the page). */
   issueTotal?: number;
   hotspots?: Finding[];
+  /** Override SonarCloud's reported hotspot total (to exceed the page). */
+  hotspotTotal?: number;
   down?: boolean;
 }
 
@@ -103,8 +115,12 @@ export interface GitHubState {
   permissions?: Record<string, string>;
   /** Number of initial check-run calls that fail with HTTP 502. */
   failingRunCalls?: number;
+  /** The jobs listing of the workflow run fails. */
+  jobsDown?: boolean;
   /** Every GraphQL comments call fails with this response. */
   commentsFailure?: { status: number; headers?: Record<string, string> };
+  /** GraphQL answers HTTP 200 with errors of this type (GitHub's GraphQL rate limit shape). */
+  commentsGraphqlError?: string;
   sonar?: SonarState;
 }
 
@@ -114,9 +130,28 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
     headers: { 'content-type': 'application/json', ...headers },
   });
 
+export const PROJECT_KEY = 'o_r';
+/** What SonarCloud reports for the main branch: a call that loses its PR scope sees this. */
+const MAIN_BRANCH_STATUS = { projectStatus: { status: 'OK', conditions: [] } };
+
 function sonarResponse(url: URL, sonar: SonarState): Response {
   if (sonar.down) return json({ errors: [{ msg: 'down' }] }, 503);
   const analysed = sonar.analysedCommit === undefined ? HEAD : sonar.analysedCommit;
+  const param = (name: string) => url.searchParams.get(name);
+  const projectParam = url.pathname === '/api/issues/search' ? 'componentKeys' : 'projectKey';
+  const project = url.pathname === '/api/project_pull_requests/list' ? 'project' : projectParam;
+  if (param(project) !== PROJECT_KEY) return json({ errors: [{ msg: 'unknown project' }] }, 404);
+  const prScoped = url.pathname !== '/api/project_pull_requests/list';
+  if (prScoped && param('pullRequest') !== '1') {
+    if (url.pathname === '/api/qualitygates/project_status') return json(MAIN_BRANCH_STATUS);
+    return json({ total: 0, issues: [], paging: { total: 0 }, hotspots: [] });
+  }
+  if (url.pathname === '/api/issues/search' && param('resolved') !== 'false') {
+    return json({ errors: [{ msg: 'the gate must ask for unresolved issues' }] }, 400);
+  }
+  if (url.pathname === '/api/hotspots/search' && param('status') !== 'TO_REVIEW') {
+    return json({ errors: [{ msg: 'the gate must ask for hotspots to review' }] }, 400);
+  }
   switch (url.pathname) {
     case '/api/project_pull_requests/list':
       return json({
@@ -146,7 +181,7 @@ function sonarResponse(url: URL, sonar: SonarState): Response {
     }
     case '/api/hotspots/search':
       return json({
-        paging: { total: (sonar.hotspots ?? []).length },
+        paging: { total: sonar.hotspotTotal ?? (sonar.hotspots ?? []).length },
         hotspots: (sonar.hotspots ?? []).map((h) => ({ key: h.key, ruleKey: h.rule })),
       });
     default:
@@ -183,6 +218,7 @@ export function fakeServices(state: GitHubState) {
       });
     }
     if (url.pathname === `/repos/o/r/actions/runs/${RUN_ID}/jobs`) {
+      if (state.jobsDown) return json({ message: 'down' }, 503);
       return json({
         jobs: [
           { id: 1, name: 'Lint' },
@@ -191,6 +227,19 @@ export function fakeServices(state: GitHubState) {
       });
     }
     if (url.pathname === '/graphql') {
+      const request = v.parse(graphqlRequestSchema, JSON.parse(String(init?.body)) as unknown);
+      const { owner, name, number } = request.variables;
+      if (
+        owner !== 'o' ||
+        name !== 'r' ||
+        number !== 1 ||
+        !/comments\(last:100\)/.test(request.query)
+      ) {
+        return json({ data: { repository: { pullRequest: { comments: { nodes: [] } } } } });
+      }
+      if (state.commentsGraphqlError) {
+        return json({ data: null, errors: [{ type: state.commentsGraphqlError, message: 'x' }] });
+      }
       if (state.commentsFailure) {
         return json(
           { message: 'nope' },
