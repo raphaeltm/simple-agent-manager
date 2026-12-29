@@ -66,14 +66,14 @@ function fixture(overrides: ProjectEventScheduleEnv = {}) {
     filter: { version: 1, source: 'github' },
     idempotencyKey: key,
   });
-  const create = (key: string, at = now) =>
+  const create = (key: string, at = now, firstAskedAt = at) =>
     db.transaction(() =>
       createSchedule(
         sql,
         env,
         'project',
         { userId: 'user', chatSessionId: null },
-        scheduleRequest(key, at),
+        scheduleRequest(key, firstAskedAt),
         at
       )
     )();
@@ -142,7 +142,10 @@ describe('schedule retained capacity and executable input', () => {
     expect(f.create('third', later)).toMatchObject({ changed: true, idempotent: false });
     expect(f.watch('third', later)).toMatchObject({ changed: true, idempotent: false });
     // The old records are still there, so a repeated create still finds the first result.
-    expect(f.create('first')).toMatchObject({ idempotent: true, schedule: { state: 'cancelled' } });
+    expect(f.create('first', later, f.now)).toMatchObject({
+      idempotent: true,
+      schedule: { state: 'cancelled' },
+    });
     expect(f.watch('first', later)).toMatchObject({
       idempotent: true,
       watch: { state: 'revoked' },
