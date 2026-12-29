@@ -432,4 +432,13 @@ export const FEATURE_SETTINGS: AdminSettingDefinition[] = [
     // Inverse polarity: containment requires the disabled switch to be true.
     { unavailableValue: true }
   ),
+  switchDefinition(
+    'chat.instantSamToolsLocalAddressEnabled',
+    // On by default; the switch is only the way back. Its removal is tracked in
+    // tasks/backlog/2026-12-28-remove-instant-sam-tools-local-address-switch.md.
+    true,
+    'Chat',
+    'Route an Instant (Cloudflare container) chat’s SAM tools through a token-less local address so the coding agent never holds the SAM tools token. Turn off to fall back to the direct token-bearing path. A chat changes over at its next start or wake.',
+    {}
+  ),
 ];

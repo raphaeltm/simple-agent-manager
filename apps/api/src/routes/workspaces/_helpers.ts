@@ -349,10 +349,11 @@ export function assertNodeOperational(node: schema.Node, action: string): void {
   }
 }
 
+/** Returns the callback generation the verified token was issued for. */
 export async function verifyWorkspaceCallbackAuth(
   c: Context<{ Bindings: Env }>,
   workspaceId: string
-): Promise<void> {
+): Promise<string | null> {
   const token = extractBearerToken(c.req.header('Authorization'));
   const payload = await verifyCallbackToken(token, c.env);
 
@@ -371,7 +372,7 @@ export async function verifyWorkspaceCallbackAuth(
   // Workspace-scoped tokens: direct workspace match required. verifyCallbackToken has
   // already rejected tokens without a scope claim.
   if (payload.workspace === workspaceId) {
-    return;
+    return payload.callbackGeneration ?? null;
   }
   throw errors.forbidden('Insufficient token scope');
 }

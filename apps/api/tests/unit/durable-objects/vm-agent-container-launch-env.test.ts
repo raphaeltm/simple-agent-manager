@@ -75,6 +75,46 @@ function launchedEnvVars(startAndWaitForPorts: ReturnType<typeof vi.fn>): Record
 }
 
 describe('VmAgentContainer.launch env passthrough', () => {
+  it('starts the container with exactly these names, so no SAM tools token is among them', async () => {
+    // The vm-agent's own environment cannot be read from inside the container, so it is pinned
+    // here. A SAM tools token does not exist yet at this point: it is created for the agent
+    // session, after the container has started. Adding a name means deciding whether the coding
+    // agent may hold it.
+    const { fake, startAndWaitForPorts } = makeFake({
+      CF_CONTAINER_CLONE_FILTER: 'blob:none',
+      SESSION_SNAPSHOT_OPERATION_TIMEOUT: '12m',
+      SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL: '3s',
+      SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT: '750ms',
+      SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT: '90s',
+    });
+
+    await callLaunch(fake);
+
+    expect(Object.keys(launchedEnvVars(startAndWaitForPorts)).sort()).toEqual([
+      'BRANCH',
+      'CALLBACK_TOKEN',
+      'CHAT_SESSION_ID',
+      'CONTAINER_MODE',
+      'CONTAINER_WORK_DIR',
+      'CONTROL_PLANE_URL',
+      'COOKIE_SECURE',
+      'NODE_ID',
+      'NODE_ROLE',
+      'PORT_SCAN_ENABLED',
+      'PROJECT_ID',
+      'REPOSITORY',
+      'SESSION_SNAPSHOT_OPERATION_TIMEOUT',
+      'SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL',
+      'SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT',
+      'SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT',
+      'STANDALONE_CLONE_FILTER',
+      'VM_AGENT_PORT',
+      'VM_AGENT_PROTOCOL',
+      'WORKSPACE_DIR',
+      'WORKSPACE_ID',
+    ]);
+  });
+
   it('forwards CF_CONTAINER_CLONE_FILTER to the container as STANDALONE_CLONE_FILTER', async () => {
     const { fake, startAndWaitForPorts } = makeFake({ CF_CONTAINER_CLONE_FILTER: 'blob:limit=1m' });
 
