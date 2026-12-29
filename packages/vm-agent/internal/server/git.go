@@ -121,6 +121,8 @@ func (s *Server) handleGitDiff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Git reads a confined path from the working tree root; it never leaves the repository.
+	// --literal-pathspecs makes git read the path as a name: a path starting with ":" is
+	// otherwise pathspec magic (":x" diffs "x", ":(exclude)x" diffs everything else).
 	diffPath := filePath
 	if confined {
 		var err error
@@ -143,9 +145,9 @@ func (s *Server) handleGitDiff(w http.ResponseWriter, r *http.Request) {
 	var err error
 	var diff string
 	if staged {
-		diff, _, err = s.execInContainer(ctx, containerID, user, workDir, "git", "diff", "--cached", "--", diffPath)
+		diff, _, err = s.execInContainer(ctx, containerID, user, workDir, "git", "--literal-pathspecs", "diff", "--cached", "--", diffPath)
 	} else {
-		diff, _, err = s.execInContainer(ctx, containerID, user, workDir, "git", "diff", "--", diffPath)
+		diff, _, err = s.execInContainer(ctx, containerID, user, workDir, "git", "--literal-pathspecs", "diff", "--", diffPath)
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("git diff failed: %v", err))
@@ -341,6 +343,11 @@ func sanitizeGitRef(ref string) error {
 	}
 	if strings.ContainsRune(ref, 0) {
 		return fmt.Errorf("git ref contains null byte")
+	}
+	// git show reads an argument starting with "-" as an option. No ref name or revision
+	// starts with one (git check-ref-format refuses it).
+	if strings.HasPrefix(ref, "-") {
+		return fmt.Errorf("git ref starts with -")
 	}
 	// Allow alphanumeric, -, _, /, ., ~ (standard git ref chars)
 	for _, r := range ref {
