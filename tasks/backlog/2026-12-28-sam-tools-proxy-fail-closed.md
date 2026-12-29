@@ -39,8 +39,13 @@ to open. SAM AI proxy mode is not part of this: it refuses already.
       contains this route, by day, and
       read the records within the error log's retention (30 days by default)
 - [ ] Then those starts are refused like SAM AI proxy mode (`refuseAIRoute`), with a message that fits
-      a subscription or an own key, and `TestAIRoute_OwnSignInsTemporarilyFallBack_PendingFailClosed`
-      is replaced by a refusal test
+      a subscription or an own key, and `TestAIRoute_OwnSignInsTemporarilyFallBack_PendingFailClosed`,
+      `TestAIRoute_HostNetworkOwnSignInsTemporarilyFallBack_PendingFailClosed` and
+      `TestAIRoute_FallbackKeepsTheListenerOnlyForSamTools` are replaced by refusal tests. Refuse first
+      the reasons SAM tools already withholds on (`listener_failed`, `container_namespace_unresolved`,
+      `container_changed_during_open`)
+- [ ] The renewal route has a per-chat path segment that is not a SAM credential, and the own-key
+      route withholds error bodies that contain the workspace credential
 - [ ] The Codex provider settings of a direct own-key start (`generateCodexProxyProviderConfig`) go away with
       that start
 - [ ] The temporary fallback test (`TestSamToolsProxy_TemporarilyFallsBackToDirectConfig_PendingFailClosed`) is replaced by a fail-closed test

@@ -163,6 +163,9 @@ func (h *SessionHost) openAIRoute(ctx context.Context, containerID string, use a
 	inference.APIKeySource = aiRouteKeySource
 	local.inferenceConfig = &inference
 	local.credential = samtools.AIStandInKey
+	if use == aiRouteOwnKey {
+		local.credential = samtools.OwnKeyStandInKey
+	}
 	return &local, "", nil
 }
 

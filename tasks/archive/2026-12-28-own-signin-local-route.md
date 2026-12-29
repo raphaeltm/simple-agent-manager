@@ -39,8 +39,10 @@ the follow-up, with its condition, in `tasks/backlog/2026-12-28-sam-tools-proxy-
 ## Acceptance Criteria
 
 - [x] When the local address opens, neither kind of chat is given the workspace credential on a rented VM,
-      an own-key chat gets the stand-in, and its calls still work, also
-      after a credential renewal (`TestAIRoute_OwnSignInsHoldNoWorkspaceCredential`)
+      an own-key chat gets the stand-in, and its calls reach SAM with the credential added, also
+      after a credential renewal (`TestAIRoute_OwnSignInsHoldNoWorkspaceCredential`). SAM's API does not
+      serve Codex own-key model calls yet (`tasks/backlog/2026-12-28-codex-own-key-custom-address.md`),
+      so only the Claude Code own-key call can be shown working end to end
 - [x] A route serves its own use only and closes with the agent (`TestAIRoute_OwnSignInRoutesServeTheirOwnUseOnly`)
 - [x] A listener that cannot be opened, for each of its reasons, and the switch start the chat as before with
       one stored reason (`TestAIRoute_OwnSignInsTemporarilyFallBack_PendingFailClosed`); a foreign address or

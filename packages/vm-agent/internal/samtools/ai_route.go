@@ -14,6 +14,11 @@ import (
 // decided by the network namespace, exactly as for SAM tools.
 const AIStandInKey = "sam-local-ai-route"
 
+// OwnKeyStandInKey is the key of a chat on its person's own key at a custom address. It differs from
+// AIStandInKey so that such a chat, pointed at another chat's SAM AI proxy route through Codex's shared
+// config.toml, is refused there rather than run on SAM's bill (aiTarget).
+const OwnKeyStandInKey = "sam-local-own-key-route"
+
 // aiPathPrefix starts every path of SAM's AI proxy.
 const aiPathPrefix = "/ai/"
 

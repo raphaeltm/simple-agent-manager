@@ -169,6 +169,7 @@ func TestAIRouteRefusesACallWithAnotherKey(t *testing.T) {
 		want int
 	}{
 		"a person's own key": {"Bearer own-key-fixture", http.StatusUnauthorized},
+		"an own-key chat":    {"Bearer " + OwnKeyStandInKey, http.StatusUnauthorized},
 		"control: stand-in":  {"Bearer " + AIStandInKey, http.StatusOK},
 	} {
 		t.Run(name, func(t *testing.T) {

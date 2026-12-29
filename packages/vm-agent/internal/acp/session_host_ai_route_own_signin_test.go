@@ -16,7 +16,9 @@ import (
 )
 
 // ownKeyHarnesses is every harness that can run on a person's own key at a custom address, which SAM
-// adds on its side.
+// adds on its side. The fake control plane accepts any path: SAM's API does not serve Codex's
+// /responses on that route yet (tasks/backlog/2026-12-28-codex-own-key-custom-address.md), so the
+// Codex row proves the route, not a working model call.
 var ownKeyHarnesses = []aiHarness{
 	{agentType: "claude-code", provider: "anthropic-passthrough", basePath: "/ai/proxy/{wstoken}/anthropic", callPath: "/v1/messages",
 		baseEnv: "ANTHROPIC_BASE_URL", keyEnv: "ANTHROPIC_API_KEY"},
@@ -175,8 +177,8 @@ func TestAIRoute_OwnSignInsHoldNoWorkspaceCredential(t *testing.T) {
 			if !strings.HasPrefix(address, "http://127.0.0.1:") {
 				t.Fatalf("the agent calls %s, want its local address", address)
 			}
-			if s.keyEnv != "" && envValue(env, s.keyEnv) != samtools.AIStandInKey {
-				t.Fatalf("%s = %q, want the stand-in", s.keyEnv, envValue(env, s.keyEnv))
+			if s.keyEnv != "" && envValue(env, s.keyEnv) != samtools.OwnKeyStandInKey {
+				t.Fatalf("%s = %q, want the own-key stand-in", s.keyEnv, envValue(env, s.keyEnv))
 			}
 			if status, body := postJSON(t, http.DefaultClient, address); status != http.StatusOK || body != s.reply {
 				t.Fatalf("call through the local address = %d %q, want %q", status, body, s.reply)
@@ -264,6 +266,7 @@ func TestAIRoute_OwnSignInsTemporarilyFallBack_PendingFailClosed(t *testing.T) {
 
 // A fallback after a routed start: SAM tools keep the listener they share with the route, at the same
 // address, and it no longer answers for the sign-in. Without SAM tools nothing uses it, so it closes.
+// The fallback itself is temporary: tasks/backlog/2026-12-28-sam-tools-proxy-fail-closed.md.
 func TestAIRoute_FallbackKeepsTheListenerOnlyForSamTools(t *testing.T) {
 	for _, s := range ownSignIns() {
 		for _, samTools := range []bool{true, false} {
