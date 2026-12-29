@@ -127,9 +127,9 @@ async function direct(withWorkspace = false) {
   if (withWorkspace) {
     sqlite
       .prepare(
-        "INSERT INTO workspaces (id,node_id,user_id,project_id,status) VALUES ('direct-workspace',NULL,?,?,'creating')"
+        "INSERT INTO workspaces (id,node_id,user_id,project_id,status,created_at) VALUES ('direct-workspace',NULL,?,?,'creating',?)"
       )
-      .run(USER, PROJECT);
+      .run(USER, PROJECT, new Date(now).toISOString());
     sqlite
       .prepare(
         "UPDATE tasks SET workspace_id='direct-workspace',status='in_progress',task_mode='conversation',triggered_by='user',execution_step='workspace_creation' WHERE id=?"
@@ -145,7 +145,13 @@ async function direct(withWorkspace = false) {
   // fields are irrelevant until allocation succeeds, which this test forbids at the boundary.
   const workspace = withWorkspace
     ? ({
-        placement: { id: 'direct-workspace', nodeId: node.id, userId: USER, projectId: PROJECT },
+        placement: {
+          id: 'direct-workspace',
+          nodeId: node.id,
+          userId: USER,
+          projectId: PROJECT,
+          createdAt: new Date(now).toISOString(),
+        },
         linkedProject: { id: PROJECT },
         taskId: TASK,
         chatSessionId: null,
@@ -486,6 +492,115 @@ describe('NodeLifecycle durable tunnel setup retry', () => {
     expect(cf.liveTunnels()).toEqual([]);
     expect(cf.records()).toEqual([]);
     expect(mocks.createVM).not.toHaveBeenCalled();
+    expect(
+      sqlite
+        .prepare(
+          "SELECT runtime_deletion_confirmed_at, runtime_deletion_proof FROM workspaces WHERE id='direct-workspace'"
+        )
+        .get()
+    ).toEqual({
+      runtime_deletion_confirmed_at: expect.any(String),
+      runtime_deletion_proof: 'workspace_never_started',
+    });
+  });
+
+  it.each([
+    'stopping',
+    'replacement-node',
+    'created-at',
+    'generation',
+    'owner',
+    'project',
+    'chat-session',
+    'assigned-node',
+    'dispatched',
+    'active-workspace',
+  ])(
+    'fences the workspace absence receipt when %s arrives before the cleanup batch',
+    async (change) => {
+      cf.inject('tunnel.token', { kind: 'status', status: 503 }, 9);
+      const f = await direct(true);
+      for (let n = 0; n < 3; n++) await f.tick();
+      const batch = env.DATABASE.batch.bind(env.DATABASE);
+      vi.spyOn(env.DATABASE, 'batch').mockImplementation(async (statements) => {
+        if (change === 'stopping')
+          sqlite
+            .prepare(
+              "UPDATE workspaces SET status='stopping',error_message='Deletion requested' WHERE id='direct-workspace'"
+            )
+            .run();
+        if (change === 'replacement-node')
+          sqlite
+            .prepare(
+              "UPDATE nodes SET runtime_incarnation_id='replacement',provider_instance_id='paid-vm',status='running' WHERE id=?"
+            )
+            .run(f.node.id);
+        const workspaceChanges: Record<string, string> = {
+          'created-at': "created_at='different-creation'",
+          generation: "eviction_generation='new-generation'",
+          owner: "user_id='other-owner'",
+          project: "project_id='other-project'",
+          'chat-session': "chat_session_id='other-chat'",
+          'assigned-node': "node_id='other-node'",
+          dispatched: "dispatched_at='2026-01-01T00:00:00Z'",
+          'active-workspace': "status='running'",
+        };
+        if (workspaceChanges[change])
+          sqlite
+            .prepare(
+              `UPDATE workspaces SET ${workspaceChanges[change]} WHERE id='direct-workspace'`
+            )
+            .run();
+        return batch(statements);
+      });
+      await f.tick();
+      const proof = sqlite
+        .prepare(
+          "SELECT runtime_deletion_confirmed_at, runtime_deletion_proof FROM workspaces WHERE id='direct-workspace'"
+        )
+        .get();
+      expect(proof).toEqual(
+        change === 'stopping'
+          ? {
+              runtime_deletion_confirmed_at: expect.any(String),
+              runtime_deletion_proof: 'workspace_never_started',
+            }
+          : { runtime_deletion_confirmed_at: null, runtime_deletion_proof: null }
+      );
+      if (change === 'replacement-node')
+        expect(readNode(f.node.id)).toMatchObject({
+          providerInstanceId: 'paid-vm',
+          incarnation: 'replacement',
+          status: 'running',
+        });
+      expect(mocks.createVM).not.toHaveBeenCalled();
+      expect(mocks.deleteVM).not.toHaveBeenCalled();
+    }
+  );
+
+  it('rolls back the workspace absence receipt when placeholder deletion fails, then replays', async () => {
+    cf.inject('tunnel.token', { kind: 'status', status: 503 }, 9);
+    const f = await direct(true);
+    for (let n = 0; n < 3; n++) await f.tick();
+    sqlite.exec(
+      "CREATE TRIGGER reject_cleanup BEFORE DELETE ON nodes BEGIN SELECT RAISE(ABORT,'test deletion failure'); END"
+    );
+    await f.tick();
+    expect((await f.intent())!.status).toBe('reporting');
+    expect(readNode(f.node.id)).toBeDefined();
+    expect(
+      sqlite
+        .prepare("SELECT runtime_deletion_confirmed_at FROM workspaces WHERE id='direct-workspace'")
+        .get()
+    ).toEqual({ runtime_deletion_confirmed_at: null });
+    sqlite.exec('DROP TRIGGER reject_cleanup');
+    await f.tick();
+    expect(readNode(f.node.id)).toBeUndefined();
+    expect(
+      sqlite
+        .prepare("SELECT runtime_deletion_proof FROM workspaces WHERE id='direct-workspace'")
+        .get()
+    ).toEqual({ runtime_deletion_proof: 'workspace_never_started' });
   });
 
   it.each([

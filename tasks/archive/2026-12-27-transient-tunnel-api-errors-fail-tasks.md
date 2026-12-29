@@ -143,3 +143,28 @@ will exercise normal real creation, heartbeat, workspace access and deletion. Ev
 final results live in PR #3373. Merging does not release production: Raphaël approves releases,
 and agents never run Deploy Production. After that release, check for no new failed tasks
 whose cause is a transient tunnel API failure before a VM existed.
+
+## Review correction: preserve normal workspace deletion
+
+An incremental review found that terminal direct-workspace exhaustion removed its unallocated
+node without preserving the canonical runtime-absence receipt. A real authenticated workspace
+POST followed by simulated Cloudflare token failures and ordinary workspace DELETE reproduced
+the problem: DELETE returned `202 runtime_deletion_unconfirmed` rather than confirming removal.
+
+The exhaustion cleanup now records `workspace_never_started` and deletes the eligible node in
+one D1 transaction. The receipt repeats the exact node eligibility predicates and binds the
+original workspace ID, owner, project, chat, creation time, null assignment/generation and absent
+dispatch. It accepts either this episode's exact failure or an already-stopping workspace,
+so an explicit DELETE racing exhaustion can complete. Existing deletion consumers and provider
+termination guards remain unchanged. A missing node by itself never establishes absence.
+
+Regression coverage drives the real Worker route, durable alarms, migrated D1 and ordinary
+authenticated DELETE in both orders: deletion before exhaustion and after exhaustion. Separate
+SQLite caller controls cover each workspace identity fence, replacement-node arrival before
+the atomic batch, and transaction rollback/replay when node deletion fails. The pre-correction
+Worker regression failed on the actual pending-deletion response; both orders pass with the
+receipt. This is a narrow correction to terminal cleanup, with no change to retry policy.
+Final affected validation passed 214/214 tests across 13 unit files (49 caller cases) and
+70/70 Workerd direct-provisioning tests, plus API type checking and lint. Both incremental
+Cloudflare and test reviews passed. The new bounded-attempt fixture resets the production
+default between cases; its initial leaked override was corrected before the final full run.
