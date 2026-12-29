@@ -433,6 +433,10 @@ workspaces on. It is off by default. [What it changes, and what it does not yet 
   names a problem, and say why (`nodeDockerModeRefusal()`). A machine that cannot block its Docker
   user from the cloud metadata service, or whose Docker daemon misses three checks in a row (`SAM_ROOTLESS_DAEMON_CHECK_FAILURES`), reports that and
   takes no new workspaces.
+- **Repository setup runs as the Docker user.** On these machines the devcontainer CLI, and with it a
+  repository's `initializeCommand`, runs as the Docker user. The repository clone stays root's, so an
+  `initializeCommand` that writes in the repository fails there; the boot log and the build error say
+  so. Repositories without an `initializeCommand` are not affected.
 - **Existing machines are not converted.** Remove them, or let them retire, to move a pool over.
 
 ## Task runner placement
