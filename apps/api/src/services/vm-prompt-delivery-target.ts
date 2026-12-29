@@ -112,9 +112,6 @@ function isSleepingContainer(runtime: string | null, sleepStatus: string | null)
   return runtime === 'cf-container' && sleepStatus === 'sleeping';
 }
 
-/** Statuses an Instant node and workspace hold from the start of a recovery to its commit. */
-const RECOVERY_ROW_STATUSES: ReadonlySet<string> = new Set(['recovery', 'running']);
-
 /**
  * Whether this Instant runtime is being recovered in place. `persistRuntimeRecovering` writes
  * `recovery` on the node, the workspace and the agent session, and marks the node `unhealthy`, so
@@ -124,13 +121,12 @@ const RECOVERY_ROW_STATUSES: ReadonlySet<string> = new Set(['recovery', 'running
  * The restored container's own ready calls then set the node and the workspace to `running`, each
  * on its own, before the restore has succeeded. Until `persistRuntimeRecovered` commits it, at
  * least the agent session still reads `recovery`. The wait is bounded: an exhausted recovery
- * writes `error` (`persistRuntimeRecoveryFailed`), which is refused as terminal.
+ * writes `error` (`persistRuntimeRecoveryFailed`), which is refused as terminal, and should that
+ * write fail, the delivery still expires.
  */
 function isRecoveringContainer(row: DeliveryTargetRow): boolean {
   return (
     row.node_runtime === 'cf-container' &&
-    RECOVERY_ROW_STATUSES.has(row.node_status ?? '') &&
-    RECOVERY_ROW_STATUSES.has(row.workspace_status ?? '') &&
     [row.node_status, row.workspace_status, row.agent_session_status].includes('recovery')
   );
 }
@@ -430,7 +426,6 @@ export async function resolveVmPromptDeliveryTarget(
       error: 'Target node is unavailable to this workspace',
     };
   const recoveringContainer = isRecoveringContainer(row);
-  if (recoveringContainer && !allowWake) return notAwake;
   if (
     TERMINAL_NODE_STATUSES.includes(row.node_status ?? '') ||
     (row.node_health_status === 'unhealthy' && !recoveringContainer)
@@ -441,6 +436,7 @@ export async function resolveVmPromptDeliveryTarget(
       error: 'Target node is unavailable',
     };
   }
+  if (recoveringContainer && !allowWake) return notAwake;
   const wakeableStatuses = ['running', 'recovery', 'sleeping'];
   if (
     !wakeableStatuses.includes(row.workspace_status) ||

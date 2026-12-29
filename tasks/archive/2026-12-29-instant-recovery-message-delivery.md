@@ -55,10 +55,11 @@ The wait is bounded twice: by the container's own recovery attempts
 - [x] The test fails on the previous code
 - [x] A deleted, stopped or failed Instant runtime is still refused at once
 - [x] An unhealthy rented VM is still refused
-- [x] A recovery that never finishes ends in a visible error
+- [x] A recovery that never finishes ends in a visible error, provided the database accepts that write
 
 Left as they were: if the write that records an exhausted recovery itself fails, nothing repeats it, and
-the message then waits out its lifetime (1 hour by default). A message queued behind a request that was
+the message then waits out its lifetime (1 hour by default); see
+`tasks/backlog/2026-12-29-instant-exhausted-recovery-write-not-repeated.md`. A message queued behind a request that was
 wrongly reported lost runs the restore against a container that is still working, as any other request
 in that state already did; `2026-07-21-instant-container-request-timeout-cancellation.md` covers why
 such a request is reported lost.
