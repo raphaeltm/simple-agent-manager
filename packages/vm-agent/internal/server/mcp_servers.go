@@ -49,8 +49,7 @@ func normalizeMcpServers(entries []acp.McpServerEntry) ([]acp.McpServerEntry, er
 }
 
 // isPlainLoopbackURL reports that raw is plain http to localhost or 127.0.0.1 with an explicit port.
-// It compares the parsed host: a prefix check would also accept http://localhost:x@other.example/,
-// whose host is other.example.
+// It compares the parsed host, because the start of the text does not always name the host.
 func isPlainLoopbackURL(raw string) bool {
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Scheme != "http" || parsed.User != nil || parsed.Port() == "" {

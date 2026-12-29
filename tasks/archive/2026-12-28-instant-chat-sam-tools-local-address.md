@@ -1,6 +1,6 @@
 # Instant chats: route SAM tools through a local address (no SAM tools token in the container)
 
-Status: done (PR #3348)
+Status: archived with PR #3348; the last staging turn is recorded in the PR
 Branch: sam/take-over-finish-task-99ccvk (PR #3348; now finished by task 01MAZ06R5Z65NSS9BBK4PN3HED, which also pushes to sam/take-over-finish-draft-pn3hed)
 Idea: 01MAXAHEFM7GTP8V7VBYKQZ26A (private: evidence, platform facts, design detail)
 
@@ -125,9 +125,12 @@ agent receives only a token-less local address.
 ## Lifecycle verification (live, staging)
 
 - [x] sleep + wake under a running chat -> next SAM tools call works unattended
-- [x] container replacement -> next call works
+- [x] container replacement -> next call works. Shown through the resume route the web app uses, not
+      unattended: a prompt sent straight after a crash is refused by the known fault on main
+      (`tasks/backlog/2026-12-29-instant-recovery-refuses-prompts-as-dead-target.md`).
 - [x] Durable Object rebuild while the container runs -> next call works
-- [x] webhook-claim path works under the same address
+- [x] webhook-claim path works under the same address. Shown: SAM itself answered for an unknown claim
+      id, so the path and the sign-in work. No real claim was redeemed.
 
 Notes:
 
@@ -212,12 +215,22 @@ Notes:
     (`tasks/backlog/2026-12-29-instant-recovery-refuses-prompts-as-dead-target.md`).
   - STILL NOT shown on 52f7be270: the Durable Object rebuild with its negative, idle sleep then a prompt,
     the full token search with its negatives, the benchmark, and the setting-off control.
-- 2026-12-29 05:44-06:42Z, `staging2`, commit 6b597f728: the whole lifecycle shown, the benchmark not.
+- 2026-12-29 05:44-06:42Z, `staging2`, commit 6b597f728: lifecycle shown, the benchmark not.
+  - Two runs. The first was cut off when the testing agent's workspace was replaced, and its result file
+    and recording were lost. Its lines below (idle sleep, rebuild, prompt straight after the container
+    ended, both searches at the start, the control) come from the testing agent's session record, and the
+    rebuild also from Cloudflare's logs, read again afterwards. The second run cleaned up the first one's
+    three chats at 06:35Z and showed the replacement; its output is complete.
+  - Limits of the token search: it reads what the coding agent's own user may read, in the nine named
+    places, in files written since the container started, and it skips cache folders. It lists what it
+    could not open: the environments of the VM agent, process 1 and `crun`, `/etc/ssl/private` and
+    `/run/crun`. The coding agent runs as the same user, so it could not open them either.
   - Token search over all nine places: 0 found at the start of both setting-on chats, after the idle
     wake, after the Durable Object rebuild and after the container replacement. In the setting-off
     control the same search found the token.
   - Idle sleep: the chat slept by itself after 359 s. The next prompt got a new container, whose own SAM
-    tools call answered 200 unattended. The webhook-claim path under the same address was answered by SAM.
+    tools call answered 200 unattended. The webhook-claim path under the same address was answered by SAM
+    (404 for an unknown claim id).
   - Durable Object rebuild: the object moved to the new Worker version while its container kept running
     (same boot id). 152 own calls across the change all answered 200, longest gap 6 s. On the new version
     the other chat's id was still refused (404) and an unregistered host still failed (`ENOTFOUND`).
@@ -225,9 +238,10 @@ Notes:
     container. That is the known fault on main
     (`tasks/backlog/2026-12-29-instant-recovery-refuses-prompts-as-dead-target.md`), not fixed here.
   - Container ended on purpose, then the resume route the web app uses, then a prompt: resume answered 200
-    after 11 s, the container was a new one, its own SAM tools call answered 200, the claim path worked.
-  - Benchmark void: most calls got a 500 in the setting-off control too. The cause is SAM's request
-    counter, not this path (`tasks/backlog/2026-12-29-mcp-rate-counter-fails-fast-calls-in-kv-mode.md`).
+    after 11 s, the container was a new one, its own SAM tools call answered 200, and SAM
+    answered on the claim path.
+  - Benchmark void: most calls got a 500 in the setting-off control too. The likely cause is
+    SAM's request counter, not this path (`tasks/backlog/2026-12-29-mcp-rate-counter-fails-fast-calls-in-kv-mode.md`).
     It is repeated with at most one call a second for each chat.
-  - The first of the two runs was cut off when the workspace of the testing agent was replaced; its three
-    chats were cleaned up at 06:35Z by the second run.
+  - Still to do when this file was archived: the benchmark, and the same checks on the PR's last commit.
+    Their results are in the PR body and on the idea.
