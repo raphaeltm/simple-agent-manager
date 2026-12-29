@@ -57,7 +57,7 @@ const ROUTES = {
 };
 const runtime = useRealCallbackJwtEnv();
 let env: Env;
-/** Runs once, right before the first statement that updates the snapshot. */
+/** Runs once, right before the first statement that writes the snapshot. */
 let beforeWrite: (() => Promise<void>) | null;
 
 /** Everything these routes write. */
@@ -125,20 +125,39 @@ async function send(
   );
 }
 
-/** The real database; an update of the snapshot first runs `beforeWrite`. */
+/** The real database; an update of the snapshot, and a batch that inserts it, first runs `beforeWrite`. */
 function databaseWithHook(database: D1Database): D1Database {
+  const inserts = new WeakSet<D1PreparedStatement>();
+  const runHook = async () => {
+    const hook = beforeWrite;
+    beforeWrite = null;
+    await hook?.();
+  };
   return new Proxy(database, {
     get(target, property, receiver) {
+      if (property === 'batch') {
+        return async (statements: D1PreparedStatement[]) => {
+          if (statements.some((statement) => inserts.has(statement))) await runHook();
+          return target.batch(statements);
+        };
+      }
       if (property !== 'prepare') return Reflect.get(target, property, receiver);
       return (query: string) => {
         const statement = target.prepare(query);
+        if (/^insert into "session_snapshots"/i.test(query)) {
+          return {
+            bind: (...values: unknown[]) => {
+              const bound = statement.bind(...values);
+              inserts.add(bound);
+              return bound;
+            },
+          };
+        }
         if (!/^update "session_snapshots"/i.test(query)) return statement;
         return {
           bind: (...values: unknown[]) => ({
             run: async () => {
-              const hook = beforeWrite;
-              beforeWrite = null;
-              await hook?.();
+              await runHook();
               return statement.bind(...values).run();
             },
           }),
@@ -211,7 +230,22 @@ describe.each(Object.keys(ROUTES) as Array<keyof typeof ROUTES>)('%s', (route) =
 });
 
 // These two do more work between their check and their write than the others.
-describe.each(['prepare', 'complete'] as const)('the write of %s', (route) => {
+describe.each([
+  ['prepare', 'an earlier save'],
+  ['prepare', 'no save yet'],
+  ['complete', 'an earlier save'],
+] as const)('the write of %s with %s', (route, saves) => {
+  beforeEach(() => {
+    if (saves === 'no save yet') runtime.sqlite.exec('DELETE FROM session_snapshots');
+  });
+
+  it('is accepted from the current runtime', async () => {
+    const response = await send(route);
+
+    expect(response.status, await response.text()).toBeLessThan(300);
+    expect(recorded().snapshots).toHaveLength(1);
+  });
+
   it.each(['runtime-1', null])(
     'changes no save when runtime %s is replaced just before it',
     async (generation) => {
@@ -225,9 +259,9 @@ describe.each(['prepare', 'complete'] as const)('the write of %s', (route) => {
 
       const response = await send(route);
 
-      expect(replaced).toHaveLength(1);
+      expect(replaced).toHaveLength(saves === 'no save yet' ? 0 : 1);
       expect(recorded().snapshots).toEqual(replaced);
-      expect(response.status).toBeGreaterThanOrEqual(400);
+      expect(response.status).toBe(410);
     }
   );
 });

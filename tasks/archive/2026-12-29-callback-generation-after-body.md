@@ -23,7 +23,9 @@ Details: see private idea `01MB0CEGE3SVZ7DFN6DZMJR2X1`.
       and `lifecycle-timings`, read the body first and then look the workspace up with the generation.
       `lifecycle-timings` compares it in its own check.
 - [x] `prepare` and `complete` do more work between that look-up and their write, so their write has the
-      generation in its condition too (`askedByCurrentRuntime`).
+      generation in its condition too (`askedByCurrentRuntime`). The first save of a chat is an insert,
+      which takes no condition: the same transaction takes the row back.
+- [x] A request that only its write refuses is answered 410 as well.
 
 ## Acceptance criteria
 
@@ -32,7 +34,7 @@ Details: see private idea `01MB0CEGE3SVZ7DFN6DZMJR2X1`.
       tokens, with and without a generation (`session-snapshot-callback-generation.test.ts`,
       `workspace-credential-generation-real-sql.test.ts`).
 - [x] Without the comparison each of these cases fails and every control still passes.
-- [x] `prepare` and `complete` change no save when the runtime is replaced just before their write. Without the
-      condition these four cases fail.
+- [x] `prepare` (with and without an earlier save) and `complete` change no save when the runtime is replaced
+      just before their write, and answer 410. Without the conditions these six cases fail.
 - [ ] On staging, a VM workspace that fails is restarted, and a VM chat sleeps and wakes through its saved
       copy.

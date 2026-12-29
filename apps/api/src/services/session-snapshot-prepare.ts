@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, not, or, sql } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
@@ -8,8 +8,10 @@ import { errors } from '../middleware/error';
 import { startupFailureSleepSnapshotOwnershipSql } from './instant-startup-sleep-ownership';
 import {
   askedByCurrentRuntime,
+  assertAskedByCurrentRuntime,
   buildSessionSnapshotR2Key,
   type PrepareSessionSnapshotInput,
+  runtimeWasReplaced,
   type SessionSnapshotArtifact,
 } from './session-snapshot-artifacts';
 import {
@@ -179,11 +181,13 @@ export async function prepareSessionSnapshot(
         })
         .where(captureAllowed);
       if ((result.meta.changes ?? 0) === 0) {
+        await assertAskedByCurrentRuntime(db, input);
         throw errors.conflict(await lostCaptureRaceMessage(db, snapshotId));
       }
     } else {
       const result = await db.update(schema.sessionSnapshots).set(row).where(captureAllowed);
       if ((result.meta.changes ?? 0) === 0) {
+        await assertAskedByCurrentRuntime(db, input);
         throw errors.conflict(await lostCaptureRaceMessage(db, snapshotId));
       }
     }
@@ -191,7 +195,23 @@ export async function prepareSessionSnapshot(
       await deleteSupersededCapture(db, env, input.chatSessionId, current.captureGeneration);
     }
   } else {
-    await db.insert(schema.sessionSnapshots).values({ ...row, createdAt: now.toISOString() });
+    const insert = db
+      .insert(schema.sessionSnapshots)
+      .values({ ...row, createdAt: now.toISOString() });
+    const asked = askedByCurrentRuntime(input);
+    if (asked) {
+      // An insert takes no condition: the same transaction takes the row back when the runtime that
+      // asks was replaced.
+      const [, takenBack] = await db.batch([
+        insert,
+        db
+          .delete(schema.sessionSnapshots)
+          .where(and(eq(schema.sessionSnapshots.id, snapshotId), not(asked))),
+      ]);
+      if ((takenBack.meta.changes ?? 0) > 0) throw runtimeWasReplaced(input);
+    } else {
+      await insert;
+    }
   }
 
   return { snapshotId, generation, expiresAt, keys, config };

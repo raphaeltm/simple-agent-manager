@@ -10,6 +10,7 @@ import { sleptFallbackRecord } from './session-sleep-episode';
 import { abandonSessionSnapshotCapture } from './session-sleep-fallback-state';
 import {
   askedByCurrentRuntime,
+  assertAskedByCurrentRuntime,
   buildSessionSnapshotR2Key,
   type CompleteSessionSnapshotInput,
   sessionLifecycleError,
@@ -224,6 +225,7 @@ export async function completeSessionSnapshot(
       )
     );
   if (!(completed.meta.changes ?? 0)) {
+    await assertAskedByCurrentRuntime(db, input);
     throw new Error('Snapshot completion lost its capture-generation claim');
   }
 
