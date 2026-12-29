@@ -42,21 +42,22 @@ func TestTheBlockProbeAcceptsNoConnection(t *testing.T) {
 // The check the claim uses, not just its helper, binds without listening: a connection made while
 // it runs gets no answer.
 func TestTheFreeBlockCheckAcceptsNoConnectionWhileItRuns(t *testing.T) {
-	port := freeLoopbackPort(t)
-	ran, connected := false, false
+	number := accountLimit - 1 // the highest block, the least likely to be in use on a test host
+	probed, connected := 0, false
 	whileProbing = func(p int) {
-		ran = true
-		if conn, err := net.DialTimeout("tcp4", loopbackPort(p), 500*time.Millisecond); err == nil {
+		probed++
+		if conn, err := net.DialTimeout("tcp4", loopbackPort(p), 200*time.Millisecond); err == nil {
 			connected = true
 			_ = conn.Close()
 		}
 	}
 	t.Cleanup(func() { whileProbing = nil })
-	if portHeld(net.IPv4(127, 0, 0, 1), port) {
-		t.Fatalf("free port %d judged held", port)
+	if !samToolsBlockFree(number) {
+		t.Skipf("block %v is in use on this host", samToolsPortsOf(number))
 	}
-	if !ran || connected {
-		t.Fatalf("the check bound the port without its probe (%v) or answered a connection (%v)", ran, connected)
+	// Each port, on 127.0.0.1 and ::1.
+	if want := 2 * len(samToolsPortsOf(number)); probed != want || connected {
+		t.Fatalf("the check probed %d of %d ports without listening, connection answered: %v", probed, want, connected)
 	}
 }
 
