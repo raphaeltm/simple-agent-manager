@@ -117,13 +117,52 @@ func (s *Server) noteRestart(m rememberedSession, report agentRestartReport) {
 // it to sleep meanwhile. No agent host exists yet, so nothing else ends the "recovering" SAM was
 // told. It is a plain "idle", without a restart report: one with Restored false would tell the chat
 // that its agent could not be started.
-func (s *Server) noteReturnEnded(m rememberedSession) {
+//
+// It is repeated like confirmRestart's report, because nothing else replaces that "recovering". The
+// first send happens while the caller still holds the chat's return; release gives it up before any
+// repeat, so a prompt that brings the chat back meanwhile is not held up. A chat with an agent again
+// is not told: its agent reports what it is doing, and a late "idle" would end its turn in SAM.
+func (s *Server) noteReturnEnded(m rememberedSession, release func()) {
+	defer release()
 	if !s.fullRestartRecovery() {
 		return
 	}
-	if status, answer, err := s.sendChatActivity(m, restartActivity{activity: "idle"}, nil); err != nil || status >= 300 {
-		slog.Warn("SAM not told that a chat is no longer coming back", "sessionId", m.SessionID, "status", status, "response", answer, "error", err)
+	delay := sessionResumeDelay
+	for try := 1; ; try, delay = try+1, min(2*delay, maxRestartReportDelay) {
+		status, answer, err := s.sendChatActivity(m, restartActivity{activity: "idle"}, nil)
+		if !restartReportRetryable(status, err) {
+			if status >= 300 {
+				slog.Warn("SAM refused the report that a chat is no longer coming back", "sessionId", m.SessionID, "status", status, "response", answer)
+			}
+			return
+		}
+		if try >= restartReportTries {
+			slog.Error("SAM was not told that a chat is no longer coming back", "sessionId", m.SessionID, "tries", try, "status", status, "response", answer, "error", err)
+			s.appendNodeEvent(m.WorkspaceID, "error", "agent_session.return_end_unreported", "SAM was not told that a chat is no longer coming back after a restart of the VM agent", map[string]interface{}{"sessionId": m.SessionID, "tries": try, "status": status})
+			return
+		}
+		slog.Warn("SAM not told yet that a chat is no longer coming back", "sessionId", m.SessionID, "status", status, "response", answer, "error", err)
+		release()
+		select {
+		case <-s.done:
+			return
+		case <-time.After(delay):
+		}
+		s.sessionHostMu.Lock()
+		host := s.sessionHosts[m.WorkspaceID+":"+m.SessionID]
+		s.sessionHostMu.Unlock()
+		if host != nil {
+			slog.Info("Chat came back before SAM was told it would not; its agent reports itself", "sessionId", m.SessionID)
+			return
+		}
 	}
+}
+
+// restartReportRetryable says whether a report about a chat's return is sent again. A refusal is an
+// answer, SAM no longer has the chat then. A 401 is not: the workspace's token may be renewed after
+// the restart.
+func restartReportRetryable(status int, err error) bool {
+	return err != nil || status >= 500 || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status == http.StatusUnauthorized
 }
 
 // confirmRestart repeats the last report until SAM has it: the turn that was cut off is continued, and
@@ -145,8 +184,7 @@ func (s *Server) confirmRestart(name string, m rememberedSession, report agentRe
 	delay := sessionResumeDelay
 	for try := 1; ; try, delay = try+1, min(2*delay, maxRestartReportDelay) {
 		status, answer, err := s.sendRestartReport(m, restartReportActivity(host), report)
-		retry := err != nil || status >= 500 || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status == http.StatusUnauthorized
-		if !retry {
+		if !restartReportRetryable(status, err) {
 			if status >= 300 {
 				slog.Warn("SAM refused the report about a chat after a restart", "sessionId", m.SessionID, "status", status, "response", answer)
 			}

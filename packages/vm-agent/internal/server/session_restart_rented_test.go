@@ -45,6 +45,7 @@ type rentedVM struct {
 	refusalBody  string               // what SAM says with each refusal
 	announced    int                  // restart-path reports that a chat is coming back
 	plainEnds    int                  // restart-path reports with no agentRestart: a return that ended
+	endAnswers   []int                // statuses SAM answers those with, in order; then 200
 	arrived      chan struct{}        // closed when the next settling report arrives, if set
 	release      chan struct{}        // that report is answered once this is closed
 }
@@ -90,6 +91,13 @@ func newRentedVM(t *testing.T) *rentedVM {
 				switch {
 				case report.AgentRestart == nil:
 					vm.plainEnds++
+					if len(vm.endAnswers) > 0 {
+						status := vm.endAnswers[0]
+						vm.endAnswers = vm.endAnswers[1:]
+						vm.mu.Unlock()
+						w.WriteHeader(status)
+						return
+					}
 				case report.Activity == "recovering":
 					vm.announced++
 				}

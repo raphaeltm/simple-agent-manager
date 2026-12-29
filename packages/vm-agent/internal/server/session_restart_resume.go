@@ -277,7 +277,7 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession, cutO
 			// Its owner stopped it or put it to sleep while the host was set up: that is its last word,
 			// not that its agent could not be started.
 			if announced {
-				s.noteReturnEnded(remembered)
+				s.noteReturnEnded(remembered, release)
 			}
 			return
 		}
@@ -296,14 +296,14 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession, cutO
 			slog.Info("Chat not resumed after a restart", "sessionId", remembered.SessionID, "reason", err)
 			s.endRetryingFailedStart(remembered)
 			if announced {
-				s.noteReturnEnded(remembered)
+				s.noteReturnEnded(remembered, release)
 			}
 			return
 		}
 		if remembered, gone = s.recallAgain(name, remembered); gone {
 			s.endRetryingFailedStart(remembered)
 			if announced {
-				s.noteReturnEnded(remembered)
+				s.noteReturnEnded(remembered, release)
 			}
 			return // the chat ended meanwhile
 		}

@@ -508,7 +508,9 @@ Messages will wait.** The final report is `idle`, whether the chat came back or 
 because SAM ends a chat whose agent reports an error, and this one can still be started. A chat
 whose owner stopped it or put it to sleep during its return ends with a plain `idle` and no
 `agentRestart` (`noteReturnEnded`), which only ends the capsule: neither "back" nor "could not be
-started" is said. A chat that is back can take messages while that report is repeated, so each repeat says what its agent
+started" is said. That `idle` is repeated like the final report, with the same bound, until SAM
+answers; a repeat stops once the chat has an agent again, which then reports for itself, and the
+node event `agent_session.return_end_unreported` records a report that never arrived. A chat that is back can take messages while that report is repeated, so each repeat says what its agent
 is doing at that moment: `prompting`, with the turn's start, while it works on one
 (`restartReportActivity`). SAM settles the return on a report that says `restored`, or on `idle`
 (`handleAgentRestartReport`), so a late report never marks a working chat idle. The agent

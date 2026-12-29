@@ -113,7 +113,7 @@ One record per chat on the VM (`rememberedSession`), written by the agent only. 
 | Opening (last attempt) | conversation cannot be opened              | Running, new conversation | new conversation id saved           | host status                           |
 | Opening (last attempt) | agent cannot start at all                  | Lost                      | none                                | no host: the existing verdict applies |
 | Lost                   | prompt arrives                             | Opening                   | none                                | `starting`                            |
-| Pending, Opening       | owner stops or suspends the chat           | Stopped                   | record status saved; SAM told a plain `idle` (`noteReturnEnded`), also when host setup then fails | not running |
+| Pending, Opening       | owner stops or suspends the chat           | Stopped                   | record status saved; SAM told a plain `idle` (`noteReturnEnded`, repeated until SAM answers, not over a chat with an agent again), also when host setup then fails | not running |
 | Opening                | conversation opened in another checkout    | Running                   | cut-off turn given up for good (`restoredReport`) | host status |
 | Any                    | workspace deleted, evicted or put to sleep | Gone                      | record deleted                      | absent                                |
 
@@ -162,8 +162,10 @@ Bound (rule 81): host setup (at most 15 minutes), then 10 attempts of at most 3 
 - [x] Real-restart tests (idle, mid-turn, prompt while `starting`, sleep and wake after a restore, no second
       coding agent, one failing chat beside a healthy one); each new guard removed once to see its test fail
 - [x] Docs in the same commits as behaviour changes
-- [ ] Live proof on the final head, staging MP4, cleanup. Claude only on the final head: Codex is not
-      run live there (the Codex config on staging is reserved for other work); its cells ran on c479d7fad.
+- [x] Live proof, staging MP4, cleanup. Claude only: Codex is not run live (the Codex config on staging
+      is reserved for other work); its cells ran on c479d7fad. Final live runs on f021dbf02, accepted by
+      the coordinator for the later heads (tests, main, and the Codex P1 retry below, none of which the
+      live runs exercise).
 
 ## Verification Notes (2026-12-28, take-over)
 
@@ -341,13 +343,15 @@ Still to do:
 - [x] Follow-up, not for this PR: `TestStoppingAChatOnItsWayBackHoldsUpNoOther` takes about 15 s under
   `-race` (it waits out 4000 ms load and init timeouts). Tracked in
   `tasks/backlog/2026-12-29-stopping-chat-restart-test-duration.md`.
-- [ ] Race time: internal/server under `-race` takes about 69 s longer than on main (local, back to back:
-  688.6 s against 619.6 s), which would push CI past go test's 600 s per-package limit. The final head
-  waits for #3377 (internal/server race shards ^Test[A-M] / ^Test[N-Z]); this branch adds 26 tests,
-  46.2 s to A–M and 10 tests, 23.7 s to N–Z.
-- [ ] Staging turn on the final head (after #3377 is on main and merged in): a Claude chat on a fresh node, VM agent killed, capsule shown
+- [x] Race time: internal/server under `-race` takes about 69 s longer than on main (local, back to back:
+  688.6 s against 619.6 s), which would push CI past go test's 600 s per-package limit. #3377
+  (internal/server race shards ^Test[A-M] / ^Test[N-Z]) is on main (8ed4983ad) and merged in as
+  a58b68f86; `scripts/ci/vm-agent-race-shards.sh check` passes (1119 tests, each in one shard).
+- [x] Staging turn shared with #3366: a Claude chat on a fresh node, VM agent killed, capsule shown
   and cleared, a follow-up answered; #3366's "Agent state file modes" log line owner-only before and after
-  the restart. Record, new MP4 for the final head, clean up, release staging.
+  the restart. Ran on f021dbf02 (16:52–17:11Z, staging released 17:11:37Z), plus a mid-reply kill that
+  continued once. The coordinator accepted these runs for the head after merging #3377, whose runtime
+  diff touches nothing they exercised (PR body, Validation); new MP4 rendered for each later head.
 - [x] Codex review (two P2s, both real), fixed in 2601514af with tests proven red on revert:
   - The continuation window counted when cut-off turns began, so a long turn cut off twice within a
     minute could be continued for ever. The agent now records when each cut-off happened
@@ -386,4 +390,17 @@ Still to do:
 - [x] Staging on f021dbf02 (2026-12-29 16:52-17:11Z): idle SIGKILL (capsule shown and cleared, follow-up
   answered by one new agent, `Agent state file modes` owner-only before and after) and a mid-reply SIGKILL
   (the turn continued once without re-running the cut-off reply). Node deleted, staging released.
-
+- [x] Main 8ed4983ad (#3377 race shards) merged in as a58b68f86; runtime diff on this PR's files: none the
+  live runs exercised (ci.yml, one admin-setting type name, docs, a doc comment). Final-head reviews on
+  a58b68f86: security-auditor PASS (0 findings); validator PASS, no CRITICAL or HIGH (each new test
+  reddened under `-overlay`; LOW bookkeeping fixed here).
+- [x] Codex P1 on a58b68f86 (r5088959372): the plain `idle` that ends an announced return was sent once, so a
+  5xx, 401 or transport error left SAM at `recovering`. `noteReturnEnded` now repeats it with
+  `confirmRestart`'s backoff, statuses (`restartReportRetryable`) and bound, gives up the return's claim
+  before any repeat, skips a repeat once the chat has an agent again, and records
+  `agent_session.return_end_unreported` when the tries run out. Tests: `TestTheEndOfAReturnIsToldAgainUntilSAMHasIt`
+  (503 once, 401 once, 410 refused, away throughout), `TestTheEndOfAReturnIsNotRepeatedOverAChatThatWasWoken`;
+  reverting the retry, the host check and the bound each reddened its test. The retry branch cannot be
+  arranged on a live installation without breaking SAM for others; the tests are its proof.
+- [ ] Live run on the final head (coordinator, 17:41Z): a chat stopped during its return, and one put to
+  sleep during it then woken and answered, both ending SAM's `recovering`; plus an idle and a mid-reply kill.
