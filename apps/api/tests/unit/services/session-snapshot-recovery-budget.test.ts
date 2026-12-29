@@ -27,11 +27,11 @@ import {
   claimSessionSnapshotRecovery,
   hasRestorableSleepingSessionSnapshot,
 } from '../../../src/services/session-snapshot-recovery-lifecycle';
+import { sessionSnapshotWakeCommitStatement } from '../../../src/services/session-snapshot-wake-commit';
 import {
   completeSessionSnapshotRecovery,
   failSessionSnapshotRecovery,
 } from '../../../src/services/session-snapshot-wake-outcome';
-import { sessionSnapshotWakeCommitStatement } from '../../../src/services/session-snapshot-wake-commit';
 import { isSessionResumable } from '../../../src/services/task-runtime-liveness';
 import { createSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
 
