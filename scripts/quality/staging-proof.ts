@@ -136,6 +136,10 @@ function prose(path: string) {
   );
 }
 
+function sortedJobs(jobs: Set<string>) {
+  return [...jobs].sort((a, b) => a.localeCompare(b, 'en'));
+}
+
 // null always means the original, exact-head MP4 path. Diff immutable trees,
 // including the deleted source of every move. Never use checkout file contents.
 export function proofJobs(
@@ -221,7 +225,7 @@ export function proofJobs(
   }
   for (const required of fixtures) if (!collected.has(required)) return null;
   if (hasDocs) git('diff', '--check', start, head, '--', '*.md');
-  return [...jobs].sort();
+  return sortedJobs(jobs);
 }
 
 // A recording must be from this PR's own history. Check each transition,
@@ -244,7 +248,7 @@ export function reuseJobs(
   const jobs = new Set<string>();
   for (const line of ancestry.trim().split('\n')) {
     const [commit, parent, merged] = line.split(' ');
-    if (commit === recorded) return jobs.size ? [...jobs].sort() : null;
+    if (commit === recorded) return jobs.size ? sortedJobs(jobs) : null;
     if (!commit || !parent || merged) return null;
     const required = proofJobs(parent, commit, cwd, true);
     if (!required) return null;
