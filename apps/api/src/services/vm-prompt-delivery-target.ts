@@ -112,6 +112,25 @@ function isSleepingContainer(runtime: string | null, sleepStatus: string | null)
   return runtime === 'cf-container' && sleepStatus === 'sleeping';
 }
 
+/**
+ * Whether this Instant runtime is being recovered in place. `persistRuntimeRecovering` writes
+ * `recovery` on the node, the workspace and the agent session, and marks the node `unhealthy`, so
+ * none of those means the runtime is gone (`.claude/rules/58`): its next request restores it
+ * (`VmAgentContainer.ensureAwake`), and the capability probe is such a request.
+ *
+ * The restored container's own ready calls then set the node and the workspace to `running`, each
+ * on its own, before the restore has succeeded. Until `persistRuntimeRecovered` commits it, at
+ * least the agent session still reads `recovery`. The wait is bounded: an exhausted recovery
+ * writes `error` (`persistRuntimeRecoveryFailed`), which is refused as terminal, and should that
+ * write fail, the delivery still expires.
+ */
+function isRecoveringContainer(row: DeliveryTargetRow): boolean {
+  return (
+    row.node_runtime === 'cf-container' &&
+    [row.node_status, row.workspace_status, row.agent_session_status].includes('recovery')
+  );
+}
+
 /** Statuses a VM wake's task holds until `transitionToInProgress` commits its handoff. */
 const UNCOMMITTED_WAKE_TASK_STATUSES: ReadonlySet<string> = new Set(['queued', 'delegated']);
 
@@ -406,9 +425,10 @@ export async function resolveVmPromptDeliveryTarget(
       reason: 'dead_target',
       error: 'Target node is unavailable to this workspace',
     };
+  const recoveringContainer = isRecoveringContainer(row);
   if (
     TERMINAL_NODE_STATUSES.includes(row.node_status ?? '') ||
-    row.node_health_status === 'unhealthy'
+    (row.node_health_status === 'unhealthy' && !recoveringContainer)
   ) {
     return {
       kind: 'failed',
@@ -416,6 +436,7 @@ export async function resolveVmPromptDeliveryTarget(
       error: 'Target node is unavailable',
     };
   }
+  if (recoveringContainer && !allowWake) return notAwake;
   const wakeableStatuses = ['running', 'recovery', 'sleeping'];
   if (
     !wakeableStatuses.includes(row.workspace_status) ||
@@ -429,7 +450,10 @@ export async function resolveVmPromptDeliveryTarget(
   if (!row.agent_session_id) {
     return { kind: 'retry', reason: 'Target agent session has not started yet' };
   }
-  if (row.agent_session_status !== 'running') {
+  if (
+    row.agent_session_status !== 'running' &&
+    !(recoveringContainer && row.agent_session_status === 'recovery')
+  ) {
     if (TERMINAL_AGENT_SESSION_STATUSES.includes(row.agent_session_status ?? '')) {
       return {
         kind: 'failed',
