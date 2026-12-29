@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"slices"
@@ -30,9 +29,17 @@ const (
 	installerNumber = accountLimit
 
 	slotLogLimit = 20 << 20
-	killAttempts = 50
-	killPause    = 100 * time.Millisecond
-	shareTimeout = 10 * time.Second
+	// killTimeout bounds kill: a user whose processes outlast it is not cleared, and its number is not
+	// given to another chat.
+	killTimeout = 20 * time.Second
+	// bootoutTimeout bounds each of launchd's two stops of the user's jobs.
+	bootoutTimeout = 5 * time.Second
+	killPause      = 100 * time.Millisecond
+	// emptyLooks is how many lists in a row must hold none of the user's processes.
+	emptyLooks = 3
+	// killAllTimeout bounds the user's own kill -1.
+	killAllTimeout = 2 * time.Second
+	shareTimeout   = 10 * time.Second
 	// The packet filter's rules below com.apple are read by the rules every Mac has.
 	filterAnchor = "com.apple/org.simple-agent-manager"
 )
@@ -280,6 +287,10 @@ func give(ctx context.Context, owner string, folders ...string) error {
 func tail(text string, limit int) string { return text[max(0, len(text)-limit):] }
 
 func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
+	// The chat's own account must not be able to debug its agent (hardened.go).
+	if err := ensureHardened(ctx, a.layout, spec.Binary); err != nil {
+		return "", err
+	}
 	ctx, cancel := context.WithTimeout(ctx, containerStartTimeout)
 	defer cancel()
 	at, err := a.Prepare(a.layout.SlotDir(spec.WorkspaceID))
@@ -318,6 +329,10 @@ func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, er
 		return "", err
 	}
 	defer log.Close()
+	// Checked again just before it runs: an undone update can have replaced the file meanwhile.
+	if err := checkHardenedFile(spec.Binary); err != nil {
+		return "", err
+	}
 	cmd, secret, err := a.agentCommand(number, at.Dir, spec.Binary, settings)
 	if err != nil {
 		return "", err
@@ -390,25 +405,77 @@ func trimLog(path string) {
 	}
 }
 
-// kill ends everything the user runs. macOS has no control groups, and an agent's children can leave
-// its process group but not its user. launchd would start again what the user left with it.
-func (accountLauncher) kill(ctx context.Context, number int) error {
-	id := strconv.Itoa(firstUserID + number)
-	_ = command(ctx, "/bin/launchctl", "bootout", "user/"+id)
-	for range killAttempts {
-		_ = command(ctx, "/usr/bin/pkill", "-KILL", "-U", id)
-		_, err := output(ctx, "/usr/bin/pgrep", "-U", id)
-		var ended *exec.ExitError
-		if errors.As(err, &ended) && ended.ExitCode() == 1 {
-			return nil // no process is left
+// kill ends everything the user runs: every process with its user ID as its real, effective or
+// saved one (processesOf). macOS has no control groups, and an agent's children can leave its process
+// group but not its user. launchd would start again what the user left with it, so its jobs go first
+// and once more after the processes, when nothing of the user is left to register a new one. Each
+// round ends when emptyLooks lists in a row, a pause apart, hold none of the user's processes: a
+// process that forks and ends at once can be missing from one list, and fewer looks make that likelier.
+// It takes at most killTimeout plus bootoutTimeout for each of launchd's two stops, so the sweeps
+// keep killTimeout however long launchd takes.
+func (a accountLauncher) kill(ctx context.Context, number int) error {
+	id := firstUserID + number
+	deadline, cancel := context.WithTimeout(ctx, killTimeout+2*bootoutTimeout)
+	defer cancel()
+	for range 2 {
+		// launchd may wait for a job that ignores the signal to stop, so this has a bound of its own.
+		stop, stopped := context.WithTimeout(deadline, bootoutTimeout)
+		if err := bootOut(stop, id); err != nil && errors.Is(stop.Err(), context.DeadlineExceeded) {
+			// The processes below are still ended and counted; this says why a job may come back.
+			slog.Warn("machine: launchd did not stop the user's jobs in time", "user", accountName(number), "timeout", bootoutTimeout)
 		}
-		if err != nil {
+		stopped()
+		if err := a.endProcesses(deadline, number); err != nil {
 			return err
 		}
-		pause(ctx, killPause)
 	}
-	return fmt.Errorf("processes of %s are still running", accountName(number))
+	return nil
 }
+
+func (a accountLauncher) endProcesses(ctx context.Context, number int) error {
+	id := firstUserID + number
+	for empty := 0; empty < emptyLooks; {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("processes of %s may still run: %w", accountName(number), err)
+		}
+		// A signal sent as the user reaches every process it may signal in one call. The user's own
+		// processes can stop this helper; the list below is what decides.
+		endAllAs(ctx, a, number)
+		found, err := userProcesses(id)
+		if err != nil {
+			return fmt.Errorf("could not list the processes of %s: %w", accountName(number), err)
+		}
+		if len(found) == 0 {
+			empty++
+		} else {
+			empty = 0
+			for _, p := range found {
+				_ = endProcess(id, p) // one that ended since is gone already
+			}
+		}
+		if empty < emptyLooks {
+			pause(ctx, killPause)
+		}
+	}
+	return nil
+}
+
+// bootOut takes the user's jobs from launchd, userProcesses lists the processes of a user, endProcess
+// ends one, endAllAs signals as the user, and processUsers lists the user IDs of all processes; tests
+// replace them.
+var (
+	bootOut = func(ctx context.Context, id int) error {
+		return command(ctx, "/bin/launchctl", "bootout", "user/"+strconv.Itoa(id))
+	}
+	processUsers  = usersOfProcesses
+	userProcesses = processesOf
+	endProcess    = endProcessOf
+	endAllAs      = func(ctx context.Context, a accountLauncher, number int) {
+		cmd := a.as(number, "/bin/kill", "-KILL", "-1")
+		cmd.Env, cmd.Dir = []string{}, "/" // nothing of the service for the user to read
+		_ = runFor(ctx, cmd, killAllTimeout)
+	}
+)
 
 func (a accountLauncher) Stop(ctx context.Context, workspaceID string) error {
 	ctx, cancel := context.WithTimeout(ctx, containerRemoveTimeout)
