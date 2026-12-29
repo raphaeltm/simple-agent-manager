@@ -76,7 +76,8 @@ token. This slice gives own Macs the same design (idea `01MAXAHEFM7GTP8V7VBYKQZ2
       scheme, another chat's, made-up, real token and longer value refused, own served; container
       control; each guard removed once and its test seen failing
 - [x] Webhook claims from a Mac chat are redeemed with the chat's stand-in (`session_host_sam_tools.go`;
-      test `TestAMacWebhookClaimIsRedeemedWithTheChatsStandIn`)
+      tests `TestAMacWebhookClaimIsRedeemedWithTheChatsStandIn` for the machine side and
+      `TestSamToolsProxy_AnEntryAlreadyProxiedOutsideThisAgentIsUsedAsItIs` for the agent side)
 - [x] A Mac slot whose agent an earlier service started (it marks LocalSamTools but drops the
       stand-in) keeps the direct configuration until its next start (`Slot.CallerCheckReady`); tests for
       the Mac case and a container control, each guard removed once and its test seen failing
