@@ -47,6 +47,9 @@ The wait is bounded twice: by the container's own recovery attempts
       recovery from them; the test container now makes those calls through the real routes
 - [x] Tests for both causes of recovery, exhaustion, non-waking callers, a sleep claim, and controls
 - [x] Delete each new condition once and confirm its test fails
+- [x] Stop the container when a recovery gives up (`exhaustRecovery`). If the Durable Object restarted
+      during the last attempt, the container could still run after its chat was marked failed. Found
+      in review of the pull request
 - [x] Extend `.claude/rules/58`
 
 ## Acceptance criteria

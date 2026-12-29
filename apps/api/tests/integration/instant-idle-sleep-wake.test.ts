@@ -274,6 +274,7 @@ class ContainerVmAgent {
   readonly lostReadyCalls = new Set<ReadyCall>();
   /** Holds a restore open so a test can observe the wake mid-flight. */
   restoreGate: Promise<void> | null = null;
+  onRestore: (() => void) | null = null;
   private notifyRestoreStarted: (() => void) | null = null;
   readonly restoreStarted = new Promise<void>((resolve) => {
     this.notifyRestoreStarted = resolve;
@@ -343,6 +344,7 @@ class ContainerVmAgent {
     }
     if (pathname === `${AGENT_PATH}/restore`) {
       this.notifyRestoreStarted?.();
+      this.onRestore?.();
       await this.restoreGate;
       return Response.json(this.restoreAnswer);
     }
@@ -382,6 +384,7 @@ describe('Instant session wake after idle sleep', () => {
   let projectDataDb: Database.Database;
   let env: Env;
   let container: VmAgentContainer;
+  let containerStorage: Map<string, unknown>;
   let vmAgent: ContainerVmAgent;
   let deliveries = 0;
   let background: Promise<unknown>[] = [];
@@ -445,7 +448,7 @@ describe('Instant session wake after idle sleep', () => {
   }
 
   function newContainer(branch = 'main'): VmAgentContainer {
-    const values = new Map<string, unknown>([
+    containerStorage = new Map<string, unknown>([
       ['lifecycleStatus', 'running'],
       [
         'launchConfig',
@@ -462,6 +465,12 @@ describe('Instant session wake after idle sleep', () => {
         },
       ],
     ]);
+    return containerObject();
+  }
+
+  /** The Durable Object over what it stored: also what is left after Cloudflare restarts it. */
+  function containerObject(): VmAgentContainer {
+    const values = containerStorage;
     const storage = {
       get: async (key: string) => values.get(key),
       put: async (key: string, value: unknown) => {
@@ -1746,6 +1755,31 @@ describe('Instant session wake after idle sleep', () => {
         expect(d1.prepare('SELECT status FROM tasks WHERE id = ?').get(TASK_ID)).toEqual({
           status: 'failed',
         });
+      });
+    });
+
+    // The Durable Object can restart while its container keeps running.
+    it('stops the container when the Durable Object restarted during the last restore', async () => {
+      const askForCapabilities = () =>
+        container.proxyHttp(new Request(`http://localhost${CAPABILITIES_PATH}`), 8080);
+      await crashContainer();
+      vmAgent.restoreAnswer = { status: 'failed' };
+      expect((await askForCapabilities()).ok).toBe(false);
+      vmAgent.restoreGate = new Promise<void>(() => {});
+      const restoring = new Promise<void>((resolve) => (vmAgent.onRestore = resolve));
+      void askForCapabilities();
+      await restoring;
+      container = containerObject();
+      expect(vmAgent.running).toBe(true);
+      expect(vmAgent.starts).toBe(DEFAULT_CF_CONTAINER_RECOVERY_MAX_ATTEMPTS);
+
+      expect((await askForCapabilities()).ok).toBe(false);
+
+      expect(vmAgent.running).toBe(false);
+      expect(runtimeRows()).toMatchObject({
+        node: { status: 'error' },
+        workspace: { status: 'error' },
+        agentSession: { status: 'error' },
       });
     });
 
