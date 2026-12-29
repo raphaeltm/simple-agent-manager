@@ -275,6 +275,16 @@ describe('provider limit -> canonical sleep -> full restored continuation', () =
     { agentType: 'claude-code', restoreFailure: false, fixture: 0 },
     { agentType: 'openai-codex', restoreFailure: false, fixture: 2 },
     { agentType: 'claude-code', restoreFailure: true, fixture: 0 },
+    {
+      agentType: 'claude-code',
+      restoreFailure: false,
+      fixture: recorded.cases.findIndex((c) => c.name === 'Claude typed quota'),
+    },
+    {
+      agentType: 'claude-code',
+      restoreFailure: false,
+      fixture: recorded.cases.findIndex((c) => c.name === 'Claude typed quota detail'),
+    },
   ])(
     'restores $agentType safely through all steps (restore failure=$restoreFailure)',
     async ({ agentType, restoreFailure, fixture }) => {
