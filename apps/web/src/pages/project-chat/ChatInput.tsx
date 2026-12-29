@@ -49,6 +49,7 @@ type ChatInputProps = Readonly<{
     | 'transcribeApiUrl'
     | 'configuredAgents'
     | 'profileChoice'
+    | 'inheritedOs'
     | 'skills'
     | 'selectedSkillId'
     | 'setSelectedSkillId'
@@ -136,7 +137,7 @@ export function ChatInput({
     agents,
     suggestProfileName,
     onCreate: profileChoice.createDefaultChatProfile,
-    instantAvailable: profileWizard.instantAvailable,
+    instantAvailable: profileWizard.projectOs === 'macos' ? false : profileWizard.instantAvailable,
     inputDisabled,
     containerRef,
   });
@@ -222,6 +223,8 @@ export function ChatInput({
   );
   const accountsPanelId = useId();
   const options: ComposerOptionsValue = {
+    inheritedOs: composer.inheritedOs,
+    instant: (selectedSkill?.runtime ?? selectedProfile?.runtime) === 'cf-container',
     skills,
     selectedSkillId,
     onSkillChange: composer.setSelectedSkillId,

@@ -2807,6 +2807,27 @@ describe('MCP Routes', () => {
       expect(mockTaskRunnerStub.start).not.toHaveBeenCalled();
     });
 
+    it('refuses macOS before starting an Instant dispatch', async () => {
+      setupHappyPathMocks();
+      mockEnv.CF_CONTAINER_ENABLED = 'true';
+      const res = await mcpRequest(
+        app,
+        jsonRpcRequest('tools/call', {
+          name: 'dispatch_task',
+          arguments: {
+            description: 'Build app',
+            runtime: 'cf-container',
+            resourceRequirements: { requiredOs: 'macos' },
+          },
+        })
+      );
+      const body = await res.json();
+      expect(body.error.code).toBe(-32602);
+      expect(body.error.message).toContain('macOS');
+      expect(mockTaskRunnerStub.start).not.toHaveBeenCalled();
+      expect(instantSessionMocks.launchInstantSession).not.toHaveBeenCalled();
+    });
+
     it('lets an explicit cf-container runtime launch Instant without a profile', async () => {
       setupHappyPathMocks();
       mockEnv.CF_CONTAINER_ENABLED = 'true';
@@ -2822,6 +2843,7 @@ describe('MCP Routes', () => {
           arguments: {
             description: 'Launch explicitly on Instant',
             runtime: 'cf-container',
+            resourceRequirements: { requiredOs: 'linux' },
           },
         })
       );

@@ -1,3 +1,4 @@
+import { REQUIRED_OS_VALUES } from '@simple-agent-manager/shared';
 import * as v from 'valibot';
 
 const FiniteNumberSchema = v.pipe(
@@ -26,5 +27,6 @@ export const ResourceRequirementsSchema = v.pipe(
     minMemoryGb: v.optional(PositiveNumberSchema),
     minDiskGb: v.optional(NonNegativeNumberSchema),
     exclusiveNode: v.optional(v.boolean()),
+    requiredOs: v.optional(v.picklist(REQUIRED_OS_VALUES)),
   })
 );

@@ -1206,7 +1206,9 @@ export type {
 export type {
   LegacyVmSizeResolutionInput,
   PlacementExplanation,
+  RequiredOs,
   ResolvedResourceReservation,
+  ResourceDefaults,
   ResourceRequirementField,
   ResourceRequirementFieldProvenance,
   ResourceRequirementProvenance,
@@ -1214,6 +1216,7 @@ export type {
   ResourceRequirementsSource,
   ResourceResolutionInput,
 } from './resource';
+export { REQUIRED_OS_VALUES } from './resource';
 
 // Report Issue
 export type {

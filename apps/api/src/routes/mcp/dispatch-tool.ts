@@ -1,11 +1,8 @@
 /** Dispatch a project task using explicit → profile → project → platform configuration. */
 import {
-  collectStoredResourceRequirementLayers,
   createPersistedTaskResourcePlanJson,
   firstResourceRequirementLayer,
   firstResourceRequirementLayerJson,
-  mergeResourceRequirementLayers,
-  ResourceRequirementsValidationError,
 } from '@simple-agent-manager/scheduler-core';
 import type {
   CapacityPlacementSnapshot,
@@ -20,6 +17,7 @@ import * as schema from '../../db/schema';
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
 import { ulid } from '../../lib/ulid';
+import { AppError } from '../../middleware/error';
 import { generateBranchName } from '../../services/branch-name';
 import { capacityPlacementSnapshotSqlValues } from '../../services/capacity-placement-snapshot';
 import {
@@ -34,6 +32,7 @@ import { resolveProjectAgentDefault } from '../../services/project-agent-default
 import * as projectDataService from '../../services/project-data';
 import { resolveSkillProfile } from '../../services/skills';
 import { markTaskFailedIfNonTerminal } from '../../services/task-failure';
+import { taskResourceLayers } from '../../services/task-resource-layers';
 import { startTaskRunnerDO } from '../../services/task-runner-do';
 import { generateTaskTitle, getTaskTitleConfig } from '../../services/task-title';
 import { resolveWorkspaceRuntime } from '../../services/workspace-runtime';
@@ -242,22 +241,11 @@ export async function handleDispatchTask(
           env
         )
       : null;
-  let resourceRequirementLayers: ReturnType<typeof collectStoredResourceRequirementLayers>;
+  let resourceRequirementLayers: ReturnType<typeof taskResourceLayers>;
   try {
-    resourceRequirementLayers = mergeResourceRequirementLayers(
-      collectStoredResourceRequirementLayers({
-        skill: resolvedProfile?.skillId ? resolvedProfile.resourceRequirementsJson : null,
-        agentProfile:
-          resolvedProfile?.agentProfileResourceRequirementsJson ??
-          (resolvedProfile?.skillId ? null : resolvedProfile?.resourceRequirementsJson),
-        project: project.resourceRequirementsJson,
-      }),
-      {
-        task: resourceRequirements,
-      }
-    );
+    resourceRequirementLayers = taskResourceLayers(project, resolvedProfile, resourceRequirements);
   } catch (err) {
-    if (err instanceof ResourceRequirementsValidationError) {
+    if (err instanceof AppError) {
       return jsonRpcError(requestId, INVALID_PARAMS, err.message);
     }
     throw err;

@@ -10,7 +10,7 @@ import {
 } from '@simple-agent-manager/shared';
 
 import type { ResourceRequirementsFormState } from '../resource-requirements';
-import { hasAnyResourceValue } from '../resource-requirements';
+import { formatRequiredOs, hasAnyResourceValue } from '../resource-requirements';
 import { EFFORT_LABELS } from './profile-form-options';
 
 export function agentSettingsSummary(
@@ -71,7 +71,7 @@ export function executionSummary(maxTurns: string, systemPromptAppend: string): 
 
 function runtimeSummary(runtime: string): string | false {
   if (runtime === 'cf-container') return 'Instant container';
-  if (runtime === 'vm') return 'Cloud VM';
+  if (runtime === 'vm') return 'Compute pool';
   return false;
 }
 
@@ -85,6 +85,8 @@ export function infraSummary(
   let resourcePart = '';
   if (hasAnyResourceValue(resourceReqs)) {
     const parts: string[] = [];
+    const os = formatRequiredOs(resourceReqs.requiredOs);
+    if (os) parts.push(os);
     if (resourceReqs.minVcpu) parts.push(`${resourceReqs.minVcpu} vCPU`);
     if (resourceReqs.minMemoryGb) parts.push(`${resourceReqs.minMemoryGb} GB`);
     resourcePart = parts.join(', ') || 'Custom resources';

@@ -66,7 +66,7 @@ no revocation list; each use re-reads D1. On the agent side:
   `SessionHost.RestartAgentProcessForCredentialRotation`). Never stop or remove the SessionHost:
   the control plane's task-liveness probe fails a task whose agent host is stopped
   (`task_agent_host_stopped`). Session MCP lists, overrides and task context are kept. On an own
-  Linux machine the machine service exchanges the tokens it keeps (`rotateSamTools`) and the slot
+  Linux machine or Mac the machine service exchanges the tokens it keeps (`rotateSamTools`) and the slot
   agent skips entries that are a stand-in at a local address (`acp.SamMcpEntryIsLocal`). Any local
   check that accepts a workspace JWT must also require the current token's `cgen`
   (`git_credential_callback_auth.go`).

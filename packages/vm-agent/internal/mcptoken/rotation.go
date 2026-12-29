@@ -1,6 +1,6 @@
 // Package mcptoken swaps a chat's SAM MCP token for one of a workspace's new callback generation
 // (POST /api/workspaces/:id/mcp-token/rotate). The VM agent rotates the tokens it holds after a
-// restart or rebuild; on a person's own Linux machine the machine service holds them and rotates
+// restart or rebuild; on a person's own Linux machine or Mac the machine service holds them and rotates
 // them itself. Both use this one client.
 package mcptoken
 

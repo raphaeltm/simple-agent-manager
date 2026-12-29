@@ -34,7 +34,7 @@ export const EFFORT_LABELS: Record<AgentEffort, string> = {
 export const RUNTIMES = [
   { value: '', label: 'Auto' },
   { value: 'cf-container', label: 'Instant container' },
-  { value: 'vm', label: 'Cloud VM' },
+  { value: 'vm', label: 'Cloud VM or registered machine' },
 ] as const;
 
 export const WORKSPACE_PROFILES = [

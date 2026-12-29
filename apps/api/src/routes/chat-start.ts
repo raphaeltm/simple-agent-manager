@@ -21,6 +21,7 @@ import { enrichMessageWithMentions } from '../services/mention-enrichment';
 import { validateRunAgentConfiguration } from '../services/run-agent-configuration';
 import { resolveSkillProfile } from '../services/skills';
 import { markTaskFailedIfNonTerminal } from '../services/task-failure';
+import { instantTaskResourceFields } from '../services/task-resource-layers';
 import { truncateTitle } from '../services/task-title';
 import { resolveWorkspaceRuntime } from '../services/workspace-runtime';
 import { requireRepositoryUserAccess } from './projects/_helpers';
@@ -151,6 +152,14 @@ chatStartRoutes.post(
       );
     }
 
+    const taskId = ulid();
+    const resourceFields = instantTaskResourceFields({
+      project,
+      profile: resolvedProfile,
+      task: body.resourceRequirements,
+      taskId,
+      userId,
+    });
     const { enrichedMessage } = await enrichMessageWithMentions(
       message,
       db,
@@ -189,7 +198,6 @@ chatStartRoutes.post(
       userId,
       projectId
     );
-    const taskId = ulid();
     const now = new Date().toISOString();
     const taskTitle = truncateTitle(message, DEFAULT_TASK_TITLE_MAX_LENGTH) || 'Instant Chat';
     await db.insert(schema.tasks).values({
@@ -203,6 +211,7 @@ chatStartRoutes.post(
       executionStep: 'instant_persistence',
       priority: 0,
       agentProfileHint: resolvedProfile?.profileId ?? null,
+      ...resourceFields,
       skillId: resolvedProfile?.skillId ?? null,
       skillHint: body.skillId ?? null,
       agentConfigurationId,

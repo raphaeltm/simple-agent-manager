@@ -61,9 +61,24 @@ type launcher interface {
 	// Remove ends every process of the slot and deletes what Start made outside the slot's
 	// directory. It is safe to repeat.
 	Remove(ctx context.Context, workspaceID string) error
-	// Namespace returns the network namespace of the slot's running container, which only that
-	// slot's processes share. errNoSlotNetwork means this launcher's slots share the machine's network.
+	// Namespace returns where the slot's SAM tools listeners go: the network namespace of the slot's
+	// running container, which only that slot's processes share, or (a Mac) the machine's own
+	// loopback, named by the slot's account, whose ports the packet filter keeps for that account.
 	Namespace(ctx context.Context, workspaceID string) (samtools.ContainerNamespace, error)
+	// SamToolsPorts are the only ports the slot's SAM tools listeners may have, or nil for any port
+	// of its own network. Root holds them for as long as the slot exists (portBlock).
+	SamToolsPorts(workspaceID string) ([]int, error)
+	// SamToolsNeedsStandIn says whether a caller of the slot's SAM tools listeners must also present
+	// the chat's stand-in: true where the listeners sit on an address other accounts' processes can
+	// reach too (a Mac's loopback, where only the packet filter keeps them to the slot). Where the
+	// slot's own network namespace holds them, the namespace alone decides.
+	SamToolsNeedsStandIn() bool
+	// SamToolsProbes are the ports root holds for GuardSamTools's test connections, or nil where a
+	// namespace keeps listeners to their slot.
+	SamToolsProbes() []int
+	// GuardSamTools says whether what keeps a slot's listeners to the slot is in force, testing at
+	// probe (one of SamToolsProbes that root holds, or 0 if it holds none). Nil where a namespace does it.
+	GuardSamTools(ctx context.Context, probe int) error
 	// RemoveAll does the same for every slot this machine ever had, and undoes host changes.
 	RemoveAll(ctx context.Context) error
 	// ShieldsSecret says whether a slot this launcher starts keeps its secret from the chat's own

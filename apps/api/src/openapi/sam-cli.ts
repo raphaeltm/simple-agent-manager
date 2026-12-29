@@ -1,4 +1,5 @@
 import {
+  REQUIRED_OS_VALUES,
   WEBHOOK_FILTER_OPERATORS,
   WEBHOOK_SETUP_STATES,
   WEBHOOK_VERIFICATION_SCHEMES,
@@ -593,6 +594,12 @@ export const samCliOpenApiDocument: OpenApiDocument = {
             minimum: 0,
           },
           exclusiveNode: booleanSchema('Whether the workload requests exclusive use of its node.'),
+          requiredOs: {
+            type: 'string',
+            enum: [...REQUIRED_OS_VALUES],
+            description:
+              'Required operating system. Omit to inherit or choose "any" to clear an inherited requirement.',
+          },
         },
         [],
         true

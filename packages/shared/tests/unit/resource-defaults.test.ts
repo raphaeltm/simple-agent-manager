@@ -624,3 +624,47 @@ describe('selectVmSizeForRequirements', () => {
     expect(size).toBe('medium'); // hetzner small has 40GB, medium has 80GB
   });
 });
+describe('required operating system', () => {
+  it('keeps installation sizing defaults independent of the operating system', () => {
+    const platformDefaults = { ...PLATFORM_RESOURCE_DEFAULTS, requiredOs: 'macos' };
+    const reservation = resolveResourceReservation({}, {}, { platformDefaults });
+    expect(reservation).not.toHaveProperty('requiredOs');
+    expect(reservation.fieldProvenance).not.toHaveProperty('requiredOs');
+  });
+
+  it('resolves independently of sizing, with any clearing an inherited OS', () => {
+    const project = { requiredOs: 'macos', minMemoryGb: 8 } as const;
+    const agentProfile = { requiredOs: 'linux' } as const;
+    const skill = { requiredOs: 'macos' } as const;
+    const trigger = { requiredOs: 'linux' } as const;
+    const task = { requiredOs: 'any', minDiskGb: 0 } as const;
+    expect(resolveResourceReservation({})).not.toHaveProperty('requiredOs');
+    expect(resolveResourceReservation({ project }).requiredOs).toBe('macos');
+    expect(resolveResourceReservation({ project, agentProfile }).requiredOs).toBe('linux');
+    expect(resolveResourceReservation({ project, agentProfile, skill }).requiredOs).toBe('macos');
+    expect(resolveResourceReservation({ project, agentProfile, skill, trigger }).requiredOs).toBe(
+      'linux'
+    );
+    expect(
+      resolveResourceReservation({ project, agentProfile, skill, trigger, task })
+    ).toMatchObject({
+      requiredOs: 'any',
+      diskMb: 0,
+      memoryMb: 8192,
+      fieldProvenance: { requiredOs: { value: 'any', source: 'task' } },
+    });
+  });
+
+  it('does not let a legacy VM size mask an inherited OS', () => {
+    expect(
+      resolveResourceReservation(
+        { project: { requiredOs: 'macos' } },
+        { projectId: 'apple' },
+        { legacyVmSizes: { task: 'medium' } }
+      )
+    ).toMatchObject({
+      requiredOs: 'macos',
+      fieldProvenance: { requiredOs: { source: 'project', sourceId: 'apple' } },
+    });
+  });
+});

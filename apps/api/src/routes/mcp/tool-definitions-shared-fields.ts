@@ -8,6 +8,7 @@
 import {
   AGENT_PROFILE_RUNTIMES,
   DEFAULT_AGENT_PERMISSION_MODE,
+  REQUIRED_OS_VALUES,
 } from '@simple-agent-manager/shared';
 
 export const RESOURCE_REQUIREMENTS_FIELD_PROPERTIES = {
@@ -15,6 +16,12 @@ export const RESOURCE_REQUIREMENTS_FIELD_PROPERTIES = {
   minMemoryGb: { type: 'number', exclusiveMinimum: 0 },
   minDiskGb: { type: 'number', minimum: 0 },
   exclusiveNode: { type: 'boolean' },
+  requiredOs: {
+    type: 'string',
+    enum: REQUIRED_OS_VALUES,
+    description:
+      'Omit to inherit or choose "any" to clear an inherited OS requirement. "macos" requires a registered Mac.',
+  },
 } as const;
 
 /**
@@ -87,7 +94,7 @@ export const SHARED_CONFIG_FIELD_PROPERTIES = {
   resourceRequirements: resourceRequirementsMcpProperty({
     nullable: true,
     description:
-      'Modern workload requirements for this configuration layer. Known fields: minVcpu, minMemoryGb, minDiskGb, and exclusiveNode. Placement uses explicit CPU, memory, and disk reservations. Omitted fields inherit; explicit false is preserved. Null clears the value on update.',
+      'Modern workload requirements for this configuration layer. Known fields: minVcpu, minMemoryGb, minDiskGb, exclusiveNode, and requiredOs. Placement uses explicit CPU, memory, and disk reservations. Omitted fields inherit; explicit false is preserved. Null clears the value on update.',
   }),
   resourceRequirementsJson: nullableMcpProperty({
     type: 'string',
