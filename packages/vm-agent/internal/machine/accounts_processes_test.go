@@ -8,16 +8,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
-
-func TestMain(m *testing.M) {
-	// No test may list or end real processes of the Mac's workspace users.
-	processUsers = func() ([]int, error) { return nil, nil }
-	userProcesses = func(int) ([]process, error) { return nil, nil }
-	endProcess = func(int, process) error { return nil }
-	endAllAs = func(context.Context, accountLauncher, int) {}
-	os.Exit(m.Run())
-}
 
 // onTheProcessList gives kill a fake process list: pids run as uids until they are ended.
 type onTheProcessList struct {
@@ -30,8 +22,9 @@ type onTheProcessList struct {
 
 func (p *onTheProcessList) use(t *testing.T) {
 	t.Helper()
-	wasList, wasEnd := userProcesses, endProcess
-	t.Cleanup(func() { userProcesses, endProcess = wasList, wasEnd })
+	wasList, wasEnd, wasAll := userProcesses, endProcess, endAllAs
+	t.Cleanup(func() { userProcesses, endProcess, endAllAs = wasList, wasEnd, wasAll })
+	endAllAs = func(context.Context, accountLauncher, int) {}
 	userProcesses = func(uid int) ([]process, error) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
@@ -82,15 +75,31 @@ func TestKillSaysSoWhenAProcessOfTheUserStays(t *testing.T) {
 	t.Cleanup(func() { endAllAs = wasAll })
 	var asUser []int
 	endAllAs = func(_ context.Context, _ accountLauncher, number int) { asUser = append(asUser, number) }
-	err := (accountLauncher{}).kill(t.Context(), 3)
-	if len(asUser) != killAttempts || slices.ContainsFunc(asUser, func(n int) bool { return n != 3 }) {
-		t.Errorf("the user's own kill ran as %v, want _samws3 on each of %d tries", asUser, killAttempts)
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	err := (accountLauncher{}).kill(ctx, 3)
+	if len(asUser) < 2 || slices.ContainsFunc(asUser, func(n int) bool { return n != 3 }) {
+		t.Errorf("the user's own kill ran as %v, want _samws3 on each try", asUser)
 	}
-	if err == nil || !strings.Contains(err.Error(), "processes of _samws3 are still running") {
+	if err == nil || !strings.Contains(err.Error(), "processes of _samws3 may still run") {
 		t.Errorf("kill says %v", err)
 	}
-	if len(procs.ended) != killAttempts {
-		t.Errorf("kill tried %d times, want %d", len(procs.ended), killAttempts)
+	if len(procs.ended) != len(asUser) {
+		t.Errorf("kill ended the process %d times in %d tries", len(procs.ended), len(asUser))
+	}
+}
+
+func TestKillLooksTwiceBeforeItSaysTheUserIsGone(t *testing.T) {
+	procs := &onTheProcessList{running: map[int]int{}}
+	procs.use(t)
+	wasList := userProcesses
+	looks := 0
+	userProcesses = func(uid int) ([]process, error) { looks++; return wasList(uid) }
+	if err := (accountLauncher{}).kill(t.Context(), 3); err != nil {
+		t.Fatal(err)
+	}
+	if looks != 2 {
+		t.Errorf("kill looked %d times at an empty list, want 2", looks)
 	}
 }
 
@@ -109,5 +118,52 @@ func TestKillThatCannotListTheProcessesFails(t *testing.T) {
 	procs.use(t)
 	if err := (accountLauncher{}).kill(t.Context(), 3); err == nil || !strings.Contains(err.Error(), "could not list the processes of _samws3") {
 		t.Errorf("kill says %v", err)
+	}
+}
+
+func TestAProcessOfTheUserIsOneWithItsIDInAnyPlace(t *testing.T) {
+	const uid = 5203
+	for _, c := range []struct {
+		name string
+		p    processInfo
+		want bool
+	}{
+		{"real", processInfo{pid: 70, ruid: uid, euid: 501, svuid: 501}, true},
+		{"effective", processInfo{pid: 70, ruid: 501, euid: uid, svuid: 501}, true},
+		{"saved", processInfo{pid: 70, ruid: 501, euid: 501, svuid: uid}, true},
+		{"another user", processInfo{pid: 70, ruid: 501, euid: 501, svuid: 501}, false},
+		{"ended", processInfo{pid: 70, ruid: uid, euid: uid, svuid: uid, zombie: true}, false},
+		{"launchd", processInfo{pid: 1, ruid: uid, euid: uid, svuid: uid}, false},
+		{"the kernel", processInfo{pid: 0, ruid: uid, euid: uid, svuid: uid}, false},
+	} {
+		if got := c.p.runsAs(uid); got != c.want {
+			t.Errorf("%s: runsAs = %v", c.name, got)
+		}
+	}
+}
+
+func TestOnlyTheListedProcessIsEnded(t *testing.T) {
+	const uid = 5203
+	listed := process{pid: 70, started: 1000}
+	if !stillTheSame(listed, processInfo{pid: 70, started: 1000, euid: uid}, uid) {
+		t.Error("the listed process is not ended")
+	}
+	if stillTheSame(listed, processInfo{pid: 70, started: 2000, euid: uid}, uid) {
+		t.Error("a new process with the same ID is ended")
+	}
+	if stillTheSame(listed, processInfo{pid: 70, started: 1000, euid: 501}, uid) {
+		t.Error("a process that no longer runs as the user is ended")
+	}
+}
+
+func TestAListOfProcessesWithoutThisProgramIsRefused(t *testing.T) {
+	if _, err := complete(nil); !errors.Is(err, errIncompleteProcessList) {
+		t.Errorf("an empty list: %v", err)
+	}
+	if _, err := complete([]processInfo{{pid: 1}, {pid: os.Getpid() + 1}}); !errors.Is(err, errIncompleteProcessList) {
+		t.Errorf("a list without this program: %v", err)
+	}
+	if all, err := complete([]processInfo{{pid: 1}, {pid: os.Getpid()}}); err != nil || len(all) != 2 {
+		t.Errorf("a whole list: %v %v", all, err)
 	}
 }

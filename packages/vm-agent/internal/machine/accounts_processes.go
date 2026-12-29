@@ -1,0 +1,83 @@
+package machine
+
+import (
+	"errors"
+	"os"
+)
+
+// processInfo is what the kernel says of one process.
+type processInfo struct {
+	pid               int
+	started           int64 // microseconds
+	zombie            bool  // ended, waiting for its parent; it runs nothing
+	ruid, euid, svuid int   // real, effective and saved user ID
+}
+
+// process is one that runs as a user, and when it started.
+type process struct {
+	pid     int
+	started int64
+}
+
+// runsAs matches all three user IDs. launchd (1) and the kernel (0) are never a chat's.
+func (p processInfo) runsAs(uid int) bool {
+	return !p.zombie && p.pid > 1 && (p.ruid == uid || p.euid == uid || p.svuid == uid)
+}
+
+// stillTheSame says whether a process read again is the one that was listed: a process ID can be
+// given to a new process once the old one has gone.
+func stillTheSame(listed process, now processInfo, uid int) bool {
+	return now.pid == listed.pid && now.started == listed.started && now.runsAs(uid)
+}
+
+var errIncompleteProcessList = errors.New("the kernel's list of processes does not hold this program")
+
+// complete refuses a list that does not hold the program that reads it, such as an empty one: it
+// cannot be all of them.
+func complete(all []processInfo) ([]processInfo, error) {
+	self := os.Getpid()
+	for _, p := range all {
+		if p.pid == self {
+			return all, nil
+		}
+	}
+	return nil, errIncompleteProcessList
+}
+
+func processesOf(uid int) ([]process, error) {
+	all, err := readProcesses()
+	if err != nil {
+		return nil, err
+	}
+	var found []process
+	for _, p := range all {
+		if p.runsAs(uid) {
+			found = append(found, process{pid: p.pid, started: p.started})
+		}
+	}
+	return found, nil
+}
+
+// usersOfProcesses are the real, effective and saved user IDs of every process that runs.
+func usersOfProcesses() ([]int, error) {
+	all, err := readProcesses()
+	if err != nil {
+		return nil, err
+	}
+	var users []int
+	for _, p := range all {
+		if !p.zombie {
+			users = append(users, p.ruid, p.euid, p.svuid)
+		}
+	}
+	return users, nil
+}
+
+// endProcessOf ends a process that processesOf listed, if it is still that process.
+func endProcessOf(uid int, listed process) error {
+	now, err := readProcess(listed.pid)
+	if err != nil || !stillTheSame(listed, now, uid) {
+		return nil // gone, or another process now
+	}
+	return killProcess(listed.pid)
+}
