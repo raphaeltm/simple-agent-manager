@@ -40,7 +40,10 @@ import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as schema from '../../src/db/schema';
-import { VmAgentContainer } from '../../src/durable-objects/vm-agent-container';
+import {
+  DEFAULT_CF_CONTAINER_RECOVERY_MAX_ATTEMPTS,
+  VmAgentContainer,
+} from '../../src/durable-objects/vm-agent-container';
 import type { Env } from '../../src/env';
 import { AppError } from '../../src/middleware/error';
 import { chatRoutes } from '../../src/routes/chat';
@@ -64,6 +67,7 @@ import {
   type SessionSnapshotManifest,
 } from '../../src/services/session-snapshots';
 import { markVmAgentContainerActiveWorkEndedBestEffort } from '../../src/services/vm-agent-container';
+import { resolveVmPromptDeliveryTarget } from '../../src/services/vm-prompt-delivery-target';
 import { applySqliteMigration, createAllSchemaTables, createSqliteD1 } from '../helpers/sqlite-d1';
 import {
   acceptedPromptResponse,
@@ -1578,6 +1582,142 @@ describe('Instant session wake after idle sleep', () => {
     expect(runtimeRows().node).toEqual(AWAKE_ROWS.node);
     expect(getSession(projectDataSql(), CHAT_SESSION_ID)).toMatchObject({
       status: 'failed',
+    });
+  });
+
+  // A recovery's first write marks the node `unhealthy`. That marks a runtime being brought
+  // back by its next request, so a message must be that request, not be refused for good.
+  describe('a message sent while an awake container recovers', () => {
+    const RECOVERING_ROWS = {
+      node: { status: 'recovery', health_status: 'unhealthy' },
+      workspace: { status: 'recovery' },
+      agentSession: { status: 'recovery' },
+    };
+
+    async function crashContainer(): Promise<void> {
+      vmAgent.stop();
+      await container.onStop({ exitCode: 1, reason: 'exit' });
+    }
+
+    /** What `fetchNodeAgent` reports when a request passes its limit. */
+    async function loseRequest(): Promise<void> {
+      await container.markRequestInterrupted({ method: 'POST', errorName: 'request_timeout' });
+    }
+
+    /** The delivery's next attempt, without waiting out its backoff. */
+    async function runNextAttempt(deliveryId: string): Promise<void> {
+      projectDataSql().exec(
+        `UPDATE session_inbox SET next_attempt_at = 0 WHERE id = ? AND delivery_state = 'retry_wait'`,
+        deliveryId
+      );
+      await runDeliveryAlarm();
+    }
+
+    it.each([
+      ['its container crashed', crashContainer],
+      ['a request to it was lost', loseRequest],
+    ])(
+      'restores the container and answers the message once after %s',
+      async (_cause, interrupt) => {
+        await interrupt();
+        expect(runtimeRows()).toMatchObject(RECOVERING_ROWS);
+
+        const deliveryId = await sendFollowUp('Are you still there?');
+
+        expect(mailbox.getMessage(projectDataSql(), deliveryId)).toMatchObject({
+          deliveryState: 'acked',
+        });
+        expect(vmAgent.starts).toBe(1);
+        expect(vmAgent.prompts).toEqual(['Are you still there?']);
+        expect(runtimeRows()).toEqual(AWAKE_ROWS);
+        expect(wakeFailures()).toEqual({ markers: [], messages: [] });
+      }
+    );
+
+    it('stops waiting, visibly, once the recovery is exhausted', async () => {
+      await crashContainer();
+      vmAgent.restoreAnswer = { status: 'failed' };
+
+      const deliveryId = await sendFollowUp('Are you still there?');
+      expect(mailbox.getMessage(projectDataSql(), deliveryId)).toMatchObject({
+        deliveryState: 'retry_wait',
+      });
+      await runNextAttempt(deliveryId);
+      await runNextAttempt(deliveryId);
+
+      expect(mailbox.getMessage(projectDataSql(), deliveryId)).toMatchObject({
+        deliveryState: 'failed',
+      });
+      // Both attempts the recovery allows, and no more.
+      expect(vmAgent.starts).toBe(DEFAULT_CF_CONTAINER_RECOVERY_MAX_ATTEMPTS);
+      expect(vmAgent.prompts).toEqual([]);
+      expect(runtimeRows()).toMatchObject({
+        node: { status: 'error' },
+        workspace: { status: 'error' },
+      });
+    });
+
+    it('does not start the container for a caller that may not wake it', async () => {
+      await crashContainer();
+
+      expect(
+        await resolveVmPromptDeliveryTarget(
+          env,
+          PROJECT_ID,
+          CHAT_SESSION_ID,
+          undefined,
+          async () => null,
+          { allowWake: false }
+        )
+      ).toEqual({ kind: 'retry', reason: 'session_not_awake' });
+      expect(vmAgent.starts).toBe(0);
+    });
+
+    it('holds the message while a sleep owns the session', async () => {
+      await crashContainer();
+      d1.prepare(
+        `UPDATE session_snapshots SET sleep_status = 'preparing', sleep_claimed_at = ?
+          WHERE chat_session_id = ?`
+      ).run(new Date().toISOString(), CHAT_SESSION_ID);
+
+      const deliveryId = await sendFollowUp('Are you still there?');
+
+      expect(mailbox.getMessage(projectDataSql(), deliveryId)).toMatchObject({
+        deliveryState: 'retry_wait',
+        lastError: 'Session is going to sleep (preparing)',
+      });
+      expect(vmAgent.starts).toBe(0);
+    });
+
+    // Controls: only a recovery in progress is waited for.
+    it.each([
+      ['its workspace was stopped', `UPDATE workspaces SET status = 'stopped'`, 'terminal_target'],
+      ['its recovery failed', `UPDATE workspaces SET status = 'error'`, 'terminal_target'],
+      [
+        'its deletion was confirmed',
+        `UPDATE workspaces SET runtime_deletion_confirmed_at = '2026-12-29T00:00:00.000Z'`,
+        'terminal_target',
+      ],
+      ['its node was deleted', `UPDATE nodes SET status = 'deleted'`, 'dead_target'],
+      ['its node is a rented VM', `UPDATE nodes SET runtime = 'vm'`, 'dead_target'],
+      [
+        'its node is an unhealthy rented VM that reads running',
+        `UPDATE nodes SET runtime = 'vm', status = 'running'`,
+        'dead_target',
+      ],
+      ['its agent ended', `UPDATE agent_sessions SET status = 'stopped'`, 'terminal_target'],
+    ])('still refuses the message at once when %s', async (_gone, sql, terminalReason) => {
+      await crashContainer();
+      d1.prepare(sql).run();
+
+      const deliveryId = await sendFollowUp('Are you still there?');
+
+      expect(mailbox.getMessage(projectDataSql(), deliveryId)).toMatchObject({
+        deliveryState: 'failed',
+        terminalReason,
+      });
+      expect(vmAgent.starts).toBe(0);
+      expect(vmAgent.prompts).toEqual([]);
     });
   });
 
