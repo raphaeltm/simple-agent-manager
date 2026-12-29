@@ -222,9 +222,12 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		host.ConfigureAcpInteractions(body.AcpInteractions)
+		if host.Status() != acp.HostPrompting {
+			host.SetNextPromptNote(body.InjectedInstructions, true)
+		}
 		observer := s.promptReceiptObserver(workspaceID, sessionID, body.DeliveryID)
 		go s.startAgentWithPromptObserved(host, workspaceID, sessionID, body.AgentType,
-			body.InitialPrompt, body.InjectedInstructions, body.MessageID, observer, startFingerprint)
+			body.InitialPrompt, "", body.MessageID, observer, startFingerprint)
 		writeJSON(w, http.StatusAccepted, versionedPromptResponse{
 			Status: "accepted", SessionID: sessionID, Receipt: receipt,
 		})
@@ -234,7 +237,13 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 	// Start agent and send initial prompt in a background goroutine.
 	// The endpoint returns 202 immediately — the agent runs asynchronously.
 	host.ConfigureAcpInteractions(body.AcpInteractions)
-	go s.startAgentWithPrompt(host, workspaceID, sessionID, body.AgentType, body.InitialPrompt, body.InjectedInstructions, startFingerprint)
+	// Publish before asynchronous selection can make the host ready. A queued wake message
+	// can win admission before the bootstrap prompt; it must receive these instructions too.
+	// In particular this carries failedRestoreAgentInstructions from the existing API path.
+	if host.Status() != acp.HostPrompting {
+		host.SetNextPromptNote(body.InjectedInstructions, true)
+	}
+	go s.startAgentWithPrompt(host, workspaceID, sessionID, body.AgentType, body.InitialPrompt, "", startFingerprint)
 
 	writeJSON(w, http.StatusAccepted, map[string]interface{}{
 		"status":    "starting",
@@ -291,6 +300,15 @@ func (s *Server) startAgentWithPromptObserved(host *acp.SessionHost, workspaceID
 			"workspace", workspaceID, "session", sessionID)
 	} else {
 		host.SelectAgent(ctx, agentType)
+
+		// A queued wake message may already be using the agent we just selected.
+		// Its accepted prompt consumed the next-prompt instructions. It is not a startup failure.
+		if host.Status() == acp.HostPrompting {
+			if observer != nil {
+				observer("error", errors.New("agent is already processing another prompt"))
+			}
+			return
+		}
 
 		if host.Status() != acp.HostReady {
 			errMsg := "Agent failed to start for task-driven session"

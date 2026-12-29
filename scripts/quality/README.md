@@ -366,8 +366,11 @@ canonical `main` push runs it, whatever the change touches.
 ## Runtime workflow state
 
 `pnpm quality:runtime-state-files` rejects committed or staged `.do-state.md` and
-`.workflow-state.md` files, including nested files. Untracked state remains visible to
-SAM snapshots, and staged removal of accidentally committed state is allowed.
+`.workflow-state.md` files, including nested files. Both names must stay untracked and
+unignored so ordinary snapshot staging saves them. The regression test uses `git add --all`
+without force-adding either file, then restores the tree and checks its contents. Staged
+removal of accidentally committed state is allowed. Git-ignored `.tmp/` is excluded from
+sleep saves; put scripts needed after a wake in `~/keep` or the Library.
 
 The guard executes `/usr/bin/git` directly instead of searching inherited `PATH`.
 For another installation, set `SAM_GIT_BINARY` to the absolute path of a trusted Git

@@ -83,7 +83,6 @@ func (h *SessionHost) AcceptPrompt(
 	// mirrored as if the agent had consumed it.
 	h.persistLastPrompt(promptReq.firstTextContent)
 	h.injectUserMessageNotifications(promptReq.sessionID, promptReq.blocks, promptReq.messageID)
-	promptReq.blocks = h.withNextPromptNote(promptReq.blocks, promptReq.firstTextContent)
 	h.cancelAutoSuspendTimer()
 
 	return &AcceptedPrompt{
@@ -117,6 +116,9 @@ func (p *AcceptedPrompt) Abort(err error) {
 // recovery takes ownership of the terminal outcome.
 func (p *AcceptedPrompt) Run() {
 	h := p.host
+	// Admission may still be aborted when the durable delivery receipt cannot be claimed.
+	// Keep machine/recovery notes pending until this prompt actually invokes the harness.
+	p.request.blocks = h.withNextPromptNote(p.request.blocks, p.request.firstTextContent)
 	promptDone := h.startPromptWatchdog(p.attempt, p.ctx, p.viewerID, p.reqID, p.timeout)
 	defer close(promptDone)
 	defer p.cancel()
