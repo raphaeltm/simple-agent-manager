@@ -48,7 +48,8 @@ CREATOR ...` with names or uids. Checked on the test Mac on 2026-12-29.
 3. Spacing: SAM's slot loop calls Remove every 15 s for a deleting chat, and the control plane
    retries too. A waiting number is tried again only after `retryAfter(attempts)`: 1, 2, 4, 8,
    16 min, then every `SAM_ACCOUNT_CLEAR_RETRY_MAX` (default 30 min, 1 min to 24 h). Each try
-   is bounded (`containerRemoveTimeout` on release, `scrubTimeout` 2 min before a new chat).
+   is bounded (`containerRemoveTimeout`, 2 min, for clear and check; `SAM_ACCOUNT_CHECK_TIMEOUT`,
+   default 2 min, for the check alone).
 4. Before a new chat: a number that is not clear is retired (leftover) or waits, and the chat
    tries the next free number, up to 3. A `state/checking/<n>` note, written before the link,
    makes a service that stopped mid-check check again before the chat starts.

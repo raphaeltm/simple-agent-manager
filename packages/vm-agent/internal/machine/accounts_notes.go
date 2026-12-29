@@ -33,13 +33,19 @@ const (
 	clearRetryFirst      = time.Minute
 	defaultClearRetryMax = 30 * time.Minute
 	clearRetryMaxEnv     = "SAM_ACCOUNT_CLEAR_RETRY_MAX"
-	stateFound           = "found"
-	stateCouldNotLook    = "could not look"
+	// The check of what a user left is bounded; one that runs out of time could not look.
+	defaultAccountCheckTimeout = 2 * time.Minute
+	accountCheckTimeoutEnv     = "SAM_ACCOUNT_CHECK_TIMEOUT"
+	stateFound                 = "found"
+	stateCouldNotLook          = "could not look"
 )
 
 var (
 	clearRetireAfter = durationSetting(clearRetireAfterEnv, os.Getenv(clearRetireAfterEnv), defaultClearRetireAfter, time.Second)
 	clearRetryMax    = durationSetting(clearRetryMaxEnv, os.Getenv(clearRetryMaxEnv), defaultClearRetryMax, clearRetryFirst)
+	// A release and a check before a new chat each have containerRemoveTimeout in all, so a longer
+	// bound would change nothing.
+	accountCheckTimeout = min(durationSetting(accountCheckTimeoutEnv, os.Getenv(accountCheckTimeoutEnv), defaultAccountCheckTimeout, time.Second), containerRemoveTimeout)
 )
 
 // durationSetting reads a setting, and keeps the default for a value that is not a duration between

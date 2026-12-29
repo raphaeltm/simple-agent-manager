@@ -60,9 +60,6 @@ type accountJanitor interface {
 
 type macJanitor struct{}
 
-// scrubTimeout bounds the check of a number before a new chat gets it.
-const scrubTimeout = 2 * time.Minute
-
 // denySchedules keeps cron and at from taking jobs from the chat's user. Each list names users, one a
 // line. A Mac with an allow list lets in only the users on it, and SAM's are not.
 func denySchedules(number int) error {
@@ -418,7 +415,7 @@ func (a accountLauncher) claimCleared(slotDir string) (int, error) {
 // (Prepare).
 // When the check fails the link goes, unless the number could not be retired: then it stays taken.
 func (a accountLauncher) checkClaimed(slotDir string, number int) error {
-	ctx, cancel := context.WithTimeout(context.Background(), scrubTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), containerRemoveTimeout)
 	err := a.clearForNew(ctx, number)
 	cancel()
 	now := time.Now()
@@ -450,6 +447,8 @@ func (a accountLauncher) clearForNew(ctx context.Context, number int) error {
 // (isLeftover); a failed step only keeps it from the next chat, since the check does not see all
 // that a step does, such as the user's folder in /var/folders.
 func decide(ctx context.Context, a accountLauncher, number int, steps error) error {
+	ctx, cancel := context.WithTimeout(ctx, accountCheckTimeout)
+	defer cancel()
 	return errors.Join(steps, janitor.leftovers(ctx, a, number))
 }
 

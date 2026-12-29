@@ -910,3 +910,43 @@ func TestTheRealClearRemovesWhatAUserLeft(t *testing.T) {
 		t.Errorf("the clear ran %q, want %q", ran, want)
 	}
 }
+
+// slowJanitor's check takes as long as it is let.
+type slowJanitor struct{ plantedJanitor }
+
+func (j *slowJanitor) leftovers(ctx context.Context, _ accountLauncher, _ int) error {
+	<-ctx.Done()
+	return fmt.Errorf("the check ran out of time: %w", ctx.Err())
+}
+
+func TestACheckThatRunsOutOfTimeCouldNotLook(t *testing.T) {
+	for value, want := range map[string]time.Duration{"": 2 * time.Minute, "30s": 30 * time.Second, "0s": 2 * time.Minute, "1h": time.Hour} {
+		if got := durationSetting(accountCheckTimeoutEnv, value, defaultAccountCheckTimeout, time.Second); got != want {
+			t.Errorf("%q gives %v, want %v", value, got, want)
+		}
+	}
+	if accountCheckTimeout != 2*time.Minute {
+		t.Errorf("the check is bounded at %v", accountCheckTimeout)
+	}
+	was, wasBound := janitor, accountCheckTimeout
+	t.Cleanup(func() { janitor, accountCheckTimeout = was, wasBound })
+	janitor, accountCheckTimeout = &slowJanitor{}, 50*time.Millisecond
+	l, _ := onAMac(t)
+	if err := os.MkdirAll(l.layout.Slots(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	janitor = withJanitor(t) // the chat starts with a quick check
+	first := newChat(t, l, "A")
+	janitor = &slowJanitor{}
+	started := time.Now()
+	if err := l.Remove(t.Context(), "A"); err == nil {
+		t.Fatal("a chat whose check ran out of time was removed")
+	}
+	if took := time.Since(started); took > 10*time.Second {
+		t.Errorf("the release took %v", took)
+	}
+	note, waiting := l.layout.waiting(first, time.Now())
+	if !waiting || note.State != stateCouldNotLook || l.layout.isRetired(first) {
+		t.Errorf("after a check that ran out of time the note is %+v (waiting %v), retired %v", note, waiting, l.layout.isRetired(first))
+	}
+}
