@@ -19,9 +19,10 @@ uploads cannot authorize reuse. Exercise this with real Git and stubbed HTTP.
       deployment changes. Remove guards individually and verify red tests.
 - [x] Check reuse after docs, tests and task notes. Reject changes to a
       verified record, unrelated commits, merges and runtime reversions.
-- [ ] Align rules 02 and 13, full references, /do, template and video guide.
+- [x] Align rules 02 and 13, full references, /do, template and video guide.
       Run the context budget, quality checks and independent specialist review.
-- [ ] Record the live staging proof for this gate change on the PR.
+Live verification for the gate change remains a merge condition on #3388.
+See the PR for its current staging video, CI and review status.
 
 ## Evidence
 
@@ -29,6 +30,10 @@ Through #3348, 12 of 100 PRs qualified. Five earlier video records preceded
 test or task commits. See scripts/quality/README.md. Removing the unknown
 path, deletion, Markdown extension, workflow, symlink, quarantine and
 successful-job checks separately failed the corresponding event or gate test.
+Removing the merge, policy, intervening commit, artifact SHA, PR identity,
+workflow and fingerprint checks individually also failed their assertions.
+Lint, typecheck, build, instruction budget and secret checks passed. The API
+capacity test missed its time budget under load and passed in isolation.
 
 No visual exemption. None of the 100 was limited to literal alignment,
 spacing or color changes in app CSS or JSX. Any future proposal would need
