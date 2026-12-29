@@ -100,13 +100,13 @@ func (w *sweepWalk) unlinkSame(parent int, path, name string, es *unix.Stat_t, f
 		w.went = true
 		return false
 	}
-	err := unix.Unlinkat(parent, name, flags)
+	err := unlinkEntryAt(parent, name, flags)
 	if errors.Is(err, unix.EPERM) {
 		relock, _ := unlockFolder(parent)
 		if unlockErr := unlockEntry(parent, name, &now); unlockErr != nil && !gone(unlockErr) {
 			err = errors.Join(err, unlockErr)
 		} else {
-			err = unix.Unlinkat(parent, name, flags)
+			err = unlinkEntryAt(parent, name, flags)
 		}
 		if relock != nil {
 			relock()
@@ -130,8 +130,12 @@ func (w *sweepWalk) unlinkSame(parent int, path, name string, es *unix.Stat_t, f
 	return false
 }
 
-// openEntryAt opens an entry the walk looked at; tests make it refuse.
-var openEntryAt = unix.Openat
+// openEntryAt opens an entry the walk looked at, and unlinkEntryAt removes its name; tests make them
+// refuse.
+var (
+	openEntryAt   = unix.Openat
+	unlinkEntryAt = unix.Unlinkat
+)
 
 // refused counts a file the walk could not open or remove as stuck, unless macOS keeps it from the
 // walk (EPERM) in a folder it keeps from everybody else too, as it does in the Library of a chat's

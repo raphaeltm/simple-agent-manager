@@ -716,3 +716,46 @@ func TestAPassLeavesOutTheGuardedFoldersOfTheChatsLibraries(t *testing.T) {
 		t.Errorf("the pass's rounds asked for the folders to leave out under %q, want the chat folders %q", asked, layout.Chats())
 	}
 }
+
+// A file whose name macOS keeps from going (EPERM, also after its locks are cleared), with no other
+// name, in a folder macOS keeps from everybody else, is left as vacate leaves it, not stuck.
+func TestAFileMacOSKeepsFromGoingIsLeftWhereNobodyElseGetsAtIt(t *testing.T) {
+	was, wasRoot, wasGroup := unlinkEntryAt, rootUID, rootGID
+	t.Cleanup(func() { unlinkEntryAt, rootUID, rootGID = was, wasRoot, wasGroup })
+	rootUID, rootGID = os.Getuid(), os.Getgid() // the folder that keeps the file is taken away
+	unlinkEntryAt = func(dir int, name string, flags int) error {
+		if name == "kept" {
+			return unix.EPERM
+		}
+		return was(dir, name, flags)
+	}
+	root := t.TempDir()
+	guarded := filepath.Join(root, "guarded")
+	kept := filepath.Join(guarded, "kept")
+	writeLeft(t, kept, 0o644)
+	t.Cleanup(func() { _ = os.Chmod(guarded, 0o755) })
+	walk := newSweepWalk(sweepUsers{uint32(os.Getuid()): true})
+	walk.protected = func(path string, _ *unix.Stat_t, err error) bool {
+		return path == guarded && errors.Is(err, unix.EPERM)
+	}
+	if err := walk.root(t.Context(), root); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(walk.skipped, kept) {
+		t.Errorf("a guarded file in a guarded folder is not left out: skipped %v", walk.skipped)
+	}
+	if tally := walk.tally[uint32(os.Getuid())]; tally != nil && tally.stuckN != 0 {
+		t.Errorf("the guarded file is stuck: %+v", tally)
+	}
+}
+
+// A new chat gets no number whose release still waits for the walk, though no walk is under way.
+func TestANewChatGetsNoNumberAReleaseStillWaitsForTheWalkFor(t *testing.T) {
+	withJanitor(t)
+	_, a := chatsLayout(t)
+	sweeper := useSweep(t, 0, t.TempDir())
+	sweeper.wanting[0] = time.Now()
+	if got := newChat(t, a, "A"); got == 0 {
+		t.Error("a new chat got a number whose release still waits for the walk")
+	}
+}
