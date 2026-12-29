@@ -465,12 +465,12 @@ func TestAReleaseThatCannotLookPastTheBoundWaits(t *testing.T) {
 func TestAServiceThatStoppedDuringTheCheckChecksAgain(t *testing.T) {
 	j := withJanitor(t)
 	layout, a := chatsLayout(t)
-	// The service claimed number 0 for chat A, wrote that it checks it, and stopped.
+	// The service claimed number 0 for chat A, which wrote that it checks it, and stopped.
 	if _, err := a.claim(layout.SlotDir("A"), nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeNote(layout.checking(0), accountNote{Since: time.Now(), Reason: "checking"}); err != nil {
-		t.Fatal(err)
+	if !exists(layout.checking(0)) {
+		t.Fatal("claim did not note that the number is being checked")
 	}
 	j.plant(0, "a job for cron")
 	j.stuck[0] = true
@@ -507,6 +507,33 @@ func TestANumberThatCannotBeRetiredStaysTaken(t *testing.T) {
 	}
 	if target, err := os.Readlink(layout.SlotDir("A")); err != nil || filepath.Base(target) != "0" {
 		t.Errorf("the number that could be neither cleared nor retired is not held: %q %v", target, err)
+	}
+}
+
+func TestARecheckThatCannotRetireKeepsTheNumberAndSaysWhy(t *testing.T) {
+	j := withJanitor(t)
+	layout, a := chatsLayout(t)
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into any folder")
+	}
+	// The service stopped while it checked number 0 for chat A; on the recheck the number has a
+	// leftover, and no note can be written where retired numbers go.
+	if _, err := a.claim(layout.SlotDir("A"), nil); err != nil {
+		t.Fatal(err)
+	}
+	j.plant(0, "a process")
+	j.stuck[0] = true
+	retired := filepath.Dir(layout.retired(0))
+	if err := os.Mkdir(retired, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(retired, 0o700) })
+	_, err := a.Prepare(layout.SlotDir("A"))
+	if err == nil || !strings.Contains(err.Error(), "a process is still there") || strings.Contains(err.Error(), "file exists") {
+		t.Errorf("the start says %v", err)
+	}
+	if target, err := os.Readlink(layout.SlotDir("A")); err != nil || filepath.Base(target) != "0" {
+		t.Errorf("the number that could not be retired is not held: %q %v", target, err)
 	}
 }
 
@@ -655,6 +682,7 @@ func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
 		check   onTheCheck
 		entry   bool
 		mail    bool
+		plant   string // under scheduleRoot, or launchdRecords for a .plist
 		found   bool
 		planted bool
 		blind   bool
@@ -669,6 +697,8 @@ func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
 		{name: "an entry on SAM's folder", check: onTheCheck{pgrepErr: none}, entry: true, found: true},
 		{name: "a file in a shared folder", check: onTheCheck{pgrepErr: none, files: "/private/tmp/x\n"}, planted: true},
 		{name: "mail another chat sent it", check: onTheCheck{pgrepErr: none}, mail: true},
+		{name: "a table for cron", check: onTheCheck{pgrepErr: none}, plant: filepath.Join("tabs", accountName(2)), found: true},
+		{name: "a job it turned off in launchd", check: onTheCheck{pgrepErr: none}, plant: "disabled." + strconv.Itoa(firstUserID+2) + ".plist", found: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			l, r := onAMac(t)
@@ -682,6 +712,16 @@ func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { _ = os.Remove(box) })
+			}
+			if c.plant != "" {
+				path := filepath.Join(scheduleRoot, c.plant)
+				if strings.HasSuffix(c.plant, ".plist") {
+					path = filepath.Join(launchdRecords, c.plant)
+				}
+				if err := os.WriteFile(path, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Remove(path) })
 			}
 			err := macJanitor{}.leftovers(t.Context(), l, 2)
 			if isLeftover(err) != c.found || isFound(err) != (c.found || c.planted) || (err != nil && !c.found && !c.planted) != c.blind {
@@ -804,5 +844,69 @@ func TestMachineAccountsTellsTheThreeStatesApart(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("machine accounts lacks %q:\n%s", want, out.String())
 		}
+	}
+}
+
+func TestTheRealClearRemovesWhatAUserLeft(t *testing.T) {
+	// A number no Mac this runs on has a user for, so the clear's own kill finds nothing to end.
+	const number = 990
+	name, id := accountName(number), firstUserID+number
+	_, a := chatsLayout(t)
+	left := []string{
+		filepath.Join(scheduleRoot, "tabs", name),
+		filepath.Join(launchdRecords, "disabled."+strconv.Itoa(id)+".plist"),
+		filepath.Join(launchdRecords, "loginitems."+strconv.Itoa(id)+".plist"),
+		filepath.Join(mailRoot, name),
+	}
+	other := filepath.Join(scheduleRoot, "tabs", accountName(number+1))
+	for _, path := range append(slices.Clone(left), other) {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Remove(path) })
+	}
+	listing := "IPC status from <running system>\nT     ID     KEY        MODE       OWNER    GROUP  CREATOR   CGROUP\nMessage Queues:\n" +
+		"q  65536 0x1 --rw-------  " + name + " staff " + name + " staff 0 0 2048 0 0 no-entry no-entry 10:01:02\n" +
+		"q  -A 0x1 --rw-------  " + name + " staff " + name + " staff 0 0 2048 0 0 no-entry no-entry 10:01:02\n" +
+		"Shared Memory:\n" +
+		"m  65537 0x2 --rw-------  " + name + " staff " + accountName(number+1) + " staff 1 4096 0 0 10:01:03\n" +
+		"m  65538 0x3 --rw-------  owner staff owner staff 1 4096 0 0 10:01:03\n"
+	var ran [][]string
+	was, wasRun, wasList := hostOutput, hostRun, listMounts
+	t.Cleanup(func() { hostOutput, hostRun, listMounts = was, wasRun, wasList })
+	hostOutput = func(_ context.Context, tool string, _ ...string) (string, error) {
+		if tool != "/usr/bin/ipcs" {
+			return "", fmt.Errorf("unexpected %s", tool)
+		}
+		return listing, nil
+	}
+	hostRun = func(_ context.Context, tool string, args ...string) error {
+		ran = append(ran, append([]string{tool}, args...))
+		return nil
+	}
+	listMounts = func(uid int) ([]mounted, error) {
+		if uid != id {
+			return []mounted{{point: "/Volumes/Owner", from: "/dev/disk3s1"}}, nil
+		}
+		return []mounted{{point: "/private/tmp/-A\nb", from: "/dev/disk5s1"}}, nil
+	}
+	if err := (macJanitor{}).clear(t.Context(), a, number); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range left {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s is still there (%v)", path, err)
+		}
+	}
+	if _, err := os.Lstat(other); err != nil {
+		t.Errorf("the table of another user went: %v", err)
+	}
+	want := [][]string{
+		{"/usr/bin/ipcrm", "-q", "65536"},
+		{"/usr/bin/ipcrm", "-m", "65537"},
+		{"/usr/sbin/diskutil", "unmount", "force", "/dev/disk5s1"},
+	}
+	if !slices.EqualFunc(ran, want, slices.Equal) {
+		t.Errorf("the clear ran %q, want %q", ran, want)
 	}
 }
