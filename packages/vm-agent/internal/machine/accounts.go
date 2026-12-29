@@ -81,12 +81,16 @@ func newAccountLauncher(ctx context.Context, layout Layout) (launcher, error) {
 	if _, err := os.Stat(layout.Root); err != nil {
 		return accountLauncher{layout}, nil // nothing is installed yet: this only was the check
 	}
-	// Workspaces may pass through here to their own folder, and not see the others.
-	if err := errors.Join(os.MkdirAll(layout.Chats(), 0o711), os.Chmod(layout.Chats(), 0o711)); err != nil {
+	l := accountLauncher{layout}
+	running, err := l.running(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := l.access().close(ctx, running); err != nil {
 		return nil, err
 	}
 	// The metadata network, and the SAM tools ports of each chat (accounts_sam_tools.go).
-	return accountLauncher{layout}, loadFilter(ctx, layout)
+	return l, loadFilter(ctx, layout)
 }
 
 func accountName(number int) string { return accountPrefix + strconv.Itoa(number) }
@@ -288,6 +292,9 @@ func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, er
 	if err := a.createAccount(ctx, number, filepath.Join(at.Dir, "home")); err != nil {
 		return "", err
 	}
+	if err := a.access().admit(ctx, number); err != nil {
+		return "", err
+	}
 	if err := a.giveBuilds(ctx, spec.WorkspaceID, at.Dir, number); err != nil {
 		return "", err
 	}
@@ -412,7 +419,10 @@ func (a accountLauncher) Stop(ctx context.Context, workspaceID string) error {
 	if err != nil {
 		return err
 	}
-	return a.kill(ctx, number)
+	if err := a.kill(ctx, number); err != nil {
+		return err
+	}
+	return a.access().dismiss(ctx, number)
 }
 
 func (a accountLauncher) Remove(ctx context.Context, workspaceID string) error {
@@ -426,6 +436,10 @@ func (a accountLauncher) Remove(ctx context.Context, workspaceID string) error {
 		return err
 	}
 	if err := a.kill(ctx, number); err != nil {
+		return err
+	}
+	// Before the number can go to another chat.
+	if err := a.access().dismiss(ctx, number); err != nil {
 		return err
 	}
 	macDocker{a.layout}.endContainers(ctx, number, workspaceID)

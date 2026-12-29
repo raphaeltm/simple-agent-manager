@@ -355,9 +355,11 @@ func (d macDocker) prepareFolders(ctx context.Context) error {
 	if err := errors.Join(log.Chown(id, id), log.Close()); err != nil {
 		return err
 	}
-	// The same entry again would be a second one.
-	return errors.Join(os.MkdirAll(d.layout.Chats(), 0o711), command(ctx, "/bin/chmod", "-N", d.layout.Chats()),
-		command(ctx, "/bin/chmod", "+a", "user:"+accountName(dockerNumber)+" allow "+aclPass, d.layout.Chats()))
+	entries := accountLauncher{d.layout}.access()
+	return entries.locked(func() error {
+		return errors.Join(os.MkdirAll(d.layout.Chats(), 0o700),
+			entries.add(ctx, d.layout.Chats(), accountName(dockerNumber), aclPass))
+	})
 }
 
 // runDocker starts the virtual machine and stays for as long as it runs. Lima makes Docker's socket

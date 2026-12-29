@@ -79,7 +79,7 @@ func run(layout Layout) error {
 		go func() { failed <- server.Serve(listener) }()
 	}
 	slots.resumeToolUpdate(ctx)
-	brokerListener, err := listenForSlots(layout.BrokerSocket())
+	brokerListener, err := listenForSlots(ctx, layout)
 	if err != nil {
 		return err
 	}
@@ -105,7 +105,8 @@ func run(layout Layout) error {
 
 // listenForSlots opens the broker's socket for the slots. Which slot is calling, the broker knows by
 // its secret.
-func listenForSlots(path string) (net.Listener, error) {
+func listenForSlots(ctx context.Context, layout Layout) (net.Listener, error) {
+	path := layout.BrokerSocket()
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
@@ -114,7 +115,7 @@ func listenForSlots(path string) (net.Listener, error) {
 		return nil, err
 	}
 	if runtime.GOOS == "darwin" { // each slot is another user
-		return listener, os.Chmod(path, 0o666)
+		return listener, accountLauncher{layout}.openBroker(ctx)
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
 		return nil, err

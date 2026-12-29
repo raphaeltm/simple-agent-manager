@@ -46,7 +46,7 @@ func TestBuildsOnARealMac(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := newRigAt(t, l, layout)
-	listener, err := listenForSlots(layout.BrokerSocket())
+	listener, err := listenForSlots(ctx, layout)
 	if err != nil {
 		t.Fatal(err)
 	}
