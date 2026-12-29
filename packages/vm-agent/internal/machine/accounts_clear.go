@@ -98,7 +98,7 @@ func (a accountLauncher) RemoveAll(ctx context.Context) error {
 	if err := (macDocker{a.layout}).remove(ctx); err != nil {
 		return err
 	}
-	names, err := output(ctx, "/usr/bin/dscl", ".", "-list", "/Users")
+	names, err := output(ctx, dsclPath, ".", "-list", "/Users")
 	if err != nil {
 		return err
 	}

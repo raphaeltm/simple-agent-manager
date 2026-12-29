@@ -153,7 +153,7 @@ func TestANumberThatCannotBeClearedGoesToNoOtherChat(t *testing.T) {
 	if err := os.Remove(layout.SlotDir("B")); err != nil {
 		t.Fatal(err)
 	}
-	if got := newChat(t, a, "C"); got == first {
+	if newChat(t, a, "C") == first {
 		t.Errorf("a retired number went to a new chat")
 	}
 }
@@ -313,7 +313,7 @@ func TestARetriedReleaseThatEndsClearFreesTheNumber(t *testing.T) {
 	if _, err := os.Lstat(l.layout.SlotDir("A")); err != nil {
 		t.Errorf("the chat's link went before its account was clear: %v", err)
 	}
-	if got := newChat(t, l, "B"); got == first {
+	if newChat(t, l, "B") == first {
 		t.Error("a new chat got the number of a chat that is not clear")
 	}
 	// SAM asks again, and this time the user ends clear.
@@ -368,7 +368,7 @@ func TestAReleaseThatStaysUnclearPastTheBoundRetiresTheNumber(t *testing.T) {
 		t.Fatal(err)
 	}
 	j.stuck[first] = false
-	if got := newChat(t, l, "B"); got == first {
+	if newChat(t, l, "B") == first {
 		t.Error("a new chat got the retired number")
 	}
 }
