@@ -166,6 +166,7 @@ jobs:
               - 'tests/fixtures/devcontainer-cache-contract-v1.json'
               - 'tests/fixtures/durable-execution-protocol-v1.json'
               - 'tests/fixtures/own-machine-heartbeat-v1.json'
+              - 'tests/fixtures/sam-tools-internal-address-v1.json'
               - 'tests/fixtures/session-snapshot-agent-contract-v1.json'
               - 'tests/fixtures/session-snapshot-restore-transcript-only-v1.json'
             web:
@@ -222,7 +223,9 @@ jobs:
               - 'packages/vm-agent/**'
               # Shared with the Worker tests; a fixture-only edit must run the Go half too.
               - 'tests/fixtures/devcontainer-cache-contract-v1.json'
+              - 'tests/fixtures/durable-execution-protocol-v1.json'
               - 'tests/fixtures/own-machine-heartbeat-v1.json'
+              - 'tests/fixtures/sam-tools-internal-address-v1.json'
               - 'tests/fixtures/session-snapshot-agent-contract-v1.json'
               - 'tests/fixtures/session-snapshot-restore-transcript-only-v1.json'
               - 'apps/api/Dockerfile.vm-agent-container'
@@ -1351,8 +1354,10 @@ jobs:
         run: |
           go test -c -race -o "$RUNNER_TEMP/samtools.test" ./internal/samtools
           go test -c -race -o "$RUNNER_TEMP/acp.test" ./internal/acp
+          go test -c -race -o "$RUNNER_TEMP/server.test" ./internal/server
           sudo --preserve-env=SAM_REQUIRE_ROOT_TESTS "$RUNNER_TEMP/samtools.test" -test.count=1 -test.v -test.run 'Namespace|Confirm'
           (cd internal/acp && sudo --preserve-env=SAM_REQUIRE_ROOT_TESTS "$RUNNER_TEMP/acp.test" -test.count=1 -test.v -test.run 'TestSamToolsProxy_(ReplacedContainer|HostNetwork)')
+          (cd internal/server && sudo --preserve-env=SAM_REQUIRE_ROOT_TESTS "$RUNNER_TEMP/server.test" -test.count=1 -test.v -test.run 'TestStateFiles_')
 
       # The Claude ACP adapter and Claude Code CLI pinned in the install manifest, for the
       # real-adapter Claude tests: steering, the genuine-stop control and the companion CLI

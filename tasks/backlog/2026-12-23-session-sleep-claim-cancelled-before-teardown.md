@@ -13,3 +13,10 @@ running. After the tab navigated away, the retry at 23:30:33 succeeded by
 - [ ] Distinguish cancellation from an internal failure. Return an actionable
       outcome and preserve the workspace when the claim is no longer valid.
 - [ ] Cover both an interrupted claim and a successful retry in a regression test.
+
+## Update 2026-12-29
+
+One cause is found and fixed: the save after a turn was taken for the final one
+(`tasks/archive/2026-12-26-sleep-button-refused-during-checkpoint.md`). A cancelled sleep now
+answers 409 with a message. Whether the case above, with the tab open, had that cause is not
+shown, so the first point stays open.

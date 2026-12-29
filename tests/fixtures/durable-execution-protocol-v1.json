@@ -37,7 +37,8 @@
       "supported": true,
       "version": 1
     },
-    "callbackTokenRotation": true
+    "callbackTokenRotation": true,
+    "samToolsLocalAddress": true
   },
   "newPrompt": {
     "status": "accepted",

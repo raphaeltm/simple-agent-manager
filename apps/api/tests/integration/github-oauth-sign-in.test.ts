@@ -307,7 +307,7 @@ describe('GitHub sign-in through better-auth (vertical slice)', () => {
           env
         )
       ).status
-    ).toBe(500);
+    ).toBe(503);
     expect(calls()).toBe(attempts);
   });
 
@@ -352,21 +352,29 @@ describe('GitHub sign-in through better-auth (vertical slice)', () => {
     }
   );
 
-  it('does not retry transient session refresh writes', async () => {
-    await signInWithGitHub();
-    sqlite.prepare('UPDATE sessions SET expires_at = ?').run(Date.now() + 60_000);
-    const calls = failSessionQueries(Infinity, 'D1_ERROR: Network connection lost.', true);
-    expect(
-      (
-        await app.request(
-          `${API_ORIGIN}/session-probe`,
-          { headers: { cookie: sessionCookie() } },
-          env
+  it.each([1, 2])(
+    'does not retry transient session refresh writes with %i lookup attempts',
+    async (attempts) => {
+      sqlite
+        .prepare(
+          "INSERT INTO platform_settings (key,value,updated_at) VALUES ('performance.authReadAttempts',?,'now')"
         )
-      ).status
-    ).toBe(500);
-    expect(calls()).toBe(1);
-  });
+        .run(String(attempts));
+      await signInWithGitHub();
+      sqlite.prepare('UPDATE sessions SET expires_at = ?').run(Date.now() + 60_000);
+      const calls = failSessionQueries(Infinity, 'D1_ERROR: Network connection lost.', true);
+      expect(
+        (
+          await app.request(
+            `${API_ORIGIN}/session-probe`,
+            { headers: { cookie: sessionCookie() } },
+            env
+          )
+        ).status
+      ).toBe(500);
+      expect(calls()).toBe(1);
+    }
+  );
 
   it('signs a first-time GitHub user in and starts a session', async () => {
     const callback = await signInWithGitHub();

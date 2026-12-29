@@ -10,7 +10,7 @@ import {
   validateAdminSettingsChanges,
 } from './admin-settings';
 import type { AdminSettingName } from './admin-settings-registry';
-import { DEFAULT_CONFIG_READ_TIMEOUT_MS } from './config-read-deadline';
+import { DEFAULT_CONFIG_READ_TIMEOUT_MS, MAX_CONFIG_READ_TIMEOUT_MS } from './config-read-deadline';
 import { IoTimeoutError, withDeadline } from './fetch-timeout';
 import {
   integrationAuditChanges,
@@ -280,7 +280,8 @@ export function resolvePlatformConfigCacheMs(env: Env): number {
  */
 export async function resolvePlatformConfig(
   env: Env,
-  now: number = Date.now()
+  now: number = Date.now(),
+  readTimeoutCeilingMs = MAX_CONFIG_READ_TIMEOUT_MS
 ): Promise<ResolvedPlatformConfig> {
   const fields = (['github', 'google', 'googleInfrastructure', 'gitlab'] as const).flatMap(
     (provider) =>
@@ -297,7 +298,10 @@ export async function resolvePlatformConfig(
     ...fields.map((item) => item.name),
     'performance.configReadTimeoutMs',
   ]);
-  const timeoutMs = Number(settings.at(-1)?.value ?? DEFAULT_CONFIG_READ_TIMEOUT_MS);
+  const timeoutMs = Math.min(
+    readTimeoutCeilingMs,
+    Number(settings.at(-1)?.value ?? DEFAULT_CONFIG_READ_TIMEOUT_MS)
+  );
   const legacy = await resolveLegacyPlatformConfig(env, now, timeoutMs);
   const config = structuredClone(legacy);
   fields.forEach(({ provider, field }, index) => {
@@ -356,6 +360,9 @@ async function resolveLegacyPlatformConfig(
     joinable.database === database &&
     joinable.generation === platformConfigCacheGeneration &&
     Date.now() < joinable.deadlineAt &&
+    // Do not inherit a longer caller's budget. Replacing the flight revokes its
+    // publication rights through the existing identity/generation checks below.
+    joinable.deadlineAt <= Date.now() + timeoutMs &&
     joinAttempt < MAX_PLATFORM_CONFIG_JOIN_ATTEMPTS
   ) {
     // Joined under this request's own timer, and resumed in its own turn (lib/shared-flight.ts):

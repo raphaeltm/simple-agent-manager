@@ -165,8 +165,13 @@ export function selectGitHubWebhookSecret(config: ResolvedPlatformConfig): strin
   return config.github.webhookSecret.value;
 }
 
-export async function getGitHubWebhookSecret(env: Env): Promise<string | null> {
-  return selectGitHubWebhookSecret(await resolvePlatformConfig(env));
+export async function getGitHubWebhookSecret(
+  env: Env,
+  readTimeoutCeilingMs?: number
+): Promise<string | null> {
+  return selectGitHubWebhookSecret(
+    await resolvePlatformConfig(env, Date.now(), readTimeoutCeilingMs)
+  );
 }
 
 export async function areGitHubTriggersConfigured(env: Env): Promise<boolean> {
