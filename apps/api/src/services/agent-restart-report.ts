@@ -142,15 +142,19 @@ async function continueCutOffTurn(
   }
 
   const { limit, windowMinutes } = await continuationLimits(env);
-  const since = Date.now() - windowMinutes * 60_000;
+  const cutOffs = input.report.cutOffTurns ?? [];
   // The count comes from the agent, because only the agent knows when the chat last finished a turn
   // normally, which starts the count again. The cap stops an honest agent from continuing work that
   // keeps killing it; it is no defence against a caller that lies. Such a caller holds the
   // workspace's callback token and can already make the chat's agent work as often as it likes.
   // The agent sends when each cut-off happened (`rememberCutOff` in `packages/vm-agent`), so the
   // window counts restarts, not turn starts: a turn that began long ago and was cut off just now
-  // counts as now. This cut-off always counts, even if the report took long to arrive.
-  const count = Math.max(1, (input.report.cutOffTurns ?? []).filter((t) => t > since).length);
+  // counts as now. The window ends at the latest cut-off, this one, and not at the time SAM reads
+  // the report: the agent repeats an unanswered report with the same list, and every repeat must
+  // come to the same decision, or a repeat could continue a chat it was already told is stopped.
+  // The times all come from the agent's clock, so a clock unlike SAM's moves nothing.
+  const since = Math.max(0, ...cutOffs) - windowMinutes * 60_000;
+  const count = Math.max(1, cutOffs.filter((t) => t > since).length);
   if (count > limit) {
     await tell(
       input,

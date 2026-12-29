@@ -607,18 +607,22 @@ export async function handleAcpActivityCallback(
   });
   if (staleGenerationResponse) return staleGenerationResponse;
 
-  if (body.agentRestart) {
-    // Before the activity: `idle` makes SAM deliver what is queued, and the continuation comes first.
-    await handleAgentRestartReport(c.env, {
-      projectId,
-      agentSessionId: sessionId,
-      chatSessionId: existing.chatSessionId,
-      workspaceId: existing.workspaceId,
-      nodeId: body.nodeId,
-      activity: body.activity,
-      report: body.agentRestart,
-    });
-  }
+  const restart = body.agentRestart
+    ? {
+        projectId,
+        agentSessionId: sessionId,
+        chatSessionId: existing.chatSessionId,
+        workspaceId: existing.workspaceId,
+        nodeId: body.nodeId,
+        activity: body.activity,
+        report: body.agentRestart,
+      }
+    : null;
+  // A chat that is back may have a cut-off turn to continue. That is queued before the activity,
+  // because `idle` makes SAM deliver what is queued. The continuation is not ahead of a message
+  // queued earlier: both are ordinary deliveries, taken oldest first. A conversation that came back
+  // has what that message refers to; only one started afresh does not, as without this change.
+  if (restart?.report.restored) await handleAgentRestartReport(c.env, restart);
 
   const activityApplied = await persistCriticalActivity({
     c,
@@ -659,5 +663,8 @@ export async function handleAcpActivityCallback(
     beforeSideEffect: () => revalidateAcpResources(c.env, projectId, sessionId, binding),
     harnessWorkKeepsRuntimeActive,
   });
+  // Every other report, a try or a give-up, only once its activity is the chat's latest: a give-up
+  // that arrives after a newer report would tell a working chat that its agent could not start.
+  if (restart && !restart.report.restored) await handleAgentRestartReport(c.env, restart);
   return c.body(null, 204);
 }

@@ -6,7 +6,7 @@
 import { env } from 'cloudflare:test';
 import { Hono } from 'hono';
 import * as v from 'valibot';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import contract from '../../../../packages/shared/tests/fixtures/agent-restart-report-contract.json';
 import type { Env } from '../../src/env';
@@ -371,6 +371,26 @@ describe('reports after a restart of the VM agent', () => {
       expect((await once.events()).at(-1)?.outcome).toBe('continued');
     });
 
+    // The agent repeats an unanswered report as it was, maybe a minute later, and a report can be
+    // late. The window ends at the latest cut-off, so neither changes what SAM decides: the chat
+    // that was told it is stopped is not continued by a repeat.
+    it('decides the same however late a report arrives or how often it is repeated', async () => {
+      await set(LIMIT, '1');
+      await set(WINDOW, '1');
+      const cutOff = Date.now() - 30_000;
+      const chat = await seedChat('in_progress');
+      const report = { cutOffTurn: cutOff, cutOffTurns: [cutOff - 50_000, cutOff] };
+      await chat.report('idle', report);
+      await chat.report('idle', report);
+      expect((await chat.events()).map((e) => e.outcome)).toEqual([
+        'not_continued',
+        'not_continued',
+      ]);
+      const messages = await chat.messages();
+      expect(messages).toHaveLength(1);
+      expect(messages[0]?.content).toContain('2 times within 1 minutes');
+    });
+
     it('never continues by itself when the limit is 0, and says so', async () => {
       await set(LIMIT, '0');
       const chat = await seedChat('in_progress');
@@ -407,6 +427,30 @@ describe('reports after a restart of the VM agent', () => {
       expect(await chat.session()).toMatchObject({ status: 'active' });
     }
   );
+
+  // A give-up the API reads after a newer report from the same chat: the chat is working, so
+  // it is not told that its agent could not be started, and no give-up is kept.
+  describe('with a give-up that arrives after a newer report', () => {
+    afterEach(() => vi.useRealTimers());
+
+    it('tells the working chat nothing', async () => {
+      const chat = await seedChat('in_progress');
+      const newer = Date.now();
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(newer);
+      await chat.report(
+        'prompting',
+        { restored: true, attempt: 2, startedAt: 1_234 },
+        { promptStartedAt: newer - 1_000 }
+      );
+      vi.setSystemTime(newer - 5_000);
+      await chat.report('idle', { restored: false, attempt: 10, startedAt: 1_234, error: 'gone' });
+
+      expect(await chat.state()).toMatchObject({ activity: 'prompting' });
+      expect(await chat.messages()).toEqual([]);
+      expect((await chat.events()).map((e) => e.outcome)).toEqual(['back']);
+    });
+  });
 
   it('shows and keeps no secret that the reason of a failure quotes', async () => {
     const chat = await seedChat('in_progress');
