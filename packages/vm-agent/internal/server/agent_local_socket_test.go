@@ -95,12 +95,25 @@ func startMacChatAgent(t *testing.T, workspaceID string, port int) (*Server, *at
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /git-credential", agent.handleGitCredential)
 	agent.buildHTTPServers(mux)
-	listener, err := agent.listenMain()
-	if err != nil {
-		t.Fatalf("listen: %v", err)
+	// The agent's own start: serveListeners picks the listener from the configuration.
+	go func() { _ = agent.serveListeners() }()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = agent.shutdownListeners(ctx)
+	})
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		conn, err := net.Dial("unix", agent.config.Socket)
+		if err == nil {
+			_ = conn.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the agent never listened on its socket: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	go func() { _ = agent.httpServer.Serve(listener) }()
-	t.Cleanup(func() { _ = agent.httpServer.Close() })
 	return agent, &mints
 }
 
@@ -187,8 +200,11 @@ func TestAgentSocketClosesCallersThatAreNotTheChatsUser(t *testing.T) {
 		t.Fatalf("handler ran %d times, want only for the chat's own user", served.Load())
 	}
 	info, err := os.Stat(path)
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("socket mode = %v, %v; want 0600", info.Mode().Perm(), err)
+	if err != nil {
+		t.Fatalf("stat socket: %v", err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("socket mode = %v; want 0600", info.Mode().Perm())
 	}
 }
 
@@ -258,5 +274,44 @@ func TestAHelperThatCannotBeRewrittenIsRemoved(t *testing.T) {
 	}
 	if _, err := os.Stat(helper); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the older helper is still there after a failed rewrite: %v", err)
+	}
+}
+
+// The agent's start installs the helper (ConfigureStandaloneGitCredentialHelper); the helper git then
+// runs must reach this chat's own agent and nothing that holds its old port.
+func TestTheHelperTheAgentInstallsAtStartReachesItsSocket(t *testing.T) {
+	const workspaceID = "ws-mac-start"
+	lockStandaloneExchange(t, workspaceID)
+	imp := startImpostor(t)
+	agent, mints := startMacChatAgent(t, workspaceID, imp.port)
+	t.Cleanup(func() { _ = bootstrap.RemoveCredentialHelperFromHost(workspaceID) })
+	gitConfig := t.TempDir()
+	system, global := filepath.Join(gitConfig, "system"), filepath.Join(gitConfig, "global")
+	t.Setenv("GIT_CONFIG_SYSTEM", system)
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	agent.config.GitCredentialHelperPath = filepath.Join(t.TempDir(), "git-credential-sam")
+
+	ConfigureStandaloneGitCredentialHelper(agent.config)
+
+	out, err := exec.Command(standaloneGitBinaryPath, "config", "--file", system, "credential.helper").Output()
+	if err != nil {
+		t.Fatalf("git has no credential helper after the agent's start: %v", err)
+	}
+	helper := strings.TrimSpace(string(out))
+	if helper != agent.config.GitCredentialHelperPath {
+		t.Fatalf("credential.helper = %q, want %q", helper, agent.config.GitCredentialHelperPath)
+	}
+	cmd := exec.Command("/bin/sh", helper, "get")
+	cmd.Stdin = strings.NewReader("protocol=https\nhost=github.com\n\n")
+	cmd.Env = hermeticEnv("SAM_WORKSPACE_ID="+workspaceID, "VM_AGENT_PORT="+strconv.Itoa(imp.port))
+	got, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("helper: %v (%q)", err, got)
+	}
+	if n := imp.connections.Load(); n != 0 {
+		t.Fatalf("the helper connected %d times to the chat holding the agent port", n)
+	}
+	if !strings.Contains(string(got), "password=fresh-token") || mints.Load() != 1 {
+		t.Fatalf("the helper did not get its credential from its own agent: %q, mints=%d", got, mints.Load())
 	}
 }

@@ -47,7 +47,7 @@ func listenOnLocalSocket(path string) (net.Listener, error) {
 		_ = listener.Close()
 		return nil, err
 	}
-	return &ownUserListener{Listener: listener, user: os.Getuid(), peerUser: peercred.User}, nil
+	return &ownUserListener{Listener: listener, user: os.Geteuid(), peerUser: peercred.User}, nil
 }
 
 // ownUserListener accepts only connections whose caller the kernel reports as user.
@@ -69,11 +69,16 @@ func (l *ownUserListener) Accept() (net.Conn, error) {
 			continue
 		}
 		caller, err := l.peerUser(unixConn)
-		if err == nil && caller == l.user {
+		switch {
+		case err != nil:
+			slog.Warn("agent socket: refused a caller whose user the kernel did not report",
+				"ownUid", l.user, "error", err, "action", "rejected")
+		case caller != l.user:
+			slog.Warn("agent socket: refused a caller that is not this chat's user",
+				"callerUid", caller, "ownUid", l.user, "action", "rejected")
+		default:
 			return conn, nil
 		}
-		slog.Warn("agent socket: refused a caller that is not this chat's user",
-			"callerUid", caller, "ownUid", l.user, "error", err, "action", "rejected")
 		_ = conn.Close()
 	}
 }

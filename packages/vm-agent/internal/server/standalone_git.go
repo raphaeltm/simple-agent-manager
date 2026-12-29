@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -61,7 +62,6 @@ socket={{ agent_socket }}
 if [ -z "$socket" ] && [ -n "${SAM_GIT_CREDENTIAL_ENDPOINT:-}" ]; then
   endpoint="$SAM_GIT_CREDENTIAL_ENDPOINT"
 fi
-[ -n "$endpoint" ] || exit 0
 
 workspace_id=$(url_encode_query_value "$SAM_WORKSPACE_ID")
 encoded_host=$(url_encode_query_value "$host")
@@ -194,12 +194,10 @@ func installStandaloneGitCredentialExchange(path, workspaceID string, timeout ti
 	}
 	exchangeToken, reused, err := bootstrap.ResolveGitCredentialExchangeToken(workspaceID, path)
 	if err != nil {
-		return fmt.Errorf("prepare credential exchange: %w", err)
+		return removeOlderHelper(path, fmt.Errorf("prepare credential exchange: %w", err))
 	}
 	if err := writeStandaloneGitCredentialHelper(path, timeout, exchangeToken, at); err != nil {
-		// A helper an older agent wrote may still name a port; with no new one written, none is safer.
-		_ = os.Remove(path)
-		return fmt.Errorf("write credential helper: %w", err)
+		return removeOlderHelper(path, fmt.Errorf("write credential helper: %w", err))
 	}
 	if reused {
 		return nil
@@ -209,6 +207,15 @@ func installStandaloneGitCredentialExchange(path, workspaceID string, timeout ti
 		return fmt.Errorf("install credential exchange: %w", err)
 	}
 	return nil
+}
+
+// removeOlderHelper deletes the helper at path after an install failed. A helper an older agent wrote
+// may still name a port; with no new one written, none is safer.
+func removeOlderHelper(path string, cause error) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return errors.Join(cause, fmt.Errorf("remove older helper: %w", err))
+	}
+	return cause
 }
 
 func writeStandaloneGitCredentialHelper(path string, timeout time.Duration, exchangeToken string, at agentEndpoint) error {
