@@ -48,25 +48,27 @@ export function missingFilesSentence(
 
 /** The notice's first line when the save is kept. */
 function keptHeadline(save: KeptSave): string {
-  const missing =
-    save.homeRestored === null || save.repositoryRestored === null
-      ? 'Some saved files may not have been restored.'
-      : (save.homeR2Key !== null && save.homeRestored) ||
-          (save.wipR2Key !== null && save.repositoryRestored)
-        ? 'Some saved files were not restored.'
-        : 'Saved files were not restored.';
+  let missing = 'Saved files were not restored.';
+  if (save.homeRestored === null || save.repositoryRestored === null) {
+    missing = 'Some saved files may not have been restored.';
+  } else if (
+    (save.homeR2Key !== null && save.homeRestored) ||
+    (save.wipR2Key !== null && save.repositoryRestored)
+  ) {
+    missing = 'Some saved files were not restored.';
+  }
   return `${missing} That save is kept until ${keptUntil(save)}: ask the agent here to recover the saved files.`;
 }
 
 /** Which saved files storage no longer has; null when it has them all. */
 export function lostFilesSentence(lost: SavedParts): string | null {
   if (!lost.home && !lost.repository) return null;
-  const what =
-    lost.home && lost.repository
-      ? 'files saved at the last sleep are'
-      : lost.home
-        ? 'home folder saved at the last sleep is'
-        : 'repository changes saved at the last sleep are';
+  let what = 'repository changes saved at the last sleep are';
+  if (lost.home && lost.repository) {
+    what = 'files saved at the last sleep are';
+  } else if (lost.home) {
+    what = 'home folder saved at the last sleep is';
+  }
   return `The ${what} no longer in SAM's storage and cannot be recovered.`;
 }
 
@@ -75,8 +77,10 @@ export function failedRestoreNotice(report: FailedRestoreReport): string {
   switch (report.kind) {
     case 'files_restored':
       return `SAM restored the files saved at the last sleep, but could not resume the agent's own session. ${FRESH_START}`;
-    case 'commit_not_restored':
-      return `SAM could not put the repository back on the commit it was on at the last sleep${report.baseCommit ? ` (${report.baseCommit.slice(0, 12)})` : ''}. That save held no unpushed or uncommitted repository changes. ${FRESH_START}`;
+    case 'commit_not_restored': {
+      const commit = report.baseCommit ? ` (${report.baseCommit.slice(0, 12)})` : '';
+      return `SAM could not put the repository back on the commit it was on at the last sleep${commit}. That save held no unpushed or uncommitted repository changes. ${FRESH_START}`;
+    }
     case 'nothing_saved':
       return `The last sleep saved no files for this conversation, so SAM had none to restore. Files that existed only in the previous workspace are gone. ${FRESH_START}`;
     case 'files_lost':
