@@ -420,6 +420,7 @@ The chat route translates expected outcomes in `registerChatSessionControlRoutes
 | `409 CONFLICT`            | No resumable agent session                                | This workspace has no agent session to save. Start an agent before trying to sleep.                            |
 | `409 CONFLICT`            | Snapshot acceptance or progress window elapsed            | The workspace snapshot is still being saved. Wait a moment and try again.                                      |
 | `409 CONFLICT`            | Hibernate acknowledgement timed out                       | The workspace took too long to acknowledge sleep. It may still be saving; wait a moment and try again.         |
+| `409 CONFLICT`            | The chat was used while its final save ran                | Sleep was cancelled because this chat was used while it was being saved. Try again when it is idle.            |
 | `409 CONFLICT`            | Final snapshot incomplete                                 | Sleep could not save a complete snapshot. The required sleep will retry automatically; try again shortly.      |
 | `422 SNAPSHOT_SIZE_LIMIT` | Session state or repository changes exceed the size limit | Sleep could not save all files because the snapshot size limit was exceeded. Reduce large files and try again. |
 
