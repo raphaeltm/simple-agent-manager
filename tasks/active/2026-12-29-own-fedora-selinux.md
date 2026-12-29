@@ -63,7 +63,7 @@ Level 2 for the listener's bounded thread-local state changes. No lifecycle or r
 
 - Focused behavioral/race tests and Go vet pass. The Darwin arm64 machine test binary cross-compiles.
 - The isolated complete machine package passed in 44.985 seconds before the last coverage additions; rerun the final candidate before readiness.
-- Eight guards were surgically removed, one at a time: unknown daemon answer refusal, shared labels, required private categories, category bounds, forwarding the pair level, socket context set, prior-context restoration and OS-thread isolation. Each targeted behavioral test failed; each source was restored. The restored race run passed in 1.118 seconds.
+- Nine guards were surgically removed, one at a time: unknown daemon answer refusal, shared labels, required private categories, category bounds, forwarding the pair level, socket context set, prior-context restoration, OS-thread isolation and failure-thread retirement. Each targeted behavioral test failed; each source was restored. The restored race run passed in 1.118 seconds.
 - A test initially assumed a retired OS thread must disappear from `/proc`. A focused race run exposed that wrong proxy: Go may park its initial thread. The corrected test directly checks that unrelated work never runs on the contaminated thread; 20 race repetitions passed. No runtime-label guard was weakened.
 - `TestSELinuxStartInspectsBeforeStartingInnerDocker` reaches `Start` through fake external executables and verifies inspection precedes inner creation, exact level forwarding, read/validation refusal, and the non-SELinux control.
 - The real-Docker test now checks the unchanged label/content of an outside-tree symlink sentinel, distinct workspace MCS pairs, and preserved nested Docker volume data after actual workspace recreation. These are compiled but still require execution on enforcing Fedora.
@@ -72,3 +72,9 @@ Level 2 for the listener's bounded thread-local state changes. No lifecycle or r
 ## Remaining live uncertainty
 
 The installed distribution policy must allow the broker socket and nested Docker's FUSE/TUN use without changing host booleans or disabling labels. If it refuses either, retain the refusal and investigate the exact denial before choosing a scoped fix. Do not mark the prototype ready or merge without that proof.
+
+## Enforcing-host proof command
+
+Run the real integration with `SAM_TEST_SELINUX=enforcing`; it refuses a daemon without SELinux and a host that is not enforcing before allocating its test layout. Run the separate Ubuntu control with `SAM_TEST_SELINUX=absent`. An unset flag preserves the existing generic integration behavior and is not evidence of enforcing-policy success.
+
+The outside sentinel now checks both the directory and its child file labels, so relabeling only a link's directory target cannot pass. Socket-transition failures assert `errors.Is` for the originating failure. Adding an unlock to the restoration-failure branch is a separate mutation from deleting the initial thread lock.

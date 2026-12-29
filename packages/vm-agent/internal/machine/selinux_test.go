@@ -159,6 +159,9 @@ func TestSELinuxSocketContextTransitions(t *testing.T) {
 			if (err != nil) != (failure != "") {
 				t.Fatalf("failure=%s err=%v", failure, err)
 			}
+			if failure != "" && !errors.Is(err, sentinel) {
+				t.Fatalf("original failure lost: %v", err)
+			}
 			if failure == "read" {
 				if len(writes) != 0 || calls != 0 {
 					t.Fatal("read failure changed context")

@@ -17,6 +17,8 @@ import (
 )
 
 func dockerUsesSELinux(ctx context.Context) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, containerQueryTimeout)
+	defer cancel()
 	answer, err := output(ctx, "docker", "info", "--format", "{{json .SecurityOptions}}")
 	if err != nil {
 		return false, err

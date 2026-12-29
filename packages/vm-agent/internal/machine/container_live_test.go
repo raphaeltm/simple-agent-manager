@@ -24,6 +24,24 @@ func TestContainersOnRealDocker(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Fatal("run this as root")
 	}
+	if expected := os.Getenv("SAM_TEST_SELINUX"); expected != "" {
+		enabled, err := dockerUsesSELinux(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch expected {
+		case "enforcing":
+			if !enabled || selinux.EnforceMode() != selinux.Enforcing {
+				t.Fatal("this proof requires Docker SELinux and an enforcing host")
+			}
+		case "absent":
+			if enabled {
+				t.Fatal("this control requires Docker without SELinux")
+			}
+		default:
+			t.Fatal("SAM_TEST_SELINUX must be enforcing or absent")
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	root, err := os.MkdirTemp("/opt", "sam-test-")
@@ -80,11 +98,14 @@ func TestContainersOnRealDocker(t *testing.T) {
 	if err := os.WriteFile(sentinel, []byte("outside SAM"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	labelBefore := ""
+	outsideLabels := map[string]string{}
 	if l.(containerLauncher).selinux {
-		labelBefore, err = selinux.LfileLabel(sentinel)
-		if err != nil || labelBefore == "" {
-			t.Fatalf("external sentinel label: %q %v", labelBefore, err)
+		for _, target := range []string{outside, sentinel} {
+			before, labelErr := selinux.LfileLabel(target)
+			if labelErr != nil || before == "" {
+				t.Fatalf("external sentinel label: %q %v", before, labelErr)
+			}
+			outsideLabels[target] = before
 		}
 	}
 	levels := map[string]bool{}
@@ -111,9 +132,7 @@ func TestContainersOnRealDocker(t *testing.T) {
 				t.Fatal("different workspaces share their private SELinux categories")
 			}
 			levels[level] = true
-			if after, err := selinux.LfileLabel(sentinel); err != nil || after != labelBefore {
-				t.Fatalf("relabel followed a link outside SAM: %q %v", after, err)
-			}
+			assertOutsideLabels(t, outsideLabels)
 		}
 		if content, err := os.ReadFile(sentinel); err != nil || string(content) != "outside SAM" {
 			t.Fatal("external sentinel changed")
@@ -313,9 +332,7 @@ echo "${#secret} $(grep -cF -- "$secret" /tmp/scan) $(grep -cx SAM_PROBE=1 /tmp/
 	}
 	if l.(containerLauncher).selinux {
 		_ = liveSELinuxPair(t, ctx, "LIVE2")
-		if after, err := selinux.LfileLabel(sentinel); err != nil || after != labelBefore {
-			t.Fatal("recreation relabelled an outside target")
-		}
+		assertOutsideLabels(t, outsideLabels)
 	}
 	if err := l.RemoveAll(ctx); err != nil {
 		t.Error(err)
@@ -338,4 +355,13 @@ func liveSELinuxPair(t *testing.T, ctx context.Context, id string) string {
 		t.Fatalf("workspace and nested Docker categories differ: %q/%q %v/%v", slotLevel, innerLevel, slotErr, innerErr)
 	}
 	return slotLevel
+}
+
+func assertOutsideLabels(t *testing.T, before map[string]string) {
+	t.Helper()
+	for target, label := range before {
+		if after, err := selinux.LfileLabel(target); err != nil || after != label {
+			t.Fatalf("relabel changed an outside target label: %q %v", after, err)
+		}
+	}
 }
