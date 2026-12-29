@@ -175,8 +175,14 @@ func TestAChatOnARetiredNumberIsRemovedAtOnce(t *testing.T) {
 	if err := layout.retire(first, errors.New("found while the chat slept"), time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	j.cleared = nil
 	if err := a.Remove(t.Context(), "A"); err != nil {
 		t.Fatalf("a chat on a retired number is held: %v", err)
+	}
+	// The release ran in full before the chat went: its processes were ended and its jobs, records and
+	// files cleared (janitor.clear); the slot manager deletes the chat's folder once Remove returns.
+	if !slices.Equal(j.cleared, []int{first}) {
+		t.Errorf("the account was cleared %v times before the chat went", j.cleared)
 	}
 	if exists(layout.clearing(first)) {
 		t.Error("a retired number has a waiting note")
