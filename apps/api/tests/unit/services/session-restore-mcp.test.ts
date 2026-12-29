@@ -16,6 +16,11 @@ vi.mock('../../../src/services/mcp-token', () => ({
 }));
 vi.mock('../../../src/services/mcp-connection-resolution', () => ({
   buildSessionMcpServers: mocks.servers,
+  buildInstantSamMcpEntry: (agentSessionId: string) => ({
+    url: `http://sam-tools.internal/s/${agentSessionId}/mcp`,
+    token: 'sam-slot-stand-in.internal',
+    name: 'sam-mcp',
+  }),
 }));
 import { prepareSessionRestoreMcp } from '../../../src/services/session-restore-mcp';
 const env = {
@@ -95,6 +100,40 @@ describe('fresh MCP bootstrap for restored session', () => {
       expect(mocks.revoke).toHaveBeenCalledWith(env.KV, 'fresh-scoped-token');
     }
   );
+  it('passes the Instant internal-address override and returns the token for DO recording', async () => {
+    const prepared = await prepareSessionRestoreMcp(env, {
+      ...input('conversation'),
+      samToolsInternalAddress: true,
+    });
+    // The override entry (built from the agent session id) is handed to buildSessionMcpServers.
+    expect(mocks.servers).toHaveBeenCalledWith(
+      expect.anything(),
+      {
+        baseDomain: 'example.test',
+        encryptionKey: env.ENCRYPTION_KEY,
+        samEntryOverride: {
+          url: 'http://sam-tools.internal/s/agent-1/mcp',
+          token: 'sam-slot-stand-in.internal',
+          name: 'sam-mcp',
+        },
+      },
+      { userId: 'user-1', projectId: 'project-1' },
+      'fresh-scoped-token'
+    );
+    // The real token is returned so the DO can record it; it is never in the override entry.
+    expect(prepared.token).toBe('fresh-scoped-token');
+  });
+
+  it('does not build an override when samToolsInternalAddress is not set', async () => {
+    await prepareSessionRestoreMcp(env, input('conversation'));
+    expect(mocks.servers).toHaveBeenCalledWith(
+      expect.anything(),
+      { baseDomain: 'example.test', encryptionKey: env.ENCRYPTION_KEY },
+      { userId: 'user-1', projectId: 'project-1' },
+      'fresh-scoped-token'
+    );
+  });
+
   it('scopes a chat without a task rather than inventing task identity', async () => {
     await prepareSessionRestoreMcp(env, input('conversation', false));
     expect(mocks.store).toHaveBeenCalledWith(

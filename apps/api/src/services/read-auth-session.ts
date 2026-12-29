@@ -1,5 +1,6 @@
 import { type Auth, createAuth } from '../auth';
 import type { Env } from '../env';
+import { d1ErrorCategory } from '../lib/d1-error-code';
 import {
   createRequestScopedD1,
   resolveD1BindingIdentity,
@@ -25,7 +26,7 @@ export async function withAuthReadDeadline<T>(
   const retryAttempts = new Promise<number>((resolve) => {
     finishLimits = resolve;
   });
-  const lookupBudget = { used: 0 };
+  const lookupBudget: { used: number; exhausted?: boolean } = { used: 0 };
   const firstController = new AbortController();
   const operation = async (readEnv: Env, signal: AbortSignal) => {
     const auth = await createAuth(readEnv, {
@@ -98,17 +99,25 @@ export async function withAuthReadDeadline<T>(
     } catch (error) {
       if (attempt === 0) firstController.abort(error);
       if (request.signal.aborted) throw error;
+      // BetterAuth preserves the exhausted adapter cause inside its APIError.
+      // The adapter already spent this request's shared lookup budget; do not
+      // turn its transient exhaustion into 500 or grant another set of reads.
+      const databaseTransient =
+        lookupBudget.exhausted === true && d1ErrorCategory(error) === 'd1_transient';
       const retryable =
-        error instanceof IoTimeoutError || error instanceof AdminSettingsUnavailableError;
+        error instanceof IoTimeoutError ||
+        error instanceof AdminSettingsUnavailableError ||
+        databaseTransient;
       if (!retryable) throw error;
-      if (attempt + 1 === attempts) {
+      if (attempt + 1 === attempts || (databaseTransient && lookupBudget.used >= attempts)) {
         // The public error deliberately hides causes. Keep only fixed diagnostic
         // vocabulary so configuration failures cannot be mistaken for deadline exhaustion.
+        let failureKind = databaseTransient ? 'database' : 'deadline';
+        if (error instanceof AdminSettingsUnavailableError)
+          failureKind = 'admin_settings_unavailable';
         log.warn('auth_read.unavailable', {
-          failureKind:
-            error instanceof AdminSettingsUnavailableError
-              ? 'admin_settings_unavailable'
-              : 'deadline',
+          failureKind,
+          ...(databaseTransient ? { d1Category: 'd1_transient' } : {}),
           ...(error instanceof AdminSettingsUnavailableError && error.d1Category
             ? { d1Category: error.d1Category }
             : {}),

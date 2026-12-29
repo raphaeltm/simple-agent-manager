@@ -23,8 +23,14 @@ chat earlier returned the designed 409 `hibernate_timeout` once. Not caused by #
 
 ## Acceptance Criteria
 
-- [ ] A cancelled sleep claim reaches the route as a typed outcome (a `SessionSleepError` kind or a
+- [x] A cancelled sleep claim reaches the route as a typed outcome (a `SessionSleepError` kind or a
       safe deferral) and returns 409 with a retry message, for both VM and Instant runtimes
-- [ ] It is not recorded as an error-level platform error
-- [ ] A route test goes through the real handler with the production `app.onError`, and is shown
+- [x] It is not recorded as an error-level platform error
+- [x] A route test goes through the real handler with the production `app.onError`, and is shown
       red without the classification; an unrelated thrown error still returns 500
+
+## Outcome
+
+Fixed together with `2026-12-26-sleep-button-refused-during-checkpoint.md`, which shares its cause.
+The explicit sleep of both runtimes goes through `session-sleep-execution.ts`. The twin message in
+`vm-agent-container.ts` belongs to the idle path: it is caught there and never reaches a route.

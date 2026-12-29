@@ -14,6 +14,11 @@ package server
 // (nodeControlPlaneURL), which swaps the slot secret for the node's token, so that secret
 // never leaves the machine, and tells SAM whether the workspace's slot qualifies.
 //
+// An Instant chat on the internal SAM tools address (acp.SamMcpEntryIsInternalHost) is not checked:
+// this agent has only a stand-in. Nothing renews the token its Durable Object holds (follow-up: idea
+// 01MAVHBM66HWR2MZ2EZGP0MKH1); a wake issues a new one. Past the lifetime SAM refuses the calls, and the Durable Object tells the coding agent
+// why and logs sam_tools.outbound_refused (sign_in_refused), in place of the warning recorded here.
+//
 // A renewed token is installed like a rotated one (installRotatedSessionMcpServers): the
 // session's MCP list is replaced, persisted and handed to its live SessionHost. An agent
 // started against the local SAM tools proxy holds no token: the proxy reads the session's
@@ -188,7 +193,9 @@ func (s *Server) samMcpTokenRenewalCandidates() []samMcpTokenRenewalCandidate {
 	for workspaceID, callbackToken := range callbackTokens {
 		for sessionID, entries := range s.workspaceSessionMcpServers(workspaceID) {
 			index := samMcpServerIndex(entries)
-			if index < 0 {
+			// An Instant chat's internal address carries a stand-in: SAM would answer 404 and the
+			// refusal would be read as SAM tools withheld. The real token is outside this container.
+			if index < 0 || acp.SamMcpEntryIsInternalHost(entries[index]) {
 				continue
 			}
 			candidates = append(candidates, samMcpTokenRenewalCandidate{
