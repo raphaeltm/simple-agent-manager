@@ -35,7 +35,11 @@ Coordinator: task 01MAT689Y04HJPDHQ1PPS3RB9H. Do not merge without its OK.
   failure**, **2 no result** on the merged head. 13 of the 14 failed `new_security_rating`
   (2-5 vs threshold 1), one `new_duplicated_lines_density` 21% vs 3%.
 - Open ready PRs right now: 6 success, 5 no result (#3338, #3348, #3353, #3373, #3374), 0 red.
-- Repository owner is a personal account (`raphaeltm`), so only the owner holds `admin`.
+- The SAM app comments as GraphQL `Bot` `simple-agent-manager` (REST `simple-agent-manager[bot]`);
+  its collaborator permission reads `none`, so app authors are matched by an allowlist.
+- SonarCloud's public API gives, per PR, the analysed commit (`project_pull_requests/list`), the
+  failed conditions (`qualitygates/project_status`) and the findings (`issues/search`,
+  `hotspots/search`); e.g. #3355: `new_security_rating` from two `VULNERABILITY` issues.
 - `.github/workflows/deploy.yml` says SonarCloud must not suppress deploys: main pushes are
   not gated.
 
@@ -53,22 +57,29 @@ Coordinator: task 01MAT689Y04HJPDHQ1PPS3RB9H. Do not merge without its OK.
   missing stays report-only).
 - Missing: "not started yet" within 20 min of the push, "SonarCloud skipped this commit"
   after that (observed max start lag 878 s).
-- Exception: a review (Approve or Comment) by a `User` with live `admin` permission, on the
-  exact head commit, not edited by anyone else, containing `SonarCloud exception: <reason>`.
-  Then re-run failed jobs.
+- Exception (Raphaël's decision 2026-12-29, replacing an owner-review design): agent-written PR
+  conversation comment (a body edit restarts all of CI; a comment does not), then re-run this one
+  job. Two cases: `never ran` (no verdict after the measured window; a live result always wins)
+  and `finding incorrect` (a reasoned line per failed condition and per finding behind a rating
+  or hotspot condition, checked against SonarCloud's public API; minimum reason length, no
+  duplicates). `Commit: <head SHA>` binds it to the head. Writers: users with write/admin, and
+  the allowlisted SAM app account (shared by every agent). Others, edited-by-other, hidden: ignored.
+- Wait clock: max(SonarCloud suite creation, or this workflow run's `created_at` when there is
+  no suite, and PR creation); N = 20 min per leg (start, then finish from the run's start).
 - No validated PR-body attestation: the job summary names the check run, conclusion and
   completion time. The PR template gets one soft (unvalidated) checkbox asking agents to quote it.
 
 ## Implementation Checklist
 
-- [x] `scripts/quality/sonarcloud-head-gate.ts` (classification, exception, decision, client)
-- [x] `scripts/quality/check-sonarcloud-head.ts` (decide once, summary, annotations)
+- [x] `scripts/quality/sonarcloud-head-gate.ts` (classification, decision)
+- [x] `scripts/quality/sonarcloud-exception.ts` (agent-written exception) and `sonarcloud-clients.ts`
+- [x] `scripts/quality/check-sonarcloud-head.ts` (decide once, summary, annotations, re-run command)
 - [x] `pnpm quality:sonarcloud-head`
 - [x] ci.yml job (needs = gate's needs) + gate `needs`
-- [x] Behavioral tests through the real entry point and a fake GitHub API
+- [x] Behavioral tests through the real entry point and fake GitHub and SonarCloud APIs
 - [x] Workflow simulator tests (ready PRs only; after the suite; gate fails when it fails)
-- [x] Discrimination: delete each guard once, confirm its test goes red
-- [x] Staging reference + PR template + scripts/quality/README.md updated
+- [x] Discrimination: delete each guard once, confirm its test goes red (33 guards after the redesign)
+- [x] Staging reference + PR template + scripts/quality/README.md + /do merge step updated
 - [x] Findings reported to coordinator before any blocking switch
 - [x] Live run of the real script against all open ready PRs (report: 11/11 exit 0)
 - [ ] Real CI run on this PR shows the job reading the real SonarCloud run
@@ -78,8 +89,9 @@ Coordinator: task 01MAT689Y04HJPDHQ1PPS3RB9H. Do not merge without its OK.
 - [x] A head whose SonarCloud run failed fails the gate in block mode (incident test)
 - [x] A green head passes (control)
 - [x] A missing result fails with a distinct, plain message in block mode
-- [x] An admin exception on the exact head passes; bot, non-admin, older-commit, edited, and
-      wrong-state reviews do not
+- [x] An exception by the SAM app or a write/admin user on the exact head passes; other apps,
+      read/none users, older-commit, edited-by-other, hidden, too-early, red-plus-never-ran and
+      blanket "finding incorrect" comments do not
 - [x] A same-named run from another app is ignored
 - [x] Draft PRs and main pushes do not run the job
 - [x] Report-only is inert (tests + live run)
@@ -87,4 +99,5 @@ Coordinator: task 01MAT689Y04HJPDHQ1PPS3RB9H. Do not merge without its OK.
 
 ## Residual Risks
 
-- Exception design: residual risk reported privately to the owner.
+- An agent can pass SonarCloud by design; the check makes the reasoning complete and visible in
+  the job summary, not true. Readers judge it.
