@@ -92,7 +92,7 @@ func TestAccountsOnARealMac(t *testing.T) {
 	brokered := make(chan string, 100)
 	go func() {
 		_ = http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			answer := &answered{ResponseWriter: w, status: http.StatusOK}
+			answer := &brokerAnswer{ResponseWriter: w, status: http.StatusOK}
 			r.broker.ServeHTTP(answer, req)
 			select {
 			case brokered <- req.URL.Path + " " + strconv.Itoa(answer.status):
@@ -301,12 +301,12 @@ func TestAccountsOnARealMac(t *testing.T) {
 	}
 }
 
-type answered struct {
+type brokerAnswer struct {
 	http.ResponseWriter
 	status int
 }
 
-func (a *answered) WriteHeader(status int) {
+func (a *brokerAnswer) WriteHeader(status int) {
 	a.status = status
 	a.ResponseWriter.WriteHeader(status)
 }

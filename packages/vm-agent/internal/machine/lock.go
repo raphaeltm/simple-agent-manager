@@ -135,7 +135,7 @@ func (l Layout) readLock() (*machineLock, error) {
 	return &lock, nil
 }
 
-// reportLock returns nil where SAM updates nothing, so that there is nothing to lock.
+// reportLock returns nil where SAM changes no tool, so that there is nothing to lock.
 func (l Layout) reportLock(system string) *lockReport {
 	if len(toolUpdaters[system]) == 0 {
 		return nil

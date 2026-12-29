@@ -7,6 +7,10 @@ export const MACHINE_UNINSTALL_COMMAND = 'sudo /opt/sam/bin/vm-agent machine uni
 export const MACHINE_LOCK_COMMAND = 'sudo /opt/sam/bin/vm-agent machine lock';
 export const MACHINE_UNLOCK_COMMAND = 'sudo /opt/sam/bin/vm-agent machine unlock';
 
+/** Docker of a Mac, which the page can switch too. Only this command chooses how much it gets. */
+export const machineDockerCommand = (to: 'on' | 'off'): string =>
+  `sudo /opt/sam/bin/vm-agent machine docker ${to}`;
+
 export const ADD_MACHINE_PARAM = 'machine';
 
 /** The Nodes page with the "Add a machine" form open, on this pool. */

@@ -7,7 +7,7 @@ import type {
   Machine,
   MachineLockAnswer,
   MachineSignature,
-  UpdatableMachineTool,
+  MachineToolAction,
 } from '@simple-agent-manager/shared';
 
 /** What the machine keeps at most. */
@@ -117,17 +117,14 @@ const allowed = ({ lock }: LockedMachine) =>
   (lock?.passkeys ?? []).map(({ id }) => ({ id, type: 'public-key' as const }));
 
 /** What a passkey signs for one update: this machine, this tool, this once. */
-export const updateChallenge = (
-  nodeId: string,
-  tool: UpdatableMachineTool,
-  nonce: string
-): string => base64url(utf8.encode(['sam-machine-update-v1', nodeId, tool, nonce].join('\n')));
+export const updateChallenge = (nodeId: string, tool: MachineToolAction, nonce: string): string =>
+  base64url(utf8.encode(['sam-machine-update-v1', nodeId, tool, nonce].join('\n')));
 
 /** Have a passkey of the machine sign an update. Undefined when the machine has no lock. */
 export async function signMachineUpdate(
   machine: LockedMachine,
   nodeId: string,
-  tool: UpdatableMachineTool
+  tool: MachineToolAction
 ): Promise<MachineSignature | undefined> {
   if (machine.lock?.state !== 'on' || !machine.lock.nonce) return undefined;
   const { startAuthentication } = await import('@simplewebauthn/browser');

@@ -502,13 +502,14 @@ export type {
   MachineSignature,
   MachinesResponse,
   MachineTool,
+  MachineToolAction,
   MachineToolUpdate,
   MachineToolUpdateStatus,
   RequestMachineToolUpdate,
   UpdatableMachineTool,
   UpdateMachineRequest,
 } from './machine';
-export { UPDATABLE_MACHINE_TOOLS } from './machine';
+export { MACHINE_TOOL_ACTIONS, UPDATABLE_MACHINE_TOOLS } from './machine';
 
 // Notification
 export type {

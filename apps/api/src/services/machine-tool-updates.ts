@@ -1,5 +1,6 @@
 /**
- * Updating a tool of a machine's owner, such as Docker, from the machine's page.
+ * Updating a tool of a machine's owner, such as Docker, from the machine's page. Switching the Docker of
+ * a Mac on or off is the same kind of request, with a name of its own.
  *
  * SAM passes on a name and nothing else. Which packages belong to it and how they are installed is
  * built into the program on the machine (`packages/vm-agent/internal/machine/host_tools.go`), which
@@ -16,6 +17,7 @@ import {
   type MachineSignature,
   type MachinesResponse,
   type MachineTool,
+  type MachineToolAction,
   type MachineToolUpdate,
   type MachineToolUpdateStatus,
   UPDATABLE_MACHINE_TOOLS,
@@ -57,6 +59,7 @@ const ToolsSchema = v.pipe(
       latest: v.optional(VersionSchema),
       source: v.optional(v.picklist(['docker', 'distribution'])),
       canUpdate: v.boolean(),
+      switch: v.optional(v.picklist(['on', 'off'])),
       checkStatus: v.optional(v.picklist(['unknown', 'current', 'available', 'failed'])),
       fileVault: v.optional(v.picklist(['on', 'off', 'unknown'])),
       osUpdates: v.optional(
@@ -101,6 +104,13 @@ export type ToolUpdateResult = Omit<v.InferOutput<typeof ToolUpdateResultSchema>
 
 function isUpdatable(tool: string): tool is UpdatableMachineTool {
   return (UPDATABLE_MACHINE_TOOLS as readonly string[]).includes(tool);
+}
+
+/** The tool that an action is about, if the machine can do that now. */
+function toolFor(tools: MachineTool[] | null, action: MachineToolAction): MachineTool | undefined {
+  return tools?.find(({ id, canUpdate, switch: state }) =>
+    state ? action === `${id}-${state === 'on' ? 'off' : 'on'}` : canUpdate && action === id
+  );
 }
 
 /** The tools a machine named, or null when it has not, or when the stored value is unreadable. */
@@ -182,7 +192,7 @@ export async function requestToolUpdate(
   input: {
     userId: string;
     nodeId: string;
-    tool: UpdatableMachineTool;
+    tool: MachineToolAction;
     proof: { sessionId: string; provedAtMs: number };
     signature?: MachineSignature;
   }
@@ -198,9 +208,13 @@ export async function requestToolUpdate(
     .bind(input.nodeId, input.userId)
     .first<{ name: string; toolsJson: string | null; lockJson: string | null }>();
   if (!machine) throw errors.notFound('Machine');
-  const tool = readMachineTools(machine.toolsJson)?.find((entry) => entry.id === input.tool);
-  if (!tool?.canUpdate) {
-    throw errors.conflict('SAM cannot update this tool on this machine. Update it there yourself.');
+  const tool = toolFor(readMachineTools(machine.toolsJson), input.tool);
+  if (!tool) {
+    throw errors.conflict(
+      input.tool === 'docker'
+        ? 'SAM cannot update this tool on this machine. Update it there yourself.'
+        : 'This machine cannot do that now. Docker may have been switched already: reload this page.'
+    );
   }
   assertMayAskLockedMachine(readMachineLock(machine.lockJson), input.signature !== undefined);
 
@@ -228,7 +242,7 @@ export async function requestToolUpdate(
       input.tool,
       confirmation,
       input.signature ? JSON.stringify(input.signature) : null,
-      tool.version,
+      tool.switch ? null : tool.version,
       new Date(now).toISOString(),
       new Date(now + minutes * MINUTE_MS).toISOString(),
       input.nodeId,
@@ -248,7 +262,7 @@ export async function requestToolUpdate(
       .bind(confirmation)
       .first();
     if (used) throw stepUpRequiredError();
-    throw errors.conflict('An update already runs on this machine, or waits for it.');
+    throw errors.conflict('This machine already works on an earlier request, or it waits for it.');
   }
   log.info('machine_tools.update_requested', { ...idsOf(input), updateId: id, tool: input.tool });
   return { id, machineName: machine.name };

@@ -649,6 +649,76 @@ describe('a machine and its update', () => {
   });
 });
 
+describe('switching the Docker of a Mac', () => {
+  const docker = (state: 'on' | 'off') => ({
+    id: 'docker',
+    version: 'unknown',
+    canUpdate: false,
+    switch: state,
+  });
+  let mac: Joined;
+  beforeEach(async () => {
+    mac = await join('Mac', [docker('off')]);
+  });
+
+  it('goes from off to on and back, and tells the owner by email each time', async () => {
+    for (const [now, next] of [
+      ['off', 'on'],
+      ['on', 'off'],
+    ] as const) {
+      expect((await listed(mac)).tools).toMatchObject([{ id: 'docker', switch: now, old: false }]);
+      pass(1_000);
+      confirm();
+      const { status, body } = await ask(mac, `docker-${next}`);
+      expect(status).toBe(202);
+      expect(await collect(mac)).toEqual({ id: body.id, tool: `docker-${next}` });
+      expect(await start(mac, body.id)).toBe(200);
+      const result = { status: 'succeeded', tools: [docker(next)] };
+      expect(await finish(mac, body.id, result)).toBe(200);
+      expect(await listed(mac)).toMatchObject({
+        tools: [{ switch: next }],
+        toolUpdate: { tool: `docker-${next}`, status: 'succeeded', fromVersion: null },
+      });
+      expect(emails.at(-1)!.subject).toContain(`switching Docker ${next}`);
+      expect(emails.at(-1)!.text).toContain('For your machine "Mac"');
+    }
+    expect(emails).toHaveLength(2);
+  });
+
+  it('refuses what the machine cannot do now', async () => {
+    const refused = async (at: Joined, ...actions: string[]) => {
+      for (const action of actions) expect((await ask(at, action)).status, action).toBe(409);
+    };
+    await refused(mac, 'docker', 'docker-off');
+    await collect(mac, [docker('on')]);
+    await refused(mac, 'docker', 'docker-on');
+    // Whatever a machine claims: SAM's own Docker of a Mac is switched, never updated from here.
+    await collect(mac, [{ ...docker('on'), canUpdate: true }]);
+    await refused(mac, 'docker');
+    // Linux has the owner's Docker, and an earlier version of SAM on a Mac says nothing about it.
+    await refused(machine, 'docker-on', 'docker-off');
+    await collect(mac, [{ id: 'macos', version: '26.7.4', canUpdate: false }]);
+    await refused(mac, 'docker-on', 'docker-off');
+    expect(updates()).toEqual([]);
+    // Control: the same confirmation counts for what it can do.
+    await collect(mac, [docker('off')]);
+    expect((await ask(mac, 'docker-on')).status).toBe(202);
+  });
+
+  it('needs a second factor that was just used, and the setting that allows it', async () => {
+    signIn('user-1', null);
+    expect((await ask(mac, 'docker-on')).status).toBe(403);
+    signIn('user-1', { method: 'totp', secondsAgo: 121 });
+    expect((await ask(mac, 'docker-on')).status).toBe(403);
+    confirm();
+    state.settings['machines.toolUpdatesEnabled'] = false;
+    expect((await ask(mac, 'docker-on')).status).toBe(403);
+    // The page still says how it is, beside the command for the Mac.
+    expect((await listed(mac)).tools).toMatchObject([{ switch: 'off' }]);
+    expect(updates()).toEqual([]);
+  });
+});
+
 describe('what a machine says about its tools', () => {
   it('round-trips read-only Mac observations and refuses Apple update requests', async () => {
     const tools = [

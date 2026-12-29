@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"os/user"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +22,9 @@ var pfLoaded = struct {
 }{rules: map[string]string{}}
 
 func init() {
+	if runtime.GOOS == "darwin" && os.Geteuid() == 0 {
+		return // a live test on a real Mac, which is about the real packet filter
+	}
 	// Linux hands out 32768 to 60999 for outgoing connections, so the Mac default would share ports
 	// with whatever else runs on the test machine, TIME_WAIT sockets of these tests included. The
 	// block arithmetic is the same at any base; the rule text at the default is checked in

@@ -131,8 +131,23 @@ func TestDockerOnARealMac(t *testing.T) {
 	if err := writeJSONFile(layout.Identity(), r.id); err != nil {
 		t.Fatal(err)
 	}
+	// The service loads rules for each chat's SAM tools. This command does not know them, and leaves them.
+	theirs := func() string {
+		rules, err := output(ctx, "/sbin/pfctl", "-a", samToolsAnchor(), "-s", "rules")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rules
+	}
+	if err := loadPF(ctx, samToolsAnchor(), "block drop quick on lo0 proto tcp from any to any port 18999\n"); err != nil {
+		t.Fatal(err)
+	}
+	before := theirs()
 	if err := dockerCommand(ctx, layout, []string{"on", "--cpus", "4", "--memory", "4"}); err != nil {
 		t.Fatal(err)
+	}
+	if now := theirs(); before == "" || now != before {
+		t.Errorf("the rules for SAM tools were %q, and now are %q", before, now)
 	}
 	t.Logf("Docker is on after %s", time.Since(began).Round(time.Second))
 	late := start("LATE")
@@ -242,7 +257,7 @@ func TestDockerOnARealMac(t *testing.T) {
 		// Colima starts the service in the virtual machine once more before it says that it is done.
 		log, _ := os.ReadFile(d.log())
 		got, err := in("LATE", "docker info >/dev/null 2>&1 && echo ok")
-		return err == nil && got == "ok" && strings.Count(string(log), "keeping Colima in the foreground") == 2
+		return err == nil && got == "ok" && strings.Count(string(log), colimaDone) == 2
 	})
 	t.Logf("Docker is back after %s", time.Since(began).Round(time.Second))
 	// The Mac restarts: nothing of Docker runs, and launchd does not start it by itself. SAM's service does.
@@ -254,7 +269,7 @@ func TestDockerOnARealMac(t *testing.T) {
 	}
 	within(t, 3*time.Minute, "Docker is back after a restart", func() bool {
 		log, _ := os.ReadFile(d.log())
-		return strings.Count(string(log), "keeping Colima in the foreground") == 3
+		return strings.Count(string(log), colimaDone) == 3
 	})
 	check("LATE", "a container writes in the project again", run+`-v "$PWD":/w alpine sh -c 'echo again > /w/again' && cat again`, "again")
 
