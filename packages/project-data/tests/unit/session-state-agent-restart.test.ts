@@ -92,6 +92,13 @@ describe('session_state agent restart marker', () => {
     expect(lastBroadcast()).toMatchObject({ activity: 'idle', agentRestartStartedAt: null });
   });
 
+  it('a second restart while the chat is still recovering takes the newer start', async () => {
+    await report('recovering', RESTART);
+    await report('recovering');
+    await report('recovering', RESTART + 50_000);
+    expect(getSessionState(sql, 'acp-1')?.agentRestartStartedAt).toBe(RESTART + 50_000);
+  });
+
   it('a later wake or start does not inherit an earlier restart', async () => {
     await report('recovering', RESTART);
     await report('idle', RESTART);

@@ -147,14 +147,14 @@ export function upsertActivityState(
        agent_type = COALESCE(excluded.agent_type, session_state.agent_type),
        restart_count = COALESCE(excluded.restart_count, session_state.restart_count),
        steering_supported = COALESCE(excluded.steering_supported, session_state.steering_supported),
-       -- A restart lasts while the chat is recovering. A start that was not a restart (a wake,
-       -- a first start) arrives after some other activity and carries none, so it reads NULL;
-       -- control-plane writers never write recovering, so a value they leave is cleared here.
+       -- A restart lasts while the chat is recovering; a newer restart report replaces its start.
+       -- A start that was not a restart (a wake, a first start) arrives after some other activity
+       -- and carries none, so it reads NULL; control-plane writers never write recovering, so a
+       -- value they leave is cleared here.
        agent_restart_started_at = CASE
          WHEN excluded.activity <> 'recovering' THEN NULL
          WHEN session_state.activity = 'recovering'
-           AND session_state.agent_restart_started_at IS NOT NULL
-           THEN session_state.agent_restart_started_at
+           THEN COALESCE(excluded.agent_restart_started_at, session_state.agent_restart_started_at)
          ELSE excluded.agent_restart_started_at
        END,
 		   status_error = excluded.status_error,
