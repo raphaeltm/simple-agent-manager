@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Env } from '../../../src/env';
+import { log } from '../../../src/lib/logger';
 import { checkMcpRateLimit } from '../../../src/routes/mcp/_helpers';
 import { appendBootLog, getBootLogs, writeBootLogs } from '../../../src/services/boot-log';
 import { readStorageActivation } from '../../../src/services/reliability-storage';
@@ -117,6 +118,55 @@ describe('Reliability storage ownership', () => {
     activation.windowSeconds = 30;
     await expect(checkMcpRateLimit(kv, 'task', config)).rejects.toThrow('window differs');
     expect(kv.put).not.toHaveBeenCalled();
+  });
+  it('logs every refused call with its rate key, failed step and reason', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-15T00:00:10Z'));
+    const errorLog = vi.spyOn(log, 'error').mockImplementation(() => undefined);
+    try {
+      const { kv, config, first, stub, activation } = fixture();
+      const failures = () =>
+        errorLog.mock.calls.filter(([event]) => event === 'mcp.rate_limit_check_failed');
+
+      first.mockRejectedValueOnce(new Error('database unavailable'));
+      await expect(checkMcpRateLimit(kv, 'task-a', config)).rejects.toThrow();
+      await expect(checkMcpRateLimit(kv, 'task-b', config)).rejects.toThrow('DO unavailable');
+      activation.rateCutoverAt = Date.now() / 1000 + 50;
+      vi.mocked(kv.get).mockRejectedValueOnce(new Error('kv unavailable'));
+      await expect(checkMcpRateLimit(kv, 'task-c', config)).rejects.toThrow('kv unavailable');
+
+      expect(failures().map(([, ctx]) => ctx)).toEqual([
+        expect.objectContaining({
+          rateLimitKey: 'task-a',
+          stage: 'activation_read',
+          rateCutoverAt: null,
+          action: 'refused_500',
+          error: 'database unavailable',
+        }),
+        expect.objectContaining({
+          rateLimitKey: 'task-b',
+          stage: 'durable_counter',
+          rateCutoverAt: 60,
+          windowStart: 1792022400,
+          error: 'DO unavailable',
+        }),
+        expect.objectContaining({
+          rateLimitKey: 'task-c',
+          stage: 'kv_counter',
+          error: 'kv unavailable',
+        }),
+      ]);
+
+      // Liveness control: a counted call logs nothing.
+      stub.consume.mockResolvedValueOnce({ allowed: true, remaining: 9, resetAt: 1 });
+      activation.rateCutoverAt = 60;
+      await expect(checkMcpRateLimit(kv, 'task-d', config)).resolves.toMatchObject({
+        allowed: true,
+      });
+      expect(failures()).toHaveLength(3);
+    } finally {
+      errorLog.mockRestore();
+    }
   });
   it('pins a pre-activation window across a delayed shared configuration lookup', async () => {
     vi.useFakeTimers();

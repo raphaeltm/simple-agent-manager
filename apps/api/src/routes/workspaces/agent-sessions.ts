@@ -22,6 +22,10 @@ import {
 import { generateMcpToken, revokeMcpToken, storeMcpToken } from '../../services/mcp-token';
 import { createAgentSessionOnNode, stopAgentSessionOnNode } from '../../services/node-agent';
 import { isNodeAgentVersionCompatible } from '../../services/node-agent-compatibility';
+import {
+  describeNodeDockerModeRefusal,
+  nodeDockerModeRefusal,
+} from '../../services/node-docker-mode';
 import { isSleepingContainerNode } from '../../services/sleeping-container-runtime';
 import { getVmAgentContainer } from '../../services/vm-agent-container';
 import { requireRepositoryOwnerAccess } from '../projects/_helpers';
@@ -143,6 +147,10 @@ agentSessionRoutes.post(
       !isNodeAgentVersionCompatible(node.agentVersion, c.env.VM_AGENT_REQUIRED_VERSION)
     ) {
       throw errors.conflict('Workspace node is running an incompatible VM agent build');
+    }
+    const dockerModeRefusal = nodeDockerModeRefusal(node);
+    if (dockerModeRefusal) {
+      throw errors.conflict(describeNodeDockerModeRefusal(dockerModeRefusal));
     }
     await requireWorkspaceAgentGitHubAccess(c.env, db, workspace, userId);
 

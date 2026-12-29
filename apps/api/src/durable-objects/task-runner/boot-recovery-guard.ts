@@ -30,6 +30,7 @@ export function readBootRecoveryNode(
   ).toISOString();
   return rc.env.DATABASE.prepare(
     `SELECT user_id, node_class, runtime, node_role, health_status, last_heartbeat_at, agent_ready_at, agent_version, status,
+       docker_mode, docker_mode_applied, docker_mode_problem,
        CASE
          WHEN user_id != ? THEN 'owner_mismatch'
          WHEN node_class != 'managed' THEN 'not_managed'

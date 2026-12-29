@@ -1,4 +1,8 @@
-/** Deployment-owned insert-once cutover. No runtime/admin authentication surface. */
+/**
+ * Deployment-owned insert-once cutover. No runtime/admin authentication surface.
+ * Since D1 migration 0288 every deploy publishes the record itself; on such an installation this
+ * script only verifies (preflight and evidence, pinned to the stored cutover).
+ */
 import { createHash } from 'node:crypto';
 import { readStorageEvidence } from './reliability-storage-evidence.mjs';
 import { writeFileSync } from 'node:fs';

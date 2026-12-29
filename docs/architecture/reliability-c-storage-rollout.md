@@ -2,7 +2,117 @@
 
 MCP admission uses a dedicated SQLite `McpRateCounter` per existing task/agent-session/workspace fallback identity. Boot logs use a dedicated `WorkspaceBootLog` per workspace. Neither adds traffic to ProjectData. Wrangler migration v22 adds both SQLite classes and bindings; generated environments copy these top-level bindings. Existing installations append v22; new installations replay the unchanged earlier migrations plus v22.
 
-## Shared activation and approved quiet-window cutover
+## Activation by default (migration 0288, 2026-12-29)
+
+Every installation now publishes the activation record from D1 migration
+`0288_reliability_storage_activation_default.sql`. No workflow run is needed, on a new installation
+or on an update. The installer engine's `migrations` phase (`scripts/deploy/installer-engine.ts`),
+the `deploy-reusable.yml` migration step (after config sync, before the Worker deploy) and an
+ordinary self-host update (`scripts/selfhost/deploy.ts`,
+`celld d1 migrations apply` while a node holds a lease) apply it before the new Worker version goes
+live. A fresh self-host fleet, or a self-host deploy that finds no lease, deploys the Worker first
+and migrates right after; that is harmless because the runtime code is unchanged and a missing
+record means the KV bridge until the migration lands.
+
+The migration writes the same record the workflow's `INSERT_ACTIVATION` writes and keeps its
+properties:
+
+- **Insert-once.** `WHERE NOT EXISTS` leaves an existing record byte-identical, so installations
+  activated by hand (production on 2026-10-17, `staging`) are unchanged. Migration 0197's triggers
+  still refuse any update, delete or replace, and re-running 0288 (for example after a renumber) is a
+  no-op.
+- **A future, window-aligned cutover.** `rateCutoverAt = bootLogCutoverAt` is the second 60-second
+  boundary after the migration's own clock (61 to 120 seconds ahead). Every Worker version since
+  migration 0197 (v2026.10.18 and every later release; each also declares both `MCP_RATE_COUNTER`
+  and `WORKSPACE_BOOT_LOG`) reads the record on every call without caching and pins its window
+  before reading, so the Worker that is live while the migration runs and the one deployed after it
+  agree on which store owns each window: every window starting before the cutover (the one in
+  progress at publication and the next one) stays in KV, every window from the cutover on is Durable
+  Object only. A deploy that fails after its migration leaves such a Worker
+  live, which switches at the cutover on its own.
+- **`windowSeconds = 60`**, the code default `DEFAULT_MCP_RATE_LIMIT_WINDOW_SECONDS`. The window is
+  no longer a free setting: `checkMcpRateLimit` fails every call closed when the Worker's
+  `MCP_RATE_LIMIT_WINDOW_SECONDS` differs from the record's, and the record cannot change. Deploys
+  refuse, before migrations, a window other than 60 in the generated Worker vars
+  (`generateApiWorkerEnv`), in self-host's celld config and `secrets.env`, and in self-host's
+  sealed secrets (`resolveSealedSecrets`, which names `--unset` for a value an older bundle still
+  holds); see `scripts/deploy/mcp-rate-window-guard.ts`. A never-activated installation whose
+  running Worker uses another window is exposed between migration 0288 and the Worker switch (both
+  deploy paths migrate first), so the refusal tells the operator to redeploy the current version
+  with the window removed before updating. Tests show the guard runs before any migration on both
+  paths and fails if it is skipped or moved after them: `installer-engine.test.ts` ("generates the
+  Worker config before the migrations") with `sync-wrangler-config.test.ts`, and self-host
+  `deploy-window-guard-order.test.ts`, which runs the real `deploy.ts` against a fake celld. If such
+  a deploy fails after migration 0288 and before the publish, the old Worker answers every SAM tool
+  call with a 500 (`request_error`, `MCP rate window differs from shared activation`) until a Worker
+  with window 60 is live. The way out, also in the configuration reference: with the variable
+  removed, run the same update again (0288 is already applied, so it goes on to the publish), or
+  deploy the previous version without the variable. Every release that has this check (v2026.12.19
+  on) also has the `MCP_RATE_COUNTER` binding, so it can run past the cutover. A Worker rollback
+  does not help, because it brings back the old window. Neither staging installation sets the variable
+  (2026-12-29, Worker settings API), and it has no GitHub Environment override; only a
+  self-host `secrets.env` or a fork's `wrangler.toml` can set it. The guard does not check a Cloudflare
+  Worker secret of that name set by hand: a deploy can see the name but not the value, and a secret
+  set to 60 is harmless. No deploy path creates one, and on 2026-12-29 none existed on `staging`,
+  `staging2` or production. An operator who set one must remove it or set it to 60. An installation published by hand with
+  another window (none is known) would have its deploys refused with the same message.
+
+What the quiet window below protected against still applies, bounded, to one case only: an
+installation updating directly from a release before migration 0197 (v2026.10.17 or older), whose
+old Worker writes KV without reading the record. Until its new Worker is live, that old Worker can
+admit one extra quota of calls per identity for every window it overlaps, and its direct boot-log
+KV writes stay visible through the boot-log Durable Object's legacy read until a clear suppresses
+them. An installation on any later release reads the record and needs no quiet window.
+
+This is the first time a self-host box runs the two Durable Object paths, since the workflow only
+targeted `staging` and production. They use the same Durable Object classes and bindings as every
+other installation. On 2026-12-29 the SAM tools counter was run on a local self-host box (the pinned
+celld 0.6.3 and the pinned object store, deployed with `scripts/selfhost/deploy.ts` and real
+`tools/call` requests to `/mcp`; no Docker, key agent or Caddy). Both a box deployed fresh from this
+change and a box deployed from the previous `main` then updated counted every call exactly after the
+cutover and refused the 121st call in a window with 429. Before the cutover the old KV path counted 6
+of 47 parallel calls on that box: celld's KV loses concurrent updates instead of rejecting them, so a
+self-host box under-counts rather than failing calls. The boot-log Durable Object was not exercised
+on a box, and no box behind real DNS and TLS has run it.
+
+When a call cannot reach the counter after the cutover (the Durable Object throws, or the binding
+is missing), `checkMcpRateLimit` throws and the request answers 500: the call is refused, not let
+through uncounted. Before the cutover a KV failure is refused the same way. A record that cannot be
+read or parsed refuses every call too, since it is read on every call. This comes from reading the
+code and the helper tests, not from a live failure. Every such refusal logs
+`mcp.rate_limit_check_failed` with:
+
+- the rate key (the task id when there is one)
+- the failed step: `activation_read`, `durable_counter` or `kv_counter`
+- the window and the cutover
+- the error
+
+So "every tool call fails" can be traced from stored Worker logs alone.
+
+For a self-host box this is a behaviour change: the limit (`MCP_RATE_LIMIT`, 120 a minute per task)
+was in practice not enforced, and after the update it is enforced exactly. A refused call gets 429,
+`Retry-After`, and a JSON-RPC message that names the limit and the seconds to wait. The public
+configuration reference documents this and how to raise the limit.
+
+Tests:
+
+- `apps/api/tests/workers/reliability-storage-default-activation.test.ts` applies the real
+  migration chain (fresh installation). It re-runs 0288 on a database with no record (an update:
+  the window in progress keeps its KV count) and on one with a hand-published record (unchanged).
+  It drives a post-cutover burst through `checkMcpRateLimit` and a boot log that spans the cutover
+  through the boot-log Durable Object (`appendBootLog`, `getBootLogs`); the HTTP routes are covered
+  by the older `reliability-storage.test.ts` with a hand-published record.
+- `scripts/quality/mcp-rate-window-guard.test.ts`, `scripts/quality/sync-wrangler-config.test.ts`,
+  `scripts/selfhost/celld-config.test.ts` and `scripts/selfhost/sealed-mcp-window.test.ts` cover
+  the deploy refusals.
+
+Once every installation has applied 0288, the workflow's publish path is unreachable (an existing
+record makes it read-only), and the KV paths serve only the windows before the cutover and,
+for boot logs, legacy entries read through the Durable Object until they expire. Removing the KV
+bridge and the publish path is proposed as a follow-up, not done here; it must still allow an
+installation that jumps straight to that release its two minutes before the cutover.
+
+## Shared activation and approved quiet-window cutover (historical, manual path)
 
 On 2026-10-17 at 11:41 UTC the user authorized a proportionate quiet-window cutover after the MCP, workspace start/restart/rebuild, failure/recovery and compatible rollback checks pass. SAM has the owner and two infrequent users. Possible extra authenticated admissions and omitted bounded diagnostic progress lines from old invocations are accepted. Old overlap has no proven 60-second ceiling. This supersedes the historical global prebridge-retirement/provider-support prerequisite; no support contact, cancellation, forced stop, credential or security change is authorized.
 
@@ -22,7 +132,7 @@ WHERE typeof(?2) IN ('integer', 'real') AND typeof(?3) IN ('integer', 'real')
   AND NOT EXISTS (SELECT 1 FROM platform_settings WHERE key = ?1);
 ```
 
-Use the deployment-owned **Reliability Storage Activation** GitHub workflow (`reliability-storage-activation.yml`) as the supported publication path. It uses the existing environment deployment secrets and shares the ordinary deployment lock; production runs only from `main`. No new admin/API mutation route or credential is added. The normal deploy stamps `commit:<exact SHA>` into the Worker version message. Pin `environment`, `expected_sha`, `expected_version` (the actual single version at 100%) and a future aligned `cutover_at`. Both stores use this same cutover. Run first with `publish=false`: it verifies the live SHA/version, DO bindings, primary DATABASE identity, effective MCP window and existing immutable record without writing. This preflight does not establish write authority; only successful staging publication does.
+For releases before migration 0288, the deployment-owned **Reliability Storage Activation** GitHub workflow (`reliability-storage-activation.yml`) was the supported publication path; on an installation that applied 0288 it only verifies (preflight and evidence, with the stored cutover). It uses the existing environment deployment secrets and shares the ordinary deployment lock; production runs only from `main`. No new admin/API mutation route or credential is added. The normal deploy stamps `commit:<exact SHA>` into the Worker version message. Pin `environment`, `expected_sha`, `expected_version` (the actual single version at 100%) and a future aligned `cutover_at`. Both stores use this same cutover. Run first with `publish=false`: it verifies the live SHA/version, DO bindings, primary DATABASE identity, effective MCP window and existing immutable record without writing. This preflight does not establish write authority; only successful staging publication does.
 
 Staging and production both use that workflow; the Deploy Staging `activation_only` path was retired with the Deploy Staging workflow on 2026-12-14.
 
@@ -40,7 +150,7 @@ All bridge boot-log reads, appends, replacements, and clears go through the same
 
 ## Rollback and abort
 
-Before publication, remain in KV bridge mode if tests, release checks or the actual quiet-window gate fail. After publication, only roll back to a corrected bridge that consults the same primary record and preserves bindings, DO protocol, rate window and identity derivation. Per-version timestamps, an uncorrected C bridge, or a prebridge KV-only binary are not compatible rollback artifacts. Do not delete namespaces or reuse migration tags. A failed deployment never permits falling back to KV after activation; forward-fix with the immutable record intact.
+Publication now happens in the deploy's migrations, so there is no separate pre-publication gate. After publication, only roll back to a corrected bridge that consults the same primary record and preserves bindings, DO protocol, rate window and identity derivation. Per-version timestamps, an uncorrected C bridge, or a prebridge KV-only binary are not compatible rollback artifacts. Do not delete namespaces or reuse migration tags. A failed deployment never permits falling back to KV after activation; forward-fix with the immutable record intact.
 
 ## Retention and deduplication
 
