@@ -32,19 +32,50 @@ const (
 	sweepRecordSkippedLimit = 100
 )
 
-// sweepTryTimeout bounds how long one try of a release waits for the walk, which goes on without it,
-// out of containerRemoveTimeout in all: the rest is for the other steps and the check. Tests shorten it.
-var sweepTryTimeout = time.Minute
+// The bounds of the walk, each a setting (durationSetting): a value that is not a duration between its
+// least and a day keeps the default.
+const (
+	// sweepTryTimeout bounds how long one try of a release waits for the walk, which goes on without
+	// it, out of containerRemoveTimeout in all: the rest is for the other steps and the check.
+	defaultSweepTryTimeout = time.Minute
+	sweepTryTimeoutEnv     = "SAM_ACCOUNT_SWEEP_TRY_TIMEOUT"
+	// sweepPassTimeout bounds one pass. The walk and its checks take about 70 minutes at the outer
+	// limit assumed (see the task's arithmetic); one that is not done by then, because others keep
+	// making folders faster than it walks, ends, and its numbers wait for the next pass.
+	defaultSweepPassTimeout = 3 * time.Hour
+	sweepPassTimeoutEnv     = "SAM_ACCOUNT_SWEEP_PASS_TIMEOUT"
+	// inventoryTimeout bounds one list of the folders open to everybody. The test Mac's whole data
+	// volume (873,161 entries) took 34 s; 50M entries at that rate take about 32 min, and twice that
+	// cold.
+	defaultInventoryTimeout = 2 * time.Hour
+	inventoryTimeoutEnv     = "SAM_ACCOUNT_SWEEP_LIST_TIMEOUT"
+)
+
+// Tests shorten them.
+var (
+	sweepTryTimeout  = sweepTryTimeoutSetting(os.Getenv(sweepTryTimeoutEnv))
+	sweepPassTimeout = sweepPassTimeoutSetting(os.Getenv(sweepPassTimeoutEnv))
+	inventoryTimeout = inventoryTimeoutSetting(os.Getenv(inventoryTimeoutEnv))
+)
+
+func sweepPassTimeoutSetting(value string) time.Duration {
+	return durationSetting(sweepPassTimeoutEnv, value, defaultSweepPassTimeout, time.Minute)
+}
+
+func inventoryTimeoutSetting(value string) time.Duration {
+	return durationSetting(inventoryTimeoutEnv, value, defaultInventoryTimeout, time.Minute)
+}
+
+// sweepTryTimeoutSetting reads sweepTryTimeout; more than containerRemoveTimeout, the bound of the
+// whole release, acts as that.
+func sweepTryTimeoutSetting(value string) time.Duration {
+	return min(durationSetting(sweepTryTimeoutEnv, value, defaultSweepTryTimeout, time.Second), containerRemoveTimeout)
+}
 
 // sweepMaxChecks bounds the checks after a walk. A check that still comes upon files of the users
 // means someone keeps moving them about; past this many the numbers wait for the next pass. Tests
 // lower it.
 var sweepMaxChecks = 5
-
-// sweepPassTimeout bounds one pass. The walk and its checks take about 70 minutes at the outer limit
-// assumed (see the task's arithmetic); one that is not done by then, because others keep making
-// folders faster than it walks, ends, and its numbers wait for the next pass. Tests lower it.
-var sweepPassTimeout = 3 * time.Hour
 
 // sweepSkipped are places the walk leaves out: the keychain service keeps a file there for every user,
 // which the user cannot make anywhere else, and macOS lets no chat into the others, though they look
@@ -230,7 +261,7 @@ func (s *fileSweeper) settlePass(p *sweepPass) {
 	var waits string
 	switch {
 	case len(p.blind) > 0:
-		waits = fmt.Sprintf("could not look for files of the workspace in %d folders, such as %s; the number stays unused until a walk can look there: remove that folder, or what keeps the service out of it, and the next walk tries again", len(p.blind), p.blind[0])
+		waits = fmt.Sprintf("could not look for files of the workspace in %d folders, such as %s; the number stays unused until a walk can look there: close that folder to other users, or remove it, and the next walk tries again", len(p.blind), p.blind[0])
 	case p.overdue:
 		waits = fmt.Sprintf("the walk for files of released workspaces did not end within %s; the number stays unused until a walk ends: a very large or growing tree in the shared folders slows it, and the next walk tries again", sweepPassTimeout)
 	case p.unsettled:
@@ -340,10 +371,11 @@ func (p *sweepPass) run() {
 	defer p.tidyTaken()
 	ctx, cancel := context.WithTimeout(context.Background(), sweepPassTimeout)
 	defer cancel()
+	skip, own := skippedBySweep(), p.ownFolders()
 	for {
 		for _, root := range p.roots {
 			walk := newSweepWalk(p.users)
-			walk.skip, walk.protected, walk.parents = p.skip(), protectedIn(p.layout.Chats()), p.parents
+			walk.skip, walk.ownFolders, walk.protected, walk.parents = skip, own, protectedIn(p.layout.Chats()), p.parents
 			walk.verify, walk.since, walk.walked, walk.looked, walk.listed, walk.round = p.round > 0, p.since, p.walked, p.looked, p.listed, p.round
 			err := walk.root(ctx, root) // only an ended context stops a walk early
 			p.add(walk)
@@ -448,12 +480,12 @@ func (p *sweepPass) describe() string {
 	return fmt.Sprintf("%s, %d of %d places done, %d entries, begun %s", phase, p.rootsDone, len(p.roots), p.entries, p.started.UTC().Format(time.RFC3339))
 }
 
-// skip leaves out the places left out (skippedBySweep) and the chat folders of the pass's own numbers.
-// Those still hold the chat's home, with folders macOS lets no service delete, and the release deletes
-// them next (deleteSlotDir, vacate) before the link that holds the number goes. Known by file, under
-// every path.
-func (p *sweepPass) skip() func(path string, st *unix.Stat_t) bool {
-	left := skippedBySweep()
+// ownFolders are the chat folders of the pass's own numbers (sweepWalk.ownFolders). Those still hold
+// the chat's home, with folders macOS lets no service delete, and the release deletes them next
+// (deleteSlotDir, vacate) before the link that holds the number goes; files of the users in them, the
+// chat's own and those others put in folders it opened, are still closed, emptied and removed. Known
+// by file, under every path.
+func (p *sweepPass) ownFolders() map[inodeKey]bool {
 	own := map[inodeKey]bool{}
 	for _, number := range p.numbers {
 		var st unix.Stat_t
@@ -461,7 +493,7 @@ func (p *sweepPass) skip() func(path string, st *unix.Stat_t) bool {
 			own[keyOf(&st)] = true
 		}
 	}
-	return func(path string, st *unix.Stat_t) bool { return own[keyOf(st)] || left(path, st) }
+	return own
 }
 
 // skippedBySweep says which folders are the places left out. It knows them by file, since the same
@@ -564,7 +596,7 @@ var inChatsTemp = func(path string) bool {
 // without the checks of the folders, which the full walk of a release does.
 func sweepShared(ctx context.Context, uid int) error {
 	walk := newSweepWalk(sweepUsers{uint32(uid): true})
-	walk.skip, walk.protected, walk.onlyUnlink = skippedBySweep(), protectedFromSweep, true
+	walk.skip, walk.protected, walk.onlyUnlink, walk.walked = skippedBySweep(), protectedFromSweep, true, sweepWalked
 	got := make(chan error, 1)
 	go func() {
 		_ = throttleThisThread()

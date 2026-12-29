@@ -18,9 +18,6 @@ import (
 )
 
 const (
-	// inventoryTimeout bounds one list. The test Mac's whole data volume (873,161 entries) took 34 s;
-	// 50M entries at that rate take about 32 min, and twice that cold.
-	inventoryTimeout = 2 * time.Hour
 	// inventoryRetryPause is how long after a list that failed the next one may begin.
 	inventoryRetryPause = 10 * time.Minute
 )

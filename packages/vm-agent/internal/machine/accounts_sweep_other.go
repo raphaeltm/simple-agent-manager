@@ -21,5 +21,5 @@ func throttleThisThread() error {
 }
 
 // dropACL has nothing to do where the walk does not run in production (it runs on macOS); tests on
-// other systems give their folders no access control list.
-func dropACL(int) error { return nil }
+// other systems give their folders no access control list. Tests replace it.
+var dropACL = func(int) error { return nil }

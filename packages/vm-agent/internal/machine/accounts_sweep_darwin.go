@@ -76,8 +76,9 @@ const kauthNone = ^uint32(0) - 100
 
 // dropACL removes the access control list of the file open at fd, through the descriptor, so that no
 // link swapped in on the way can send it elsewhere. It is fchmod_extended(2) with _FILESEC_REMOVE_ACL
-// ((void *)1), the owner, group and mode (-1) left as they are: what chmod -N does by name.
-func dropACL(fd int) error {
+// ((void *)1), the owner, group and mode (-1) left as they are: what chmod -N does by name. Tests
+// replace it.
+var dropACL = func(fd int) error {
 	_, _, errno := unix.Syscall6(unix.SYS_FCHMOD_EXTENDED, uintptr(fd), uintptr(kauthNone), uintptr(kauthNone), uintptr(^uint32(0)), 1, 0)
 	if errno != 0 {
 		return errno

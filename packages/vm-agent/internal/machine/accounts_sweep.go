@@ -22,6 +22,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -81,6 +82,12 @@ type sweepWalk struct {
 	since  time.Time
 	// skip leaves out a folder, such as one macOS lets no service into.
 	skip func(path string, st *unix.Stat_t) bool
+	// ownFolders are the chat folders of the numbers walked for. Below them files of the users are
+	// closed, emptied and removed as anywhere, but no folder is removed or taken away, and a folder the
+	// walk cannot look into is left out: the release deletes each of them next (deleteSlotDir, vacate),
+	// and the link that holds the number goes only after it. own: the walk is below one of them now.
+	ownFolders map[inodeKey]bool
+	own        bool
 	// protected says whether a folder that could not be opened is one macOS keeps from everyone. st is
 	// what the walk knows of it, nil when it could not even look at it.
 	protected func(path string, st *unix.Stat_t, err error) bool
@@ -89,7 +96,7 @@ type sweepWalk struct {
 	// files were looked at; tests use them.
 	walked, looked func(path string)
 	// listed, when set, hears of each batch of entries read from a folder, before they are looked at,
-	// and unlinking of each file just before its name goes; tests use them.
+	// and unlinking of each file and folder of the users just before its name goes; tests use them.
 	listed, unlinking func(path string)
 	// collect, when set, hears of each folder before the walk goes in, and keeps it out by saying so.
 	collect func(path string, st *unix.Stat_t) bool
@@ -162,6 +169,9 @@ func (w *sweepWalk) stuckAt(uid uint32, path string, err error) {
 }
 
 func (w *sweepWalk) couldNotLook(path string, st *unix.Stat_t, err error) {
+	if w.own {
+		return // its chat's folder goes next with all of it, and holds the number until then
+	}
 	if w.protected(path, st, err) {
 		w.skipped = append(w.skipped, path)
 		return
@@ -215,18 +225,26 @@ func (w *sweepWalk) root(ctx context.Context, root string) error {
 			continue
 		}
 		queued := len(w.deep)
+		w.own = next.own
 		err := w.dir(ctx, fd, next.path, &st, dev, 0, next.full)
 		if err == nil {
 			w.leave(parent, next.path, filepath.Base(next.path), &st, len(w.deep) > queued)
 			w.went = false
 		}
+		w.own = false
 		unix.Close(parent)
 		if err != nil {
 			return err
 		}
 	}
-	// The folders left for deeper ones are left now, deepest first, as they were put aside.
+	// The folders left for deeper ones are left now, deepest first, so that each is empty by its turn.
+	slices.SortStableFunc(w.later, func(x, y deepFolder) int {
+		return strings.Count(y.path, string(filepath.Separator)) - strings.Count(x.path, string(filepath.Separator))
+	})
 	for _, f := range w.later {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		parent, fd, st, ok := w.reach(root, f)
 		if !ok {
 			w.missed++ // it moved: this round proves nothing of it
@@ -244,11 +262,21 @@ func (w *sweepWalk) root(ctx context.Context, root string) error {
 // of others, so that the next chat with the number has no folder of its own there. One with deeper
 // folders still to walk below it is left for the next round, when they are gone.
 func (w *sweepWalk) leave(parent int, path, name string, es *unix.Stat_t, pending bool) {
-	if !w.users[es.Uid] || isTakenAway(es) {
-		return // not the users', or taken away already (removeTakenAway removes it once empty)
+	if w.own || !w.users[es.Uid] || isTakenAway(es) {
+		return // in a released chat's folder, not the users', or taken away already (removeTakenAway removes it once empty)
 	}
+	if w.unlinking != nil {
+		w.unlinking(path)
+	}
+	w.went = false
 	if w.unlinkSame(parent, path, name, es, unix.AT_REMOVEDIR) {
 		w.removedOf(es.Uid)
+		return
+	}
+	if w.went {
+		// It was renamed or swapped just now, after the walk went through it: this round proves nothing
+		// of it wherever it is (removed or taken away in the next check, as its folder changed).
+		w.missed++
 		return
 	}
 	if pending {
@@ -263,6 +291,7 @@ type deepFolder struct {
 	path string
 	key  inodeKey
 	full bool
+	own  bool // below the chat folder of a number walked for
 }
 
 // reach opens a deep folder again from its root, by the names on its path, without following links,
@@ -409,11 +438,10 @@ func (w *sweepWalk) list(ctx context.Context, folder *os.File, fd int, path stri
 					w.couldNotLook(child, &es, errTooDeep)
 					continue
 				}
-				w.deep = append(w.deep, deepFolder{path: child, key: keyOf(&es), full: moved})
+				w.deep = append(w.deep, deepFolder{path: child, key: keyOf(&es), full: moved, own: w.own || w.ownFolders[keyOf(&es)]})
 				continue
 			}
-			queued := len(w.deep)
-			gotIn, err := w.subdir(ctx, fd, child, name, &es, dev, depth+1, moved)
+			gotIn, err := w.enter(ctx, fd, child, name, &es, dev, depth+1, moved)
 			if err != nil {
 				return vanished, err
 			}
@@ -423,10 +451,7 @@ func (w *sweepWalk) list(ctx context.Context, folder *os.File, fd int, path stri
 				delete(entered, keyOf(&es))
 				delete(w.parents, keyOf(&es))
 				vanished = true
-				continue
 			}
-			w.leave(fd, child, name, &es, len(w.deep) > queued)
-			w.went = false // a folder walked already that moved since: what was in it was looked at
 		}
 		if errors.Is(readErr, io.EOF) || (readErr == nil && len(entries) == 0) {
 			return vanished, nil
@@ -441,6 +466,22 @@ func (w *sweepWalk) list(ctx context.Context, folder *os.File, fd int, path stri
 func (w *sweepWalk) removedOf(uid uint32) {
 	w.found++
 	w.of(uid).found++
+}
+
+// enter walks a folder below and then leaves it, and says whether it got in. The chat folder of a
+// number walked for, and all below it, is walked as one of its own (ownFolders).
+func (w *sweepWalk) enter(ctx context.Context, parent int, path, name string, es *unix.Stat_t, dev uint64, depth int, full bool) (bool, error) {
+	wasOwn := w.own
+	defer func() { w.own = wasOwn }()
+	w.own = w.own || w.ownFolders[keyOf(es)]
+	queued := len(w.deep)
+	gotIn, err := w.subdir(ctx, parent, path, name, es, dev, depth, full)
+	if err != nil || !gotIn {
+		return gotIn, err
+	}
+	w.leave(parent, path, name, es, len(w.deep) > queued)
+	w.went = false // a folder walked already that moved since: what was in it was looked at
+	return true, nil
 }
 
 // subdir walks a folder below, and says whether it got in: one that went or was swapped since it was
@@ -505,12 +546,14 @@ func (w *sweepWalk) takeAway(parent int, path, name string, es *unix.Stat_t) {
 	if err := unix.Fstat(fd, &st); err != nil || keyOf(&st) != keyOf(es) || st.Uid != es.Uid {
 		return // swapped, or already taken away
 	}
-	err = unix.Fchown(fd, rootUID, rootGID)
+	// The access list goes first: an entry for the user would still let the next chat add or remove
+	// names, and a folder that is root's already is not taken away again, so one left would stay.
+	err = dropACL(fd)
 	if err == nil {
-		err = unix.Fchmod(fd, takenAwayMode(uint32(st.Mode)&0o7777))
+		err = unix.Fchown(fd, rootUID, rootGID)
 	}
 	if err == nil {
-		err = dropACL(fd) // an entry for the user would still let the next chat add or remove names
+		err = unix.Fchmod(fd, takenAwayMode(uint32(st.Mode)&0o7777))
 	}
 	if err != nil {
 		w.stuckAt(es.Uid, path, err)

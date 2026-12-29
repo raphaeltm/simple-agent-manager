@@ -497,8 +497,17 @@ func TestAWalkThatCannotLookEverywhereKeepsTheNumberWaiting(t *testing.T) {
 		t.Errorf("the number does not wait as could not look: %+v %v", note, waiting)
 	}
 	// What holds the number, and what to do about it, is in the stored note machine accounts prints.
-	if !strings.Contains(note.Reason, closed) || !strings.Contains(note.Reason, "remove that folder") {
+	if !strings.Contains(note.Reason, closed) || !strings.Contains(note.Reason, "close that folder to other users") {
 		t.Errorf("the note does not name the folder and what to do: %q", note.Reason)
+	}
+	// New chats start meanwhile, on other numbers, also once the number's next try is due: the chat's
+	// link holds the number until its release ends clear.
+	if other := newChat(t, a, "B"); other == number {
+		t.Error("a new chat got the number that waits on the walk")
+	}
+	timePasses(t, layout, number, clearRetryMax)
+	if other := newChat(t, a, "C"); other == number {
+		t.Error("a new chat got the number that waits on the walk once its next try was due")
 	}
 }
 
@@ -1237,5 +1246,63 @@ func TestAFileGivenAnotherNameJustBeforeItGoesIsEmpty(t *testing.T) {
 	}
 	if info.Size() != 0 || info.Mode().Perm() != 0 {
 		t.Errorf("the file under its other name has %d bytes and mode %o, want empty and closed", info.Size(), info.Mode().Perm())
+	}
+}
+
+// A folder of a released user renamed between the walk going through it and its removal proves
+// nothing in this round: the pass does not end on it, and the next check finds it under its new name.
+func TestAFolderRenamedJustBeforeItGoesIsMissedThisRound(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "made")
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	walk := newSweepWalk(sweepUsers{uint32(os.Getuid()): true})
+	walk.unlinking = func(p string) {
+		if p == path {
+			if err := os.Rename(path, filepath.Join(root, "moved")); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	if err := walk.root(t.Context(), root); err != nil {
+		t.Fatal(err)
+	}
+	if walk.missed == 0 {
+		t.Error("a folder renamed just before it went does not keep the round from proving anything")
+	}
+	if absent(filepath.Join(root, "moved")) {
+		t.Fatal("the folder went under its new name in the same round: the test proves nothing")
+	}
+}
+
+// A folder whose access list could not be removed is not taken away: it stays the user's, and stuck,
+// so the next pass tries all of it again, where a folder that is root's already would be passed by.
+func TestAFolderWhoseAccessListStaysIsNotTakenAway(t *testing.T) {
+	wasRoot, wasGroup, wasDrop := rootUID, rootGID, dropACL
+	t.Cleanup(func() { rootUID, rootGID, dropACL = wasRoot, wasGroup, wasDrop })
+	rootUID, rootGID = os.Getuid(), os.Getgid()
+	dropACL = func(int) error { return unix.EPERM }
+	root := t.TempDir()
+	folder := filepath.Join(root, "made")
+	others := filepath.Join(folder, "others") // stands in for files the walk must leave: it is left out
+	if err := os.MkdirAll(others, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o755) })
+	walk := newSweepWalk(sweepUsers{uint32(os.Getuid()): true})
+	walk.skip = func(path string, _ *unix.Stat_t) bool { return path == others }
+	if err := walk.root(t.Context(), root); err != nil {
+		t.Fatal(err)
+	}
+	var st unix.Stat_t
+	if err := unix.Lstat(folder, &st); err != nil {
+		t.Fatal(err)
+	}
+	if isTakenAway(&st) {
+		t.Error("a folder that kept its access list was taken away, so no later pass looks at it again")
+	}
+	if tally := walk.tally[uint32(os.Getuid())]; tally == nil || tally.stuckN == 0 {
+		t.Error("a folder that kept its access list is not stuck")
 	}
 }

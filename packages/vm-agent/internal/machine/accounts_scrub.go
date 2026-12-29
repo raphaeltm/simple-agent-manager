@@ -258,8 +258,8 @@ func unmount(ctx context.Context, id int) error {
 }
 
 // clear ends the user, then deletes its jobs for cron and at, launchd's records of it, its mailbox,
-// its System V objects, its mounts and its files in the places open to every user. Each step runs
-// even when one before it failed.
+// its System V objects and its mounts. Its files in the places open to every user are the walk's
+// (files.try, in release). Each step runs even when one before it failed.
 func (macJanitor) clear(ctx context.Context, a accountLauncher, number int) error {
 	name, id := accountName(number), firstUserID+number
 	failed := a.kill(ctx, number)

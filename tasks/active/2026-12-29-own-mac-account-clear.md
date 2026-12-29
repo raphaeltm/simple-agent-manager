@@ -105,13 +105,18 @@ for files there (`decide(..., withFiles=false)`).
   (`tidyTaken`, `removeTakenAway`). A file is opened for writing before its name goes, so a
   second name made just before cannot keep what it holds. Folders deeper than 512 are
   reached again from their root, one folder at a time, and the folders on their way are left
-  after them (`later`); one deeper than 4,096 is not reached (`sweepDepthLimit`) and the number
+  after them, deepest first (`later`); one deeper than 4,096 is not reached (`sweepDepthLimit`) and the number
   waits.
-- The pass leaves out the chat folders of its own numbers (`sweepPass.skip`): their homes hold
-  folders macOS lets no service delete, and the release deletes them next (`deleteSlotDir`,
-  `vacate`) before the link that holds the number goes. A folder macOS keeps even from root in
-  the Library of another chat's home is left out only while that chat's folder, its home and every
-  folder down to it are the chat's own and closed to everybody else (`inClosedLibrary`).
+- The chat folders of the pass's own numbers are walked too (`sweepPass.ownFolders`,
+  `sweepWalk.own`): files of every released user in them are closed, emptied and removed as
+  anywhere, also those one released chat put in a folder another released chat opened. Their
+  folders are neither removed nor taken away, and a folder there the walk cannot look into
+  neither makes the number wait nor counts: their homes hold folders macOS lets no service delete,
+  and the release deletes them next (`deleteSlotDir`, `vacate`) before the link that holds the
+  number goes. A folder macOS keeps even from root in the Library of another chat's home is left
+  out only while that chat's folder, its home and every folder down to it are the chat's own and
+  closed to everybody else (`inClosedLibrary`); otherwise the numbers wait, and the note says to
+  close that folder to other users.
 - A waiting number's note names the folder or cause that holds it and what to do; `machine
 accounts` prints it, and the error of a new chat on a full Mac points there (`noRoom`).
 - A folder in which an entry vanished while it was read, or went before its name could go, is
@@ -120,11 +125,13 @@ accounts` prints it, and the error of a new chat on a full Mac points there (`no
 - Checks: after the walk, up to `sweepMaxChecks` (5) rounds look again into every folder changed
   since the round before, including the walk's own changes, and into every folder moved since
   then. A round that removes nothing of the released users ends the pass. After the last round
-  the numbers wait (not retired).
-- A pass that runs longer than `sweepPassTimeout` (3 h) stops; its numbers wait and the next
-  pass takes them up.
+  the numbers wait (not retired). A folder of a released user renamed just before its removal
+  counts as missed, so that round proves nothing.
+- A pass that runs longer than `sweepPassTimeout` (3 h, `SAM_ACCOUNT_SWEEP_PASS_TIMEOUT`) stops;
+  its numbers wait and the next pass takes them up. The list stops after `inventoryTimeout` (2 h,
+  `SAM_ACCOUNT_SWEEP_LIST_TIMEOUT`).
 - The pass runs in the background to its end; a release's try waits for it at most
-  `sweepTryTimeout` (60 s) and is followed after 15 s without counting as a failed try. The walk
+  `sweepTryTimeout` (60 s, `SAM_ACCOUNT_SWEEP_TRY_TIMEOUT`, at most the release's 2 min) and is followed after 15 s without counting as a failed try. The walk
   does not start while a step that ends the user's processes failed. The list and the walk run at
   background I/O priority, on the data volume only.
 - Fail closed: a folder the walk cannot look into makes every number of that pass wait
@@ -160,7 +167,17 @@ accounts` shows "files of the workspace are still looked for", the phase (walk o
 - Re-reading a folder whose entries moved costs at most 3 more listings of that folder;
   the depth limit of 4,096 caps the work of one deep chain.
 - A Mac has 1,000 numbers (`accountLimit`). A slow pass holds only the numbers released before it,
-  so a Mac runs out of numbers only when all 1,000 are in use or waiting. A new chat is then
+  so a Mac runs out of numbers only when all 1,000 are in use or waiting. A waiting number keeps
+  its chat's link until its release ends clear, so new chats take other numbers meanwhile, also
+  once its next try is due (`TestAWalkThatCannotLookEverywhereKeepsTheNumberWaiting`); the slot
+  manager asks for the release again every `slotCheckInterval`, after SAM itself stops asking.
+- Worst case of one hold: a sleeping chat whose open folders lead to a guarded Library folder
+  makes every number released meanwhile wait until it closes them or ends. For 7 days that holds
+  every chat ended in those 7 days: 1,000 numbers last about 140 chat ends a day (fewer by the
+  chats running and sleeping), so a Mac with fewer ends a day does not run out; each comes back
+  at the first walk after the hold ends. Each such number's note names the folder and says to
+  close it to other users; `machine accounts` lists them with since when.
+- A new chat is then
   refused at once with "this Mac has no room for another workspace: N of its 1000 accounts belong
   to workspaces, M wait to be cleared and R are retired" (`noRoom`), which SAM shows as the
   workspace's error.
@@ -227,17 +244,32 @@ accounts` shows "files of the workspace are still looked for", the phase (walk o
 - A file given another name just before it goes is empty
   (`TestAFileGivenAnotherNameJustBeforeItGoesIsEmpty`); one renamed just before its name goes is
   found (`TestAFileRenamedJustBeforeItsNameGoesIsFound`).
-- The walk leaves the released chat's own folder to the slot manager and walks the others
-  (`TestTheWalkLeavesTheReleasedChatsOwnFolderToTheSlotManager`); a guarded folder in a chat's
-  Library is left out only while closed (`TestAGuardedFolderInAChatsLibraryIsLeftOutOnlyWhileClosed`).
+- The walk goes into the released chat's own folder but leaves its folders to the slot manager
+  (`TestTheWalkLeavesTheFoldersOfTheReleasedChatsOwnFolderToTheSlotManager`); a file of one chat
+  released in the pass in the folder of another goes
+  (`TestAFileOfOneReleasedChatInTheFolderOfAnotherReleasedInThePassGoes`); a file in the chat's
+  own folder with a name elsewhere is emptied
+  (`TestAFileInTheReleasedChatsOwnFolderWithANameElsewhereIsEmptied`); a guarded folder in a
+  chat's Library is left out only while closed
+  (`TestAGuardedFolderInAChatsLibraryIsLeftOutOnlyWhileClosed`; as root,
+  `TestAWalkLeavesOutAGuardedFolderOfAChatOnlyWhileItIsClosed`).
 - Bounds: a folder listed again is not walked again below
   (`TestAFolderListedAgainIsNotWalkedAgainBelow`); the folders on the way to a deep one are taken
-  away too (`TestTheFoldersOnTheWayToADeepFolderAreTakenAwayToo`); a pass out of time and a folder
+  away too (`TestTheFoldersOnTheWayToADeepFolderAreTakenAwayToo`), deepest first
+  (`TestTheFoldersAboveTwoDeepParcelsAreLeftDeepestFirst`); a folder renamed just before it goes
+  is missed in that round (`TestAFolderRenamedJustBeforeItGoesIsMissedThisRound`); a folder whose
+  access list stays is not taken away (`TestAFolderWhoseAccessListStaysIsNotTakenAway`); a pass out of time and a folder
   deeper than the limit keep the number waiting (`TestAPassThatRunsOutOfTimeKeepsTheNumberWaiting`,
   `TestAFolderDeeperThanTheLimitKeepsTheNumberWaiting`); a folder with more entries than a batch is
-  walked to its end (`TestAFolderWithMoreEntriesThanABatchIsWalkedToItsEnd`); the clear before a new
-  chat only takes the name of a file with others
-  (`TestTheClearBeforeANewChatOnlyTakesTheNameOfAFileWithOthers`).
+  walked to its end in one walk (`TestAFolderWithMoreEntriesThanABatchIsWalkedToItsEnd`); the clear
+  before a new chat, through `Prepare`, only takes the name of a file with others
+  (`TestTheClearBeforeANewChatOnlyTakesTheNameOfAFileWithOthers`,
+  `TestTheWalkOfTheSharedFoldersBeforeANewChatOnlyTakesTheName`); the walk's bounds keep their
+  defaults for a bad value (`TestTheWalksBoundsKeepTheirDefaultsForABadValue`).
+- The walks run at background priority, seen from inside a real release and a new chat's clear
+  (darwin: `TestTheWalksRunAtTheLowestPriority`).
+- The live build on a Mac refuses to run unless one test is named in full
+  (`accounts_processes_live_test.go`; checked on the test Mac).
 - A folder taken away loses its access list (darwin, as root:
   `TestAFolderTakenAwayLosesItsAccessList`; passed on the test Mac 29 Dec 19:18Z, with the three
   other darwin tests, and failed with the access list left).
@@ -248,8 +280,11 @@ accounts` shows "files of the workspace are still looked for", the phase (walk o
 - A file moved from one walked folder to another between two check rounds can be missed. The
   window is narrow and the owner accepted it.
 - A number retired because something its account made was still there after the bound
-  (`settle`) is not walked: it never goes out again, so its files reach no later chat. A failed
-  step alone never retires a number; the number waits, and the walk runs once the step succeeds.
+  (`settle`) is not walked: it never goes out again by itself, so its files reach no later chat.
+  An owner who deletes its note brings it back with only the clear of the shared folders before a
+  new chat; `security.md` says to do that only once the old chat's files elsewhere are gone. A
+  failed step alone never retires a number; the number waits, and the walk runs once the step
+  succeeds.
 
 ## Checklist (open)
 
@@ -269,7 +304,12 @@ accounts` shows "files of the workspace are still looked for", the phase (walk o
 - [ ] Live (as root): a folder of a released user that keeps files of others is root's and closed
 - [ ] Live: delete a chat while it goes to sleep, and delete the old chat as its woken
       workspace ends; afterwards no file of it anywhere, and the number not handed out before a walk
-- [ ] Live: guarded folders under `chats/N/home/Library` after an Xcode or simulator chat
+- [ ] Live: guarded folders under `chats/N/home/Library` after an Xcode or simulator chat; can the
+      chat's user write there (if so, the number is held or retired by the existing mechanism)
+- [ ] Live: rerun `TestAccountsOnARealMac` (integration build) on the test Mac
+- [ ] Live: the integration build without a single named test refuses to run
+- [ ] Darwin as root on the test Mac: `TestAWalkLeavesOutAGuardedFolderOfAChatOnlyWhileItIsClosed`,
+      `TestTheWalksRunAtTheLowestPriority`, and the four darwin tests run at 19:18Z
 - [ ] Task-completion-validator re-review; final full security review on the final diff
 
 ## What the check before a new chat does after a failed release
