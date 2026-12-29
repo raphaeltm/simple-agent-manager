@@ -41,3 +41,7 @@ func Dumpable() (bool, error) {
 	}
 	return value != 0, nil
 }
+
+// HardeningRequired: a kernel that refuses the flag must not take every Instant chat down, so a
+// failed check is logged and the agent starts (main.protectControlPlaneCredentials).
+const HardeningRequired = false

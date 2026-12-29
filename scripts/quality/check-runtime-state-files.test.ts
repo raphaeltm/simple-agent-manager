@@ -77,17 +77,19 @@ describe('runtime state Git contract', () => {
     for (const path of runtimePaths) writeState(repo, path);
     expect(runCheck(repo).status).toBe(0);
     expect(git(repo, 'ls-files', '--others', '--exclude-standard').trim().split('\n')).toEqual([
+      '.do-state.md',
       '.workflow-state.md',
     ]);
+
+    writeState(repo, '.tmp/scratch.sh');
 
     const env = { ...process.env, GIT_INDEX_FILE: join(repo, '.git', 'snapshot-index') };
     const snapshotGit = (...args: string[]) =>
       execFileSync('git', args, { cwd: repo, env, encoding: 'utf8' }).trim();
     snapshotGit('read-tree', 'HEAD');
     snapshotGit('add', '--all');
-    // Local workflow checkpoints may be ignored for publication; an explicit
-    // synthetic snapshot still retains them without touching the real index.
-    snapshotGit('add', '--force', '--', ...runtimePaths);
+    // Match production's ordinary staging (session_snapshot_wip_trees.go).
+    // Force-adding here would hide a Git ignore rule that loses state at sleep.
     const tree = snapshotGit('write-tree');
     for (const path of runtimePaths) {
       expect(git(repo, 'show', `${tree}:${path}`)).toBe(`durable state for ${path}\n`);
@@ -98,6 +100,7 @@ describe('runtime state Git contract', () => {
     for (const path of runtimePaths) {
       expect(readFileSync(join(restoreDir, path), 'utf8')).toBe(`durable state for ${path}\n`);
     }
+    expect(snapshotGit('ls-tree', '-r', '--name-only', tree)).not.toContain('.tmp/');
     expect(git(repo, 'diff', '--cached', '--name-only')).toBe('');
     expect(runCheck(repo).status).toBe(0);
   });

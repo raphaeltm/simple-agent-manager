@@ -469,6 +469,13 @@ message in the chat says what could not be restored: the repository's unpushed c
 uncommitted changes, the home folder, or both. If SAM can't confirm what came back, it says that. If
 the save is kept, the message says until when.
 
+The agent also receives recovery instructions with its first prompt, including when a peer
+message, scheduled reminder or event wakes the chat. It should recover needed files before
+continuing work that depends on them.
+
+<!-- The existing failedRestoreAgentInstructions block is attached before asynchronous startup
+in handleStartAgentSession and consumed by AcceptedPrompt.Run, whichever prompt wins admission. -->
+
 ### Get the files back
 
 SAM keeps the save it could not restore for 7 days, even if the chat sleeps again in the meantime.
