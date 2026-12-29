@@ -98,15 +98,24 @@ for files there (`decide(..., withFiles=false)`).
   `accounts_sweep.go`). Each removed file is first closed to all and emptied; flags are cleared
   before delete. A file that could not be closed or emptied keeps its name and the number waits.
   When a chat is released, a folder of its own that still holds other chats' files is taken
-  over by the system (root, wheel, mode `0500 | (old & 0005)`, `takenAwayMode`); the others keep
-  the read access they had and lose the right to add or remove names in it. The folder is recorded
+  over by the system (root, wheel, mode `0500 | (old & 0005)`, `takenAwayMode`, access list
+  removed through the descriptor, `dropACL`); the others keep the read access the folder gave
+  everybody and lose the right to add or remove names in it. The folder is recorded
   in `state/sweep-taken.json`, and a later pass removes it once the others' files are gone
   (`tidyTaken`, `removeTakenAway`). A file is opened for writing before its name goes, so a
   second name made just before cannot keep what it holds. Folders deeper than 512 are
-  reached again from their root, one folder at a time; one deeper than 4,096 is not reached
-  (`sweepDepthLimit`) and the number waits.
-- A folder in which an entry vanished while it was read is read again, at most
-  `sweepRelists` (3) times. A file of a released user that was moved within the walked places
+  reached again from their root, one folder at a time, and the folders on their way are left
+  after them (`later`); one deeper than 4,096 is not reached (`sweepDepthLimit`) and the number
+  waits.
+- The pass leaves out the chat folders of its own numbers (`sweepPass.skip`): their homes hold
+  folders macOS lets no service delete, and the release deletes them next (`deleteSlotDir`,
+  `vacate`) before the link that holds the number goes. A folder macOS keeps even from root in
+  the Library of another chat's home is left out only while that chat's folder, its home and every
+  folder down to it are the chat's own and closed to everybody else (`inClosedLibrary`).
+- A waiting number's note names the folder or cause that holds it and what to do; `machine
+accounts` prints it, and the error of a new chat on a full Mac points there (`noRoom`).
+- A folder in which an entry vanished while it was read, or went before its name could go, is
+  read again, at most `sweepRelists` (3) times, without going again into the folders it went into. A file of a released user that was moved within the walked places
   makes the pass look again; files of one user moved about hold only that user's number.
 - Checks: after the walk, up to `sweepMaxChecks` (5) rounds look again into every folder changed
   since the round before, including the walk's own changes, and into every folder moved since
@@ -216,15 +225,31 @@ accounts` shows "files of the workspace are still looked for", the phase (walk o
   `TestAFileRenamedAtEveryListingKeepsTheNumberWaiting`,
   `TestFilesOfOneUserMovedAboutHoldOnlyItsNumber`).
 - A file given another name just before it goes is empty
-  (`TestAFileGivenAnotherNameJustBeforeItGoesIsEmpty`).
+  (`TestAFileGivenAnotherNameJustBeforeItGoesIsEmpty`); one renamed just before its name goes is
+  found (`TestAFileRenamedJustBeforeItsNameGoesIsFound`).
+- The walk leaves the released chat's own folder to the slot manager and walks the others
+  (`TestTheWalkLeavesTheReleasedChatsOwnFolderToTheSlotManager`); a guarded folder in a chat's
+  Library is left out only while closed (`TestAGuardedFolderInAChatsLibraryIsLeftOutOnlyWhileClosed`).
+- Bounds: a folder listed again is not walked again below
+  (`TestAFolderListedAgainIsNotWalkedAgainBelow`); the folders on the way to a deep one are taken
+  away too (`TestTheFoldersOnTheWayToADeepFolderAreTakenAwayToo`); a pass out of time and a folder
+  deeper than the limit keep the number waiting (`TestAPassThatRunsOutOfTimeKeepsTheNumberWaiting`,
+  `TestAFolderDeeperThanTheLimitKeepsTheNumberWaiting`); a folder with more entries than a batch is
+  walked to its end (`TestAFolderWithMoreEntriesThanABatchIsWalkedToItsEnd`); the clear before a new
+  chat only takes the name of a file with others
+  (`TestTheClearBeforeANewChatOnlyTakesTheNameOfAFileWithOthers`).
+- A folder taken away loses its access list (darwin, as root:
+  `TestAFolderTakenAwayLosesItsAccessList`; passed on the test Mac 29 Dec 19:18Z, with the three
+  other darwin tests, and failed with the access list left).
 - Live proof on the test Mac as listed in the checklist below.
 
 ## Accepted
 
 - A file moved from one walked folder to another between two check rounds can be missed. The
   window is narrow and the owner accepted it.
-- A release whose clear step failed retires the number instead of walking it: the number never
-  goes out again, so its files reach no later chat.
+- A number retired because something its account made was still there after the bound
+  (`settle`) is not walked: it never goes out again, so its files reach no later chat. A failed
+  step alone never retires a number; the number waits, and the walk runs once the step succeeds.
 
 ## Checklist (open)
 

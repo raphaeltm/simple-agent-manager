@@ -496,6 +496,10 @@ func TestAWalkThatCannotLookEverywhereKeepsTheNumberWaiting(t *testing.T) {
 	if !waiting || note.State != stateCouldNotLook || layout.isRetired(number) {
 		t.Errorf("the number does not wait as could not look: %+v %v", note, waiting)
 	}
+	// What holds the number, and what to do about it, is in the stored note machine accounts prints.
+	if !strings.Contains(note.Reason, closed) || !strings.Contains(note.Reason, "remove that folder") {
+		t.Errorf("the note does not name the folder and what to do: %q", note.Reason)
+	}
 }
 
 // A folder deeper than the walk keeps open on its way down is walked after the rest, reached again
@@ -780,6 +784,10 @@ func TestASleepingChatKeepsItsFilesAndTheirOtherNames(t *testing.T) {
 
 	if err := a.Remove(t.Context(), "A"); err != nil {
 		t.Fatalf("the chat was not removed: %v", err)
+	}
+	// The walk leaves the chat's own folder to the slot manager, which deletes it next.
+	if err := layout.deleteSlotDir(t.Context(), "A"); err != nil {
+		t.Fatal(err)
 	}
 	for _, path := range []string{kept, link, left} {
 		if !absent(path) {
@@ -1124,26 +1132,23 @@ func TestADeepFolderWhoseWayWasRenamedIsLookedAtInTheCheck(t *testing.T) {
 // A file renamed within its folder between listing the folder and looking at its entries is found
 // when the folder is listed again, in the same round.
 func TestAFileRenamedWithinItsFolderDuringTheWalkIsFound(t *testing.T) {
-	_, a := chatsLayout(t)
 	root := t.TempDir()
-	sweeper := useSweep(t, 7, root)
-	folder := filepath.Join(root, "box")
-	writeLeft(t, filepath.Join(folder, "x"), 0o644)
+	writeLeft(t, filepath.Join(root, "x"), 0o644)
+	walk := newSweepWalk(sweepUsers{uint32(os.Getuid()): true}) // one walk: no check round to find it later
 	var once sync.Once
-	sweepListed = func(path string) {
-		if path == folder {
+	walk.listed = func(path string) {
+		if path == root {
 			once.Do(func() {
-				if err := os.Rename(filepath.Join(folder, "x"), filepath.Join(folder, "y")); err != nil {
+				if err := os.Rename(filepath.Join(root, "x"), filepath.Join(root, "y")); err != nil {
 					t.Error(err)
 				}
 			})
 		}
 	}
-
-	if err := sweeper.try(t.Context(), a, 7); err != nil {
-		t.Fatalf("the walk did not end clear: %v", err)
+	if err := walk.root(t.Context(), root); err != nil {
+		t.Fatal(err)
 	}
-	if !absent(filepath.Join(folder, "x")) || !absent(filepath.Join(folder, "y")) {
+	if !absent(filepath.Join(root, "x")) || !absent(filepath.Join(root, "y")) {
 		t.Error("the file renamed during the walk is still there")
 	}
 }

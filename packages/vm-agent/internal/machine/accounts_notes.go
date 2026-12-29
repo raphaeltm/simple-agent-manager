@@ -253,5 +253,5 @@ func (a accountLauncher) noRoom(linked int) error {
 	if err != nil {
 		slog.Warn("machine: could not read the notes of the accounts", "error", err)
 	}
-	return fmt.Errorf("this Mac has no room for another workspace: %d of its %d accounts belong to workspaces, %d wait to be cleared and %d are retired; `sudo /opt/sam/bin/vm-agent machine accounts` lists them", linked, accountLimit, len(clearing), len(retired))
+	return fmt.Errorf("this Mac has no room for another workspace: %d of its %d accounts belong to workspaces, %d wait to be cleared and %d are retired; `sudo /opt/sam/bin/vm-agent machine accounts` lists them, each waiting one with what holds it and what to do", linked, accountLimit, len(clearing), len(retired))
 }

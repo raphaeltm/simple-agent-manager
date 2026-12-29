@@ -15,24 +15,11 @@ import (
 	"time"
 )
 
-// TestMain keeps the tests away from this computer's cron, at and launchd, and gives them a janitor
-// that finds every user clear unless a test plants something.
+// TestMain keeps the unit tests off this computer (stubTheKernel); the live tests on a Mac keep it.
 func TestMain(m *testing.M) {
-	root, err := os.MkdirTemp("", "sam-schedules-")
-	if err != nil {
-		panic(err)
-	}
-	scheduleRoot, launchdRecords, mailRoot = filepath.Join(root, "at"), filepath.Join(root, "launchd"), filepath.Join(root, "mail")
-	inventoryRoot = filepath.Join(root, "volume") // an empty disk to list the folders open to everybody on
-	for _, dir := range []string{filepath.Join(scheduleRoot, "tabs"), filepath.Join(scheduleRoot, "jobs"), filepath.Join(scheduleRoot, "spool"), launchdRecords, mailRoot, inventoryRoot} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			panic(err)
-		}
-	}
-	janitor = &plantedJanitor{}
-	stubTheKernel()
+	done := stubTheKernel()
 	code := m.Run()
-	_ = os.RemoveAll(root)
+	done()
 	os.Exit(code)
 }
 

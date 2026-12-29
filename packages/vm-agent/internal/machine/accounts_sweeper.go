@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -229,11 +230,11 @@ func (s *fileSweeper) settlePass(p *sweepPass) {
 	var waits string
 	switch {
 	case len(p.blind) > 0:
-		waits = fmt.Sprintf("could not look for files of the workspace in %d folders, such as %s", len(p.blind), p.blind[0])
+		waits = fmt.Sprintf("could not look for files of the workspace in %d folders, such as %s; the number stays unused until a walk can look there: remove that folder, or what keeps the service out of it, and the next walk tries again", len(p.blind), p.blind[0])
 	case p.overdue:
-		waits = fmt.Sprintf("the walk for files of released workspaces did not end within %s", sweepPassTimeout)
+		waits = fmt.Sprintf("the walk for files of released workspaces did not end within %s; the number stays unused until a walk ends: a very large or growing tree in the shared folders slows it, and the next walk tries again", sweepPassTimeout)
 	case p.unsettled:
-		waits = fmt.Sprintf("files of released workspaces were still being moved after %d checks of the folders", p.round)
+		waits = fmt.Sprintf("files of released workspaces were still being moved after %d checks of the folders; the next walk tries again, once they stop", p.round)
 	}
 	for _, number := range p.numbers {
 		t := p.tally[sweepUserOf(number)]
@@ -342,7 +343,7 @@ func (p *sweepPass) run() {
 	for {
 		for _, root := range p.roots {
 			walk := newSweepWalk(p.users)
-			walk.skip, walk.protected, walk.parents = skippedBySweep(), protectedFromSweep, p.parents
+			walk.skip, walk.protected, walk.parents = p.skip(), protectedIn(p.layout.Chats()), p.parents
 			walk.verify, walk.since, walk.walked, walk.looked, walk.listed, walk.round = p.round > 0, p.since, p.walked, p.looked, p.listed, p.round
 			err := walk.root(ctx, root) // only an ended context stops a walk early
 			p.add(walk)
@@ -447,6 +448,22 @@ func (p *sweepPass) describe() string {
 	return fmt.Sprintf("%s, %d of %d places done, %d entries, begun %s", phase, p.rootsDone, len(p.roots), p.entries, p.started.UTC().Format(time.RFC3339))
 }
 
+// skip leaves out the places left out (skippedBySweep) and the chat folders of the pass's own numbers.
+// Those still hold the chat's home, with folders macOS lets no service delete, and the release deletes
+// them next (deleteSlotDir, vacate) before the link that holds the number goes. Known by file, under
+// every path.
+func (p *sweepPass) skip() func(path string, st *unix.Stat_t) bool {
+	left := skippedBySweep()
+	own := map[inodeKey]bool{}
+	for _, number := range p.numbers {
+		var st unix.Stat_t
+		if unix.Lstat(filepath.Join(p.layout.Chats(), strconv.Itoa(number)), &st) == nil && isDir(&st) {
+			own[keyOf(&st)] = true
+		}
+	}
+	return func(path string, st *unix.Stat_t) bool { return own[keyOf(st)] || left(path, st) }
+}
+
 // skippedBySweep says which folders are the places left out. It knows them by file, since the same
 // folder has more than one path (in /System/Volumes/Data, where the list of open folders finds it),
 // and by path for those macOS does not let even root look at.
@@ -479,6 +496,47 @@ func protectedFromSweep(path string, st *unix.Stat_t, err error) bool {
 		return true
 	}
 	return inChatsTemp(path)
+}
+
+// protectedIn is protectedFromSweep for the chat folders under chats, and also leaves out a folder in
+// the Library of a chat's home that macOS keeps even from root, as Apple's developer tools make them
+// (vacate leaves them too, onlyGuardedLeft). Unlike the others, the chat's own user can write there,
+// so this holds only while nobody else can get to it: the folder, and each one from the chat's folder
+// down to it, is the chat's own and closed to everybody else. Otherwise the numbers wait, with the
+// folder named.
+func protectedIn(chats string) func(path string, st *unix.Stat_t, err error) bool {
+	return func(path string, st *unix.Stat_t, err error) bool {
+		return protectedFromSweep(path, st, err) || (errors.Is(err, syscall.EPERM) && st != nil && inClosedLibrary(chats, path, st))
+	}
+}
+
+// inClosedLibrary says whether path is a folder below chats/N/home/Library that, like every folder on
+// its way from chats/N, belongs to N's user and lets nobody else in.
+func inClosedLibrary(chats, path string, st *unix.Stat_t) bool {
+	sep := string(filepath.Separator)
+	rest, ok := strings.CutPrefix(strings.TrimPrefix(path, dataVolume), chats+sep)
+	parts := strings.Split(rest, sep)
+	if !ok || len(parts) < 4 || parts[1] != "home" || parts[2] != "Library" {
+		return false
+	}
+	number, err := strconv.Atoi(parts[0])
+	if err != nil || number < 0 || number >= accountLimit || strconv.Itoa(number) != parts[0] {
+		return false
+	}
+	owner := sweepUserOf(number)
+	closed := func(st *unix.Stat_t) bool { return isDir(st) && st.Uid == owner && uint32(st.Mode)&0o077 == 0 }
+	if !closed(st) {
+		return false
+	}
+	folder := strings.TrimSuffix(path, sep+rest)
+	for _, name := range parts[:len(parts)-1] {
+		folder = filepath.Join(folder, name)
+		var on unix.Stat_t
+		if unix.Lstat(folder, &on) != nil || !closed(&on) {
+			return false
+		}
+	}
+	return true
 }
 
 // chatsMay says whether a chat's user has the access in bits (0o2 write) to a folder, by its owner,

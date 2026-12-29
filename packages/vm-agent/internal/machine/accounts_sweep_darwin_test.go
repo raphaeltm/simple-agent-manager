@@ -232,3 +232,48 @@ func TestAChatFolderGoesWithWhatItsUserLocked(t *testing.T) {
 		t.Errorf("the folder is still there (%v)", err)
 	}
 }
+
+// A folder taken away from a released user loses its access list too: an entry in it would still let
+// the next chat with the number add or remove names there.
+func TestAFolderTakenAwayLosesItsAccessList(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("only root can take a folder away")
+	}
+	const released = 4_000_000_123 // a user no account has
+	root := t.TempDir()
+	box := filepath.Join(root, "box")
+	others := filepath.Join(box, "others") // root's: the walk leaves it, so the folder is not empty
+	if err := os.MkdirAll(others, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(box, released, 0); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("/bin/chmod", "+a", "everyone allow add_file,add_subdirectory,delete_child", box).CombinedOutput(); err != nil {
+		t.Fatalf("chmod +a: %v: %s", err, out)
+	}
+	if !hasAccessList(t, box) {
+		t.Fatal("the folder has no access list to begin with")
+	}
+	walk := newSweepWalk(sweepUsers{released: true})
+	if err := walk.root(t.Context(), root); err != nil {
+		t.Fatal(err)
+	}
+	var st unix.Stat_t
+	if err := unix.Lstat(box, &st); err != nil || st.Uid != 0 || st.Mode&0o7777 != 0o505 {
+		t.Fatalf("the folder was not taken away: %v, uid %d, mode %o", err, st.Uid, st.Mode&0o7777)
+	}
+	if hasAccessList(t, box) {
+		t.Error("the folder taken away keeps its access list")
+	}
+}
+
+// hasAccessList says whether ls lists access list entries for a file, on the lines after its own.
+func hasAccessList(t *testing.T, path string) bool {
+	t.Helper()
+	out, err := exec.Command("/bin/ls", "-lde", path).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(strings.Split(strings.TrimSpace(string(out)), "\n")) > 1
+}
