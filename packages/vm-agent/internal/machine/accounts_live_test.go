@@ -324,7 +324,9 @@ func onlyRunningChatsGetIn(t *testing.T, l accountLauncher, in func(id, script s
 	enter := "/bin/test -x " + filepath.Join(chats, strconv.Itoa(number)) + " && echo entered || echo refused"
 	see := "/usr/bin/stat " + filepath.Join(chats, strconv.Itoa(number)) + " >/dev/null 2>&1 && echo seen || echo refused"
 	// Every chat has a port for its own calls to SAM, which leads to the same socket. This is LIVE1's.
-	call := "/usr/bin/curl -s -m 2 -o /dev/null http://127.0.0.1:" + strconv.Itoa(portsOf(number).Broker) + "/; [ $? = 7 ] && echo refused || echo connected"
+	// macOS drops what the packet filter blocks here, without an answer, so only the time tells: 0 is never connected.
+	call := "[ $(/usr/bin/curl -s -m 2 -o /dev/null -w '%{time_connect}' http://127.0.0.1:" + strconv.Itoa(portsOf(number).Broker) +
+		"/) = 0.000000 ] && echo refused || echo connected"
 	strangers := func(when, want string) {
 		t.Helper()
 		for _, user := range []string{"nobody", os.Getenv("SUDO_USER")} {
