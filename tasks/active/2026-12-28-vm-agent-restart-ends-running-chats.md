@@ -255,7 +255,8 @@ Bound (rule 81): host setup (at most 15 minutes), then 10 attempts of at most 3 
 
 ## Morning turn on staging (coordinator decision 2026-12-28 22:14Z)
 
-The merge waits for this turn. Staging (sammy.party) belongs to the Mac proxy task
+The merge waits for this turn. A sleep and wake of this chat's workspace drops untracked files; the workflow state
+is kept in `~/keep/t4tp5r-do-state.md` as well. Staging was reserved at 03:21Z (turn 04:31Z). Staging (sammy.party) belongs to the Mac proxy task
 `01MAXAJDX71BN0KBAC5SD3SJ5V` until 06:00Z; queue behind it. A SAM schedule wakes this chat at 05:20Z.
 
 1. `node scripts/deploy/staging-service.mjs status staging`; reserve when free (label and task id); deploy the
