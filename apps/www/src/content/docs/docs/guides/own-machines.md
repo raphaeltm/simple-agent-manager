@@ -11,8 +11,8 @@ On a Mac, agents can build apps for iPhone and iPad and test them in the simulat
 Mac apps, but not open their windows. Signing an app for a real iPhone or for the App Store has not been
 tried yet.
 
-**Required OS**, Docker on a Mac, faster Xcode builds and the macOS and Xcode update notes on this page need a
-release after `v2026.12.28`.
+**Required OS**, Docker on a Mac, faster Xcode builds, the ports and ids SAM keeps for itself, and the macOS and Xcode
+update notes on this page need a release after `v2026.12.28`.
 
 ## What you need
 

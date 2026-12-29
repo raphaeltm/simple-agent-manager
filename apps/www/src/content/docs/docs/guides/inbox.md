@@ -24,7 +24,7 @@ a question with three or fewer short options, **Looks good** for a review and **
 result. Anything else opens
 the item on the Inbox page; **Open inbox** opens the page. On a phone the icon opens the page.
 
-![The Inbox quick view on a desktop: a permission with Allow once and Deny buttons, an approval, a question stack, a task, a review with a Looks good button and a Problem, and an Open inbox button at the bottom.](/images/docs/inbox-quick-view.png)
+![The Inbox quick view on a desktop: a permission with Allow once and Deny buttons, an approval, a question stack, a task, a review with a Looks good button, a result, and an Open inbox button at the bottom.](/images/docs/inbox-quick-view.png)
 
 ## The list
 
@@ -179,6 +179,7 @@ the bottom ([Reply to an item](#reply-to-an-item)).
 
 **Coming back to an item you replied to:** if the agent has responded, the item is under **Needs you** again, with
 a green dot. If not, it is under **Archived**, marked **With the agent**.
+If your reply was not delivered, or SAM cannot confirm that it was, the item is also under **Needs you** and says so.
 
 Open it, and you start at the first thing the agent did after your reply, under a **New since your reply**
 line. If the agent has not reacted yet, the conversation ends by saying so:

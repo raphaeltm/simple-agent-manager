@@ -53,12 +53,13 @@ VM agent changed, so running VMs are replaced as they become idle.
 
 The release each change arrived in is named in brackets.
 
-**Check these after the update:**
+**Check these:**
 
-- Did you add a Mac on v2026.12.27? Restart it once.
+- Do you run the installation? **Before** you update, check
+  [one token permission](#for-self-hosters--admins-1).
+- Did you add a Mac on v2026.12.27? Restart it once after the update.
 - Does a profile use GPT-5.6 Sol, GPT-5.6 Terra or SubQ Savant 1.4 Free? See [Model changes](#model-changes).
 - Did you use the terminal in a workspace? It is gone: ask the agent to run commands in the chat.
-- Do you run the installation? Check [one token permission](#for-self-hosters--admins-1) before you update.
 
 ### For everyone
 
