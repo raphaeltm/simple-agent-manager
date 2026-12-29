@@ -12,6 +12,7 @@ import (
 
 	"github.com/workspace/vm-agent/internal/callbackretry"
 	"github.com/workspace/vm-agent/internal/messagereport"
+	"github.com/workspace/vm-agent/internal/persistence"
 )
 
 func TestRestoreCredentialOutageKeepsSavedConversationAndCachedFence(t *testing.T) {
@@ -44,6 +45,9 @@ func TestRestoreCredentialOutageKeepsSavedConversationAndCachedFence(t *testing.
 	if _, _, err := s.agentSessions.CreateRouted("workspace-1", "agent-1", "Asleep", "", "project", "chat-1"); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.store.InsertTab(persistence.Tab{ID: "agent-1", WorkspaceID: "workspace-1", Type: "chat", AcpSessionID: "saved-acp"}); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		response := nodeManagementPOST(t, s, s.handleRestoreAgentSession, "workspace-1", "agent-1",
 			"/workspaces/workspace-1/agent-sessions/agent-1/restore", map[string]any{
@@ -56,6 +60,10 @@ func TestRestoreCredentialOutageKeepsSavedConversationAndCachedFence(t *testing.
 		current, _ := s.agentSessions.Get("workspace-1", "agent-1")
 		if current.AcpSessionID != "saved-acp" || current.AgentType != "openai-codex" {
 			t.Fatalf("temporary outage discarded saved agent context: %+v", current)
+		}
+		tabs, err := s.store.ListTabs("workspace-1")
+		if err != nil || len(tabs) != 1 || tabs[0].AcpSessionID != "saved-acp" {
+			t.Fatalf("temporary outage discarded persisted context: tabs=%+v err=%v", tabs, err)
 		}
 		if s.sessionHosts["workspace-1:agent-1"] == nil {
 			t.Fatal("temporary outage removed the saved-context host for a fresh fallback")

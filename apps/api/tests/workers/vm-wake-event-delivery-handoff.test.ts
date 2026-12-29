@@ -277,13 +277,15 @@ async function provisionReplacementWorkspace(
   return workspaceId;
 }
 
+type RestoreFailure = boolean | 'exhausted' | { status: number; body: Record<string, string> };
+
 type NodeCall = { method: string; path: string; body: Record<string, unknown> | null };
 
 /** VM agent double for the replacement workspace; the snapshot restore waits for release. */
 function installReplacementVm(
   f: DeliveryFixture,
   workspaceId: string,
-  options: { temporaryRestoreFailure?: boolean | 'exhausted'; workspaceId?: string } = {}
+  options: { temporaryRestoreFailure?: RestoreFailure; workspaceId?: string } = {}
 ) {
   const calls: NodeCall[] = [];
   const restore = { started: false, released: false };
@@ -308,10 +310,17 @@ function installReplacementVm(
       await until(() => restore.released);
       if (options.temporaryRestoreFailure) {
         return Response.json(
-          options.temporaryRestoreFailure === 'exhausted'
-            ? { status: 'temporary_failure', reason: 'agent_credential_unavailable' }
-            : { error: 'agent credential lookup temporarily unavailable' },
-          { status: 503 }
+          typeof options.temporaryRestoreFailure === 'object'
+            ? options.temporaryRestoreFailure.body
+            : options.temporaryRestoreFailure === 'exhausted'
+              ? { status: 'temporary_failure', reason: 'agent_credential_unavailable' }
+              : { error: 'agent credential lookup temporarily unavailable' },
+          {
+            status:
+              typeof options.temporaryRestoreFailure === 'object'
+                ? options.temporaryRestoreFailure.status
+                : 503,
+          }
         );
       }
       return Response.json({ status: 'restored' });
@@ -418,7 +427,7 @@ function authorityRevocations(warn: ReturnType<typeof vi.spyOn>): Record<string,
 async function wakeToHeldRestore(
   f: DeliveryFixture,
   alreadyQueued = false,
-  options: { temporaryRestoreFailure?: boolean | 'exhausted'; workspaceId?: string } = {}
+  options: { temporaryRestoreFailure?: RestoreFailure; workspaceId?: string } = {}
 ) {
   // Agent-message notices steer by default. A steer never wakes a runtime, so the sleeping
   // chat hands it straight to the queue, whose next claim starts the wake.
@@ -1011,6 +1020,22 @@ describe('VM wake handoff with its own queued event delivery', () => {
       });
     }
   );
+
+  it.each([
+    { status: 503, body: { status: 'temporary_failure', reason: 'other' } },
+    { status: 503, body: { status: 'other', reason: 'agent_credential_unavailable' } },
+    { status: 500, body: { status: 'temporary_failure', reason: 'agent_credential_unavailable' } },
+  ])('keeps unmatched restore failure $status/$body as an ordinary retry', async (failure) => {
+    await withEventWakes(async (f) => {
+      const { alarm, vm } = await wakeToHeldRestore(f, false, { temporaryRestoreFailure: failure });
+      vm.releaseRestore();
+      await alarm;
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'delegated' });
+      expect(await runnerState(f.b.taskId)).toMatchObject({ completed: false, retryCount: 1 });
+      expect(await batchState(f)).toBe('pending');
+      expect(vm.prompts()).toHaveLength(0);
+    });
+  });
 
   it('spends the existing three-wake burst budget when every restored handoff fails', async () => {
     const realDatabase = env.DATABASE;

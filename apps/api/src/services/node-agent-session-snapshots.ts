@@ -4,8 +4,8 @@ import { maybeJsonRecord } from '../lib/runtime-validation';
 import {
   getNodeAgentBackgroundRequestTimeoutMs,
   type GuardedNodeAgentMutationOptions,
-  nodeAgentRequest,
   NodeAgentHttpError,
+  nodeAgentRequest,
 } from './node-agent';
 import {
   assertSessionRuntimeContractCapability,

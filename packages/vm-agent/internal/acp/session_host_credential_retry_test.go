@@ -41,7 +41,7 @@ func TestCredentialFetchSurvivesSeveralSecondsOfControlPlaneFailure(t *testing.T
 }
 
 func TestCredentialFetchRetriesTimeoutDisconnectAndEmptyResponse(t *testing.T) {
-	for _, kind := range []string{"timeout", "disconnect", "empty", "500", "502", "504"} {
+	for _, kind := range []string{"timeout", "disconnect", "empty", "truncated", "500", "502", "504"} {
 		t.Run(kind, func(t *testing.T) {
 			var calls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -60,6 +60,8 @@ func TestCredentialFetchRetriesTimeoutDisconnectAndEmptyResponse(t *testing.T) {
 					conn.Close()
 				case "empty":
 					return
+				case "truncated":
+					fmt.Fprint(w, `{"apiKey":"unfinished`)
 				default:
 					var status int
 					fmt.Sscan(kind, &status)
