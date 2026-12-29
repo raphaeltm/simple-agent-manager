@@ -81,37 +81,40 @@ async function seedChat(taskStatus: string | null) {
     });
   }
   const token = await signCallbackToken(chat.workspaceId, testEnv, { callbackGeneration: null });
+  async function post(body: Record<string, unknown>) {
+    const response = await app.request(
+      `/api/projects/${chat.projectId}/acp-sessions/${chat.agentSessionId}/activity`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nodeId: chat.nodeId, agentType: 'claude-code', ...body }),
+      },
+      testEnv
+    );
+    expect(response.status).toBe(204);
+  }
 
   return {
     ...chat,
     chatSessionId,
+    /** A report as an agent without restart reports sends it: no `agentRestart`. */
+    plain: (activity: string) => post({ activity }),
     async report(
       activity: string,
       agentRestart: Partial<AgentRestartReport>,
       extra: { promptStartedAt?: number } = {}
     ) {
-      const response = await app.request(
-        `/api/projects/${chat.projectId}/acp-sessions/${chat.agentSessionId}/activity`,
-        {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            activity,
-            ...extra,
-            nodeId: chat.nodeId,
-            agentType: 'claude-code',
-            agentRestart: {
-              startedAt: 1_000,
-              attempt: 1,
-              elapsedMs: 4_000,
-              restored: activity === 'idle',
-              ...agentRestart,
-            },
-          }),
+      await post({
+        activity,
+        ...extra,
+        agentRestart: {
+          startedAt: 1_000,
+          attempt: 1,
+          elapsedMs: 4_000,
+          restored: activity === 'idle',
+          ...agentRestart,
         },
-        testEnv
-      );
-      expect(response.status).toBe(204);
+      });
     },
     async messages() {
       const { messages } = await projectData.getMessages(testEnv, chat.projectId, chatSessionId);
@@ -141,7 +144,37 @@ describe('reports after a restart of the VM agent', () => {
     }
   );
 
+  // Rollout, new agent and an API that does not know restart reports yet: main's schema is this
+  // one without `agentRestart`. Valibot objects drop unknown keys, so that API reads each report
+  // as the plain activity it carries and answers it, and the agent's repeats end.
+  it.each(['tryFailed', 'back', 'backDuringTurn'] as const)(
+    'an API without restart reports reads %s as its plain activity',
+    (name) => {
+      const olderApi = v.omit(AcpSessionActivityReportSchema, ['agentRestart']);
+      const { agentRestart: _dropped, ...plain } = contract[name];
+      expect(v.parse(olderApi, contract[name])).toEqual(plain);
+    }
+  );
+
   beforeEach(() => resetAcpActivityAdmissionForTests());
+
+  // Rollout, older agent and this API: an agent without restart reports sends plain activity,
+  // again and again. That must neither show "Agent restarting" nor continue or announce anything.
+  it('treats plain reports from an older agent as before', async () => {
+    const chat = await seedChat('in_progress');
+    await chat.plain('recovering');
+    expect(await chat.state()).toMatchObject({
+      activity: 'recovering',
+      agentRestartStartedAt: null,
+    });
+    await chat.plain('prompting');
+    await chat.plain('idle');
+    await chat.plain('idle');
+    expect(await chat.state()).toMatchObject({ activity: 'idle', agentRestartStartedAt: null });
+    expect(await chat.events()).toEqual([]);
+    expect(await chat.messages()).toEqual([]);
+    expect(await chat.session()).toMatchObject({ status: 'active' });
+  });
 
   it('continues a cut-off turn once, however often the report is repeated', async () => {
     const chat = await seedChat('in_progress');
