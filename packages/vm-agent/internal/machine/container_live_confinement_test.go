@@ -5,11 +5,13 @@ package machine
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/opencontainers/selinux/go-selinux"
@@ -190,8 +192,34 @@ c.close()
 		p.t.Fatal("broker control did not reach the live authenticated listener")
 	}
 	label, labelErr := selinux.NewContext(lines[0])
-	if labelErr != nil || label["type"] != "container_userns_t" || label["level"] != "s0" || strings.Join(lines[1:], " ") != "200 401 401" {
+	level, levelErr := slotSELinuxLevel(p.ctx, slotContainer(id))
+	// SELinux gives the accepted stream endpoint the connecting workspace's MLS range.
+	// The listening socket's shared level is checked separately through its actual descriptor.
+	if labelErr != nil || levelErr != nil || label["type"] != "container_userns_t" || label["level"] != level || strings.Join(lines[1:], " ") != "200 401 401" {
 		p.t.Fatal("broker did not retain its scoped kernel context and per-slot authorization")
 	}
 	p.t.Logf("%s: own broker request accepted; peer identity and unauthenticated request refused", id)
+}
+
+func assertLiveBrokerListenerContext(t *testing.T, listener net.Listener) {
+	t.Helper()
+	connection, ok := listener.(syscall.Conn)
+	if !ok {
+		t.Fatal("broker listener has no kernel descriptor")
+	}
+	raw, err := connection.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var label string
+	var labelErr error
+	err = raw.Control(func(fd uintptr) {
+		// Follow the pinned descriptor to the sockfs inode, never the bound filesystem path.
+		label, labelErr = selinux.FileLabel("/proc/self/fd/" + strconv.FormatUint(uint64(fd), 10))
+	})
+	context, contextErr := selinux.NewContext(label)
+	if err != nil || labelErr != nil || contextErr != nil || context["type"] != "container_userns_t" || context["level"] != "s0" {
+		t.Fatal("broker listening socket lost its shared paired context")
+	}
+	t.Log("actual broker listener descriptor retains container_userns_t:s0")
 }

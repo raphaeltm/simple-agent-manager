@@ -471,6 +471,15 @@ func liveProofBroker(t *testing.T, ctx context.Context, l launcher, layout Layou
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		defer listener.Close()
+		if l.(containerLauncher).selinux {
+			assertLiveBrokerListenerContext(t, listener)
+		}
+	})
+	if l.(containerLauncher).selinux {
+		assertLiveBrokerListenerContext(t, listener)
+	}
 	brokered := make(chan string, 100)
 	go func() {
 		_ = http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -482,6 +491,5 @@ func liveProofBroker(t *testing.T, ctx context.Context, l launcher, layout Layou
 		}))
 	}()
 
-	t.Cleanup(func() { _ = listener.Close() })
 	return brokered
 }
