@@ -1,9 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -69,6 +71,61 @@ func TestSamToolsInternalAddressMatchesTheSharedContract(t *testing.T) {
 	s, _ := newMcpTestServer(t)
 	if s.agentCapabilities()[contract.Capability] != true {
 		t.Errorf("capability %q is not advertised", contract.Capability)
+	}
+}
+
+// The Worker's own entry goes through the real create-session handler: accepted, registered and
+// stored exactly as sent. Another plain-http host in the same position is refused, with no session.
+func TestCreateAgentSessionTakesTheInternalAddressAndNoOtherPlainHTTPHost(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "sam-tools-internal-address-v1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var contract struct{ EntryURL, StandInToken string }
+	if err := json.Unmarshal(raw, &contract); err != nil {
+		t.Fatal(err)
+	}
+	s, store := newMcpTestServer(t)
+	s.config.PersistenceDBPath = filepath.Join(t.TempDir(), "vm-agent.db")
+	s.workspaces["ws"] = &WorkspaceRuntime{ID: "ws", ProjectID: "project", Status: "running", CallbackToken: "cb"}
+	validator, key := newWorkspaceCreateJWTValidator(t, "node-test")
+	s.jwtValidator = validator
+	create := func(sessionID, url string) *httptest.ResponseRecorder {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{
+			"sessionId": sessionID, "label": "Instant", "chatSessionId": "chat-" + sessionID, "projectId": "project",
+			"mcpServers": []map[string]string{{"url": url, "token": contract.StandInToken, "name": acp.SamMcpServerName}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/workspaces/ws/agent-sessions", bytes.NewReader(body))
+		req.SetPathValue("workspaceId", "ws")
+		req.Header.Set("Authorization", "Bearer "+signWorkspaceCreateNodeToken(t, key, "node-test", "ws"))
+		req.Header.Set("X-SAM-Workspace-Id", "ws")
+		rec := httptest.NewRecorder()
+		s.handleCreateAgentSession(rec, req)
+		return rec
+	}
+
+	if rec := create("refused", "http://other.internal/s/refused/mcp"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("another plain-http host: status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	if _, exists := s.agentSessions.Get("ws", "refused"); exists || len(s.sessionMcpServers["ws:refused"]) != 0 {
+		t.Fatal("a refused address left a session or its servers behind")
+	}
+
+	if rec := create("instant", contract.EntryURL); rec.Code != http.StatusCreated {
+		t.Fatalf("the Worker's entry: status = %d, want 201: %s", rec.Code, rec.Body.String())
+	}
+	stored, err := store.GetSessionMcpServers("ws", "instant")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if registered := s.sessionMcpServers["ws:instant"]; len(registered) != 1 || len(stored) != 1 ||
+		registered[0].URL != contract.EntryURL || registered[0].Token != contract.StandInToken ||
+		stored[0].URL != contract.EntryURL || stored[0].Token != contract.StandInToken {
+		t.Fatalf("registered %#v, stored %#v, want the entry as sent", registered, stored)
 	}
 }
 

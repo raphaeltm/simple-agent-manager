@@ -49,3 +49,28 @@ Discovered during code review of the Instant runtime recovery state machine
 JUDGMENT / MEDIUM call; the reviewer accepted the bounded documented deferral
 because the preferred signal-wiring is unsafe and the complete fix spans a
 non-owned service file.
+
+## Seen live: a requested sleep that had already saved answered 409
+
+staging2, 2026-12-29, while testing PR #3348 (which does not change the sleep path). One attempt:
+
+| Time (UTC)  | What happened                                                                             |
+| ----------- | ----------------------------------------------------------------------------------------- |
+| 03:06:37.7  | Sleep requested                                                                           |
+| 03:06:40.9  | Final save starts                                                                         |
+| 03:06:42.7  | Uploads start; they end at 03:06:43.7                                                     |
+| 03:06:46.44 | `session-snapshot/complete` answers 200 after 2.1 s                                       |
+| 03:06:46.49 | Recovery starts, cause `request_timeout`                                                  |
+| 03:06:46.70 | The sleep request answers 409 `hibernate_timeout`, 9.0 s after it started                 |
+
+The sleep path asks the container with the background limit
+(`session-sleep-snapshot-wait.ts`, `background: true`; default 5 s in `node-agent.ts`). The save took
+slightly longer, so a container that had just finished saving was put into recovery, and its later
+callbacks were refused. The chat then refused messages too
+(`2026-12-29-instant-recovery-refuses-prompts-as-dead-target.md`).
+
+It is not rare there: of seven recoveries logged between 22:00Z and 03:12Z, five had this cause and
+two were ordinary idle sleeps. Other sleep requests in the same logs succeeded in 17 to 106 s.
+
+- [ ] A sleep whose save completes is not answered 409 and starts no recovery, even when the save
+      takes longer than the background limit.
