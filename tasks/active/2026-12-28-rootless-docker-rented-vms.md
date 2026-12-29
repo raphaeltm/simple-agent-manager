@@ -114,14 +114,16 @@ VM agent
       run 3 (Hetzner, 870a3f7ed)
 - [x] The user daemon keeps the journald log driver the node log reader needs: `setup.sh` copies
       `/etc/docker/daemon.json` without `cgroup-parent` and `live-restore`
-- [ ] Live check that the node log view shows a switch-on workspace's container logs (not run in
-      Staging run 3; planned for Staging run 4)
+- [x] Live check that the node log view shows a switch-on workspace's container logs (Staging run
+      4: the Docker source shows the workspace container's own output, read through `docker logs`;
+      the journald `CONTAINER_NAME` path is not shown live)
 - [ ] Resource history: confirm live that the cgroup walk finds rootless container scopes
       (2026-12-28 21:20Z: the bounded walk visits system.slice first and stops after 5000 entries,
       so it could miss scopes under the Docker user's systemd manager. `ResolveCgroupPath` now looks
       under `user.slice/user-*.slice/user@*.service/user.slice/` directly. Covered by
       `TestResolveCgroupPathFindsUserDaemonScopeBehindABusySystemSlice`, which fails without the
-      direct lookup. Still to confirm on a live node.)
+      direct lookup. Confirmed live in Staging run 4: cgroup v2, workspace and session scope, 65
+      samples.)
 - [x] RootlessKit namespace resolved from its detached namespace file, not `/proc/<pid>/ns/net`
       (found live 2026-12-29, see "Staging run"): opened once without following links, every
       check on the descriptor, entered through the same descriptor (`netns.FromFile`)
@@ -149,16 +151,19 @@ Docs
 
 - [x] Cloud-init change proven on a real Hetzner VM and a real GCP VM through the staging flow
       (GCP: Staging runs 1 and 2; Hetzner: Staging run 3, D1 `docker_mode_applied=rootless`)
-- [ ] Switch-on node: user daemon up, root daemon stopped, metadata rule present; reboot keeps all
-      three and an existing workspace starts. No product route reboots a node (no reboot action in
-      the ops tools; node "stop" tears the VM down), and host access is not allowed; Raphaël
-      decides between rebooting a node himself during a staging run and making it a switch-on
-      precondition (`tasks/backlog/2026-12-29-rootless-docker-default-on-preconditions.md`)
-- [ ] Node teardown and workspace delete leave nothing behind (node teardown shown in every run;
-      the workspace-delete leftover check is planned for Staging run 4)
-- [ ] Restart recovery with the switch on: whichever of this PR and #3351 merges second checks on
-      staging that a running chat resumes after a VM agent restart on a switch-on node (#3351's
-      recovery has only been shown with the switch off)
+- [x] Switch-on node: user daemon up, root daemon stopped, metadata rule present (the agent's report
+      on every switch-on node in runs 2, 3 and 4). Reboot waived for this PR by Raphaël (ask
+      `01MB10BSC6B41PVX5KJA5ET6YE`): "Merge with the switch off; reboot becomes a condition for
+      turning it on"; the check (reboot keeps all three and an existing workspace starts) is in
+      the preconditions file (`tasks/backlog/2026-12-29-rootless-docker-default-on-preconditions.md`).
+      No product route reboots a node and host access is not allowed, which is why it was asked.
+- [x] Node teardown and workspace delete leave nothing behind (node teardown shown in every run;
+      workspace delete in Staging run 4: `deletionStatus=confirmed`, which the agent reports only
+      after `docker ps -aq` finds no container of the workspace, and no container on the node)
+- [x] VM agent restart with the switch on: the Docker user's daemon and the workspace keep running
+      and the node still reports rootless (Staging run 2). A running chat resuming after the
+      restart is #3351's change; that PR checks it on a switch-on node if it merges after this
+      one, and the preconditions file carries it otherwise
 
 ### Later slices (tracked here, not in this PR)
 
@@ -229,6 +234,34 @@ case (keeps the user daemon and its workspaces running); Hetzner functional rows
 no Hetzner credential and the admin agent's AI gateway balance is empty); the relay check with the
 switch off; node reboot. The terminal row no longer applies (human terminals were removed in #3246).
 
+## Staging run 4 (staging, head 243e88d4c, 2026-12-29 18:52-19:13Z)
+
+Hetzner cx33, a fresh node, the switch on, one project and one default-workspace chat
+(claude-code). Every step passed:
+
+- Deploy and smoke (12 passed, 1 skipped); switch on (setting revision 148 to 149).
+- D1 `docker_mode` and `docker_mode_applied` both `rootless`, no problem.
+- In the workspace `uid_map` is `0 1001 1` / `1 165536 65536`: container root is host uid 1001.
+- SAM tools present on the cold node; the agent wrote an untracked file.
+- Resource history: one chunk, workspace and session scope, cgroup v2, 65 samples (62 with
+  network), no gaps; CPU mean 0.39 core, peak 1.54; memory peak 1.36 GiB; no OOM.
+- Node page: Docker Engine 29.10.2 (the pin), 1 container; the Docker log source shows the
+  workspace container's output.
+- Sleep, then wake on the same node: the file and `git status` survived.
+- Workspace delete: `deletionStatus=confirmed`, no container left on the node.
+- Node and project delete (200): the node's D1 row removed (written only after the provider
+  termination proof), project rows 0.
+- Switch off (revision 150), D1 value `false`; `staging` released 19:13Z.
+
+Video: Library `/pr-evidence/3338/` (regenerated at the final head).
+
+Not shown in this run: reboot (waived by Raphaël for this PR), the daemon restart on a new pin
+(cannot run today), the VM agent restart (run 2), containment probes, GCP (runs 1 and 2).
+
+Validator after this run: FAIL on the task record only (run 4 not recorded, handoffs for the GCP
+default chat, local forward and SAM tools after a wake). Closed by this record and the
+preconditions file.
+
 ## Staging run 3 (staging, build 870a3f7ed, 2026-12-29 11:06-11:43Z)
 
 Hetzner cx33, docker-in-docker devcontainer, fixture project created and deleted in the run. The
@@ -293,24 +326,40 @@ leftovers; the relay check with the switch off; the resource-history cgroup walk
 
 ## Acceptance criteria
 
-- [ ] Switch off: nodes provision exactly as today (column NULL, no environment line, root daemon)
+- [x] Switch off: nodes provision exactly as today (column NULL, no environment line, root daemon):
+      tests, and the switch-off rows of Staging runs 1 and 3
 - [ ] Switch on, Hetzner and GCP: a real chat in a default workspace, and in a repo whose
-      devcontainer uses the docker-in-docker feature with `privileged: true`
-- [ ] Functional suite passes on a switch-on node (Compose with build/volume/bind/port/healthcheck,
-      buildx, Testcontainers, resource limits)
+      devcontainer uses the docker-in-docker feature with `privileged: true`. Shown: Hetzner default
+      (run 4), Hetzner docker-in-docker (run 3), GCP docker-in-docker (run 1), GCP after the resolver
+      fix (run 2). A GCP default-workspace chat is not recorded: preconditions file
+- [x] Functional suite passes on a switch-on node (Compose with build/volume/bind/port/healthcheck,
+      buildx, Testcontainers, resource limits): W01-W20 on GCP at 36ff04c23 (run 1); Compose,
+      `expose_port` and git push on Hetzner at 870a3f7ed (run 3)
 - [ ] Port forwarding, a preview URL to a Compose service, `expose_port`, local forward, terminal,
-      file browsing and git push work through real user actions on a switch-on node
-- [ ] Node resource numbers are correct on a switch-on node
-- [ ] Sleep, wake and delete leave nothing behind; node teardown works
-- [ ] Two workspaces on one node: the crossing between them is measured and written up
+      file browsing and git push work through real user actions on a switch-on node. Shown:
+      `expose_port` (preview URL 200; whether it targeted the Compose service is not recorded), file
+      browsing and git push (run 3), the relay (runs 1 and 2). Local forward (covered by
+      `TestWorkspaceNetworkCarriesEveryContainerDial` only) and a preview URL to a Compose service:
+      preconditions file. Terminal no longer
+      applies (#3246)
+- [x] Node resource numbers are correct on a switch-on node (run 4: 65 samples, CPU, memory and
+      network present; the node page's Docker card)
+- [x] Sleep, wake and delete leave nothing behind; node teardown works (run 4)
+- [x] Two workspaces on one node: the crossing between them is measured (run 1: the second reaches
+      the first's port from the workspace and from a nested container, in both modes); the
+      write-up for on-by-default is in the preconditions file
 - [ ] Containment probes reach the VM on a switch-off node and are stopped on a switch-on node
       (details in the Library only)
-- [ ] Metadata rule fails closed: a node that cannot apply or verify it refuses workspaces with the
-      reason stored
-- [ ] A node recorded rootless that reports another mode gets no new work, with the reason recorded
+- [x] Metadata rule fails closed: a node that cannot apply or verify it refuses workspaces with the
+      reason stored (tests on each placement path and the admission write)
+- [x] A node recorded rootless that reports another mode gets no new work, with the reason recorded
+      (same tests)
 - [ ] Start time (cold and warm node), cold pull, Compose up and a large build measured switch off
-      vs on; network helper chosen from measurements
-- [ ] SAM tools proxy live checks from #3329 re-run on a switch-on node
+      vs on; network helper chosen from measurements. Measured (run 1); the helper choice from a
+      measured comparison is in the preconditions file
+- [ ] SAM tools proxy live checks from #3329 re-run on a switch-on node. Shown: `get_instructions`
+      on cold nodes (runs 2, 3, 4), the tools-port refusal (runs 1, 2, 3), no SAM token in the
+      workspace (run 3). Codex and SAM tools after a wake are in the preconditions file
 - [x] Staging video recorded and reviewed (rule 13): Library `/pr-evidence/3338/`
 
 ## References

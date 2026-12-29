@@ -62,4 +62,19 @@ uncommitted file.
 - [ ] The node reboot check above passes
 - [ ] Before any in-place agent update on a switch-on node: the daemon restart above shown live
 - [ ] Slice 2 merged: the devcontainer CLI and its host-side hooks run as the Docker user
-- [ ] The workspace-to-workspace crossing on one node measured and written up
+- [ ] The workspace-to-workspace crossing on one node written up (measured in #3338's staging2
+      run: the second workspace reaches the first's port from the workspace and from a nested
+      container, in both modes)
+- [ ] A default-workspace chat on GCP with the switch on (#3338 showed GCP with docker-in-docker
+      and Hetzner with a default workspace)
+- [ ] The owner's local forward used live on a switch-on node (covered by
+      `TestWorkspaceNetworkCarriesEveryContainerDial` only)
+- [ ] A preview URL to a Compose service on a switch-on node (#3338's run did not record which
+      port its preview URL targeted)
+- [ ] SAM tools answer in a chat after sleep and wake, and after suspend and resume, on a
+      switch-on node
+- [ ] A running chat resumes after a VM agent restart on a switch-on node, if #3351 merged
+      before #3338 and did not check it (#3338 showed only that the daemon and workspace keep
+      running)
+- [ ] Container logs through the journald `CONTAINER_NAME` path on a switch-on node (#3338 read
+      them through `docker logs`)
