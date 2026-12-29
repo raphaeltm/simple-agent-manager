@@ -114,6 +114,12 @@ container. Agents can:
 Because of the shared ports, a chat on a Mac can also reach the servers of other chats, and whatever you run at
 `localhost` yourself. Give a database there a password. On Linux each chat has ports of its own.
 
+Each workspace on a Mac has 8 ports between 40000 and 47999 for its chats' SAM tools, and SAM keeps ports 48000
+to 48007. Only SAM can use those ports while the workspace exists; the other ports in that range stay yours. A
+workspace is given ports that one of your programs already listens on only when no others are free. SAM checks its packet filter with user ids 6202
+and 6203 and gives its listeners group id 6204, so do not give an account on the Mac either of those
+user ids, or a group that group id.
+
 Chats get the full speed of the Mac's processor and disk, so while a chat builds an app, your own programs can
 become slower. With older versions of SAM, a chat's build fell far behind when anything else was busy on the Mac,
 such as a simulator. If you added your Mac with a version before `v2026.12.29`, restart the Mac once after SAM's
@@ -153,7 +159,12 @@ start with a copy. So the first build of a new chat compiles only what changed.
 
 ### Docker on a Mac
 
-Docker is off on a Mac until you switch it on. Run this on the Mac:
+Docker is off on a Mac until you turn it on. Open the Mac's page under **Infrastructure**. Under **Your tools**
+it says whether Docker is on. Choose **Turn on Docker**, read what changes, and confirm with your
+[second factor](/docs/guides/two-factor-authentication/), as for an [update](#docker-updates-from-sam). The Mac
+starts with it within about two minutes. Agents cannot turn it on.
+
+You can also do it on the Mac itself, which needs its administrator password and not SAM:
 
 ```bash
 sudo /opt/sam/bin/vm-agent machine docker on
@@ -162,10 +173,10 @@ sudo /opt/sam/bin/vm-agent machine docker on
 SAM then installs a small Linux of its own for containers ([Colima](https://github.com/abiosoft/colima)), which runs
 in the background as a hidden user without administrator rights. You do not need Docker Desktop, and SAM does not
 touch one that you have. The first start takes a few minutes. New chats can use `docker` and `docker compose` from
-then on, and open chats after they have slept.
+then on, and open chats after they sleep and wake up.
 
 - **It takes memory for as long as it is on**. It gets a quarter of the Mac's memory (at least 2 and at most 8 GB) and
-  half of its processors, and at most 60 GB of disk. To choose, add for example `--memory 6 --cpus 4 --disk 100`.
+  half of its processors, and at most 60 GB of disk. To choose, run the command and add for example `--memory 6 --cpus 4 --disk 100`.
   Running the command again changes the ones you name and restarts Docker. The disk can only grow.
 - **With Docker on, your chats on this Mac are no longer kept apart from each other.** A chat can see and stop the
   containers of the others, and read and change their project folders. A container cannot open another chat's home
@@ -178,7 +189,8 @@ then on, and open chats after they have slept.
   the latter. SAM gives each chat a Compose project name for that. What a chat starts under another name (`-p`), or
   without Compose and without its folder, stays until someone deletes it. Images stay for the next chat.
 
-To take Docker off the Mac, with all containers, images and volumes in it:
+**Turn off Docker** on the Mac's page takes Docker off the Mac, with all containers, images and volumes in it. The
+project files of your chats stay. On the Mac itself, this does the same:
 
 ```bash
 sudo /opt/sam/bin/vm-agent machine docker off
@@ -206,8 +218,9 @@ move from a Mac to Linux. The chat then says so, and the agent reads the convers
 The files of a sleeping chat are deleted:
 
 - when you archive or delete the chat;
-- after seven days asleep, when the backup expires too, so commit and push what you want to keep. An admin
-  can [make that shorter](/docs/guides/admin-settings/#peoples-own-machines);
+- after seven days asleep by default (`machines.keepFilesDays`), or sooner if the backup expires first
+  (`sessionSnapshots.keepDays`), so commit and push what you want to keep. An admin
+  can [change both](/docs/guides/admin-settings/#peoples-own-machines);
 - when the disk gets nearly full, by default 80%. SAM then deletes download caches of sleeping chats first, on
   a Mac also simulators and what Xcode built, and after that the files of the chats that slept longest, until
   there is room again. Those chats go on from their backup;
@@ -260,8 +273,9 @@ in that version. Docker that came with your system is never marked, because the 
 a warning, and chats still run there.
 
 SAM can update **Docker on Ubuntu, Debian** and other systems that use `apt`, if you installed it from
-Docker's own packages or from the system's. Choose **Update Docker** on the machine's page. Everything else
-you update on the machine itself, and the page says how.
+Docker's own packages or from the system's. Choose **Update Docker** on the machine's page. On a Mac, the page has
+a button that [turns Docker on or off](#docker-on-a-mac), and SAM keeps that Docker up to date itself. Everything
+else you update on the machine itself, and the page says how.
 
 ### macOS and Xcode: check here, update on the Mac
 
@@ -322,18 +336,24 @@ can only name one of them. Nobody can use the button to run something else. Some
 account needs your second factor too, and one that they add themselves does not work for a day or longer. It does not protect the machine from the
 people who run your SAM installation: they could change that program itself.
 
-If an update fails, its log is on the machine:
+If an update fails on Linux, its log is on the machine:
 
 ```bash
 sudo journalctl -u sam-tool-update -u sam-machine
+```
+
+If turning Docker on or off fails on a Mac, look at the end of the log there:
+
+```bash
+sudo tail -n 60 /opt/sam/state/machine.log
 ```
 
 ### Lock updates with a passkey that the machine checks
 
 You can add a lock on top. An update from SAM then also needs a passkey that is only for this machine, and the
 machine checks it itself. Someone who takes over your SAM account, or who changes data in SAM, cannot start an
-update without it. The lock is off until you add a passkey. It is for Linux machines, the only ones whose tools
-SAM can update.
+update without it. On a Mac, the lock covers turning Docker on and off from the page. The lock is off until you
+add a passkey.
 
 1. Run this on the machine. It shows a code and waits:
 

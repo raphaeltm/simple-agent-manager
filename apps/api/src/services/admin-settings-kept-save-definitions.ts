@@ -13,7 +13,7 @@ export const KEPT_SAVE_SETTINGS: AdminSettingDefinition[] = [
     'chat.keptSavesPerChat',
     DEFAULT_KEPT_SAVES_PER_CHAT,
     'Chat',
-    'Most saves SAM keeps for one chat after failed restores. At the limit a new one is not kept, so the oldest work is never pushed out. Each save can use up to SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES of storage.',
+    'Most saves SAM keeps for one chat after failed restores. At the limit a new one is not kept, so the oldest work is never pushed out. Each save can use up to the sleep save size limit of storage.',
     { min: 1, max: 100 }
   ),
 ];

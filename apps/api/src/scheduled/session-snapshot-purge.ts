@@ -1,5 +1,5 @@
 /**
- * The seven-day session snapshot purge: terminalize the sleeping chat, delete its R2
+ * The session snapshot purge (seven days after sleep by default): terminalize the sleeping chat, delete its R2
  * objects, then remove the D1 metadata. Split out of \`d1-retention.ts\`
  * (\`.claude/rules/18-file-size-limits.md\`).
  */
@@ -55,7 +55,7 @@ function emptySessionSnapshotPurgeStats(
 }
 
 /**
- * Sleeping snapshots the seven-day purge retires: complete ones, and those a bounded
+ * Sleeping snapshots the purge retires: complete ones, and those a bounded
  * sleep fallback slept with (`sleep_fallback_json`, `session-sleep-episode.ts`), so a
  * fallback sleep keeps the same wake window and is cleaned up — R2 bundle included —
  * exactly like any other sleep. Other degraded sleeps receive the same terminal task outcome through the
@@ -144,7 +144,7 @@ export async function runSessionSnapshotPurge(
         .run()) as D1MutationResult;
       if (mutationChanges(claim) === 0) continue;
 
-      // Once the seven-day restore window expires the chat becomes terminal,
+      // Once the restore window expires the chat becomes terminal,
       // preventing a later follow-up from silently starting without its state.
       if (candidate.project_id) {
         if (
@@ -219,7 +219,7 @@ export async function runScheduledSessionSnapshotPurge(
   }
 
   // Expiry is already bounded by SESSION_SNAPSHOT_PURGE_BATCH_SIZE. Run it on
-  // every operational cron tick so a seven-day sleeping session is not retained
+  // every operational cron tick so an expired sleeping session is not retained
   // for up to another daily interval.
   return runSessionSnapshotPurge(env, now);
 }

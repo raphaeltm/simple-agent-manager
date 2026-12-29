@@ -44,6 +44,8 @@ type sleepRoundTrip struct {
 	agentType string
 	repo      string // set by sleep
 	remote    string // set by sleep
+	// idleTimeout is how long a wake's download may go quiet; zero for the default.
+	idleTimeout time.Duration
 }
 
 func forEachSnapshotRuntime(t *testing.T, config map[string]any, run func(t *testing.T, trip *sleepRoundTrip)) {
@@ -148,21 +150,25 @@ func (trip *sleepRoundTrip) wake() string {
 // restoreHome restores into the current HOME.
 func (trip *sleepRoundTrip) restoreHome() {
 	trip.t.Helper()
+	if err := trip.tryRestoreHome(); err != nil {
+		trip.t.Fatalf("restore failed: %v", err)
+	}
+}
+
+func (trip *sleepRoundTrip) tryRestoreHome() error {
+	trip.t.Helper()
 	snapshotAttachmentsDir = filepath.Join(trip.t.TempDir(), "private")
 	ctx := context.Background()
 	restore, err := trip.server.fetchSnapshotRestore(ctx, "ws-1", "chat-1", "token")
 	if err != nil {
 		trip.t.Fatal(err)
 	}
-	limits := snapshotRestoreHomeLimits(restore, choosePositiveInt64(restore.Config.TotalBudgetBytes, defaultSnapshotTotalBudgetBytes))
+	limits := snapshotRestoreHomeLimits(restore, snapshotRestoreTotalBudget(restore))
+	idleTimeout := cmp.Or(trip.idleTimeout, defaultSnapshotTransferIdleTimeout)
 	if trip.container {
-		err = trip.server.downloadAndExtractContainerHome(ctx, &containerSnapshotTarget{}, restore.Download.Home, "token", defaultSnapshotTransferIdleTimeout, limits)
-	} else {
-		err = trip.server.downloadAndExtractSessionStateTar(ctx, restore.Download.Home, "token", defaultSnapshotTransferIdleTimeout, limits)
+		return trip.server.downloadAndExtractContainerHome(ctx, &containerSnapshotTarget{}, restore.Download.Home, "token", idleTimeout, limits)
 	}
-	if err != nil {
-		trip.t.Fatalf("restore failed: %v", err)
-	}
+	return trip.server.downloadAndExtractSessionStateTar(ctx, restore.Download.Home, "token", idleTimeout, limits)
 }
 
 func compressedSnapshotConfig(totalBudget, uncompressed int64) map[string]any {

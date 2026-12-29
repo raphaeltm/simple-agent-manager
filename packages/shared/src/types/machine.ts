@@ -23,7 +23,7 @@ export interface Machine {
   tools: MachineTool[] | null;
   /** The last update of one of them that was asked for. */
   toolUpdate: MachineToolUpdate | null;
-  /** Null where nothing can be locked: the machine updates no tool, or is of an earlier release. */
+  /** Null where nothing can be locked: SAM changes no tool there, or the machine is of an earlier release. */
   lock: MachineLock | null;
   /**
    * `machine lock` runs on the machine and waits for a passkey. The SHA-256 of the id of this set-up:
@@ -36,6 +36,14 @@ export interface Machine {
 export const UPDATABLE_MACHINE_TOOLS = ['docker'] as const;
 export type UpdatableMachineTool = (typeof UPDATABLE_MACHINE_TOOLS)[number];
 
+/** All that a machine can be asked to do: update a tool, or switch the Docker of a Mac. */
+export const MACHINE_TOOL_ACTIONS = [
+  ...UPDATABLE_MACHINE_TOOLS,
+  'docker-on',
+  'docker-off',
+] as const;
+export type MachineToolAction = (typeof MACHINE_TOOL_ACTIONS)[number];
+
 export interface MachineTool {
   id: string;
   version: string;
@@ -44,6 +52,8 @@ export interface MachineTool {
   /** Its makers no longer look after this version. Chats run on the machine all the same. */
   old: boolean;
   canUpdate: boolean;
+  /** Docker of a Mac, which SAM installs and its owner switches. Absent for what they installed. */
+  switch?: 'on' | 'off';
   /** Apple discovery only; absent on older reports. No credential or installation capability. */
   checkStatus?: 'unknown' | 'current' | 'available' | 'failed';
   fileVault?: 'on' | 'off' | 'unknown';
@@ -68,6 +78,7 @@ export type MachineToolUpdateStatus =
 
 export interface MachineToolUpdate {
   id: string;
+  /** What was asked for (`MachineToolAction`). */
   tool: string;
   status: MachineToolUpdateStatus;
   fromVersion: string | null;
@@ -81,7 +92,7 @@ export interface MachineToolUpdate {
 }
 
 export interface RequestMachineToolUpdate {
-  tool: UpdatableMachineTool;
+  tool: MachineToolAction;
   /** For a machine with a lock. */
   signature?: MachineSignature;
 }

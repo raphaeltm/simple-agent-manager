@@ -17,7 +17,7 @@ var errSnapshotBundleTooBig = errors.New("snapshot WIP artifact exceeds remainin
 // reports are the ones it packs, so one rebuild is normally enough.
 const snapshotWIPFitAttempts = 4
 
-// snapshotWIPSmallFileShare is the part of the budget (1/256, so 1 MiB of 256 MiB) below which a new
+// snapshotWIPSmallFileShare is the part of the budget (1/256, so 4 MiB of 1 GiB) below which a new
 // file is not given up to make room for the conversation: it is more likely written than downloaded,
 // and leaving out many of them would gain little.
 const snapshotWIPSmallFileShare = 256

@@ -43,7 +43,7 @@ export function prepareWebhookClaim(env: Env, token: McpTokenData) {
       headerName: 'Authorization',
       method: 'POST',
       instructions:
-        'Redeem from this workspace/session with a shell HTTP POST piped directly to a secret store command accepting stdin. If SAM_MCP_URL is set (SAM tools reach SAM through a local address that adds the credential), POST to $SAM_MCP_URL/webhook-claims/<claim id> with no Authorization header; otherwise POST to claimUrl with Authorization: Bearer $SAM_MCP_TOKEN. Never read the response with a model-visible fetch tool, print it, enable shell tracing, or automatically retry. Use pipefail and verify both commands succeeded. The claim expires and can be consumed only once; after a failed/unknown transfer create a fresh trigger or rotate through the UI/REST API.',
+        'Redeem from this workspace/session with a shell HTTP POST piped directly to a secret store command accepting stdin. If SAM_MCP_URL is set (SAM tools reach SAM through a local address that adds the credential), POST to $SAM_MCP_URL/webhook-claims/<claim id>, with Authorization: Bearer $SAM_MCP_LOCAL_TOKEN when SAM_MCP_LOCAL_TOKEN is set (a value only that local address accepts, not a SAM credential) and no Authorization header otherwise; otherwise POST to claimUrl with Authorization: Bearer $SAM_MCP_TOKEN. Pass any header value through curl --config from stdin or a process substitution, never as a command-line argument. Never read the response with a model-visible fetch tool, print it, enable shell tracing, or automatically retry. Use pipefail and verify both commands succeeded. The claim expires and can be consumed only once; after a failed/unknown transfer create a fresh trigger or rotate through the UI/REST API.',
     },
   };
 }

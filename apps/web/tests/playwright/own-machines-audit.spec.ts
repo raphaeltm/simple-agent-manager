@@ -668,10 +668,94 @@ for (const viewport of [
     });
 
     for (const theme of ['dark', 'light'] as const) {
+      // Four tests: all pictures of one theme in one test take longer than the time limit in CI.
+      const docker = (state: string, more: Record<string, unknown> = {}) =>
+        machine({
+          os: 'darwin',
+          name: LONG_NAME,
+          ...unlocked,
+          tools: [
+            {
+              id: 'docker',
+              version: 'unknown',
+              latest: null,
+              old: false,
+              canUpdate: false,
+              switch: state,
+            },
+          ],
+          ...more,
+        });
+      const began = toolUpdate({ tool: 'docker-on', status: 'running', fromVersion: null });
+      const dockerNodes = () => [ownNode({ name: LONG_NAME, os: 'darwin' })];
+
+      test(`the Docker of a Mac: off, and what on means (${theme})`, async ({ page }) => {
+        await seedTheme(page, theme);
+        await setup(page, { nodes: dockerNodes(), machines: [docker('off')] });
+        await page.goto('/nodes/node-own');
+        const turnOn = page.getByRole('button', { name: 'Turn on Docker' });
+        await expect(turnOn).toBeVisible();
+        await expectTheme(page, theme);
+        await check(page, `docker-off-${theme}`);
+        await turnOn.click();
+        await expect(page.getByText(/less separate from each other/)).toBeVisible();
+        await check(page, `docker-explained-${theme}`);
+      });
+
+      test(`the Docker of a Mac: turning on, then on (${theme})`, async ({ page }) => {
+        await seedTheme(page, theme);
+        const server = await setup(page, {
+          nodes: dockerNodes(),
+          machines: [docker('off', { toolUpdate: began })],
+        });
+        await page.goto('/nodes/node-own');
+        await expect(page.getByRole('button', { name: 'Turning on…' })).toBeDisabled();
+        await expectTheme(page, theme);
+        await check(page, `docker-turning-on-${theme}`);
+        server.machines = [docker('on', { toolUpdate: { ...began, status: 'succeeded' } })];
+        await expect(page.getByText(/^Docker is on\./)).toBeVisible({ timeout: 10_000 });
+      });
+
+      test(`the Docker of a Mac: on, and what off means (${theme})`, async ({ page }) => {
+        await seedTheme(page, theme);
+        const done = { ...began, status: 'succeeded' };
+        await setup(page, {
+          nodes: dockerNodes(),
+          machines: [docker('on', { toolUpdate: done })],
+        });
+        await page.goto('/nodes/node-own');
+        await expect(page.getByText(/^Docker is on\./)).toBeVisible();
+        await expectTheme(page, theme);
+        await page.getByText(/Change its size/).click();
+        await expect(page.getByText(/--memory 6 --cpus 4/)).toBeVisible();
+        await check(page, `docker-on-${theme}`);
+        await page.getByRole('button', { name: 'Turn off Docker' }).click();
+        await expect(page.getByRole('dialog').getByText(/deletes all containers/)).toBeVisible();
+        await check(page, `docker-off-explained-${theme}`);
+      });
+
+      test(`the Docker of a Mac: it did not start, and no second factor (${theme})`, async ({
+        page,
+      }) => {
+        await seedTheme(page, theme);
+        const refused = { ...began, status: 'failed', problem: 'not_started' };
+        await setup(page, {
+          nodes: dockerNodes(),
+          machines: [docker('off', { toolUpdate: refused })],
+          toolUpdates: { enabled: true, secondFactor: false, waitHours: 24, waitUntil: null },
+        });
+        await page.goto('/nodes/node-own');
+        await expect(page.getByText(/Docker did not start on the Mac/)).toBeVisible();
+        await expect(page.getByRole('link', { name: 'Set it up' })).toBeVisible();
+        await expectTheme(page, theme);
+        await check(page, `docker-refused-${theme}`);
+      });
+
       test(`Mac updates: versions, owner steps and unknown states (${theme})`, async ({ page }) => {
         const logStreams: string[] = [];
         page.on('websocket', (socket) => {
-          if (new URL(socket.url()).pathname.endsWith('/logs/stream')) logStreams.push(socket.url());
+          if (new URL(socket.url()).pathname.endsWith('/logs/stream'))
+            logStreams.push(socket.url());
         });
         await seedTheme(page, theme);
         const server = await setup(page, {

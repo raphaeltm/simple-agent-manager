@@ -24,6 +24,7 @@ import {
 } from '../../../src/routes/mcp/instruction-tools';
 import { handleUpdateTaskStatus } from '../../../src/routes/mcp/task-tools';
 import type { McpTokenData } from '../../../src/services/mcp-token';
+import { createAdminSettingsEnv } from '../../helpers/admin-settings-env';
 
 const task = {
   id: 'task-1',
@@ -156,7 +157,9 @@ describe('MCP instruction context handlers', () => {
     [undefined, false],
   ])('explains sleep to a session in workspace %s: %s', async (workspaceId, told) => {
     mocks.selectRows = [[task], [project]];
+    // The sleep limits are admin settings, so this case needs a settings table it can read.
     const env = Object.assign(makeEnv(), {
+      DATABASE: createAdminSettingsEnv().env.DATABASE,
       SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: String(100 * 1024 * 1024),
       SESSION_SNAPSHOT_TTL_DAYS: '3',
     });

@@ -203,6 +203,7 @@ func (m *slotManager) giveBack(slot *Slot) error {
 	if err := m.layout.moveSlotDir(slot.WorkspaceID, slot.Continues); err != nil {
 		return err
 	}
+	m.handOverSamToolsPorts(slot.WorkspaceID, slot.Continues)
 	// The chat worked on them until now.
 	return m.change(slot.Continues, func(s *Slot) { s.KeptAt, s.KeptBytes = time.Now().UTC(), 0 })
 }

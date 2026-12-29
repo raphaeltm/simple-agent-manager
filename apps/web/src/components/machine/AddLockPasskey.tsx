@@ -143,7 +143,7 @@ export function AddLockPasskey({
           <div aria-live="polite">
             {done && (
               <Alert variant="success" role={null} className="mt-4">
-                Done. “{made.name}” can now approve updates of your tools on this machine.
+                Done. “{made.name}” can now approve changes of your tools on this machine.
               </Alert>
             )}
             {sent && !done && !late && (

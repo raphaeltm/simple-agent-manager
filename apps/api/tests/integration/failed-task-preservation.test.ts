@@ -253,6 +253,8 @@ describe('failed-task work preservation vertical slice', () => {
       schema.sessionSnapshots,
       schema.computeUsage,
       schema.projectDataSessionLocations,
+      // The retention a save is stamped with is an admin setting, read from this table.
+      schema.platformSettings,
     ]);
     sqlite.exec(
       'CREATE UNIQUE INDEX idx_session_snapshots_chat_session_id ON session_snapshots(chat_session_id)'
