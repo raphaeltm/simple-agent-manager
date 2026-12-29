@@ -3,6 +3,16 @@
  */
 
 export const WORKSPACE_TOOLS = [
+  {
+    name: 'list_dispatch_accounts',
+    description:
+      "List the launching user's own agent accounts and visible profiles for dispatch. Returns opaque account ids, name, agent type/provider, kind, active status, recorded usage windows and profile attachments. Never returns tokens or credential references. Pass an account id as dispatch_task.agentConfigurationId.",
+    inputSchema: {
+      type: 'object' as const,
+      properties: { agentType: { type: 'string', description: 'Optional agent type filter.' } },
+      additionalProperties: false,
+    },
+  },
   // ─── Workspace tools (unified from workspace-mcp) ──────────────────────
   {
     name: 'get_workspace_info',

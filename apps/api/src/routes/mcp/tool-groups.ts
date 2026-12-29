@@ -240,7 +240,8 @@ export const MCP_TOOL_GROUPS: readonly McpToolGroup[] = [
       search: { tool: 'search_tasks', summary: 'keyword search over title and description' },
       get: {
         tool: 'get_task_details',
-        summary: 'one task: description, output summary, branch, PR URL, evidence and sessionId',
+        summary:
+          'one task: description, output, PR, evidence, sessionId and resolved/started run settings with owner-only account names',
       },
       output: {
         tool: 'get_peer_agent_output',
@@ -311,6 +312,11 @@ export const MCP_TOOL_GROUPS: readonly McpToolGroup[] = [
         tool: 'get_credential_limits',
         summary:
           'remaining provider usage windows; check before heavy dispatches and wait past resetsAt when critical',
+      },
+      accounts: {
+        tool: 'list_dispatch_accounts',
+        summary:
+          "launching user's selectable agent accounts, profiles, attachments and recorded usage; no secrets",
       },
       setup_guide: {
         tool: 'get_repo_setup_guide',
