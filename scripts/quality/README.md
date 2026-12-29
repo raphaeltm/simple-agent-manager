@@ -183,12 +183,25 @@ Other overrides, all with code defaults: `SONARCLOUD_APP_ID`, `SONARCLOUD_APP_SL
 - SonarCloud's last analysis of `main` is 2026-12-15.
 - Open ready PRs at the time: 6 success, 5 no result, 0 failure.
 
-Both switches ship as `report` (project policy f9ae7f88). Blocking on failure would have stopped
-14 of the last 100 merges, every one an instance of the incident class (a red result merged).
-Whether those findings were real was not measured, so how many such blocks would end in a code
-change rather than a "finding incorrect" exception is unknown. Blocking on a missing result would stop about a quarter of pushes until a "never ran"
-exception. Both are the owner's call (idea 01MB12PSTTZ6ZQ5RFVAN1V8SGY). Before blocking on a missing result, note the job has no repository
-guard: a fork without SonarCloud would see every ready PR as missing.
+`SONARCLOUD_GATE_ON_FAILURE` is `block`; `SONARCLOUD_GATE_ON_MISSING` is `report`
+(`sonarcloud-shipped-mode.test.ts` pins both and drives the gate with them). The gate first
+shipped with both on `report` (project policy f9ae7f88). Blocking on failure would have stopped
+14 of the last 100 merges, every one an instance of the incident class (a red result merged);
+each such PR now needs a fix or an accepted "finding incorrect" exception. Blocking on a missing
+result would stop about a quarter of pushes until a "never ran" exception, so it stays a warning
+(idea 01MB12PSTTZ6ZQ5RFVAN1V8SGY). Before blocking on a missing result, note the job has no
+repository guard: a fork without SonarCloud would see every ready PR as missing.
+
+**A PR whose CI has no `SonarCloud on PR head` job.** The job runs from the workflow in the PR's
+merge ref (`refs/pull/N/merge`), which GitHub rebuilds on a push to the PR or its base but not on
+a body edit or a re-run. A PR whose merge ref predates the job (#3383, 2026-12-29T18:57Z) runs the
+old workflow: its required check passes without the job, so the gate never sees it. Such a PR
+needs the job before merge: update the branch or push, which rebuilds the merge ref and runs the
+job; or, when a push would cost more than it gives, run the job's script on the head with the
+switches above and quote its verdict in a PR comment:
+`SONARCLOUD_HEAD_SHA=<head> SONARCLOUD_PR_NUMBER=<n> GITHUB_REPOSITORY=<owner/repo>
+SONARCLOUD_GATE_ON_FAILURE=block SONARCLOUD_GATE_ON_MISSING=report pnpm quality:sonarcloud-head`
+(a GitHub token in `GITHUB_TOKEN`; #3380 is an example).
 
 Limits. The job runs on `pull_request` with the PR's own code, so a PR can edit this script, its
 switches or the project key; review catches that, as for every CI job. A pass is read once: a later

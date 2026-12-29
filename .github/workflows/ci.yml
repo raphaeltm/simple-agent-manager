@@ -268,9 +268,11 @@ jobs:
               - 'turbo.json'
               - 'apps/*/package.json'
               - 'packages/*/package.json'
-              - 'packages/vm-agent/Makefile'
-              # scripts/selfhost/vm-agent-artifacts.test.ts pins the Go build image to its go directive.
-              - 'packages/vm-agent/go.mod'
+              # The whole agent tree: deploy-reusable-workflow.test.ts greps every .go file for
+              # go:embed and the installer tests read the embedded scripts. Listing only the
+              # Makefile and go.mod let #3338 add an embed with this suite skipped (2026-12-29).
+              # It also covers vm-agent-artifacts.test.ts pinning the Go build image to go.mod.
+              - 'packages/vm-agent/**'
               - 'packages/cli/Makefile'
               - 'apps/installer/scripts/**'
               - 'apps/www/scripts/build-tracker.ts'
@@ -1293,10 +1295,12 @@ jobs:
           SONARCLOUD_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SONARCLOUD_PR_NUMBER: ${{ github.event.pull_request.number }}
           SONARCLOUD_PR_CREATED_AT: ${{ github.event.pull_request.created_at }}
-          # `block` fails the merge gate; `report` only warns. Report-only until the
-          # owner decides on the measured noise (project policy f9ae7f88; tracked in idea
-          # 01MB12PSTTZ6ZQ5RFVAN1V8SGY; numbers in scripts/quality/README.md).
-          SONARCLOUD_GATE_ON_FAILURE: report
+          # `block` fails the merge gate; `report` only warns. A red result blocks unless
+          # an exception is accepted: every block in the measured last 100 merges was the
+          # incident itself (a red result merged). A missing result only warns: SonarCloud
+          # skips about a quarter of pushes (numbers in scripts/quality/README.md; idea
+          # 01MB12PSTTZ6ZQ5RFVAN1V8SGY). sonarcloud-shipped-mode.test.ts pins both.
+          SONARCLOUD_GATE_ON_FAILURE: block
           SONARCLOUD_GATE_ON_MISSING: report
 
   # The merge gate. Ruleset "Main" requires exactly one check, named
