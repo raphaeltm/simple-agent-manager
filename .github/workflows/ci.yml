@@ -1263,7 +1263,7 @@ jobs:
           cache: 'pnpm'
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Require SonarCloud to pass on the head commit
         run: pnpm quality:sonarcloud-head
