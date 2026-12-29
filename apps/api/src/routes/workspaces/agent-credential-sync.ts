@@ -28,6 +28,7 @@ import { getCredentialEncryptionKey } from '../../lib/secrets';
 import { errors } from '../../middleware/error';
 import { AgentCredentialSyncSchema } from '../../schemas';
 import { decrypt, encrypt } from '../../services/encryption';
+import { NODE_STATUS_ACCEPTS_CALLBACKS_SQL } from '../../services/node-callback-auth';
 import {
   type CodexAuthIdentity,
   loadRunAgentCredential,
@@ -280,7 +281,8 @@ agentCredentialSyncRoutes.post('/:id/agent-credential-sync', async (c) => {
              AND w.chat_session_id IS ?
              AND w.node_id IS ?
              AND w.status = ?
-             AND n.status = ?
+             AND w.callback_generation IS ?
+             AND n.status ${NODE_STATUS_ACCEPTS_CALLBACKS_SQL}
         )`,
       binds: [
         workspace.workspaceId,
@@ -289,7 +291,7 @@ agentCredentialSyncRoutes.post('/:id/agent-credential-sync', async (c) => {
         workspace.chatSessionId,
         workspace.nodeId,
         workspace.status,
-        workspace.nodeStatus,
+        workspace.callbackGeneration,
       ],
     },
   });

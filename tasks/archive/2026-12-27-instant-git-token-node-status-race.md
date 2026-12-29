@@ -38,16 +38,23 @@ Code: `apps/api/src/routes/workspaces/runtime-git-token.ts`,
 
 ## Fix
 
-`sameWorkspaceCallbackIdentity` compared the node's status, which is not part of a runtime's identity:
-a replaced runtime has another node or another `callback_generation`, and every caller already refuses
-an ended node before it compares. The comparison no longer reads it.
+`sameWorkspaceCallbackIdentity` required the node's status not to have moved at all. A replaced runtime
+has another node or another `callback_generation`, so a status that moved says nothing about that. The
+comparison now accepts a node whose status moved, unless it moved to one that has ended or the node row
+is gone. Local review found that two paths had relied on the old comparison to notice an ended node:
+the last read before an agent key is returned (`assertProviderLimitCredentialPin`) and the token made
+for a hibernate request (`mintWorkspaceCallbackTokenForNodeDelivery`). Both have tests now.
 
-`transitionWorkspaceFromCallback` had the same fault in its SQL: the workspace's own ready report was
-answered 410 when the node became ready between its read and its write. It now requires a node that has
-not ended, instead of one whose status has not moved.
+Four final writes had the same fault in SQL and now use the same rule
+(`NODE_STATUS_ACCEPTS_CALLBACKS_SQL`): the workspace's ready and provisioning-failed reports
+(`transitionWorkspaceFromCallback`), a task status report (`setTaskStatus`), a refreshed agent login
+(`agent-credential-sync.ts`, which now also checks `callback_generation`) and an approved account for a
+task that waits on a provider limit (`scopedPinPredicate`).
 
-The publish callbacks (`routes/projects/_callback-auth.ts`) compare the node's status too. They run
-only from a working agent, long after the node became ready, so they are left as they are.
+Left as they are, because they have their own identity type and refuse, never leak: the publish callbacks
+(`routes/projects/_callback-auth.ts`) and the eviction report
+(`routes/projects/workspace-eviction-callback.ts`). Both come from a workspace that has been working for
+a while, so the first ready call cannot land inside them. A later status change still can.
 
 ## Decisions
 
@@ -68,3 +75,5 @@ only from a working agent, long after the node became ready, so they are left as
       credentials" error instead of trying an anonymous clone after a 410. Decided above.
 - [x] A regression test covers the clone credentials for an Artifacts remote. The live Instant clone of
       an Artifacts project is in the pull request.
+- [ ] Staging logs confirm that this race caused the two Artifacts clone failures, or name the other cause.
+      Not met: no log from those starts names the race. The 410 and the timing fit it.

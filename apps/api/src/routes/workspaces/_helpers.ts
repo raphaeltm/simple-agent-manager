@@ -11,7 +11,7 @@ import { errors } from '../../middleware/error';
 import { signCurrentWorkspaceCallbackToken, verifyCallbackToken } from '../../services/jwt';
 import { createWorkspaceOnNode } from '../../services/node-agent';
 import {
-  NODE_CALLBACK_TERMINAL_STATUSES,
+  NODE_STATUS_ACCEPTS_CALLBACKS_SQL,
   nodeStatusTerminatesCallbacks,
 } from '../../services/node-callback-auth';
 import {
@@ -167,7 +167,7 @@ export async function transitionWorkspaceFromCallback(
         AND EXISTS (
           SELECT 1 FROM nodes
            WHERE nodes.id = workspaces.node_id
-             AND nodes.status NOT IN (${NODE_CALLBACK_TERMINAL_STATUSES.map(() => '?').join(', ')})
+             AND nodes.status ${NODE_STATUS_ACCEPTS_CALLBACKS_SQL}
         )`
   )
     .bind(
@@ -178,8 +178,7 @@ export async function transitionWorkspaceFromCallback(
       expected.chatSessionId,
       expected.nodeId,
       expected.status,
-      expected.callbackGeneration,
-      ...NODE_CALLBACK_TERMINAL_STATUSES
+      expected.callbackGeneration
     )
     .run();
   if ((result.meta.changes ?? 0) !== 1) {

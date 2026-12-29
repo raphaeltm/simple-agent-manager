@@ -9,6 +9,7 @@
  * host, which is also where each test makes the concurrent write land.
  */
 import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/d1';
 import { Hono } from 'hono';
 import { exportPKCS8, exportSPKI, generateKeyPair } from 'jose';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -17,6 +18,7 @@ import * as schema from '../../src/db/schema';
 import type { Env } from '../../src/env';
 import { AppError } from '../../src/middleware/error';
 import { nodeLifecycleRoutes } from '../../src/routes/node-lifecycle';
+import { requireProjectTaskById, setTaskStatus } from '../../src/routes/tasks/_helpers';
 import {
   assertWorkspaceCallbackResourceById,
   transitionWorkspaceFromCallback,
@@ -174,6 +176,50 @@ describe('a node that becomes ready while its workspace asks for Git credentials
     expect(response.status).toBe(410);
     expect(await response.text()).not.toContain('clone-credential');
     expect(mintedTokens).toBe(0);
+  });
+});
+
+describe('a token that is already made', () => {
+  it.each([
+    ['the node is stopping', `UPDATE nodes SET status = 'stopping'`],
+    ['the node is gone', `DELETE FROM nodes`],
+  ])('is not handed over when %s', async (_change, sql) => {
+    whileGitHostMintsToken = async () => {
+      sqlite.exec(sql);
+    };
+
+    const response = await askForGitToken();
+
+    expect(mintedTokens).toBe(1);
+    expect(response.status).toBe(410);
+    expect(await response.text()).not.toContain('clone-credential');
+  });
+});
+
+describe('a node that becomes ready while its workspace reports a task status', () => {
+  const reportTaskStatus = async (change: () => Promise<void> | void) => {
+    sqlite.exec(`INSERT INTO tasks (id, project_id, user_id, workspace_id, title, status)
+      VALUES ('task-1', 'project-1', 'user-1', '${WORKSPACE}', 'Task', 'in_progress')`);
+    const db = drizzle(env.DATABASE, { schema });
+    const task = await requireProjectTaskById(db, 'project-1', 'task-1');
+    const expected = await assertWorkspaceCallbackResourceById(env, WORKSPACE, 'task_status');
+    await change();
+    return setTaskStatus(db, task, 'failed', 'workspace_callback', WORKSPACE, {
+      callbackFence: { env, expected },
+    });
+  };
+  const taskStatus = () => sqlite.prepare('SELECT status FROM tasks').pluck().get();
+
+  it('does not lose the report', async () => {
+    await reportTaskStatus(reportNodeReady);
+    expect(taskStatus()).toBe('failed');
+  });
+
+  it('refuses the report when the node ended', async () => {
+    await expect(
+      reportTaskStatus(() => void sqlite.exec(`UPDATE nodes SET status = 'stopping'`))
+    ).rejects.toMatchObject({ statusCode: 410 });
+    expect(taskStatus()).toBe('in_progress');
   });
 });
 
