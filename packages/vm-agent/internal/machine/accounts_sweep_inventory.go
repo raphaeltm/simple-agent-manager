@@ -3,9 +3,9 @@ package machine
 // A chat can also leave files in a folder that someone else opened to everybody anywhere on the Mac,
 // not only in the places every Mac has. So the walk of a release also goes through every folder open
 // to everybody on the Mac's own disk that it does not walk anyway. They are listed by a walk of the
-// whole disk (the inventory), at the lowest priority, which a release waits for when the last list
-// began before its chat started: a folder the chat could have used is then on it. One list serves
-// every release waiting at the time. Only the Mac's data volume is walked, never another disk, a
+// whole disk (the inventory), at the lowest priority, which began after the release asked, once the
+// chat's user had ended: a folder the chat could have used is then on it. One list serves every
+// release waiting at the time. Only the Mac's data volume is walked, never another disk, a
 // network share or a backup.
 
 import (
@@ -18,8 +18,9 @@ import (
 )
 
 const (
-	// inventoryTimeout bounds one list. The test Mac's whole data volume (873,161 entries) took 34 s.
-	inventoryTimeout = 30 * time.Minute
+	// inventoryTimeout bounds one list. The test Mac's whole data volume (873,161 entries) took 34 s;
+	// 50M entries at that rate take about 32 min, and twice that cold.
+	inventoryTimeout = 2 * time.Hour
 	// inventoryRetryPause is how long after a list that failed the next one may begin.
 	inventoryRetryPause = 10 * time.Minute
 )

@@ -433,9 +433,8 @@ var inChatsTemp = func(path string) bool {
 	return unix.Lstat(filepath.Join("/private/var/folders", parts[0], parts[1]), &st) == nil && isChatID(st.Uid)
 }
 
-// sweepShared is how the shared folders of the check of what a user left are walked before a new
-// chat has a number, and in the clear of each release: once, without the checks of the folders, which
-// the full walk of a release does.
+// sweepShared walks the shared folders for what a user left before a new chat has its number: once,
+// without the checks of the folders, which the full walk of a release does.
 func sweepShared(ctx context.Context, uid int) error {
 	walk := newSweepWalk(sweepUsers{uint32(uid): true})
 	walk.skip, walk.protected, walk.onlyUnlink = skippedBySweep(), protectedFromSweep, true
