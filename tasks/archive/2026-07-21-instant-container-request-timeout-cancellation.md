@@ -66,7 +66,7 @@ restarted by that timeout. A rented machine has always behaved this way.
       error in bounded time.
 - [x] The limit for creating a workspace is unchanged.
 - [x] The "Known limitation" comment in `node-agent.ts` is gone.
-- [ ] Shown on staging with a real container.
+- [x] Shown on staging with a real container (see the pull request).
 
 Tests: "a request that takes longer than SAM waits" in
 `apps/api/tests/integration/instant-idle-sleep-wake.test.ts`, and "a request whose caller stopped
