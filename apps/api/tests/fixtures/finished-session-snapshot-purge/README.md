@@ -4,7 +4,7 @@
 `scheduled/finished-session-snapshot-purge.ts` and `scheduled/session-snapshot-purge-objects.ts`.
 It models one completed generation, one successor, one purge, one competing wake/capture/keep
 operation, and one Worker crash/restart. Unfinished capture generations are outside admission.
-The `safe` predicate abstracts the SQL lifecycle, expiry and workspace/task guards; SQL tests
+The `safe` predicate abstracts the SQL lifecycle, expiry, queued deadlines and workspace/task guards; SQL tests
 independently exercise those fields. This is a bounded protocol check, not formal verification
 of the implementation or arbitrary clients.
 

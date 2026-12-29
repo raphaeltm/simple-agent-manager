@@ -35,7 +35,7 @@ actions. The finished path checks the same snapshot and workspace bindings used 
 `loadRecoveryContext`, `claimSessionSnapshotRecovery` and Instant's
 `loadRuntimeRecoveryContext` / `persistRuntimeRecovering`, with stricter terminal evidence:
 
-- `sleeping_at` absent; sleep state absent or terminal_failed; recovery state absent, failed
+- `sleeping_at` and `sleep_after` absent; sleep state absent or terminal_failed; recovery state absent, failed
   or restored; every unknown or contradictory marker is kept.
 - A stopped/failed chat summary, or a deleted project; any present nonterminal summary vetoes.
 - No non-deleted workspace via the chat binding, source, recovery or summary workspace.
@@ -133,12 +133,43 @@ verify the eligible expired awake-save backlog reaches zero, the 94 held excepti
 protected until reconciled, and no chat wake fails with a missing save. Record in the PR;
 never run Deploy Production.
 
-Local validation: 553 scheduled tests passed across 38 files (64 focused SQL regressions);
-root lint, typecheck and build passed. Seven independent guard mutations failed their own
-assertions. Three model negative controls failed as intended: final safety, atomic ownership,
+Local validation: 568 scheduled tests passed across 38 files (79 focused SQL regressions);
+root lint, API typecheck and build passed. Seven original guard mutations and two added
+terminal-admission/deadline mutations failed their targeted assertions. Three model negative controls failed as intended: final safety, atomic ownership,
 and fairness. Independent Cloudflare, test, docs and constitution reviews passed; completion
 review passed locally, with live staging evidence still pending. Archive location records
 implementation, not a claim that staging or release verification has completed.
 
 Deleting expired metadata also removes its old commit/branch hints for future archived-chat
 forks; task/workspace branch fallbacks remain. Existing sleeping expiry has the same effect.
+
+## Follow-up safety review and first staging attempt
+
+The terminal-failure consumer audit found `sleep_after` also owns durable blocked-stop
+reconciliation in `session-sleep-fallback-state.ts`; it must be NULL before cleanup, even for
+`terminal_failed`. `rearmPreservationBlockedSleep` needs the exact source workspace in a live,
+recovering, sleeping or stopped state, all excluded by the purge. Blocked-stop reconciliation
+can publish notices/finalize failure but cannot restore files. The wake paths still require
+sleeping state or a non-deleted workspace. Real SQLite tests now cover finished terminal failure
+for VM and Instant, paired live-chat/workspace/task controls, final-delete resume/capture races,
+and queued-deadline controls. Removing terminal-failure admission failed both runtime success tests; removing the deadline
+guard failed both terminal-deadline controls and the unmarked-deadline control. Sources restored.
+
+Read-only production marker count at 22:44 UTC on 2026-12-29 remained 176 eligible/86 file-key
+rows: 94 NULL sleep markers and 82 `terminal_failed`, all with NULL deadlines, and zero
+**kept-save feature** generations. SQL 15.673 ms / 979 ms request elapsed; age range unchanged.
+The separately **held** 94 exceptions (88 unfinished captures and six lifecycle contradictions)
+are not kept saves. Scheduled rows with NULL deadlines can also remain excluded indefinitely;
+the follow-up idea tracks reconciliation instead of weakening the cleanup guard.
+
+Staging2 deployed once at `71b7aa46c`; 12 smoke tests passed, with one optional audit skipped.
+A real VM save restored its uploaded marker after wake. Explicit archive then deleted that
+save through current cleanup, so this path did not demonstrate the historical cron bug.
+The coordinator accepted constructing historical metadata on exact own test rows while
+retaining real generations/files, with before/after evidence and every edited field disclosed.
+No historical-row mutation was executed in this attempt: the deadline guard review required
+another runtime revision and fresh staging. Do not treat the interrupted recordings as proof.
+At 22:51, cleanup confirmed zero own workspaces, nodes, active tasks and snapshot rows; the test
+project was deleted afterwards. One shared sign-in was revoked and verified absent. The Mac
+was untouched and retained fresh heartbeats. Staging2 was released at 22:52, ahead of the next
+task's original 23:12 turn. Primary staging is reserved for the final candidate.

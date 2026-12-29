@@ -25,7 +25,9 @@ An expired save can also outlive a chat that woke and then ended before sleeping
 removes that storage without ending a chat or destroying a container. Its selection, claim and
 final deletion require terminal chat evidence, no non-deleted workspace through the current
 chat binding, saved workspace, recovery workspace or session summary, no live linked task, and
-no sleep or wake in progress. A save changed by a capture or wake wins the compare-and-set;
+no sleep or wake in progress, including a NULL `sleep_after` deadline. Even `terminal_failed`
+can retain a deadline for durable blocked-stop reconciliation; that queued work keeps its save.
+A save changed by a capture or wake wins the compare-and-set;
 recent capture progress defers cleanup for the larger of `SESSION_SLEEP_CLAIM_LEASE_MS` and
 `SESSION_SNAPSHOT_UPLOAD_URL_TTL_SECONDS`. Unknown or contradictory states keep the save.
 Unfinished capture generations are held for reconciliation regardless of age. The final D1 batch transfers the completed save’s immutable object keys

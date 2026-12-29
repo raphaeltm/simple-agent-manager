@@ -16,10 +16,13 @@ import { snapshotObjectCleanupIntent } from './session-snapshot-purge-objects';
  * workspace/task. Any non-deleted or unknown workspace state is inconclusive, including
  * sleeping, stopped, creating, recovery and error. Unknown chat/recovery/sleep states
  * also veto deletion. The D1 summary is only extra terminal evidence, never wake authority.
+ * A terminal_failed row can still have blocked-stop reconciliation queued in
+ * sleep_after; only a NULL deadline proves that work is no longer pending.
  * PR #3392 retains sleeping_at through the VM handoff; that remains protected here.
  */
 export const FINISHED_SESSION_SNAPSHOT_SQL = `
   sleeping_at IS NULL
+  AND sleep_after IS NULL
   AND (sleep_status IS NULL OR sleep_status = 'terminal_failed')
   AND (recovery_status IS NULL OR recovery_status IN ('restored', 'failed'))
   AND status IN ('available', 'degraded', 'pending')
