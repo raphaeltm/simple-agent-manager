@@ -613,8 +613,8 @@ _needs_. SAM resolves them, then keeps only the offerings and nodes that satisfy
 | **Exclusive node** | The work must have the machine to itself | Off              |
 | **Required OS**    | Which operating system the work needs    | Any              |
 
-For example, set **Required OS** to **macOS** on a skill that builds an iPhone app. SAM can use
-any available Mac of yours in the active pool. Other skills in the same project can still use
+**Required OS** needs a release after `v2026.12.28`. For example, set it to **macOS** on a skill that
+builds an iPhone app. SAM can use any available Mac of yours in the active pool. Other skills in the same project can still use
 Linux. Choose **Linux** for work that needs a Linux machine or a cloud VM.
 
 ![The Resources part of a new chat's Chat options: Required OS set to macOS with "Requires an available Mac in your compute pool." under it, vCPU, memory and disk on Auto, and Exclusive node.](/images/docs/chat-options-required-os.png)

@@ -34,8 +34,9 @@ warning first so the answer is above the fold.
 
 ## Network activity
 
-SAM records network activity by itself for agents that start after your installation has this feature.
-Everyone with access to the project, including its agents, can see it, and it can contain private host names.
+Network activity needs a release after `v2026.12.28`. SAM then records it by itself for agents that start
+after the update. Everyone with access to the project, including its agents, can see it, and it can
+contain private host names.
 
 ### See how much a chat sent and received
 
