@@ -2,6 +2,7 @@ package machine
 
 import (
 	"net"
+	"runtime"
 	"strconv"
 	"syscall"
 	"testing"
@@ -38,17 +39,39 @@ func TestTheBlockProbeAcceptsNoConnection(t *testing.T) {
 	t.Logf("connecting during the probe: %v", err)
 }
 
+// The check the claim uses, not just its helper, binds without listening: a connection made while
+// it runs gets no answer.
+func TestTheFreeBlockCheckAcceptsNoConnectionWhileItRuns(t *testing.T) {
+	port := freeLoopbackPort(t)
+	ran, connected := false, false
+	whileProbing = func(p int) {
+		ran = true
+		if conn, err := net.DialTimeout("tcp4", loopbackPort(p), 500*time.Millisecond); err == nil {
+			connected = true
+			_ = conn.Close()
+		}
+	}
+	t.Cleanup(func() { whileProbing = nil })
+	if portHeld(net.IPv4(127, 0, 0, 1), port) {
+		t.Fatalf("free port %d judged held", port)
+	}
+	if !ran || connected {
+		t.Fatalf("the check bound the port without its probe (%v) or answered a connection (%v)", ran, connected)
+	}
+}
+
 // A probe that finds a port free means root can hold it. A program on the port's 127.0.0.1 or ::1
 // keeps the number; next to one on the wildcard address, holdPort still binds 127.0.0.1.
 func TestTheBlockProbeAgreesWithTheHold(t *testing.T) {
 	for _, tc := range []struct {
 		network, address string
-		held             bool // must be judged held; otherwise free or held, but holdable if free
+		held             bool // judged held; otherwise judged free, and then root can hold it
 	}{
 		{"tcp4", "127.0.0.1", true},
 		{"tcp6", "::1", true},
-		{"tcp4", "0.0.0.0", false},
-		{"tcp6", "::", false},
+		// macOS binds 127.0.0.1 next to a wildcard listener; Linux refuses, so the number is skipped.
+		{"tcp4", "0.0.0.0", runtime.GOOS != "darwin"},
+		{"tcp6", "::", runtime.GOOS != "darwin"},
 	} {
 		t.Run(tc.address, func(t *testing.T) {
 			port := freeLoopbackPort(t)
@@ -58,8 +81,8 @@ func TestTheBlockProbeAgreesWithTheHold(t *testing.T) {
 			}
 			defer l.Close()
 			held := portHeld(net.IPv4(127, 0, 0, 1), port) || portHeld(net.IPv6loopback, port)
-			if tc.held && !held {
-				t.Fatalf("a program on %s:%d was not seen", tc.address, port)
+			if held != tc.held {
+				t.Fatalf("a program on %s:%d judged held=%v, want %v", tc.address, port, held, tc.held)
 			}
 			if !held {
 				h, err := holdPort(port)

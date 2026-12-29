@@ -80,6 +80,8 @@ type Slot struct {
 	// started, still running after an update, keeps the direct configuration until its next start.
 	// An earlier service does not know the field and drops it when it writes the record.
 	LocalSamTools bool `json:"localSamTools,omitempty"`
+	// CallerCheckReady: the slot's agent hands the stand-in on to its coding agent (proxySessionTools).
+	CallerCheckReady bool `json:"callerCheckReady,omitempty"`
 }
 
 // createRequest is the part of SAM's create call the supervisor needs. The whole call goes to the
@@ -382,7 +384,7 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 		}
 	}
 	// The agent about to start is spec.Binary, this service's own.
-	if err := m.change(slot.WorkspaceID, func(s *Slot) { s.LocalSamTools = true }); err != nil {
+	if err := m.change(slot.WorkspaceID, func(s *Slot) { s.LocalSamTools, s.CallerCheckReady = true, true }); err != nil {
 		return err
 	}
 	address, err := m.launcher.Start(ctx, spec)

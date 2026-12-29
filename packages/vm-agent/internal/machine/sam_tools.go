@@ -295,6 +295,10 @@ func (m *slotManager) proxySessionTools(ctx context.Context, workspaceID, sessio
 	defer m.lock(workspaceID)()
 	if slot := m.get(workspaceID); slot == nil || !slot.LocalSamTools {
 		return body, nil // the slot's agent predates SAM tools at a local address (Slot.LocalSamTools)
+	} else if m.launcher.SamToolsNeedsStandIn() && !slot.CallerCheckReady {
+		// An agent from before the Mac's caller check marks LocalSamTools but drops the stand-in that
+		// check needs: its chats keep the direct configuration until the slot's next start.
+		return body, nil
 	}
 	url, standIn, err := m.openSessionTools(ctx, workspaceID, sessionID, entries[index])
 	switch {

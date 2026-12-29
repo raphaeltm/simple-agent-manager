@@ -308,6 +308,9 @@ func TestAMacsListenersCloseWhileTheFilterIsMissingAndComeBack(t *testing.T) {
 	if callAsChat(t, entry); upstream.last() != "Bearer "+realToken {
 		t.Fatalf("the listener sent %q", upstream.last())
 	}
+	if code := callListener(t, url, ""); code != http.StatusUnauthorized {
+		t.Fatalf("the reopened listener served a caller without the stand-in: %d", code)
+	}
 	eventually(t, "the recovery is recorded", func() bool {
 		found := r.reports(t, "sam_tools_filter_missing")
 		return len(found) == 2 && found[1]["level"] == "info"
@@ -417,6 +420,9 @@ func TestAMacListenerComesBackAfterTheServiceRestarts(t *testing.T) {
 	go func() { next.keep(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done; next.releaseAllSamToolsPorts() })
 	eventually(t, "the listener is back", func() bool { return servesChat(entry) && upstream.last() == "Bearer "+realToken })
+	if code := callListener(t, entry["url"].(string), ""); code != http.StatusUnauthorized {
+		t.Fatalf("the listener opened after the restart served a caller without the stand-in: %d", code)
+	}
 	for _, port := range r.block(t, "WS1") {
 		if bindable(port) {
 			t.Fatalf("port %d is not held again", port)
@@ -535,6 +541,9 @@ func TestAMacChatThatTakesItsPortDuringARestartGetsItsToolsBackByItself(t *testi
 	})
 	_ = squat.Close()
 	eventually(t, "the listener is back", func() bool { return servesChat(entry) && upstream.last() == "Bearer "+realToken })
+	if code := callListener(t, entry["url"].(string), ""); code != http.StatusUnauthorized {
+		t.Fatalf("the listener opened after the restart served a caller without the stand-in: %d", code)
+	}
 	eventually(t, "the recovery is recorded", func() bool {
 		found := r.workspaceReports(t, "WS1", "sam_tools_port_taken")
 		return len(found) == 2 && found[1]["level"] == "info"

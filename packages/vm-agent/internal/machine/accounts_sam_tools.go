@@ -308,10 +308,16 @@ func samToolsBlockFree(number int) bool {
 func portHeld(address net.IP, port int) bool {
 	fd, err := bindProbe(address, port)
 	if fd >= 0 {
+		if whileProbing != nil {
+			whileProbing(port)
+		}
 		_ = syscall.Close(fd)
 	}
 	return errors.Is(err, syscall.EADDRINUSE)
 }
+
+// whileProbing, set only by tests, runs while portHeld's probe socket is bound.
+var whileProbing func(port int)
 
 // bindProbe binds a TCP socket to the address and port with the options holdPort's net.Listen uses
 // (SO_REUSEADDR), but never listens. It returns the socket, or -1, and the bind error. So it answers

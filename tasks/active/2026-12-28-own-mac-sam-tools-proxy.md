@@ -14,8 +14,8 @@ token. This slice gives own Macs the same design (idea `01MAXAHEFM7GTP8V7VBYKQZ2
   Macs on the direct configuration (`errNoSlotNetwork`).
 - The machine service already loads a packet filter anchor for the cloud-metadata rule
   (`com.apple/org.simple-agent-manager`). pf can match a TCP socket's owning user.
-- The shared proxy accepts a listener hook (`samtools.Config.Listen`), so the Mac needs no change in
-  `internal/samtools`.
+- The shared proxy accepts a listener hook (`samtools.Config.Listen`); the Mac adds only a caller
+  check to it (`samtools.Config.Admit`).
 - Staging data: at most 3 agent sessions per workspace (657 workspaces with 1, 5 with 2, 3 with 3).
   8 ports per workspace leaves headroom.
 - macOS hands out ephemeral ports from 49152. SAM's chat agent ports are 18200–20199.
@@ -75,16 +75,32 @@ token. This slice gives own Macs the same design (idea `01MAXAHEFM7GTP8V7VBYKQZ2
       before this, so there is no older configuration to keep working. Tests: missing, empty, other
       scheme, another chat's, made-up, real token and longer value refused, own served; container
       control; each guard removed once and its test seen failing
-- [ ] Live: the stand-in check with the account rules removed (another account reaches the port
-      and is refused without and with a wrong stand-in, reason recorded); another account cannot
-      read the chat's stand-in (file owner and mode)
-- [ ] Live proof on the Mac (staging): another account is refused; stopping the filter closes the
-      listeners and restoring it brings them back; restart and stop/resume under a running chat; each
-      root forwarding path refuses the SAM tools port, with a neighbouring-port control; a port taken
-      during a service restart (own and another account's) is recorded and comes back; the owner's
-      listener on an unallocated port of the range stays reachable before and after a chat starts;
-      the group requirement proven live, with a control; an account's processes and sockets show no
-      group 6204
+- [x] Webhook claims from a Mac chat are redeemed with the chat's stand-in (`session_host_sam_tools.go`;
+      test `TestAMacWebhookClaimIsRedeemedWithTheChatsStandIn`)
+- [x] A Mac slot whose agent an earlier service started (it marks LocalSamTools but drops the
+      stand-in) keeps the direct configuration until its next start (`Slot.CallerCheckReady`); tests for
+      the Mac case and a container control, each guard removed once and its test seen failing
+      (security review round 4, MEDIUM)
+- [x] `machine docker on` rewriting the SAM tools rules from the CLI (security review round 4, LOW):
+      deferred to `tasks/backlog/2026-12-29-mac-docker-on-leaves-sam-tools-rules-to-the-service.md`
+- [x] Free-block check binds each port as root with the hold's socket options, without listening
+      (`samToolsBlockFree`, `bindProbe`); tests for no connection accepted, agreement with the hold
+      and a TIME_WAIT port counted free, each guard removed once and its test seen failing
+- [x] Live (head `ca7d90307`): with only the owner rule removed, another account reached the port and
+      got 401 three times, the refusals were recorded, and the next check closed the listeners and
+      reopened them after loading the rule again; the chat's own account got 401 without its stand-in
+      and 200 with it
+- [x] Live proof on the Mac (staging, head `ca7d90307`, Developer mode off): another account is
+      refused (10 new-account runs, 7,449,876 attempts, 0 connected; two deletions under load,
+      1,077,262 and 4,507,746 attempts, 0 connected); rules removed closes the listeners and the next
+      check brings them back; service restart (rules before the first listener), sleep and resume
+      twice, automatic update to the new release; the owner's listener on an unallocated port of the
+      range stays reachable; wildcard listeners of another account on `0.0.0.0` and `[::]` accept
+      nothing and the chats still get their blocks; the group requirement proven live with a control;
+      27 account processes show no group 6204
+- [ ] Not run live on this head (covered by unit tests): each root forwarding path refusing the SAM
+      tools port (`internal/server/sam_tools_test.go`), and a port taken during a service restart
+      (`TestAMacChatThatTakesItsPortDuringARestartGetsItsToolsBackByItself`)
 - [ ] Mac left clean (no SAM accounts, files, launch daemon or enrolment)
 
 ## Acceptance criteria
