@@ -132,9 +132,8 @@ export function validateMcpConnectionUrl(
     throw errors.badRequest('url must be a valid absolute URL');
   }
 
-  // An explicit port is REQUIRED for loopback, because the vm-agent's own check is a string
-  // prefix match on "http://localhost:" / "http://127.0.0.1:" (normalizeMcpServers in
-  // internal/server/mcp_servers.go). Without the port requirement here, `http://localhost/mcp`
+  // An explicit port is REQUIRED for loopback, because the vm-agent requires one too
+  // (isPlainLoopbackURL, used by normalizeMcpServers in internal/server/mcp_servers.go). Without the port requirement here, `http://localhost/mcp`
   // saves cleanly and then fails normalizeMcpServers on the VM — which rejects the ENTIRE
   // create-agent-session request, not just that one server, so one bad row would break every
   // future session for the scope. The two validators are pinned together by
@@ -150,8 +149,8 @@ export function validateMcpConnectionUrl(
   }
 
   // Store the WHATWG-normalized form, not the raw input. `new URL()` lowercases the scheme
-  // and host for its own checks, but the vm-agent's validator is a case-sensitive string
-  // prefix match — so storing the raw string would let `HTTPS://host/mcp` pass here and fail
+  // and host for its own checks, but the vm-agent matches `https://` as a case-sensitive
+  // string prefix — so storing the raw string would let `HTTPS://host/mcp` pass here and fail
   // there, and that failure rejects the whole create-agent-session request while echoing the
   // URL into an error message. Normalizing removes the divergence at the source.
   return { url: parsed.toString(), urlHost: `${parsed.protocol}//${parsed.host}` };

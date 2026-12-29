@@ -17,6 +17,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import * as schema from '../../../src/db/schema';
 import { encrypt } from '../../../src/services/encryption';
 import {
+  buildInstantSamMcpEntry,
   buildSessionMcpServers,
   resolveMcpServersForSession,
 } from '../../../src/services/mcp-connection-resolution';
@@ -225,6 +226,37 @@ describe('buildSessionMcpServers', () => {
     );
     expect(servers).toHaveLength(1);
     expect(servers[0].name).toBe('sam-mcp');
+  });
+
+  it('uses the Instant internal-address override instead of the token-bearing entry', async () => {
+    await seed({ name: 'executor' });
+    const override = buildInstantSamMcpEntry('agent-session-xyz');
+
+    const servers = await buildSessionMcpServers(
+      db,
+      { baseDomain: BASE_DOMAIN, encryptionKey: ENCRYPTION_KEY, samEntryOverride: override },
+      { userId: 'user-1', projectId: 'proj-1' },
+      // The real token must NOT appear in the delivered entry when the override is in effect.
+      'sam-session-token-SHOULD-NOT-APPEAR'
+    );
+
+    expect(servers[0]).toEqual(override);
+    expect(servers[0].url).toBe('http://sam-tools.internal/s/agent-session-xyz/mcp');
+    expect(servers[0].token).toBe('sam-slot-stand-in.internal');
+    expect(servers[0].name).toBe('sam-mcp');
+    // The real token never reaches any delivered entry.
+    expect(JSON.stringify(servers)).not.toContain('sam-session-token-SHOULD-NOT-APPEAR');
+    // Bring-your-own connections still follow sam-mcp.
+    expect(servers).toHaveLength(2);
+  });
+});
+
+describe('buildInstantSamMcpEntry', () => {
+  it('encodes the agent session id and carries only the non-secret stand-in token', () => {
+    const entry = buildInstantSamMcpEntry('sess/with space');
+    expect(entry.url).toBe('http://sam-tools.internal/s/sess%2Fwith%20space/mcp');
+    expect(entry.token).toBe('sam-slot-stand-in.internal');
+    expect(entry.name).toBe('sam-mcp');
   });
 });
 

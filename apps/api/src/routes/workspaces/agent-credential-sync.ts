@@ -155,7 +155,7 @@ export function selectSyncTarget(
 
 agentCredentialSyncRoutes.post('/:id/agent-credential-sync', async (c) => {
   const workspaceId = c.req.param('id');
-  await verifyWorkspaceCallbackAuth(c, workspaceId);
+  const callbackGeneration = await verifyWorkspaceCallbackAuth(c, workspaceId);
 
   // Byte limit enforced while reading, after auth (64KB default — auth.json
   // files are typically a few KB). A missing or false Content-Length cannot
@@ -200,11 +200,11 @@ agentCredentialSyncRoutes.post('/:id/agent-credential-sync', async (c) => {
 
   const db = drizzle(c.env.DATABASE, { schema });
   const encryptionKey = getCredentialEncryptionKey(c.env);
-  const workspace = await assertWorkspaceCallbackResourceById(
-    c.env,
-    workspaceId,
-    'agent_credential_sync'
-  );
+  // The generation is the request's own, so the write and the answer hold for that runtime only.
+  const workspace = {
+    ...(await assertWorkspaceCallbackResourceById(c.env, workspaceId, 'agent_credential_sync')),
+    callbackGeneration,
+  };
   const respond = async (payload: Record<string, unknown>) => {
     await assertWorkspaceCallbackIdentityCurrent(c.env, workspace, 'agent_credential_sync');
     return c.json(payload);
@@ -279,6 +279,7 @@ agentCredentialSyncRoutes.post('/:id/agent-credential-sync', async (c) => {
              AND w.project_id IS ?
              AND w.chat_session_id IS ?
              AND w.node_id IS ?
+             AND w.callback_generation IS ?
              AND w.status = ?
              AND n.status = ?
         )`,
@@ -288,6 +289,7 @@ agentCredentialSyncRoutes.post('/:id/agent-credential-sync', async (c) => {
         workspace.projectId,
         workspace.chatSessionId,
         workspace.nodeId,
+        workspace.callbackGeneration,
         workspace.status,
         workspace.nodeStatus,
       ],

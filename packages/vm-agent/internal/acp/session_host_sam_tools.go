@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	neturl "net/url"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,8 +23,8 @@ import (
 //
 // Standalone agents open no listener of their own: there the coding agent runs as this process's
 // user. On a person's own machine, Linux or Mac, the machine service opens it and delivers SAM's
-// entry with a local address already (SamMcpEntryIsLocal); Instant is a later slice of the rollout
-// (idea 01MAXAHEFM7GTP8V7VBYKQZ26A).
+// entry with a local address already (SamMcpEntryIsLocal). In an Instant chat the token stays outside
+// the container and SAM delivers the internal address (SamMcpEntryIsInternalHost).
 type SamToolsConfig struct {
 	Enabled   bool
 	Proxy     samtools.Config
@@ -309,8 +311,47 @@ const SamToolsStandInPrefix = "sam-slot-stand-in."
 // Mac refuses a caller without the chat's own stand-in (internal/machine/sam_tools_caller.go). The stand-in is the
 // deciding part: a control plane on a loopback address (local development) delivers a real token,
 // which still goes to the agent directly.
+//
+// An Instant chat's entry is local in the same sense (SamMcpEntryIsInternalHost): the trusted side
+// is outside the container and adds the token there.
 func SamMcpEntryIsLocal(entry McpServerEntry) bool {
-	return SamMcpEntryLocalPort(entry) > 0
+	return SamMcpEntryLocalPort(entry) > 0 || SamMcpEntryIsInternalHost(entry)
+}
+
+// SamToolsInternalHost is the one exact host of an Instant (Cloudflare container) chat's SAM tools
+// address, http://sam-tools.internal/s/<agentSessionId>/mcp. It resolves nowhere: the container's
+// outbound interception hands calls to it to the container's Durable Object, outside the container,
+// which checks the session and adds the real token. Not a pattern or a suffix. Keep in sync with
+// SAM_TOOLS_INTERNAL_HOST in apps/api/src/services/sam-tools-internal-address.ts.
+const SamToolsInternalHost = "sam-tools.internal"
+
+// SamToolsLocalAddressSupported is the samToolsLocalAddress agent capability
+// (server/agent_session_controls.go). The same constant gates acceptance of plain http to
+// SamToolsInternalHost (here and in server/mcp_servers.go), so this agent accepts that address
+// exactly when it advertises that it can. The control plane sends the address only to an agent
+// that advertises it (apps/api/src/services/instant-sam-tools-local-address.ts), and only for an
+// Instant chat. The agent does not check its own runtime: elsewhere nothing answers the name, and
+// the entry would carry a stand-in, never a real token.
+const SamToolsLocalAddressSupported = true
+
+// IsSamToolsInternalURL reports that raw is a plain http URL whose host is exactly
+// SamToolsInternalHost, with no port and no user information, on this agent's capability.
+func IsSamToolsInternalURL(raw string) bool {
+	if !SamToolsLocalAddressSupported {
+		return false
+	}
+	u, err := neturl.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "http" || u.User != nil || u.Port() != "" {
+		return false
+	}
+	return u.Hostname() == SamToolsInternalHost && strings.HasPrefix(u.EscapedPath(), "/s/")
+}
+
+// SamMcpEntryIsInternalHost reports that SAM's entry is an Instant chat's internal SAM tools
+// address with a stand-in in the token's place. The stand-in is stripped before the coding agent
+// sees the entry, and is never sent for rotation: the real token never enters the container.
+func SamMcpEntryIsInternalHost(entry McpServerEntry) bool {
+	return strings.HasPrefix(strings.TrimSpace(entry.Token), SamToolsStandInPrefix) && IsSamToolsInternalURL(entry.URL)
 }
 
 // SamMcpEntryLocalPort is the port of the local listener SAM's entry names (SamMcpEntryIsLocal), or 0.
@@ -347,22 +388,56 @@ func (h *SessionHost) agentMcpServers() []McpServerEntry {
 
 // withSamToolsURLEnv sets SamToolsURLEnvVar in an agent's environment when its process is proxied,
 // and removes any inherited value otherwise, so the variable never names an address that is not live.
-// SamToolsLocalTokenEnvVar goes with it only for a listener outside this agent.
+// SamToolsLocalTokenEnvVar goes with it only for a listener outside this agent that checks it, so
+// never for an Instant chat's internal address.
 func (h *SessionHost) withSamToolsURLEnv(envVars []string) []string {
 	envVars = removeEnvVar(envVars, SamToolsURLEnvVar)
 	envVars = removeEnvVar(envVars, SamToolsLocalTokenEnvVar)
 	if url := h.samTools.agentURL.Load(); url != nil && *url != "" {
 		envVars = append(envVars, SamToolsURLEnvVar+"="+*url)
-		if local, standIn, ok := h.samToolsLocalEntry(); ok && local == *url {
+		if local, standIn, ok := h.samToolsLocalEntry(); ok && local == *url && !IsSamToolsInternalURL(local) {
 			envVars = append(envVars, SamToolsLocalTokenEnvVar+"="+standIn)
 		}
 	}
 	return envVars
 }
 
+// withSamToolsHostUnproxied keeps an Instant chat's calls to the internal SAM tools address away from an
+// HTTP proxy a person or repository configured (HTTP_PROXY): only the container's own outbound
+// interception answers that name. The exemptions the agent would have had are kept, from this start's
+// variables or, where it sets none, from this process, whose environment the agent inherits.
+func (h *SessionHost) withSamToolsHostUnproxied(envVars []string) []string {
+	url := h.samTools.agentURL.Load()
+	if url == nil || !IsSamToolsInternalURL(*url) {
+		return envVars
+	}
+	lists := []string{os.Getenv("NO_PROXY"), os.Getenv("no_proxy")}
+	for _, entry := range envVars {
+		switch name, value, _ := strings.Cut(entry, "="); name {
+		case "NO_PROXY":
+			lists[0] = value
+		case "no_proxy":
+			lists[1] = value
+		}
+	}
+	var exempt []string
+	for _, host := range strings.Split(strings.Join(append(lists, SamToolsInternalHost), ","), ",") {
+		if host = strings.TrimSpace(host); host != "" && !slices.Contains(exempt, host) {
+			exempt = append(exempt, host)
+		}
+	}
+	if slices.Contains(exempt, "*") {
+		exempt = []string{"*"} // everything is exempt already; many clients read "*" only when it stands alone
+	}
+	value := strings.Join(exempt, ",")
+	envVars = removeEnvVar(removeEnvVar(envVars, "NO_PROXY"), "no_proxy")
+	return append(envVars, "NO_PROXY="+value, "no_proxy="+value)
+}
+
 // withSamToolsProxy points SAM's entry at url with no token, or leaves the entry out when url is
 // empty (SAM tools withheld). An entry that already names a listener outside this process keeps its
-// stand-in: that listener checks it, and SAM refuses it.
+// stand-in: that listener checks it, and SAM refuses it. An Instant chat's internal address checks
+// none (the container it is called from decides), so there the coding agent gets no stand-in either.
 func withSamToolsProxy(servers []McpServerEntry, url string) []McpServerEntry {
 	names := ResolveMcpServerNames(servers)
 	out := make([]McpServerEntry, 0, len(servers))
@@ -371,7 +446,7 @@ func withSamToolsProxy(servers []McpServerEntry, url string) []McpServerEntry {
 			if url == "" {
 				continue
 			}
-			if !SamMcpEntryIsLocal(server) {
+			if !SamMcpEntryIsLocal(server) || SamMcpEntryIsInternalHost(server) {
 				server.URL = url
 				server.Token = ""
 			}
