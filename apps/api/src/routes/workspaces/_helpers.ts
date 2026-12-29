@@ -82,14 +82,36 @@ export async function assertWorkspaceAcceptsCallback<
   return workspace;
 }
 
+/**
+ * `callbackGeneration` is the generation of the request's own token. Pass it when the request's body
+ * was read since the token was checked: the runtime can be replaced in between.
+ */
 export async function assertWorkspaceCallbackResourceById(
   env: Env,
   workspaceId: string,
   callback: WorkspaceDeletionCallbackKind,
-  allowedStatuses: ReadonlySet<string> = WORKSPACE_CALLBACK_ACTIVE_STATUSES
+  allowedStatuses: ReadonlySet<string> = WORKSPACE_CALLBACK_ACTIVE_STATUSES,
+  callbackGeneration?: string | null
 ): Promise<WorkspaceCallbackIdentitySnapshot> {
-  const workspace = await loadWorkspaceCallbackIdentity(env, workspaceId);
-  return assertWorkspaceAcceptsCallback(env, workspace, workspaceId, callback, allowedStatuses);
+  const workspace = await assertWorkspaceAcceptsCallback(
+    env,
+    await loadWorkspaceCallbackIdentity(env, workspaceId),
+    workspaceId,
+    callback,
+    allowedStatuses
+  );
+  if (callbackGeneration !== undefined && workspace.callbackGeneration !== callbackGeneration) {
+    log.info('workspace_callback.incarnation_changed', {
+      workspaceId,
+      nodeId: workspace.nodeId,
+      expectedCallbackGeneration: callbackGeneration,
+      currentCallbackGeneration: workspace.callbackGeneration,
+      callback,
+      action: 'terminal_gone',
+    });
+    throw errors.gone('Workspace callback identity changed; callback resource is gone');
+  }
+  return workspace;
 }
 
 /** Shared projection keeps every callback's lifecycle and incarnation fence identical. */

@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, type SQL, sql } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
@@ -155,9 +155,26 @@ export interface PrepareSessionSnapshotInput {
   chatSessionId: string;
   agentSessionId: string | null;
   runtime: string;
+  /**
+   * The generation of the runtime that asks. The write then needs the workspace to still have it.
+   * Undefined for a caller that does not act for a runtime.
+   */
+  callbackGeneration?: string | null;
+}
+
+/** Holds only while the workspace still runs under the generation of the runtime that asks. */
+export function askedByCurrentRuntime(input: {
+  workspaceId: string;
+  callbackGeneration?: string | null;
+}): SQL | undefined {
+  if (input.callbackGeneration === undefined) return undefined;
+  return sql`EXISTS (SELECT 1 FROM workspaces WHERE id = ${input.workspaceId}
+    AND callback_generation IS ${input.callbackGeneration})`;
 }
 
 export interface CompleteSessionSnapshotInput {
+  /** As in `PrepareSessionSnapshotInput`. */
+  callbackGeneration?: string | null;
   expectedStartupFailureIntentJson?: string | null;
   workspaceId: string;
   chatSessionId: string;

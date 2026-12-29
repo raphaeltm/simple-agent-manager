@@ -7,6 +7,7 @@ import { ulid } from '../lib/ulid';
 import { errors } from '../middleware/error';
 import { startupFailureSleepSnapshotOwnershipSql } from './instant-startup-sleep-ownership';
 import {
+  askedByCurrentRuntime,
   buildSessionSnapshotR2Key,
   type PrepareSessionSnapshotInput,
   type SessionSnapshotArtifact,
@@ -128,6 +129,7 @@ export async function prepareSessionSnapshot(
     }
     const captureAllowed = and(
       eq(schema.sessionSnapshots.id, snapshotId),
+      askedByCurrentRuntime(input),
       sql`CASE WHEN ${schema.sessionSnapshots.startupFailureIntentJson} IS NOT NULL
           AND (${sql.raw(startupFailureSleepSnapshotOwnershipSql('session_snapshots'))})
           THEN ${schema.sessionSnapshots.workspaceId} IS ${input.workspaceId}
