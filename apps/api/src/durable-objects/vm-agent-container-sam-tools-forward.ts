@@ -113,8 +113,8 @@ export async function resetSamToolsAuth(
 
 /**
  * Whether SAM already holds a token for a session of the running container outside it. Launch and
- * destroy clear the record, so anything recorded belongs to a container whose agent took the
- * internal address.
+ * destroy clear the record, so anything recorded belongs to a container SAM sent the internal
+ * address to.
  */
 export async function hasSamToolsAuth(storage: SamToolsAuthStorage): Promise<boolean> {
   return ((await storage.get<SamToolsAuthEntry[]>(SAM_TOOLS_AUTH_KEY)) ?? []).length > 0;

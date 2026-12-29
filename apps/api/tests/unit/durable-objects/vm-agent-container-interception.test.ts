@@ -71,9 +71,9 @@ it('intercepts the address again when the object is rebuilt around a running con
   await instance.applyOutboundInterceptionPromise;
 
   expect(calls).toEqual([`intercept ${SAM_TOOLS_INTERNAL_HOST}`]);
-  // The handler finds the chat's object by this id.
+  // The library finds the handler by class name, and the handler the chat's object by this id.
   expect(proxy).toHaveBeenCalledExactlyOnceWith({
-    props: expect.objectContaining({ containerId: CONTAINER_ID }),
+    props: expect.objectContaining({ className: 'VmAgentContainer', containerId: CONTAINER_ID }),
   });
 });
 
