@@ -687,6 +687,7 @@ What it does not change yet:
 
 - **The devcontainer tooling still runs as root on the machine.** A repository's `initializeCommand` runs there as root, and files a devcontainer build or Compose file names on the machine are read with root's permissions. Moving this tooling to the Docker user is the next step of this work; until then, a repository that is opened in a workspace can still reach root on its machine.
 - **Workspaces on one machine share the Docker user.** Each can see and manage the others' containers through the daemon, as with the root daemon. The machine is still one user's, so the boundary in [One node belongs to one user](#one-node-belongs-to-one-user) is unchanged.
+- **The agent's own files on the machine are not yet reviewed for this user.** Moving Docker off root does not by itself make the agent's state, logs and helper files unreadable to the Docker user.
 - **Existing machines keep the root daemon.** The choice is recorded on each machine when it is created (`nodes.docker_mode`).
 
 ### One node belongs to one user
