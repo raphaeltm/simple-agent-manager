@@ -320,6 +320,22 @@ describe('"finding incorrect": every failed condition and finding needs its own 
     ignoredBecause(await runGate(securityRed([COND, partial])), 'AaLARs2y1zgZ-uHyrrEf');
   });
 
+  it('a line names keys only when every name before its colon is a key', async () => {
+    const prose =
+      'AaLARs2y1zgZ-uHyrrEf, and the other one: both come from one generated fixture table';
+    ignoredBecause(await runGate(securityRed([COND, ISSUE1, prose])), 'AaLARs2y1zgZ-uHyrrEf');
+  });
+
+  it('a link in the comment is not read as a line naming a key', async () => {
+    // "https://..." has a key-shaped word before its colon; two links would otherwise
+    // name the key "https" twice and refuse a valid comment.
+    const links = [
+      'https://sonarcloud.io/project/issues?id=x',
+      'https://example.com/fixture-notes',
+    ];
+    accepted(await runGate(securityRed([COND, ISSUE1, ISSUE2, ...links])));
+  });
+
   it('a rule key does not stand in for the findings of that rule', async () => {
     const rule = 'go:S2612: every use of this rule here sets 0600 under the process umask';
     ignoredBecause(await runGate(securityRed([COND, ISSUE1, rule])), 'AaLARs2y1zgZ-uHyrrEf');

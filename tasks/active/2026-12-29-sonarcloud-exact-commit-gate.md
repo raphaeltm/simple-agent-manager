@@ -89,8 +89,11 @@ Coordinator: task 01MAT689Y04HJPDHQ1PPS3RB9H. Do not merge without its OK.
       a verdict cannot hide a failure; lone CR quoting; a failed comment read keeps the known
       result; GraphQL rate limit named; memoised SonarCloud reads; strict fakes; CLI exit-status,
       ci.yml wiring and job-name tests; docs and other written rules aligned
-- [ ] Live run of the real script against open ready PRs on the final code (first run, 11/11
-      exit 0 in report mode, was on the superseded design)
+- [x] Live run of the real script against open ready PRs on the final code (9f20c12dd,
+      2026-12-29 15:04Z): 13 open ready PRs, 6 green, 7 no result, 0 red; report mode exit 0 on
+      13/13; with both switches at block the 7 without a result would fail. The live findings
+      reader on the red merged heads of #3355, #3341, #3328 named every failed condition's issue
+      keys (2/2, 2/2, 1/1).
 - [ ] Real CI run on this PR shows the job reading the real SonarCloud run
 
 ## Acceptance Criteria
