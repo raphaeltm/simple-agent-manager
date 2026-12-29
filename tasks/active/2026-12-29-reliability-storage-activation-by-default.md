@@ -39,7 +39,22 @@ stays in KV mode, and is not done here.
   `deploy-reusable.yml`), and self-host `celld d1 migrations apply`
   (`scripts/selfhost/deploy-steps.ts`, same `src/db/migrations` dir).
 - `MCP_RATE_LIMIT_WINDOW_SECONDS` is not in any deploy var list and Wrangler replaces vars on
-  deploy (`sync-wrangler-config.ts`, no `keep_vars`), so every installation runs the 60 s default.
+  deploy (`sync-wrangler-config.ts`, no `keep_vars`), so every hosted installation runs the 60 s
+  default. Read 13:45Z (binding names and types only): absent as a var or secret on
+  `sam-api-staging`, `sam2-api-staging2` and `sam-api-prod`. A fork can still set it (Worker var,
+  self-host `secrets.env` or an older sealed bundle). Once the record exists every SAM tool call
+  then throws (`MCP rate window differs from shared activation`), so deploys now refuse any other
+  value before migrations (see checklist).
+- Self-host exception to "migrations first": a fresh fleet or a no-lease deploy publishes the
+  Worker and then migrates (`scripts/selfhost/deploy.ts`). Until the migration lands the record is
+  absent and calls use KV, which is today's behaviour; the cutover two minutes later then applies.
+- Binding audit across 91 release tags (history rewritten 2026-12-19, so tags, not commits):
+  v2026.10.17 and earlier carry no 0197, no record read and neither binding; v2026.10.18 onward
+  (64 tags) all carry 0197, the read in `_helpers.ts`, the boot-log read and both
+  `MCP_RATE_COUNTER` and `WORKSPACE_BOOT_LOG` bindings. No released Worker reads the record without
+  the bindings. A deploy that fails after the migration leaves a v2026.10.18+ Worker that switches
+  at the cutover by itself; a pre-0197 Worker keeps writing KV, which at worst gives one extra quota
+  per overlapped window (no lost counts).
 - Staging deploys accept a database ahead of the branch (`refuseRollback`, `allowNewerDatabase`), so
   deploying this branch to staging2 cannot block later main deploys there.
 - Read-only, 2026-12-29 13:19Z: production activated
@@ -66,6 +81,17 @@ operation. After this change the record is always present, so a per-isolate cach
 - [x] Runbook section (`docs/architecture/reliability-c-storage-rollout.md`)
 - [x] Public docs: `recent-product-changes.md` self-hoster note
 - [x] Staging reference (`.agent-instructions/reference/rules/13-staging-verification-full.md`)
+- [x] Update case asserts no lost or doubled count across the update (old Worker's KV count kept
+      until the cutover, then the DO alone); boot log spanning the cutover keeps both lines
+- [x] Window guard (`scripts/deploy/mcp-rate-window-guard.ts`): `generateApiWorkerEnv`
+      (installer and CI), self-host `buildCelldConfig`, `secrets.env` and the sealed bundle
+      (`resolveSealedSecrets`, recovery `--unset`) refuse a window other than 60 before migrations;
+      test pins the guard to the migration's 60. Each guard deleted once: its test went red
+- [x] Docs: configuration reference says the window is fixed; `.env.example`; architecture
+      overview DO table; runbook (ordering exception, failed deploy, binding audit); workflow
+      inputs verify-only after 0288
+- [x] Follow-up Ideas filed: KV bridge removal `01MB10RMKJDGXQ7GPKT4BWYPRR`, per-isolate cache of a
+      present record `01MB10RR45BTB6JCKK6V9BDR32`
 - [ ] Full Worker suite green with the record now present in every test file
 - [ ] Staging2 live proof: burst fails before deploy (KV), record read back after deploy (rule 70),
       burst passes after cutover
@@ -77,11 +103,12 @@ operation. After this change the record is always present, so a per-isolate cach
 - [ ] An unactivated installation moves over at its next update (test: update case; live: staging2)
 - [ ] An activated installation's record is byte-identical (test; live: staging record unchanged is
       not exercised since staging is not deployed by this task; production read-only)
-- [ ] KV path removal proposed as a follow-up
+- [x] KV path removal proposed as a follow-up (Idea `01MB10RMKJDGXQ7GPKT4BWYPRR`)
+- [x] A window other than 60 is refused at deploy before migrations, on every deploy path
 
 ## Follow-up (proposed, not done)
 
-Remove the KV bridge in `checkMcpRateLimit` / `WorkspaceBootLog` and the workflow's publish path,
+Ideas `01MB10RMKJDGXQ7GPKT4BWYPRR` and `01MB10RR45BTB6JCKK6V9BDR32`. Remove the KV bridge in `checkMcpRateLimit` / `WorkspaceBootLog` and the workflow's publish path,
 once every supported installation has applied 0288. Caveat: an installation can jump straight to
 that release, so its design must handle the at most two minutes before the cutover the same
 release's migration publishes.
