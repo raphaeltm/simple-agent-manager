@@ -25,7 +25,7 @@ Keep the workflow's PR-number interface and remaining behavior unchanged.
 - [x] Add the exact Environment name with no other workflow behavior changes.
 - [x] Sync affected documentation and search for workflow-content checks.
 - [x] Validate YAML and credential-safety checks; run relevant quality checks.
-- [ ] Complete local specialist review and record it in the PR.
+- [x] Complete local specialist review and record it in the PR.
 - [ ] Complete CI except the explicitly held staging evidence gate.
 - [ ] Request CodeRabbit from main and record its outcome.
 - [ ] Report PR, checked facts, owner clicks and remaining work to coordinator.
@@ -47,3 +47,5 @@ active until completion is confirmed.
   main; preserve the requested one-line workflow change.
 - Application lint, typecheck, tests and build are delegated to the PR's normal
   CI selection; no application source or dependency changed.
+- Security, constitution, documentation-sync and task-completion reviews passed.
+- PR: https://github.com/raphaeltm/simple-agent-manager/pull/3385
