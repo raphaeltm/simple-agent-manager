@@ -151,14 +151,17 @@ func (s *Server) selectAgentForInitialPrompt(host *acp.SessionHost, input agentI
 		// A queued wake message may already be using the agent we just selected.
 		// Its accepted prompt consumed the next-prompt instructions. It is not a startup failure.
 		// That prompt's own turn end (OnTurnEnded) clears the turn remembered above.
-		if host.Status() == acp.HostPrompting {
+		// Read the status once: a wake admitted between two reads would turn ready into
+		// prompting and be taken for a failed start, ending its turn on record.
+		selected := host.Status()
+		if selected == acp.HostPrompting {
 			if observer != nil {
 				observer("error", errors.New("agent is already processing another prompt"))
 			}
 			return false
 		}
 
-		if host.Status() != acp.HostReady {
+		if selected != acp.HostReady {
 			if s.agentsAreEnding() && s.isRemembered(sessionID) {
 				// The restart cut the start short; the next agent continues the first turn. A chat
 				// with no record (not kept, or not saved) ends with this agent, so it fails as before.
