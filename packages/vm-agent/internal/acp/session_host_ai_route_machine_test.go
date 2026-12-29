@@ -291,22 +291,51 @@ func (f *machineFixture) assertRenewalUnavailable(t *testing.T, err error) {
 	}
 }
 
-// The operator's temporary switch keeps its meaning on an own machine too: the start is recorded with
-// it, and the machine service is not asked.
-func TestMachineAIRoute_SwitchedOffIsRecorded(t *testing.T) {
-	c := machineCases()[0]
+// The operator's switch is not applied where the machine service carries the route: switching it
+// off would hand the coding agent's account the workspace credential. Each start still uses the route
+// (or, with the route down, fails or goes without renewal), and the ignored switch is recorded.
+func TestMachineAIRoute_SwitchedOffIsNotApplied(t *testing.T) {
+	for _, c := range machineCases()[:3] {
+		for _, down := range []bool{false, true} {
+			name := c.name + "/route up"
+			if down {
+				name = c.name + "/route down"
+			}
+			t.Run(name, func(t *testing.T) {
+				f := newMachineFixture(t, c, down)
+				f.host.config.SamTools.AIRoute = false
+				err := f.startAgentAs(c.agentType, c.cred(f.api))
+				if n := len(f.outcomes("direct")); n != 0 {
+					t.Fatalf("%d starts were handed the workspace credential with the switch off", n)
+				}
+				if asked := f.machine.asked(); len(asked) != 1 || asked[0].Use != c.use {
+					t.Fatalf("machine route requests = %+v, want one %q", asked, c.use)
+				}
+				ignored := f.outcomes("machine_route")
+				if len(ignored) != 1 || ignored[0].message != aiRouteSwitchNotAppliedReport ||
+					ignored[0].context["reason"] != aiRouteSwitchNotApplied || ignored[0].context["runtime"] != "standalone" {
+					t.Fatalf("records = %+v, want one saying the switch was not applied", ignored)
+				}
+				switch {
+				case c.refusal != "" && down:
+					f.assertRefused(t, err, aiRouteMachineUnavailable, machineRouteAdvice)
+				case c.renews && down:
+					f.assertRenewalUnavailable(t, err)
+				default:
+					f.assertRouted(t, err, c)
+				}
+			})
+		}
+	}
+}
+
+// Control: a plain own key needs no route, so the switch changes nothing for it and nothing is recorded.
+func TestMachineAIRoute_SwitchedOffLeavesAPlainOwnKeyAlone(t *testing.T) {
+	c := machineCases()[3]
 	f := newMachineFixture(t, c, false)
 	f.host.config.SamTools.AIRoute = false
-	if err := f.startAgentAs(c.agentType, c.cred(f.api)); err != nil {
-		t.Fatal(err)
-	}
-	direct := f.outcomes("direct")
-	if len(direct) != 1 || direct[0].context["reason"] != aiRouteSwitchedOff || direct[0].context["runtime"] != "standalone" {
-		t.Fatalf("direct records = %+v, want one switched off on a standalone runtime", direct)
-	}
-	if len(f.machine.asked()) != 0 {
-		t.Fatal("the machine service was asked with the route switched off")
-	}
+	err := f.startAgentAs(c.agentType, c.cred(f.api))
+	f.assertPlainOwnKey(t, err, f.machine.asked())
 }
 
 // An AI address on another host is refused before the machine service is asked: the workspace

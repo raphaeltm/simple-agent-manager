@@ -49,8 +49,24 @@ carry these calls the same way.
 - [ ] Route down: SAM mode and own-key-at-address refuse with a sentence; Codex starts with a chat
       line and a record; plain own key unchanged (same table)
 - [ ] No hook: `runtime_not_covered` as before (`TestSamToolsConfigAsksTheMachineServiceOnlyWhenItOffersTheRoute`)
-- [ ] Workspace credential has one root-only copy per slot, replaced at restart and on renewal by
-      compare-and-set (`TestMacAIRouteFollowsTheKeptWorkspaceCredential`)
+- [ ] The machine service keeps one root-only copy of the workspace credential per slot, replaced at
+      restart and on renewal by compare-and-set (`TestMacAIRouteFollowsTheKeptWorkspaceCredential`).
+      The slot agent also keeps it in `<slot>/state/state.db`, encrypted with a key derived from the
+      slot secret
+- [ ] A renewal of the kept credential's generation with a later expiry is kept even when the
+      presented copy differs; an older or other generation is refused
+      (`TestMacKeptCredentialFollowsRenewalsOfItsGeneration`)
+- [ ] A restart replaces the kept credential only for a run that is not older than the recorded one
+      (`TestMacRestartKeepsOnlyANewerRunsToken`)
+- [ ] Concurrent grants share one key, and a listener reopened during a grant keeps it
+      (`TestMacConcurrentGrantsShareOneKey`, `TestMacRedeliveryKeepsAKeyGrantedWhileItsListenerOpened`);
+      a grant that wrote nothing answers an error (`TestMacGrantOverlappingAStopWritesNothing`)
+- [ ] Calls are refused for a stopped chat, a deleting slot, while the packet filter is down, and a
+      renewal on a chat granted only a model route (`TestMacAIRouteRefusesOnTheRecord`)
+- [ ] Refusal answers, reports and logs on the renewal path never contain the path or segment
+      (`TestRenewalSegmentIsNeverShown`, `TestMacRenewalRefusalsDoNotShowTheSegment`)
+- [ ] Where the machine route applies, `SAM_AI_PROXY_LOCAL_ENABLED=false` is not applied and the start
+      is recorded `switched_off_not_applied` (`TestMachineAIRoute_SwitchedOffIsNotApplied`)
 - [ ] Credential separation: SAM tools stand-in refused on AI paths, AI key refused on `/mcp`,
       another chat's key refused, renewal segment required (`TestMacAIRouteKeepsCredentialsApart`,
       `TestMacAIRouteCarriesAChatsCodexRenewal`, `TestAIAdmitDecidesForTheAIAndRenewalRoutesOnly`)
@@ -61,8 +77,22 @@ carry these calls the same way.
 - [ ] `go build`, `go vet`, `gofmt`, `go test` pass for machine, samtools, acp, config, server
 - [ ] Docs: `architecture/security.md`, `reference/vm-agent.md`
 
+## Rollout
+
+- Slots created before this change keep the direct key until their slot agent restarts: an older
+  slot agent has no `SAM_SLOT_AI_ROUTE` and reads it as false.
+- `codexRefreshTarget` ignores any path prefix on the control plane endpoint. That is fine for SAM's
+  `api.<domain>`, which has none.
+
+## Live proof on a Mac
+
+- [ ] Another account's POST to a chat's `/ai/...` and to its renewal path is refused at connect
+- [ ] The chat's own key gets through
+- [ ] A wrong key gets 401
+- [ ] A slot created before the update stays on the direct key; a new slot gets the route
+
 ## Open questions
 
-- `SAM_AI_PROXY_LOCAL_ENABLED=false` still hands the credential over directly on standalone starts
-  (recorded `switched_off`), as on rented VMs.
+- Own Linux machines and Instant still start standalone chats with the direct configuration
+  (recorded `runtime_not_covered`).
 - The slot agent itself still receives the workspace credential from SAM when the slot is created.

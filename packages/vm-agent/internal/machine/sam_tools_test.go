@@ -348,7 +348,7 @@ func TestARestartRotatesTheKeptTokensBeforeTheSlotHearsOfIt(t *testing.T) {
 		}
 	}
 	w := call(r.http, "POST", "/workspaces/WS1/restart", r.sam.management(t, "NODE1", "WS1", "user1"), route("WS1"),
-		map[string]string{"callbackToken": "cb-new"})
+		map[string]string{"evictionGeneration": secondRun, "callbackToken": "cb-new"})
 	if w.Code != http.StatusOK {
 		t.Fatalf("restart: %d %s", w.Code, w.Body)
 	}
@@ -383,7 +383,7 @@ func TestARestartRotatesATokenRenewedDuringItsExchange(t *testing.T) {
 		}
 	}
 	if w := call(r.http, "POST", "/workspaces/WS1/restart", r.sam.management(t, "NODE1", "WS1", "user1"), route("WS1"),
-		map[string]string{"callbackToken": "cb-new"}); w.Code != http.StatusOK {
+		map[string]string{"evictionGeneration": secondRun, "callbackToken": "cb-new"}); w.Code != http.StatusOK {
 		t.Fatalf("restart: %d %s", w.Code, w.Body)
 	}
 	calls := r.sam.calls("/api/workspaces/WS1/mcp-token/rotate")

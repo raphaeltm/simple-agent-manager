@@ -82,8 +82,9 @@ func (u aiRouteUse) directReport() string {
 //
 // These cases still hand the workspace credential over, and each such start is recorded with its
 // reason:
-//   - the operator turned the route off (SAM_AI_PROXY_LOCAL_ENABLED=false). The switch is temporary;
-//     removing it is tracked by tasks/backlog/2026-12-28-remove-ai-proxy-local-switch.md (rule 42).
+//   - the operator turned the route off (SAM_AI_PROXY_LOCAL_ENABLED=false) for a devcontainer. The
+//     switch is temporary; removing it is tracked by tasks/backlog/2026-12-28-remove-ai-proxy-local-switch.md
+//     (rule 42). Where the machine service offers its route the switch is not applied.
 //   - a person's own key or Codex subscription whose route could not be opened (startsDirect).
 //   - no devcontainer and no machine service route: Instant chats, and own machines whose service
 //     does not offer the route, where the coding agent runs as this process's user and a trusted side
@@ -106,12 +107,16 @@ func (h *SessionHost) prepareAIRoute(ctx context.Context, containerID, agentType
 			return cred, nil
 		}
 	}
+	if containerID == "" {
+		// The machine route ignores the operator's switch (recordSwitchNotApplied says why).
+		if !h.config.SamTools.AIRoute {
+			h.recordSwitchNotApplied(use)
+		}
+		return h.openMachineAIRoute(ctx, use, cred)
+	}
 	if !h.config.SamTools.AIRoute {
 		h.recordDirectAIKey("warn", use, aiRouteSwitchedOff, runtime, nil)
 		return cred, nil
-	}
-	if containerID == "" {
-		return h.openMachineAIRoute(ctx, use, cred)
 	}
 	local, reason, err := h.openAIRoute(ctx, containerID, use, cred)
 	switch {

@@ -226,6 +226,8 @@ func (p *Proxy) handler(cfg Config, upstream Upstream) http.Handler {
 		case ai:
 			target, refused = aiTarget(r, cfg.AI, cfg.AIAdmit != nil)
 		case renewal:
+			// The renewal path ends in the chat's own segment, which admits the caller: it is a
+			// secret, so nothing here may log r.URL.Path or put it in an answer.
 			target, refused = codexRefreshTarget(r, cfg.CodexRefresh)
 		default:
 			target, refused = samToolsTarget(r, upstream)

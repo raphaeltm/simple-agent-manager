@@ -204,7 +204,7 @@ func TestMacAIRouteFollowsTheKeptWorkspaceCredential(t *testing.T) {
 	}
 	r.sam.answers = map[string]any{"/api/workspaces/WS1/mcp-token/rotate": map[string]string{"token": "rotated-1"}}
 	if w := call(r.http, "POST", "/workspaces/WS1/restart", r.sam.management(t, "NODE1", "WS1", "user1"), route("WS1"),
-		map[string]string{"callbackToken": "cb-restarted"}); w.Code != http.StatusOK {
+		map[string]string{"evictionGeneration": secondRun, "callbackToken": "cb-restarted"}); w.Code != http.StatusOK {
 		t.Fatalf("restart: %d %s", w.Code, w.Body)
 	}
 	if got := modelCall(); got != "Bearer cb-restarted" {

@@ -33,6 +33,7 @@ const (
 	MachineRouteBadRequest  = "bad_request"         // the request is not a route request
 	MachineRouteChatNotOpen = "chat_tools_not_open" // the chat has no open SAM tools listener
 	MachineRouteBaseRefused = "ai_base_refused"     // the AI address is not on SAM's API host
+	MachineRouteChatChanged = "chat_tools_changed"  // the chat's SAM tools changed while the route was set up
 )
 
 // MachineRouteRequest asks the machine service to carry one chat's AI use on its listener.

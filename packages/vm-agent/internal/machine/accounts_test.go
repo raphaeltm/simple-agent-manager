@@ -37,6 +37,9 @@ func (l macLauncher) Prepare(dir string) (place, error) {
 }
 
 func (l macLauncher) Namespace(ctx context.Context, id string) (samtools.ContainerNamespace, error) {
+	if l.changeNamespace != nil {
+		l.changeNamespace(id) // as the stand-in does, so a test can act while a listener opens
+	}
 	return l.accounts.Namespace(ctx, id)
 }
 

@@ -21,11 +21,13 @@ import (
 // everywhere; its renewal address carries a path segment of its own chat instead, since Codex sends
 // no header there.
 //
-// The workspace credential has one copy here, in the slot's record (writeJSONFile: root-only), written
-// when the slot is created (allocate), replaced when SAM restarts the workspace (keepWorkspaceToken)
-// and when a renewal through the broker returns a newer one (keepRenewedWorkspaceToken), and removed with the
-// slot's record. A renewed token replaces the old copy only when the call presented the copy kept
-// here: a renewal of an older token (one that a restart already replaced) cannot write it back.
+// This service keeps its copy of the workspace credential in the slot's record (writeJSONFile:
+// root-only). It is written when the slot is created (allocate), replaced when SAM restarts the
+// workspace with a run that is not older than the one recorded (restartWorkspace in deletion.go), and
+// replaced when a renewal through the broker returns a newer one (keepRenewedWorkspaceToken in
+// workspace_token.go), and removed with the slot's record. The slot's agent also keeps the credential,
+// in the slot's state database (<slot>/state/state.db), encrypted with a key derived from the slot's
+// secret (openServerPersistence in internal/server).
 
 // SlotAIRoute is one chat's local AI route as this service keeps it. Key and RefreshPath stay the
 // chat's for as long as it is recorded; Base and Renews say what the chat's current agent uses.
@@ -241,7 +243,13 @@ func (b *broker) serveAIRoute(w http.ResponseWriter, r *http.Request, workspaceI
 	reply(w, http.StatusOK, grant)
 }
 
+// aiRouteBeforeRecord runs between a grant's checks and its record; tests hold a grant there.
+var aiRouteBeforeRecord = func() {}
+
 // grantAIRoute records the chat's route for its current agent and returns the agent's address and key.
+// The chat's key and renewal segment are read and, the first time, stored in one step under the
+// record's lock, so two requests for the same chat (two grants, or a grant and a redelivery of the
+// chat's tools) end with one key that both agents hold.
 func (m *slotManager) grantAIRoute(workspaceID string, req samtools.MachineRouteRequest) (samtools.MachineRouteGrant, int, string) {
 	slot := m.get(workspaceID)
 	if slot == nil || slot.Deleting {
@@ -252,41 +260,60 @@ func (m *slotManager) grantAIRoute(workspaceID string, req samtools.MachineRoute
 	if !recorded || chat.Stopped || proxy == nil {
 		return samtools.MachineRouteGrant{}, http.StatusConflict, samtools.MachineRouteChatNotOpen
 	}
-	route := chat.AIRoute
-	var err error
-	if route.Key == "" {
-		if route.Key, err = newAISecret(aiKeyPrefix); err != nil {
-			return samtools.MachineRouteGrant{}, http.StatusServiceUnavailable, "secret_unavailable"
-		}
-	}
-	if route.RefreshPath == "" {
-		if route.RefreshPath, err = newAISecret(""); err != nil {
-			return samtools.MachineRouteGrant{}, http.StatusServiceUnavailable, "secret_unavailable"
-		}
-	}
+	renewal := req.Use == samtools.MachineRouteCodexRenewal
 	grant := samtools.MachineRouteGrant{}
-	if req.Use == samtools.MachineRouteCodexRenewal {
+	var err error
+	if renewal {
 		if _, err := codexRefreshTarget(chat.Endpoint); err != nil {
 			return samtools.MachineRouteGrant{}, http.StatusConflict, samtools.MachineRouteBaseRefused
 		}
-		route.Base, route.Renews = "", true
-		grant.URL = proxy.CodexRefreshURLAt(route.RefreshPath)
-	} else {
-		if !sameHost(req.Base, chat.Endpoint) {
-			return samtools.MachineRouteGrant{}, http.StatusConflict, samtools.MachineRouteBaseRefused
-		}
-		if grant.URL, err = proxy.AIBaseURL(req.Base); err != nil {
-			return samtools.MachineRouteGrant{}, http.StatusConflict, samtools.MachineRouteBaseRefused
-		}
-		route.Base, route.Renews, grant.Key = req.Base, false, route.Key
+	} else if !sameHost(req.Base, chat.Endpoint) {
+		return samtools.MachineRouteGrant{}, http.StatusConflict, samtools.MachineRouteBaseRefused
+	} else if grant.URL, err = proxy.AIBaseURL(req.Base); err != nil {
+		return samtools.MachineRouteGrant{}, http.StatusConflict, samtools.MachineRouteBaseRefused
 	}
+	// Made before the lock is taken; used only when the chat has none yet.
+	newKey, keyErr := newAISecret(aiKeyPrefix)
+	newPath, pathErr := newAISecret("")
+	aiRouteBeforeRecord()
+	var route SlotAIRoute
+	written, unavailable := false, false
 	if err := m.change(workspaceID, func(s *Slot) {
-		if current, ok := s.SamTools[req.SessionID]; ok && current.Endpoint == chat.Endpoint {
-			current.AIRoute = route
-			s.SamTools[req.SessionID] = current
+		current, ok := s.SamTools[req.SessionID]
+		if s.Deleting || !ok || current.Stopped || current.Endpoint != chat.Endpoint {
+			return
 		}
+		route = current.AIRoute
+		if route.Key == "" {
+			route.Key = newKey
+		}
+		if route.RefreshPath == "" {
+			route.RefreshPath = newPath
+		}
+		if (route.Key == newKey && keyErr != nil) || (route.RefreshPath == newPath && pathErr != nil) {
+			unavailable = true
+			return
+		}
+		if renewal {
+			route.Base, route.Renews = "", true
+		} else {
+			route.Base, route.Renews = req.Base, false
+		}
+		current.AIRoute = route
+		s.SamTools[req.SessionID] = current
+		written = true
 	}); err != nil {
 		return samtools.MachineRouteGrant{}, http.StatusServiceUnavailable, "record_not_written"
+	}
+	switch {
+	case unavailable:
+		return samtools.MachineRouteGrant{}, http.StatusServiceUnavailable, "secret_unavailable"
+	case !written:
+		return samtools.MachineRouteGrant{}, http.StatusConflict, samtools.MachineRouteChatChanged
+	case renewal:
+		grant.URL = proxy.CodexRefreshURLAt(route.RefreshPath)
+	default:
+		grant.Key = route.Key
 	}
 	return grant, http.StatusOK, ""
 }
@@ -300,29 +327,4 @@ func (m *slotManager) chatListener(workspaceID, sessionID string) *samtools.Prox
 		return open.proxies[sessionID]
 	}
 	return nil
-}
-
-// keepWorkspaceToken replaces the slot's copy of the workspace credential with the one SAM sent with a
-// restart of the workspace, which retired the previous one.
-func (m *slotManager) keepWorkspaceToken(workspaceID, token string) error {
-	return m.change(workspaceID, func(s *Slot) { s.CallbackToken = token })
-}
-
-// keepRenewedWorkspaceToken replaces the slot's copy with a renewal's answer, when the renewal presented the
-// copy kept here (see the comment at the top of this file).
-func (m *slotManager) keepRenewedWorkspaceToken(workspaceID, presented string, answer []byte) {
-	var renewed struct {
-		Renewed bool   `json:"renewed"`
-		Token   string `json:"token"`
-	}
-	if json.Unmarshal(answer, &renewed) != nil || !renewed.Renewed || renewed.Token == "" {
-		return
-	}
-	if err := m.change(workspaceID, func(s *Slot) {
-		if secretMatches(s.CallbackToken, presented) {
-			s.CallbackToken = renewed.Token
-		}
-	}); err != nil {
-		m.reportSamTools(workspaceID, "workspace_token_not_kept", "A renewed workspace credential could not be recorded: "+err.Error())
-	}
 }

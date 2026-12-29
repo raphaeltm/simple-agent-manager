@@ -28,7 +28,29 @@ const machineRouteAdvice = "Check that SAM's service is running on this machine,
 const codexRenewalUnavailableURL = "https://codex-renewal-unavailable.invalid/"
 
 // Stored record messages for the machine route.
-const aiRouteRenewalUnavailableReport = "Codex started without sign-in renewal: no local route on this machine"
+const (
+	aiRouteRenewalUnavailableReport = "Codex started without sign-in renewal: no local route on this machine"
+	aiRouteSwitchNotAppliedReport   = "SAM_AI_PROXY_LOCAL_ENABLED=false not applied: this machine's service carries the chat's AI route"
+)
+
+// aiRouteSwitchNotApplied: the operator's switch was off, and the machine route was used anyway.
+const aiRouteSwitchNotApplied = "switched_off_not_applied"
+
+// recordSwitchNotApplied logs and records an agent start that used the machine route although the
+// operator's switch (SAM_AI_PROXY_LOCAL_ENABLED=false) was off. The switch restores the direct
+// configuration, which on a person's own machine would hand the workspace credential to the coding
+// agent's account; the machine route exists so that account never gets it. A start the route cannot
+// serve fails or goes without renewal (openMachineAIRoute), never direct.
+func (h *SessionHost) recordSwitchNotApplied(use aiRouteUse) {
+	slog.Info(aiRouteSwitchNotAppliedReport,
+		"workspace", h.config.WorkspaceID, "session", h.config.SessionID, "reason", aiRouteSwitchNotApplied, "use", int(use))
+	h.reportLifecycle("info", aiRouteSwitchNotAppliedReport, map[string]interface{}{
+		"sessionId": h.config.SessionID,
+		"reason":    aiRouteSwitchNotApplied,
+		"runtime":   "standalone",
+		"outcome":   "machine_route",
+	})
+}
 
 // openMachineAIRoute asks the machine service for this start's route. In SAM AI proxy mode and for an
 // own key at a custom address a missing route fails the start; a Codex subscription starts without

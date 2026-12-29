@@ -32,20 +32,28 @@ func (s *server) restartWorkspace(w http.ResponseWriter, r *http.Request) {
 		Generation    string `json:"evictionGeneration"`
 		CallbackToken string `json:"callbackToken"`
 	}
-	// The slot's agent answers for a body that makes no sense.
+	// The slot's agent answers for a body that makes no sense. A restart carries its run's generation
+	// with the run's token; the token is kept only when that run is not older than the one recorded, so
+	// a restart that arrives late cannot put back a token a newer run retired. Both are recorded in one
+	// step.
+	kept := false
 	if json.Unmarshal(body, &req) == nil && len(req.Generation) == generationLength {
-		if err := s.slots.change(workspaceID, func(s *Slot) { s.Generation = max(s.Generation, req.Generation) }); err != nil {
+		if err := s.slots.change(workspaceID, func(s *Slot) {
+			if req.Generation < s.Generation {
+				return
+			}
+			s.Generation = req.Generation
+			if req.CallbackToken != "" {
+				s.CallbackToken, kept = req.CallbackToken, true
+			}
+		}); err != nil {
 			reply(w, http.StatusServiceUnavailable, map[string]string{"error": "restart not recorded: " + err.Error()})
 			return
 		}
 	}
 	// The restart retired the chats' tokens with the workspace's previous run. The slot's agent restarts
 	// the chats' agents once it has the call, so the tokens this service keeps are swapped first.
-	if req.CallbackToken != "" {
-		if err := s.slots.keepWorkspaceToken(workspaceID, req.CallbackToken); err != nil {
-			reply(w, http.StatusServiceUnavailable, map[string]string{"error": "restart not recorded: " + err.Error()})
-			return
-		}
+	if kept {
 		s.slots.rotateSamTools(r.Context(), workspaceID, req.CallbackToken)
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))

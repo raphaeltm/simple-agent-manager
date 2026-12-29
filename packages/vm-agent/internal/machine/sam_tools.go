@@ -358,7 +358,7 @@ func (m *slotManager) openSessionTools(ctx context.Context, workspaceID, session
 	// The stand-in and port stay; the token is settled when the entry is written, since a renewal or
 	// rotation may store a newer one while the listener opens.
 	recorded := slot.SamTools[sessionID]
-	chat := SlotSamTools{Endpoint: entry.URL, Token: entry.Token, Delivered: deliveryOf(entry.Token), StandIn: recorded.StandIn, AIRoute: recorded.AIRoute}
+	chat := SlotSamTools{Endpoint: entry.URL, Token: entry.Token, Delivered: deliveryOf(entry.Token), StandIn: recorded.StandIn}
 	if chat.StandIn == "" {
 		if chat.StandIn, err = m.samTools.newSecret(); err != nil {
 			return "", "", err
@@ -382,6 +382,7 @@ func (m *slotManager) openSessionTools(ctx context.Context, workspaceID, session
 			s.SamTools = map[string]SlotSamTools{}
 		}
 		previous, hadPrevious = s.SamTools[sessionID]
+		chat.AIRoute = previous.AIRoute // read here: a route granted while the listener opened stays
 		// SAM repeating a delivery (a call whose answer it lost) after a renewal or rotation replaced
 		// the token: the newer token stays. Decided here, under the lock renewals and rotations
 		// store with, so one stored while the listener opened is not written over.
