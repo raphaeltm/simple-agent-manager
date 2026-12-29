@@ -166,6 +166,7 @@ jobs:
               - 'tests/fixtures/devcontainer-cache-contract-v1.json'
               - 'tests/fixtures/durable-execution-protocol-v1.json'
               - 'tests/fixtures/own-machine-heartbeat-v1.json'
+              - 'tests/fixtures/sam-tools-internal-address-v1.json'
               - 'tests/fixtures/session-snapshot-agent-contract-v1.json'
               - 'tests/fixtures/session-snapshot-restore-transcript-only-v1.json'
             web:
@@ -222,7 +223,9 @@ jobs:
               - 'packages/vm-agent/**'
               # Shared with the Worker tests; a fixture-only edit must run the Go half too.
               - 'tests/fixtures/devcontainer-cache-contract-v1.json'
+              - 'tests/fixtures/durable-execution-protocol-v1.json'
               - 'tests/fixtures/own-machine-heartbeat-v1.json'
+              - 'tests/fixtures/sam-tools-internal-address-v1.json'
               - 'tests/fixtures/session-snapshot-agent-contract-v1.json'
               - 'tests/fixtures/session-snapshot-restore-transcript-only-v1.json'
               - 'apps/api/Dockerfile.vm-agent-container'
@@ -230,6 +233,7 @@ jobs:
               - 'scripts/ci/test-machine-tool-update.sh'
               - 'scripts/deploy/prepare-codex-runtime-artifact.sh'
               - 'scripts/ci/verify-vm-agent-reproducible-build.sh'
+              - 'scripts/ci/vm-agent-race-shards.sh'
               - 'scripts/deploy/publish-vm-agent-artifacts.sh'
               - 'scripts/deploy/resolve-vm-agent-release.sh'
             cli:
@@ -1313,7 +1317,8 @@ jobs:
     if: (github.event_name == 'push' || needs.changes.outputs.vm-agent == 'true' || needs.changes.outputs.ci-workflow == 'true') && !github.event.pull_request.draft
     # Observed: ~10m35s without reproducibility; slow checkout adds 3m36s.
     # The 2 GiB capture/restore proof adds ~2m25s plus a normal-build compile; 25m
-    # leaves headroom for that volume check and runner variance.
+    # leaves headroom for that volume check and runner variance. Sharding the internal/server
+    # race run stops it overlapping the other packages, which adds their run time to the job.
     timeout-minutes: 25
     runs-on: ubuntu-latest
     steps:
@@ -1332,9 +1337,20 @@ jobs:
       - name: Prepare Instant workspace mountpoint
         run: sudo install -d -o "$(id -u)" -g "$(id -g)" /workspaces
 
-      - name: Run VM Agent tests
-        working-directory: packages/vm-agent
-        run: go test -race ./...
+      # internal/server alone reached 585-600 s under -race (2026-12-29), at go test's default
+      # 10-minute limit for one package run. It runs in shards split by test name, each its own
+      # go test run; the check fails if a test would be in no shard or in both. Each step runs
+      # after an earlier failure too, so one CI round reports every failing package.
+      - name: Run VM Agent tests (all packages but internal/server)
+        run: scripts/ci/vm-agent-race-shards.sh others
+
+      - name: Check every internal/server test is in exactly one race shard
+        if: ${{ !cancelled() }}
+        run: scripts/ci/vm-agent-race-shards.sh check
+
+      - name: Run internal/server race tests in shards
+        if: ${{ !cancelled() }}
+        run: scripts/ci/vm-agent-race-shards.sh shards
 
       # Match the production codec's throughput at the 2 GiB input limit. Smaller writer,
       # cancellation and error interleavings remain in the race suite above.
@@ -1351,8 +1367,10 @@ jobs:
         run: |
           go test -c -race -o "$RUNNER_TEMP/samtools.test" ./internal/samtools
           go test -c -race -o "$RUNNER_TEMP/acp.test" ./internal/acp
+          go test -c -race -o "$RUNNER_TEMP/server.test" ./internal/server
           sudo --preserve-env=SAM_REQUIRE_ROOT_TESTS "$RUNNER_TEMP/samtools.test" -test.count=1 -test.v -test.run 'Namespace|Confirm'
           (cd internal/acp && sudo --preserve-env=SAM_REQUIRE_ROOT_TESTS "$RUNNER_TEMP/acp.test" -test.count=1 -test.v -test.run 'TestSamToolsProxy_(ReplacedContainer|HostNetwork)')
+          (cd internal/server && sudo --preserve-env=SAM_REQUIRE_ROOT_TESTS "$RUNNER_TEMP/server.test" -test.count=1 -test.v -test.run 'TestStateFiles_')
 
       # The Claude ACP adapter and Claude Code CLI pinned in the install manifest, for the
       # real-adapter Claude tests: steering, the genuine-stop control and the companion CLI

@@ -8,6 +8,8 @@ import { log } from '../lib/logger';
 import { expectJsonRecord, optionalJsonRecord } from '../lib/runtime-validation';
 import { ulid } from '../lib/ulid';
 import { AppError, errors } from '../middleware/error';
+import { DEFAULT_CONFIG_READ_TIMEOUT_MS } from '../services/config-read-deadline';
+import { IoTimeoutError, withDeadline } from '../services/fetch-timeout';
 import { verifyWebhookSignature } from '../services/github-app';
 import {
   getCanonicalAccountInput,
@@ -22,6 +24,11 @@ import {
   persistGitHubTriggerIntake,
   recoverGitHubTriggerDelivery,
 } from '../services/github-trigger-recovery';
+import {
+  GITHUB_WEBHOOK_REQUEST_DEADLINE_MS,
+  type GitHubWebhookStep,
+  GitHubWebhookUnavailableError,
+} from '../services/github-webhook-availability';
 import { githubWebhookRecovery } from '../services/github-webhook-retry';
 import { getGitHubWebhookSecret } from '../services/platform-config';
 
@@ -29,20 +36,50 @@ type GitHubContext = Context<{ Bindings: Env }>;
 
 /** POST /api/github/webhook - Handle GitHub App webhooks */
 export async function handleGitHubWebhook(c: GitHubContext): Promise<Response> {
+  let step: GitHubWebhookStep = 'body';
+  try {
+    return await withDeadline(async (signal) => {
+      const recoverStep = githubWebhookRecovery(c.env, signal);
+      const recover = <T>(next: GitHubWebhookStep, operation: () => Promise<T>) => {
+        step = next;
+        return recoverStep(next, operation);
+      };
+      return receiveGitHubWebhook(c, signal, recover, (next) => {
+        step = next;
+      });
+    }, GITHUB_WEBHOOK_REQUEST_DEADLINE_MS);
+  } catch (error) {
+    if (error instanceof IoTimeoutError) throw new GitHubWebhookUnavailableError(step, 'deadline');
+    throw error;
+  }
+}
+
+async function receiveGitHubWebhook(
+  c: GitHubContext,
+  signal: AbortSignal,
+  recover: <T>(step: GitHubWebhookStep, operation: () => Promise<T>) => Promise<T>,
+  setStep: (step: GitHubWebhookStep) => void
+): Promise<Response> {
   const signature = c.req.header('x-hub-signature-256');
   const event = c.req.header('x-github-event');
   const payload = await c.req.text();
+  signal.throwIfAborted();
 
   if (!signature) {
     throw errors.unauthorized('Missing webhook signature');
   }
 
-  const recover = githubWebhookRecovery(c.env);
-  const webhookSecret = await recover('secret', () => getGitHubWebhookSecret(c.env));
+  setStep('secret');
+  const webhookSecret = await recover('secret', () =>
+    getGitHubWebhookSecret(c.env, DEFAULT_CONFIG_READ_TIMEOUT_MS)
+  );
+  signal.throwIfAborted();
   if (!webhookSecret) {
-    throw errors.internal('GitHub webhook secret is not configured');
+    throw new GitHubWebhookUnavailableError('secret', 'validation');
   }
+  setStep('signature');
   const isValid = await verifyWebhookSignature(payload, signature, webhookSecret);
+  signal.throwIfAborted();
   if (!isValid) {
     throw errors.unauthorized('Invalid webhook signature');
   }
@@ -79,11 +116,15 @@ export async function handleGitHubWebhook(c: GitHubContext): Promise<Response> {
   );
   await recover('pull_request', () => ingestPullRequestWebhook(c.env, event, data));
   const triggerIntake = await recover('trigger_intake', () =>
-    persistGitHubTriggerIntake(c.env, {
-      deliveryId,
-      eventType: event,
-      payload: data,
-    })
+    persistGitHubTriggerIntake(
+      c.env,
+      {
+        deliveryId,
+        eventType: event,
+        payload: data,
+      },
+      { configured: c.env.GITHUB_TRIGGERS_ENABLED !== 'false' }
+    )
   );
   if (triggerIntake) c.executionCtx.waitUntil(recoverGitHubTriggerDelivery(c.env, deliveryId));
 
