@@ -637,17 +637,20 @@ describe('Test merges only what ran and requires unselected suites to be skipped
  * Before this change (main at 3f88f49b2, same simulator): API only 19, web only 16,
  * shared package 19, lockfile 15 (no Workers suite: the old `api` filter had no root
  * inputs), public site or docs 5, API + web + VM agent + docs 23, every filter 27.
+ * Every ready PR also starts SonarCloud on PR head (+1), which waits for the rest of the
+ * suite through `needs` and then runs for about a minute, so it adds no concurrent load
+ * while the suite runs.
  */
 describe('runner budget (jobs a ready PR starts)', () => {
   const count = (paths: string[]) =>
     jobCount(simulate({ eventName: 'pull_request', filters: filtersFor(paths) }));
 
   it.each([
-    ['API only', ['apps/api/src/index.ts'], 19],
-    ['web only', ['apps/web/src/App.tsx'], 11],
-    ['shared package', ['packages/shared/src/index.ts'], 22],
-    ['lockfile', ['pnpm-lock.yaml'], 22],
-    ['public site or docs', ['apps/www/src/content/docs/docs/index.mdx'], 7],
+    ['API only', ['apps/api/src/index.ts'], 20],
+    ['web only', ['apps/web/src/App.tsx'], 12],
+    ['shared package', ['packages/shared/src/index.ts'], 23],
+    ['lockfile', ['pnpm-lock.yaml'], 23],
+    ['public site or docs', ['apps/www/src/content/docs/docs/index.mdx'], 8],
   ])('a ready %s PR starts the recorded number of jobs', (_, paths, expected) => {
     expect(count(paths)).toBe(expected);
   });
@@ -669,12 +672,12 @@ describe('runner budget (jobs a ready PR starts)', () => {
         'packages/vm-agent/main.go',
         'apps/www/src/content/docs/docs/index.mdx',
       ],
-      28,
+      29,
     ],
     [
       'shared package and VM agent',
       ['packages/shared/src/index.ts', 'packages/vm-agent/main.go'],
-      26,
+      27,
     ],
     // 28: packages/vm-agent/go.mod also starts Validate Deploy Scripts, whose
     // vm-agent-artifacts.test.ts pins the Go build image to the go directive (a real Go
@@ -682,7 +685,7 @@ describe('runner budget (jobs a ready PR starts)', () => {
     [
       'lockfile, VM agent and Go modules',
       ['pnpm-lock.yaml', 'packages/vm-agent/main.go', 'packages/vm-agent/go.mod'],
-      28,
+      29,
     ],
   ])('a ready %s PR starts at most the recorded number of jobs', (_, paths, limit) => {
     expect(count(paths)).toBeLessThanOrEqual(limit);
@@ -692,10 +695,11 @@ describe('runner budget (jobs a ready PR starts)', () => {
   // 33: the Self-host Live job (landing plan D9) runs only on self-host paths.
   // 34: the Self-host DNS job (multi-box step 1) runs only on box DNS paths.
   // 35: the independent VM Agent Reproducible Build adds one runner for VM inputs.
-  it('a PR that matches every filter starts at most 35 jobs (including the independent VM Agent Reproducible Build)', () => {
+  // 36: SonarCloud on PR head runs on every ready PR, after the rest of the suite.
+  it('a PR that matches every filter starts at most 36 jobs (including the independent VM Agent Reproducible Build)', () => {
     expect(
       jobCount(simulate({ eventName: 'pull_request', filters: allFilters() }))
-    ).toBeLessThanOrEqual(35);
+    ).toBeLessThanOrEqual(36);
   });
 
   it('runs VM tests and reproducibility on main, VM inputs, release scripts and workflow edits', () => {

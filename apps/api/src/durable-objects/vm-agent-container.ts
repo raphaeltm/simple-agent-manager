@@ -22,6 +22,7 @@ import {
   instantTranscriptFallbackStart,
 } from '../services/instant-transcript-fallback';
 import { signCallbackToken, signNodeCallbackToken, signNodeManagementToken } from '../services/jwt';
+import { getNodeAgentBackgroundRequestTimeoutMs } from '../services/node-agent';
 import {
   findSessionRecoverySourceTaskGuardRefusal,
   SessionRecoveryAuthorityRevokedError,
@@ -44,6 +45,7 @@ import {
 } from './vm-agent-container-active-work';
 import { loadLiveAgentResumeAuthority } from './vm-agent-container-agent-resume';
 import { startWithBootstrapRetry } from './vm-agent-container-bootstrap';
+import { vmAgentAnswers } from './vm-agent-container-health';
 import {
   inspectStoredVmAgentContainerLifecycle,
   type VmAgentContainerLifecycleInspection,
@@ -416,16 +418,35 @@ export class VmAgentContainer extends Container<Env> {
     return this.ensureAwake();
   }
 
+  /**
+   * A caller stopped waiting for its request. Its limit says how long that caller could wait, not
+   * whether the container is alive, so ask the vm-agent before retiring a runtime that may only be
+   * busy. The request itself keeps running, and the caller gets its own timeout error.
+   */
   async markRequestInterrupted(input: {
     method: string;
     errorName: string;
   }): Promise<VmAgentContainerRecoveryResult> {
+    let answers = false;
     const mutating = !['GET', 'HEAD', 'OPTIONS'].includes(input.method.toUpperCase());
     const state = await this.beginUnexpectedRecovery({
       trigger: 'request',
       cause: { kind: 'transport_interrupted', errorName: input.errorName },
       promptDisposition: mutating ? 'manual_retry' : 'none',
+      unless: async () => {
+        answers = await vmAgentAnswers(
+          this.ctx.container,
+          this.defaultPort,
+          getNodeAgentBackgroundRequestTimeoutMs(this.env)
+        );
+        if (answers) return true;
+        // Sleep does not take the lifecycle lock, so it can begin while the agent is asked.
+        // As in onStop and onError, a container put to sleep has nothing to recover.
+        const status = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
+        return status === 'sleeping' || status === 'sleep-preparing';
+      },
     });
+    if (answers) return { ok: true, status: 'running' };
     if (!state) {
       const status = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
       if (status === 'stopped' || status === 'stopping') {
@@ -911,6 +932,8 @@ export class VmAgentContainer extends Container<Env> {
     trigger: RuntimeRecoveryTrigger;
     cause: RuntimeRecoveryCause;
     promptDisposition: RuntimeRecoveryState['promptDisposition'];
+    /** Asked under the lifecycle lock, once no recovery is known to be in progress. */
+    unless?: () => Promise<boolean>;
   }): Promise<RuntimeRecoveryState | null> {
     return this.withLifecycleLock(async () => {
       const lifecycle = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
@@ -934,6 +957,7 @@ export class VmAgentContainer extends Container<Env> {
         }
         return existing;
       }
+      if (await input.unless?.()) return null;
 
       const config = await this.ctx.storage.get<VmAgentContainerLaunchConfig>('launchConfig');
       if (!config) return null;

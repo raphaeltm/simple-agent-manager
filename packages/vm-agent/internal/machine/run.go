@@ -52,6 +52,11 @@ func run(layout Layout) error {
 	if err != nil {
 		return err
 	}
+	if runtime.GOOS == "darwin" && layout.signAtStart(ctx, time.Now()) {
+		// The service manager starts it again from the signed file, as after an update.
+		slog.Info("machine: starting again from the signed program")
+		return errUpdated
+	}
 	if runtime.GOOS == "darwin" {
 		if err := renewDefinition(launchdService{}.Path(), launchdService{}.Definition(layout)); err != nil {
 			slog.Error("machine: service definition not renewed", "error", err)
@@ -303,6 +308,11 @@ func update(ctx context.Context, layout Layout, cp *controlPlane, want wanted) (
 	next := layout.Binary() + ".next"
 	defer os.Remove(next)
 	if err := download(ctx, agentDownloadURL(cp.id.ControlPlaneURL, want.AgentRelease), "", next, 0o755); err != nil {
+		return updated, fmt.Errorf("agent %s: %w", want.AgentRelease, err)
+	}
+	// Signed before it is run, so that the file the version check runs is the file put in place. A
+	// failure is tried again at the next renewal, as a download that does not run is.
+	if err := hardenBinary(ctx, next); err != nil {
 		return updated, fmt.Errorf("agent %s: %w", want.AgentRelease, err)
 	}
 	version, err := output(ctx, next, "machine", "version")

@@ -49,6 +49,7 @@
     "selfhost:upgrade": "tsx scripts/selfhost/upgrade.ts",
     "selfhost:secrets": "tsx scripts/selfhost/secrets.ts",
     "quality:preflight": "tsx scripts/quality/check-preflight-evidence.ts",
+    "quality:sonarcloud-head": "tsx scripts/quality/check-sonarcloud-head.ts",
     "test:acp-c2-remote-service": "node tests/fixtures/acp-c2-remote-service.test.mjs",
     "quality:worker-bundle": "tsx scripts/quality/check-worker-bundle.ts",
     "quality:wrangler-bindings": "tsx scripts/quality/check-wrangler-bindings.ts",

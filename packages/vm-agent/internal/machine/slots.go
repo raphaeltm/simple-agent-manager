@@ -321,13 +321,23 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 	if err := m.change(slot.WorkspaceID, func(s *Slot) { s.LocalSamTools, s.CallerCheckReady = true, true }); err != nil {
 		return err
 	}
+	logFrom := logSize(m.layout.SlotLog(slot.WorkspaceID))
 	address, err := m.launcher.Start(ctx, spec)
 	if err != nil {
 		return err
 	}
 	m.setAddress(slot.WorkspaceID, address)
+	return m.awaitAgent(ctx, slot.WorkspaceID, address, logFrom)
+}
+
+// awaitAgent waits until a slot's agent answers. An agent that refused to start, in its log after
+// logFrom, ends the wait with its own reason.
+func (m *slotManager) awaitAgent(ctx context.Context, workspaceID, address string, logFrom int64) error {
 	deadline := time.Now().Add(slotStartTimeout)
 	for !m.healthy(ctx, address) {
+		if refusal := agentRefusal(m.layout.SlotLog(workspaceID), logFrom); refusal != "" {
+			return fmt.Errorf("the workspace agent did not start: %s", refusal)
+		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("the workspace agent did not answer within %s", slotStartTimeout)
 		}
