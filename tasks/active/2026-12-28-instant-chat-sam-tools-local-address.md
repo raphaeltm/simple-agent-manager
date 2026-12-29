@@ -138,3 +138,17 @@ agent receives only a token-less local address.
   value the runtime hands out.
 - The runtime cannot drop a registered host, so the repeat proves "no registration, no answer" with
   a throwaway build that differs from the head only by the registration import.
+- 2026-12-29 00:31-01:30Z, `staging2`, commit e21983144, repeat: five points proven, one still open.
+  - Without this host's registration (throwaway build, only the import removed), the agent held the
+    internal address and its call failed closed (`ENOTFOUND`); no request for the host was logged.
+  - With the real head, two chats in the same run: own session id 200, the other chat's id 404
+    (`foreign_session`), own id 200 again. The logged container name was each chat's own node.
+  - Header allowlist: a call carrying forwarding, origin, cookie and made-up headers reached the API
+    with only `accept`, `content-type`, `mcp-protocol-version` and SAM's own `authorization`.
+  - The setting-off control chat made no call to the host.
+  - OPEN: the exact token comparison over command lines, environments and files returned in no chat.
+    The test script stalled inside the container, cause not proven. By shape only, the VM agent's
+    store held a stand-in and no real token in every setting-on chat, and a real token in the control.
+  - The VM agent also tried to renew the stand-in (`mcp-token/renew`, 404). Calls kept working; this
+    belongs to the renewal follow-up.
+  - Found on the way: `tasks/backlog/2026-12-29-instant-stop-hangs-behind-recovery-start.md`.
