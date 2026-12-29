@@ -38,14 +38,14 @@ import {
   assertReplacementDeletionConfirmed,
   WorkspaceDeletionUnconfirmedError,
 } from '../../../services/replacement-deletion-fence';
+import { markTaskFailedIfNonTerminal } from '../../../services/task-failure';
+import { taskResourceLayers } from '../../../services/task-resource-layers';
 import { resolveRetriedTaskRun } from '../../../services/task-retry-run-settings';
 import {
   DISPATCH_RUN_SETTING_PROPERTIES,
   reportTaskRunRefusal,
   type TaskRunOverrides,
 } from '../../../services/task-run-settings';
-import { markTaskFailedIfNonTerminal } from '../../../services/task-failure';
-import { taskResourceLayers } from '../../../services/task-resource-layers';
 import { startTaskRunnerDO } from '../../../services/task-runner-do';
 import { generateTaskTitle, getTaskTitleConfig } from '../../../services/task-title';
 import type { AnthropicToolDef, ToolContext } from '../types';

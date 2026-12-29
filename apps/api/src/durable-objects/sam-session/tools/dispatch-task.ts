@@ -39,6 +39,7 @@ import * as projectDataService from '../../../services/project-data';
 import { validateRunAgentConfiguration } from '../../../services/run-agent-configuration';
 import { resolveSkillProfile } from '../../../services/skills';
 import { markTaskFailedIfNonTerminal } from '../../../services/task-failure';
+import { taskResourceLayers } from '../../../services/task-resource-layers';
 import {
   type DispatchRunSettings,
   parseTaskRunOverrides,
@@ -46,7 +47,6 @@ import {
   resolveDispatchRunSettings,
   type TaskRunOverrides,
 } from '../../../services/task-run-settings';
-import { taskResourceLayers } from '../../../services/task-resource-layers';
 import { startTaskRunnerDO } from '../../../services/task-runner-do';
 import { generateTaskTitle, getTaskTitleConfig } from '../../../services/task-title';
 import type { ToolContext } from '../types';

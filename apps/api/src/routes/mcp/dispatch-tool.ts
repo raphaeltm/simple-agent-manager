@@ -30,12 +30,12 @@ import {
 import { resolveProjectAgentDefault } from '../../services/project-agent-defaults';
 import { validateRunAgentConfiguration } from '../../services/run-agent-configuration';
 import { resolveSkillProfile } from '../../services/skills';
+import { taskResourceLayers } from '../../services/task-resource-layers';
 import {
   type DispatchRunSettings,
   reportTaskRunRefusal,
   resolveDispatchRunSettings,
 } from '../../services/task-run-settings';
-import { taskResourceLayers } from '../../services/task-resource-layers';
 import { startTaskRunnerDO } from '../../services/task-runner-do';
 import { resolveWorkspaceRuntime } from '../../services/workspace-runtime';
 import {
