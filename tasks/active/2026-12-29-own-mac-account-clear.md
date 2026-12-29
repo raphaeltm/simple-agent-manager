@@ -32,55 +32,52 @@ CREATOR ...` with names or uids. Checked on the test Mac on 2026-12-29.
 - The control plane retries a failed workspace deletion from 60 s, doubling to 1 h, and
   dead-letters after 24 h.
 
-## Design (decision B, with the security review's changes)
+## Design (decision B, with both security reviews' changes)
 
 1. The final check of the Mac's actual state is the authority. A number goes to a new chat
    only after every clearing step worked and the check finds nothing. The check before a
    new chat runs the same check.
-2. While a release is incomplete, the number stays taken by its chat's link and a note
-   (`state/clearing/<n>`, with since-when and reason) records it. A retried release that
-   ends clear frees the number. Only something the check finds (`leftover`) can retire it:
-   if still found after `SAM_ACCOUNT_CLEAR_RETIRE_AFTER` (default 1 h, 1 s to 24 h) the
-   number is retired (`state/retired/<n>`). A check that could not look keeps it waiting.
-3. Before a new chat: something found retires the number at once and the chat gets
-   another (up to 3 tries). A check that could not look fails the start and gives the
-   number back. A `state/checking/<n>` note, written before the link, makes a service
-   that stopped mid-check check again before the chat starts.
-4. System V objects count against a number only when its user made them (creator); objects
-   others gave it are deleted with it. Mounts by the user and its mailbox are cleared and
-   checked too.
-5. A retired number goes to no chat and gets no folder entries when the service starts,
-   unless a sleeping chat holds it. Only an uninstall brings it back.
-   `sudo /opt/sam/bin/vm-agent machine accounts` lists waiting and retired numbers.
-6. New users are added to `cron.deny` and `at.deny`; uninstall removes SAM's names.
+2. Three stored states. A number that is not clear waits (`state/clearing/<n>`: since,
+   reason, `found` or `could not look`, attempts, last try). Only something the account itself
+   must have made (`leftover`: a process, cron/at job, launchd record, System V object it
+   created, mount, entry on SAM's folders) retires it (`state/retired/<n>`), after
+   `SAM_ACCOUNT_CLEAR_RETIRE_AFTER` (default 1 h, 1 s to 24 h) on release, at once before a
+   new chat. What another account could have put there (an object given to it, mail, a file
+   in the shared folders: `planted`) is cleared but only holds the number. A check that could
+   not look, or a failed step, keeps it waiting. `machine accounts` prints all three.
+3. Spacing: SAM's slot loop calls Remove every 15 s for a deleting chat, and the control plane
+   retries too. A waiting number is tried again only after `retryAfter(attempts)`: 1, 2, 4, 8,
+   16 min, then every `SAM_ACCOUNT_CLEAR_RETRY_MAX` (default 30 min, 1 min to 24 h). Each try
+   is bounded (`containerRemoveTimeout` on release, `scrubTimeout` 2 min before a new chat).
+4. Before a new chat: a number that is not clear is retired (leftover) or waits, and the chat
+   tries the next free number, up to 3. A `state/checking/<n>` note, written before the link,
+   makes a service that stopped mid-check check again before the chat starts.
+5. Pool dry: claim refuses at once with the counts of numbers in use, waiting and retired
+   (`noRoom`); running chats are untouched.
+6. Mounts are listed from the kernel (getfsstat, by owner uid) and unmounted by device node
+   (`diskutil unmount force /dev/diskN…`), never by the chat-chosen folder name. Non-disk
+   mounts are left (and found).
+7. Recovery: a waiting number returns at its first try that ends clear (SAM's retry or a new
+   chat; the note survives a restart or reboot and keeps the spacing). The owner can force
+   an immediate try by deleting `state/clearing/<n>`. A retired number returns only when its
+   note goes: uninstall, or `sudo rm /opt/sam/state/retired/<n>`.
+8. New users are added to `cron.deny` and `at.deny`; uninstall removes SAM's names.
 
-Bound: with the control plane's retry schedule a release where the check keeps finding something is retired
-on the first retry after the 1 h bound (about 63-65 min after the first try). Until then
-the number is taken, which costs one of the Mac's chat numbers, not a chat.
+## Arithmetic (rule 81)
 
-## Checklist
-
-- [x] Deny lists at account creation, removed at uninstall
-- [x] Clear cron tabs, at jobs, launchd records and System V IPC objects at release
-- [x] Final leftovers check (processes, schedules, launchd records, IPC, folder entries,
-      shared folders) after release and before a fresh claim
-- [x] Clearing and retired notes, time bound, `machine accounts` command
-- [x] Retired numbers excluded from the claim and from entries at service start
-- [x] Tests through `Prepare` and `Remove`, and of the real check with fake tool output;
-      each guard deleted once and its test went red (31 mutations)
-- [x] Security-auditor and go-specialist findings fixed (HIGH: creator-only attribution,
-      only found leftovers retire; MEDIUM: depth-1 files, every step runs, find errors,
-      sleeping chat keeps entries, mounts, interrupted check; LOW: note atomicity,
-      fail-closed reads, reason text, deny lists read by line)
-- [x] Docs: security architecture, VM agent reference (new env var)
-- [x] Mac format checks (paths, deny files, ipcs columns, launchd records)
-- [ ] Live proof on the test Mac: plant cron, at, a launchd job and a background process
-      in one chat; end it; next chat on the same number finds none
-- [ ] Live proof: a planted leftover that survives retires the number; the next chat gets
-      a different number; `machine accounts` shows it
-- [ ] Live: kept folders refuse a marker written by the chat user
-- [ ] Remeasure the sweep with SAM and Docker installed
-- [ ] Task-completion-validator review; re-review of the fixes
+- Numbers: `accountLimit` = 1000 (`_samws0` to `_samws999`), plus the installer's own.
+- Tries of a waiting number: at 0, 1, 3, 7, 15, 31, 61 min after the first failure, then
+  every 30 min; 6 tries in the first hour, 48 a day after that. Each try is bounded, so a
+  number that cannot be looked at costs at most ~2 min of check time per try, never a loop.
+- A release that keeps finding a leftover is retired at the first try at or past the 1 h
+  bound: the try at 61 min (at most 15 s later, the slot loop's period).
+- A number that cannot be looked at waits for as long as the cause lasts, never retired.
+- Running the pool dry: only a leftover the account itself made retires a number, so one
+  chat can retire only its own number, once. Retiring all 1000 needs 1000 chats that each
+  leave one, about an hour of failed releases each; a new chat is then refused at once with
+  the counts. A chat that makes every check time out (for example by flooding a shared
+  folder with files) makes numbers wait, not retire; they come back once its own release
+  deletes its files.
 
 ## Acceptance criteria
 
