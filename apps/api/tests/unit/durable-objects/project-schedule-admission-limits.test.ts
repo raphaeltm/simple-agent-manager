@@ -143,6 +143,10 @@ describe('schedule retained capacity and executable input', () => {
     expect(f.watch('third', later)).toMatchObject({ changed: true, idempotent: false });
     // The old records are still there, so a repeated create still finds the first result.
     expect(f.create('first')).toMatchObject({ idempotent: true, schedule: { state: 'cancelled' } });
+    expect(f.watch('first', later)).toMatchObject({
+      idempotent: true,
+      watch: { state: 'revoked' },
+    });
     expect(f.db.prepare('SELECT id FROM project_schedules').all()).toHaveLength(3);
   });
 
