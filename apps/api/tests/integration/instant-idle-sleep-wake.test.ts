@@ -44,6 +44,7 @@ import {
   DEFAULT_CF_CONTAINER_RECOVERY_MAX_ATTEMPTS,
   VmAgentContainer,
 } from '../../src/durable-objects/vm-agent-container';
+import { persistRuntimeRecoveryFailed } from '../../src/durable-objects/vm-agent-container-recovery-failure';
 import type { Env } from '../../src/env';
 import { AppError } from '../../src/middleware/error';
 import { chatRoutes } from '../../src/routes/chat';
@@ -151,6 +152,10 @@ vi.mock('../../src/services/project-data', () => ({
     options?: { guard?: { taskId: string } }
   ) => sessions.stopSession(projectDataSql(), sessionId, options?.guard) !== null,
   recordSessionTurnEnd: async () => {},
+  // An exhausted recovery ends the agent's own record, best effort, after the rows these tests read.
+  transitionAcpSession: async () => {},
+  failSession: async (_env: unknown, _projectId: string, sessionId: string) =>
+    sessions.failSession(projectDataSql(), sessionId) !== null,
   cleanupWorkspaceActivity: async () => {},
   // The attention-answer route.
   prepareAttentionAnswer: async (
@@ -1919,6 +1924,27 @@ describe('Instant session wake after idle sleep', () => {
     });
     expect(vmAgent.starts).toBe(0);
     expect(vmAgent.prompts).toEqual([]);
+  });
+
+  it.each([
+    ['leaves a newer container alone', 'incarnation-0', AWAKE_ROWS.node],
+    ['ends its own', 'incarnation-1', { status: 'error', health_status: 'unhealthy' }],
+  ])('a recovery that gives up late %s', async (_effect, runtimeIncarnationId, node) => {
+    await persistRuntimeRecoveryFailed(env, {
+      nodeId: NODE_ID,
+      workspaceId: WORKSPACE_ID,
+      userId: USER_ID,
+      projectId: PROJECT_ID,
+      chatSessionId: CHAT_SESSION_ID,
+      agentSessionId: AGENT_SESSION_ID,
+      runtimeIncarnationId,
+    });
+
+    expect(runtimeRows()).toMatchObject({
+      node,
+      workspace: { status: node.status },
+      agentSession: { status: node.status },
+    });
   });
 
   // The stop and cancel routes only signal a live agent. A request to a slept container
