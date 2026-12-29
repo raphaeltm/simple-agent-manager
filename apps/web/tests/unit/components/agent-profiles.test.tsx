@@ -393,6 +393,7 @@ describe('ProfileFormDialog', () => {
     await user.type(screen.getByLabelText('Devcontainer Config'), ' node ');
     await user.type(screen.getByRole('spinbutton', { name: 'vCPU' }), '2.5');
     await user.type(screen.getByRole('spinbutton', { name: 'Memory (GB)' }), '6');
+    await user.selectOptions(screen.getByLabelText('Required OS'), 'macos');
     await user.click(screen.getByText('Create Profile'));
     await waitFor(() => expect(defaultOnSave).toHaveBeenCalledOnce());
     const payload = defaultOnSave.mock.calls[0]?.[0];
@@ -401,6 +402,7 @@ describe('ProfileFormDialog', () => {
     expect(JSON.parse(payload.resourceRequirementsJson)).toMatchObject({
       minVcpu: 2.5,
       minMemoryGb: 6,
+      requiredOs: 'macos',
     });
   });
 
@@ -448,13 +450,19 @@ describe('ProfileFormDialog', () => {
     );
     await user.type(screen.getByPlaceholderText('e.g. Fast Implementer'), 'Instant Chat');
     await user.click(screen.getByText('Infrastructure'));
+    await user.selectOptions(screen.getByLabelText('Required OS'), 'macos');
     await user.selectOptions(screen.getByLabelText('Runtime'), 'cf-container');
+    await user.click(screen.getByText('Create Profile'));
+    expect(defaultOnSave).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(/Instant runs on Linux/);
+    await user.selectOptions(screen.getByLabelText('Required OS'), 'any');
     await user.click(screen.getByText('Create Profile'));
     await waitFor(() => {
       expect(defaultOnSave).toHaveBeenCalledWith(
         expect.objectContaining({
           name: 'Instant Chat',
           runtime: 'cf-container',
+          resourceRequirementsJson: '{"requiredOs":"any"}',
           vmSizeOverride: null,
           workspaceProfile: 'lightweight',
           taskMode: 'conversation',

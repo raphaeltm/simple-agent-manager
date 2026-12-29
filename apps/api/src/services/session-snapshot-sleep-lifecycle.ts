@@ -5,6 +5,7 @@ import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { parsePositiveInt } from '../lib/route-helpers';
+import { DEFAULT_SESSION_SNAPSHOT_TTL_DAYS } from './admin-settings-session-snapshot-definitions';
 import {
   instantSleepCredentialRetirementStatements,
   retirementOutcome,
@@ -12,10 +13,9 @@ import {
 import { closedSleepQuestionSql } from './session-sleep-question-record';
 import {
   DEFAULT_SESSION_SLEEP_RETRY_DELAY_MS,
-  DEFAULT_SESSION_SNAPSHOT_TTL_DAYS,
-  getSessionSnapshotConfig,
   sessionLifecycleError,
 } from './session-snapshot-artifacts';
+import { resolveSessionSnapshotLimits } from './session-snapshot-limits';
 import { preservationReceiptStatement } from './workspace-preservation-receipt';
 
 type Db = ReturnType<typeof drizzle<typeof schema>>;
@@ -197,7 +197,9 @@ async function markSessionSnapshotSleepingWithConfig(
   runtimeGuard?: SQL,
   receipt?: { database: D1Database; nowIso: string }
 ): Promise<boolean> {
-  const ttlDays = env ? getSessionSnapshotConfig(env).ttlDays : DEFAULT_SESSION_SNAPSHOT_TTL_DAYS;
+  const ttlDays = env
+    ? (await resolveSessionSnapshotLimits(env)).ttlDays
+    : DEFAULT_SESSION_SNAPSHOT_TTL_DAYS;
   const warning = sleepWarning && env ? sessionLifecycleError(env, sleepWarning) : null;
   const grant = db
     .update(schema.sessionSnapshots)

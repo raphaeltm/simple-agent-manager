@@ -4,6 +4,13 @@
  * Creates a new task with the same description and project, then starts
  * the task runner. The original task is left unchanged for history.
  */
+import {
+  createPersistedTaskResourcePlanJson,
+  firstResourceRequirementLayerJson,
+  mergeResourceRequirementLayers,
+  readPersistedTaskResourcePlan,
+  ResourceRequirementsValidationError,
+} from '@simple-agent-manager/scheduler-core';
 import { type TaskMode, type VMSize } from '@simple-agent-manager/shared';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
@@ -31,14 +38,14 @@ import {
   assertReplacementDeletionConfirmed,
   WorkspaceDeletionUnconfirmedError,
 } from '../../../services/replacement-deletion-fence';
-import { parseSkillResourceRequirementsJson } from '../../../services/skills';
-import { markTaskFailedIfNonTerminal } from '../../../services/task-failure';
 import { resolveRetriedTaskRun } from '../../../services/task-retry-run-settings';
 import {
   DISPATCH_RUN_SETTING_PROPERTIES,
   reportTaskRunRefusal,
   type TaskRunOverrides,
 } from '../../../services/task-run-settings';
+import { markTaskFailedIfNonTerminal } from '../../../services/task-failure';
+import { taskResourceLayers } from '../../../services/task-resource-layers';
 import { startTaskRunnerDO } from '../../../services/task-runner-do';
 import { generateTaskTitle, getTaskTitleConfig } from '../../../services/task-title';
 import type { AnthropicToolDef, ToolContext } from '../types';
@@ -85,6 +92,31 @@ async function replacementDeletionError(
     if (error instanceof WorkspaceDeletionUnconfirmedError) {
       return { error: error.message };
     }
+    throw error;
+  }
+}
+
+function readRetryPlan(
+  original: Parameters<typeof readPersistedTaskResourcePlan>[0] & {
+    projectResourceRequirementsJson: string | null;
+  },
+  profile: Parameters<typeof taskResourceLayers>[1]
+) {
+  try {
+    const plan = readPersistedTaskResourcePlan(original);
+    if (!plan.resolvedReservation) {
+      plan.layers = mergeResourceRequirementLayers(
+        taskResourceLayers(
+          { resourceRequirementsJson: original.projectResourceRequirementsJson },
+          profile
+        ),
+        plan.layers
+      );
+    }
+    return plan;
+  } catch (error) {
+    if (error instanceof ResourceRequirementsValidationError || error instanceof AppError)
+      return { error: error.message };
     throw error;
   }
 }
@@ -142,9 +174,10 @@ export async function retrySubtask(
   const newTaskId = ulid();
   // Committed in the INSERT so the ProjectOrchestrator never sees this mission task unclaimed.
   const chatSessionId = crypto.randomUUID();
-  const skillResourceRequirements = parseSkillResourceRequirementsJson(
-    resolvedProfile?.resourceRequirementsJson
-  );
+  // Match workspace MCP retries. A changed project or profile must not silently
+  // switch the operating system of a task with a saved reservation.
+  const plan = readRetryPlan({ ...original, taskId }, resolvedProfile);
+  if ('error' in plan) return plan;
 
   const credentialAttributionUserId = original.credentialAttributionUserId ?? original.userId;
   const credentialAttributionSource = (original.credentialAttributionSource ??
@@ -171,6 +204,8 @@ export async function retrySubtask(
       profile: resolvedProfile,
       explicit: {
         agentType: retryRun.agentType,
+        vmSize: plan.requestedVmSize,
+        vmSizeSource: plan.requestedVmSizeSource ?? 'task',
         taskMode: (original.taskMode as TaskMode | null) ?? null,
       },
       inheritedCredentialAttribution: {
@@ -181,9 +216,8 @@ export async function retrySubtask(
       credentialProjectPolicy: 'inherited-or-none',
       taskModeDefault: 'workspace-profile',
       profileVmSizeSource: 'skill',
-      resourceRequirements: {
-        skill: skillResourceRequirements,
-      },
+      resourceRequirements: plan.layers,
+      resolvedReservationOverride: plan.resolvedReservation,
     },
     { env: ctx.env as unknown as Env }
   );
@@ -231,13 +265,13 @@ export async function retrySubtask(
       `INSERT INTO tasks (id, project_id, user_id, chat_session_id, title, description,
        status, execution_step, priority, dispatch_depth, output_branch, created_by,
        task_mode, agent_profile_hint, agent_configuration_id, agent_run_settings_json, skill_id, skill_hint, mission_id, coordination_channel, triggered_by,
-       requested_vm_size, requested_vm_size_source, resource_requirements_json, resource_requirements_source, resolved_reservation_json,
+       requested_vm_size, requested_vm_size_source, resource_requirements_json, resource_requirement_plan_json, resource_requirements_source, resolved_reservation_json,
        credential_attribution_user_id, credential_attribution_project_id, credential_attribution_source,
        ${CAPACITY_PLACEMENT_SNAPSHOT_SQL_COLUMNS},
        created_at, updated_at)
        SELECT ?, ?, ?, ?, ?, ?, 'queued', 'node_selection', 0, 0, ?, ?,
        ?, ?, ?, ?, ?, ?, ?, ?, 'mcp',
-       ?, ?, ?, ?, ?,
+       ?, ?, ?, ?, ?, ?,
        ?, ?, ?,
        ${CAPACITY_PLACEMENT_SNAPSHOT_SQL_PLACEHOLDERS},
        ?, ?
@@ -264,7 +298,13 @@ export async function retrySubtask(
       original.coordinationChannel ?? null,
       resolvedVmSize,
       vmSizeSource,
-      resolvedProfile?.resourceRequirementsJson ?? null,
+      firstResourceRequirementLayerJson(plan.layers),
+      createPersistedTaskResourcePlanJson({
+        layers: plan.layers,
+        resolvedReservation,
+        requestedVmSize: resolvedVmSize,
+        requestedVmSizeSource: vmSizeSource,
+      }),
       resolvedReservation.source,
       JSON.stringify(resolvedReservation),
       resolvedCredentialAttributionUserId,

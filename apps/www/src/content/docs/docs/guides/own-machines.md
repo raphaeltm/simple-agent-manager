@@ -73,11 +73,14 @@ add a cloud account to the same pool and choose at least one of its machines the
 
 ### Which chats a Mac should get
 
-SAM does not look at what a chat is about when it picks a machine. Give a Mac to the project that builds
-your app, and no other machine or cloud account, and all your chats in that project run on the Mac. In a
-pool with a Mac and other machines, a chat can start on any of them.
+For a single build, open **Chat options** above the new chat box and set **Required OS** to
+**macOS**. Writing “use a Mac” in the message alone does not affect where SAM starts the chat.
+For every build that uses a particular skill, set **Required OS** on that skill instead. You can
+also [set it on a profile, trigger or project](/docs/guides/compute-pools/#where-you-can-set-them).
 
-A project with its own compute pool keeps using that pool.
+Keep the Mac in the pool the project uses. If no Mac of yours in that pool can take the work,
+SAM reports the problem. It cannot rent a Mac or use a teammate's Mac. An **Instant container**
+runs Linux, so choose **Cloud VM or registered machine** for a profile that needs macOS.
 
 ## What runs on it
 
@@ -110,6 +113,12 @@ container. Agents can:
 
 Because of the shared ports, a chat on a Mac can also reach the servers of other chats, and whatever you run at
 `localhost` yourself. Give a database there a password. On Linux each chat has ports of its own.
+
+Each workspace on a Mac has 8 ports between 40000 and 47999 for its chats' SAM tools, and SAM keeps ports 48000
+to 48007. Only SAM can use those ports while the workspace exists; the other ports in that range stay yours. A
+workspace is given ports that one of your programs already listens on only when no others are free. SAM checks its packet filter with user ids 6202
+and 6203 and gives its listeners group id 6204, so do not give an account on the Mac either of those
+user ids, or a group that group id.
 
 Chats get the full speed of the Mac's processor and disk, so while a chat builds an app, your own programs can
 become slower. With older versions of SAM, a chat's build fell far behind when anything else was busy on the Mac,
@@ -203,8 +212,9 @@ move from a Mac to Linux. The chat then says so, and the agent reads the convers
 The files of a sleeping chat are deleted:
 
 - when you archive or delete the chat;
-- after seven days asleep, when the backup expires too, so commit and push what you want to keep. An admin
-  can [make that shorter](/docs/guides/admin-settings/#peoples-own-machines);
+- after seven days asleep by default (`machines.keepFilesDays`), or sooner if the backup expires first
+  (`sessionSnapshots.keepDays`), so commit and push what you want to keep. An admin
+  can [change both](/docs/guides/admin-settings/#peoples-own-machines);
 - when the disk gets nearly full, by default 80%. SAM then deletes download caches of sleeping chats first, on
   a Mac also simulators and what Xcode built, and after that the files of the chats that slept longest, until
   there is room again. Those chats go on from their backup;

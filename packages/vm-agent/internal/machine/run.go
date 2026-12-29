@@ -59,6 +59,9 @@ func run(layout Layout) error {
 	}
 	cp := newControlPlane(layout, id)
 	slots := newSlotManager(layout, cp, l)
+	if err := slots.begin(ctx); err != nil {
+		return err
+	}
 	origin := strings.TrimRight(id.ControlPlaneURL, "/")
 	unprivileged, err := nobody()
 	if err != nil {
@@ -74,9 +77,6 @@ func run(layout Layout) error {
 		server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: readTimeout}
 		context.AfterFunc(ctx, func() { _ = server.Close() })
 		go func() { failed <- server.Serve(listener) }()
-	}
-	if err := slots.adopt(); err != nil {
-		return err
 	}
 	slots.resumeToolUpdate(ctx)
 	brokerListener, err := listenForSlots(layout.BrokerSocket())

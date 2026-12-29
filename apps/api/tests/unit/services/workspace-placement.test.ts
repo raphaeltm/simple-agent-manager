@@ -730,6 +730,24 @@ describe('reserveWorkspacePlacement', () => {
     ).resolves.toBe(true);
   });
 
+  it.each([
+    ['linux', true],
+    ['any', true],
+    ['windows', false],
+    [null, false],
+  ] as const)(
+    'checks the OS of an active reservation (%s) before sharing capacity',
+    async (requiredOs, admitted) => {
+      const database = createDb();
+      const snapshot = capacitySnapshot();
+      seedNode();
+      seedActiveWorkspace('workspace-existing', JSON.stringify({ ...reservationV3(), requiredOs }));
+      await expect(
+        reserveWorkspacePlacement(database, reserveInput(snapshot), admissionPolicy())
+      ).resolves.toBe(admitted);
+    }
+  );
+
   it('vetoes disk pressure and malformed occupied reservations', async () => {
     const database = createDb();
     const snapshot = capacitySnapshot();
@@ -1361,7 +1379,9 @@ describe('startup backlog fairness guard in the atomic reservation', () => {
     seedStartingWorkspace('light-2', 'node-1', 'creating', 'lightweight');
     const input = reserveInput(capacitySnapshot());
 
-    const lightOnly = (await loadActiveWorkspaceReservationUsage(database, ['node-1'])).get('node-1');
+    const lightOnly = (await loadActiveWorkspaceReservationUsage(database, ['node-1'])).get(
+      'node-1'
+    );
     expect(lightOnly?.activeCount).toBe(2); // liveness: both rows were read and still reserve
     expect(lightOnly?.startupBacklog).toBe(0);
     await expect(
@@ -1375,7 +1395,9 @@ describe('startup backlog fairness guard in the atomic reservation', () => {
     // Controls: a full build and a legacy row with no profile are both queued starts.
     seedStartingWorkspace('full-start', 'node-1', 'creating', 'full');
     seedStartingWorkspace('legacy-start', 'node-1', 'creating', null);
-    const withBuilds = (await loadActiveWorkspaceReservationUsage(database, ['node-1'])).get('node-1');
+    const withBuilds = (await loadActiveWorkspaceReservationUsage(database, ['node-1'])).get(
+      'node-1'
+    );
     // The full-profile reservation admitted above is itself a queued start: 3, not 2.
     expect(withBuilds?.startupBacklog).toBe(3);
     await expect(

@@ -215,8 +215,13 @@ describe('real dispatch run overrides and SQL persistence', () => {
 
   it('task reads show resolved settings and explicit override provenance without credential references', async () => {
     expect(
-      (await dispatch({ model: 'claude-opus-5', effort: 'high', agentConfigurationId: 'chosen' }))
-        .error
+      (
+        await dispatch({
+          model: 'claude-opus-5',
+          effort: 'high',
+          agentConfigurationId: 'chosen',
+        })
+      ).error
     ).toBeUndefined();
     const read = await handleGetTaskDetails(1, { taskId: children()[0]!.id }, token, env);
     expect(read.error).toBeUndefined();
@@ -534,8 +539,14 @@ describe('real dispatch run overrides and SQL persistence', () => {
     '%s retry keeps the original account/settings and accepts a replacement profile and account',
     async (surface) => {
       expect(
-        (await dispatch({ model: 'claude-opus-5', effort: 'high', agentConfigurationId: 'chosen' }))
-          .error
+        (
+          await dispatch({
+            model: 'claude-opus-5',
+            effort: 'high',
+            agentConfigurationId: 'chosen',
+            resourceRequirements: { requiredOs: 'linux' },
+          })
+        ).error
       ).toBeUndefined();
       const child = children()[0]!;
       sqlite.prepare(`UPDATE tasks SET status='failed' WHERE id=?`).run(child.id);
@@ -558,6 +569,13 @@ describe('real dispatch run overrides and SQL persistence', () => {
           .prepare(`SELECT agent_configuration_id AS account FROM tasks WHERE id=?`)
           .get(startedId)
       ).toEqual({ account: 'chosen' });
+      const storedResources = sqlite
+        .prepare(
+          'SELECT resource_requirement_plan_json AS plan, resolved_reservation_json AS reservation FROM tasks WHERE id=?'
+        )
+        .get(startedId) as { plan: string; reservation: string };
+      expect(JSON.parse(storedResources.plan).intent.task).toMatchObject({ requiredOs: 'linux' });
+      expect(JSON.parse(storedResources.reservation)).toMatchObject({ requiredOs: 'linux' });
       await account('replacement');
       sqlite.exec(
         `INSERT INTO agent_profiles (id, project_id, user_id, name, agent_type, model, effort) VALUES ('replacement-profile','project','owner','Replacement','claude-code','claude-sonnet-5','medium')`

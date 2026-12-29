@@ -16,11 +16,11 @@
 import type * as schema from '../db/schema';
 import type { Env } from '../env';
 import { sleptFallbackRecord } from './session-sleep-episode';
-import { getSessionSnapshotConfig } from './session-snapshot-artifacts';
 import {
   requireReadableHomeCompression,
   sessionSnapshotCompressionConfig,
 } from './session-snapshot-compression';
+import { resolveSessionSnapshotRestoreConfig } from './session-snapshot-limits';
 
 type RestoreArtifact = 'home' | 'wip' | 'manifest';
 
@@ -70,7 +70,10 @@ export async function sessionSnapshotRestoreResponse(
     degradation: snapshot.degradation,
     baseCommit: snapshot.baseCommit,
     manifest,
-    config: { ...getSessionSnapshotConfig(env), ...(await sessionSnapshotCompressionConfig(env)) },
+    config: {
+      ...(await resolveSessionSnapshotRestoreConfig(env, snapshot)),
+      ...(await sessionSnapshotCompressionConfig(env)),
+    },
     download: {
       home: snapshot.homeR2Key ? artifactPath('home') : null,
       wip: snapshot.wipR2Key ? artifactPath('wip') : null,

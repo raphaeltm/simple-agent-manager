@@ -99,6 +99,44 @@ describe('SAM session dispatch_task current project authority', () => {
     return env;
   }
 
+  it('keeps task OS and inherited sizing through a retry even if project defaults change', async () => {
+    const sqlite = new Database(':memory:');
+    try {
+      const env = await seedRunnableProject(sqlite);
+      const ctx = makeContext(env, 'owner-1');
+      sqlite
+        .prepare('UPDATE projects SET resource_requirements_json = ?')
+        .run(JSON.stringify({ requiredOs: 'macos', minDiskGb: 1 }));
+      await dispatchTask(
+        {
+          projectId: 'project-1',
+          description: 'Build on Linux',
+          resourceRequirements: { requiredOs: 'linux' },
+        },
+        ctx
+      );
+      const original = sqlite.prepare('SELECT id FROM tasks').get() as { id: string };
+      sqlite.prepare("UPDATE tasks SET status = 'failed'").run();
+      sqlite.prepare('UPDATE projects SET resource_requirements_json = NULL').run();
+      await retrySubtask({ taskId: original.id }, ctx);
+      expect(mocks.startTaskRunnerDO).toHaveBeenCalledTimes(2);
+      expect(mocks.startTaskRunnerDO.mock.calls[1]?.[1].resolvedReservation).toMatchObject({
+        requiredOs: 'linux',
+        diskMb: 1024,
+        fieldProvenance: { requiredOs: { source: 'task', value: 'linux' } },
+      });
+      const row = sqlite
+        .prepare('SELECT resource_requirement_plan_json FROM tasks WHERE id != ?')
+        .get(original.id) as { resource_requirement_plan_json: string };
+      expect(JSON.parse(row.resource_requirement_plan_json).intent).toMatchObject({
+        project: { requiredOs: 'macos', minDiskGb: 1 },
+        task: { requiredOs: 'linux' },
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it.each([
     ['completed', 'completed'],
     ['cancelled', 'cancelled'],

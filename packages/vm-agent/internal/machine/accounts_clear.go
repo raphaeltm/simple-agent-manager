@@ -115,7 +115,8 @@ func (a accountLauncher) RemoveAll(ctx context.Context) error {
 			return fmt.Errorf("macOS did not let this program delete the users that SAM made. In System Settings, under Privacy & Security, Full Disk Access, allow the app you run this in, such as Terminal, and run it again: %w", err)
 		}
 	}
-	return command(ctx, "/sbin/pfctl", "-a", filterAnchor, "-F", "all")
+	return errors.Join(command(ctx, "/sbin/pfctl", "-a", filterAnchor, "-F", "all"),
+		command(ctx, "/sbin/pfctl", "-a", samToolsAnchor(), "-F", "all"))
 }
 
 // removeLocked deletes also what a program locked, which stops even root. Apple's rm unlocks it.

@@ -7,11 +7,9 @@
  * workspace-MCP dispatch path in `routes/mcp/dispatch-tool.ts`).
  */
 import {
-  collectStoredResourceRequirementLayers,
   createPersistedTaskResourcePlanJson,
   firstResourceRequirementLayer,
   firstResourceRequirementLayerJson,
-  mergeResourceRequirementLayers,
   normalizeResourceRequirementsInput,
   ResourceRequirementsValidationError,
 } from '@simple-agent-manager/scheduler-core';
@@ -48,6 +46,7 @@ import {
   resolveDispatchRunSettings,
   type TaskRunOverrides,
 } from '../../../services/task-run-settings';
+import { taskResourceLayers } from '../../../services/task-resource-layers';
 import { startTaskRunnerDO } from '../../../services/task-runner-do';
 import { generateTaskTitle, getTaskTitleConfig } from '../../../services/task-title';
 import type { ToolContext } from '../types';
@@ -226,22 +225,11 @@ export async function dispatchTask(input: DispatchTaskInput, ctx: ToolContext): 
           env
         )
       : null;
-  let resourceRequirementLayers: ReturnType<typeof collectStoredResourceRequirementLayers>;
+  let resourceRequirementLayers: ReturnType<typeof taskResourceLayers>;
   try {
-    resourceRequirementLayers = mergeResourceRequirementLayers(
-      collectStoredResourceRequirementLayers({
-        skill: resolvedProfile?.skillId ? resolvedProfile.resourceRequirementsJson : null,
-        agentProfile:
-          resolvedProfile?.agentProfileResourceRequirementsJson ??
-          (resolvedProfile?.skillId ? null : resolvedProfile?.resourceRequirementsJson),
-        project: project.resourceRequirementsJson,
-      }),
-      {
-        task: resourceRequirements,
-      }
-    );
+    resourceRequirementLayers = taskResourceLayers(project, resolvedProfile, resourceRequirements);
   } catch (err) {
-    if (err instanceof ResourceRequirementsValidationError) {
+    if (err instanceof AppError) {
       return { error: err.message };
     }
     throw err;

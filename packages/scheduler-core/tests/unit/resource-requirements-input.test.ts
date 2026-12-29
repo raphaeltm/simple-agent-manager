@@ -12,6 +12,59 @@ import {
 } from '../../src';
 
 describe('resource requirements input validation', () => {
+  it.each(['macos', 'linux', 'any'] as const)(
+    'preserves %s across plan and provenance reads',
+    (requiredOs) => {
+      const ids = { taskId: 't', projectId: 'p', userId: 'u', skillId: 's' };
+      const layers = { task: { minVcpu: 1 }, skill: { requiredOs } };
+      const resolvedReservation = resolveResourceReservation(layers, ids);
+      const resourceRequirementPlanJson = createPersistedTaskResourcePlanJson({
+        layers,
+        resolvedReservation,
+      });
+      // Older readers reject unknown versions instead of dropping the OS on wake.
+      expect(JSON.parse(resourceRequirementPlanJson).version).toBe(2);
+      expect(readPersistedTaskResourcePlan({ ...ids, resourceRequirementPlanJson }).source).toBe(
+        'plan-v2'
+      );
+      for (const stored of [
+        { resourceRequirementPlanJson },
+        { resolvedReservationJson: JSON.stringify(resolvedReservation) },
+      ]) {
+        const read = readPersistedTaskResourcePlan({ ...ids, ...stored });
+        expect(read.layers).toEqual(layers);
+        expect(read.resolvedReservation).toMatchObject({
+          requiredOs,
+          fieldProvenance: { requiredOs: { source: 'skill', sourceId: 's', value: requiredOs } },
+        });
+      }
+    }
+  );
+
+  it('rejects plans from unsupported readers', () => {
+    const ids = { taskId: 't', projectId: 'p', userId: 'u' };
+    expect(() =>
+      readPersistedTaskResourcePlan({
+        ...ids,
+        resourceRequirementPlanJson: JSON.stringify({ version: 3, intent: {} }),
+      })
+    ).toThrow(/unsupported resourceRequirementPlanJson version/);
+  });
+
+  it('rejects invalid OS in stored requirements, reservation and provenance', () => {
+    const base = resolveResourceReservation({});
+    expect(() => parseStoredResourceRequirementsJson('{"requiredOs":"windows"}')).toThrow(
+      /requiredOs/
+    );
+    expect(() =>
+      parseStoredResolvedReservationJson(JSON.stringify({ ...base, requiredOs: false }))
+    ).toThrow(/requiredOs/);
+    const fieldProvenance = { requiredOs: { source: 'task', value: 'darwin' } };
+    expect(() =>
+      parseStoredResolvedReservationJson(JSON.stringify({ ...base, fieldProvenance }))
+    ).toThrow(/requiredOs/);
+  });
+
   it('accepts current reservations and drops the retired maxCoTenants key from legacy rows', () => {
     const stored = {
       version: 3,

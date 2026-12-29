@@ -9,6 +9,7 @@ import { AGENT_PERMISSION_MODE_LABELS, DEFAULT_AGENT_EFFORT } from '@simple-agen
 import {
   deserializeResourceRequirements,
   formatLegacyVmSize,
+  formatRequiredOs,
 } from '../resource-requirements';
 import { EFFORT_LABELS } from './profile-form-options';
 
@@ -36,7 +37,8 @@ const TASK_MODE_LABELS: Record<string, string> = { task: 'Task', conversation: '
 /** The settings worth reading at a glance, after the model: effort, mode, approvals. */
 export function profileFacts(profile: AgentProfile): string[] {
   const facts: string[] = [];
-  if (profile.effort !== DEFAULT_AGENT_EFFORT) facts.push(`${EFFORT_LABELS[profile.effort]} effort`);
+  if (profile.effort !== DEFAULT_AGENT_EFFORT)
+    facts.push(`${EFFORT_LABELS[profile.effort]} effort`);
   if (profile.taskMode) facts.push(TASK_MODE_LABELS[profile.taskMode] ?? profile.taskMode);
   if (profile.permissionMode) {
     facts.push(
@@ -63,7 +65,8 @@ export type ProfileResources =
 export function profileResources(profile: AgentProfile): ProfileResources {
   if (profile.runtime === 'cf-container') return { kind: 'instant' };
   const stored = deserializeResourceRequirements(profile.resourceRequirementsJson);
-  if (!stored.storedJsonError && (stored.minVcpu || stored.minMemoryGb || stored.minDiskGb)) {
+  const os = formatRequiredOs(stored.requiredOs);
+  if (!stored.storedJsonError && (stored.minVcpu || stored.minMemoryGb || stored.minDiskGb || os)) {
     const short = [
       stored.minVcpu && `${stored.minVcpu} vCPU`,
       stored.minMemoryGb && `${stored.minMemoryGb} GB`,
@@ -73,8 +76,10 @@ export function profileResources(profile: AgentProfile): ProfileResources {
     ) as string[];
     return {
       kind: 'request',
-      text: short.length > 0 ? short.join(' · ') : `${stored.minDiskGb} GB disk`,
-      detail: `Requests at least ${detail.join(', ')}`,
+      text: [os, ...(short.length ? short : detail)].filter(Boolean).join(' · '),
+      detail: [os, detail.length && `Requests at least ${detail.join(', ')}`]
+        .filter(Boolean)
+        .join(' · '),
       exclusiveNode: stored.exclusiveNode === true,
     };
   }

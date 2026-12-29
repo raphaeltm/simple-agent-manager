@@ -1,3 +1,4 @@
+import { RESOURCE_REQUIREMENTS_FIELD_PROPERTIES } from '../../../routes/mcp/tool-definitions-shared-fields';
 import { DISPATCH_RUN_SETTING_PROPERTIES } from '../../../services/task-run-settings';
 import type { AnthropicToolDef } from '../types';
 
@@ -32,13 +33,8 @@ export const dispatchTaskDef: AnthropicToolDef = {
       resourceRequirements: {
         type: 'object',
         description:
-          'Modern workload requirements for this task. Known fields: minVcpu, minMemoryGb, minDiskGb, and exclusiveNode. Placement uses explicit CPU, memory, and disk reservations. Omitted fields inherit; explicit false is preserved.',
-        properties: {
-          minVcpu: { type: 'number', exclusiveMinimum: 0 },
-          minMemoryGb: { type: 'number', exclusiveMinimum: 0 },
-          minDiskGb: { type: 'number', minimum: 0 },
-          exclusiveNode: { type: 'boolean' },
-        },
+          'Modern workload requirements for this task. Known fields: minVcpu, minMemoryGb, minDiskGb, exclusiveNode, and requiredOs. Placement uses explicit CPU, memory, and disk reservations. Omitted fields inherit; explicit false is preserved.',
+        properties: RESOURCE_REQUIREMENTS_FIELD_PROPERTIES,
         additionalProperties: true,
       },
       workspaceProfile: {

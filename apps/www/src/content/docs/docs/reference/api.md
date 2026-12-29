@@ -87,7 +87,7 @@ The read-only `ops_*` tools (`ops_find_anomalies`, `ops_list_nodes`, `ops_get_no
 
 Project eventing uses a pull loop over the canonical ProjectData `project_event_*` tables. Agents create a short-lived subscription with `create_project_event_subscription`, using v1 exact/set filters for `source`, `eventType`, `subjectType`, `subjectId`, and `severity`; recover existing subscriptions with `list_project_event_subscriptions`; inspect or cancel with `get_project_event_subscription` and `cancel_project_event_subscription`. Project, task, session, workspace, owner, and agent identity come from the verified MCP token, not tool arguments.
 
-`dispatch_task` accepts modern VM workload input through `resourceRequirements` with optional `minVcpu`, `minMemoryGb`, `minDiskGb`, and `exclusiveNode`. Known numeric fields must be finite and non-negative; `exclusiveNode: false` is preserved. Deprecated `vmSize` remains accepted as a legacy compatibility hint and is not expanded into hardware by the client or MCP handler.
+`dispatch_task` accepts `resourceRequirements` with optional `minVcpu`, `minMemoryGb`, `minDiskGb`, `exclusiveNode` and `requiredOs`. Omit `requiredOs` to inherit, use `"any"` to clear a restriction, or require `"linux"` or `"macos"`. Known numeric fields must be finite and non-negative. SAM preserves `exclusiveNode: false`. Deprecated `vmSize` remains accepted as a legacy compatibility hint.
 
 The dispatch prototype also accepts `model`, `effort`, `systemPromptAppend`, and `agentConfigurationId`. Explicit settings override skill, profile and project settings. Account precedence is explicit account, profile attachment, project attachment, then user default. Use `workspace_read` method `accounts` to list the launching user's own accounts, recorded usage and profile attachments (including paused attachments marked `active: false`); an optional `agentType` filters the accounts. Copy the opaque account `id` into `agentConfigurationId`. Accounts of other users, paused accounts and incompatible agent/provider choices are refused before task creation; an unusable explicit account never silently falls back. Implementation: `resolveDispatchRunSettings`, `validateRunAgentConfiguration` and `listDispatchAccounts` under `apps/api/src/services/`.
 
@@ -402,7 +402,7 @@ Permanently stop a running workspace and delete any retained persistent-session 
 
 ### `POST /api/workspaces/:id/sleep`
 
-Checkpoint the workspace's agent HOME, harness identity, exact Git checkout, and repository work in progress, verify the snapshot, and put the session to sleep. Git state includes the saved `HEAD`, branch or detached state, canonical upstream metadata, clean local-only commits, working tree, and index. VM compute is stopped only after SAM re-verifies the durable manifest and every artifact the manifest still claims. A complete snapshot restores and validates that state; if the saved Git state cannot be recreated, wake reports explicit degraded recovery instead of success on a different commit. Sleep requires a complete final snapshot (`verifyAndBeginSleepTeardown` in `apps/api/src/services/session-sleep-execution.ts`). If the final checkpoint is degraded, or stops reporting progress and is recorded as degraded, the sleep request fails and the workspace stays awake. SAM then retries automatically, within the bounded sleep-failure budget (`SESSION_SLEEP_FAILURE_MAX_ATTEMPTS`, `SESSION_SLEEP_FAILURE_MAX_ELAPSED_MS`); after that SAM releases the idle runtime anyway, sleeping on a verified Git recovery point when there is one and otherwise keeping only the transcript and successful backups ([SAM could not save a complete snapshot](/docs/guides/session-troubleshooting/#sam-could-not-save-a-complete-snapshot)). A session that already sleeps on an older degraded snapshot still wakes and reports the reduced restore state. Sending a follow-up in the same chat wakes the session during the seven-day retention window.
+Checkpoint the workspace's agent HOME, harness identity, exact Git checkout, and repository work in progress, verify the snapshot, and put the session to sleep. Git state includes the saved `HEAD`, branch or detached state, canonical upstream metadata, clean local-only commits, working tree, and index. VM compute is stopped only after SAM re-verifies the durable manifest and every artifact the manifest still claims. A complete snapshot restores and validates that state; if the saved Git state cannot be recreated, wake reports explicit degraded recovery instead of success on a different commit. Sleep requires a complete final snapshot (`verifyAndBeginSleepTeardown` in `apps/api/src/services/session-sleep-execution.ts`). If the final checkpoint is degraded, or stops reporting progress and is recorded as degraded, the sleep request fails and the workspace stays awake. SAM then retries automatically, within the bounded sleep-failure budget (`SESSION_SLEEP_FAILURE_MAX_ATTEMPTS`, `SESSION_SLEEP_FAILURE_MAX_ELAPSED_MS`); after that SAM releases the idle runtime anyway, sleeping on a verified Git recovery point when there is one and otherwise keeping only the transcript and successful backups ([SAM could not save a complete snapshot](/docs/guides/session-troubleshooting/#sam-could-not-save-a-complete-snapshot)). A session that already sleeps on an older degraded snapshot still wakes and reports the reduced restore state. Sending a follow-up in the same chat wakes the session while its save is kept (seven days by default, `sessionSnapshots.keepDays`).
 
 This request, the chat's **Sleep** button (`POST /api/projects/:id/sessions/:sessionId/sleep`) and `sam chat sleep` are explicit sleeps, and an explicit sleep does not wait for the agent. If the agent is still in a turn, SAM first cancels it the way the chat's **Stop** button does: the agent process is stopped (SIGTERM, then SIGKILL if it does not exit) and restarted idle, and the turn ends as cancelled. The turn is not continued after wake. If the sleep then fails, the chat keeps a working agent (`endAgentTurnForRequiredSleep` in `apps/api/src/services/session-sleep-required-turn-end.ts`). If SAM cannot reach the agent, the request fails, and SAM keeps retrying the same sleep without waiting for the turn until it succeeds or the bounded fallback releases the runtime.
 
@@ -433,7 +433,7 @@ The existing configurable budgets are unchanged: hibernate acknowledgement uses
 `SESSION_SNAPSHOT_PROGRESS_IDLE_TIMEOUT_MS` (default 2 minutes), with polling controlled by
 `SESSION_SNAPSHOT_POLL_INTERVAL_MS` (default 1 second). Each has a `DEFAULT_*` code constant
 in `node-agent.ts` or `session-sleep-snapshot-wait.ts`. The progress window measures silence,
-not total capture time. At the default 256 MiB snapshot size limit, an upload at 1 MiB/s
+not total capture time. At the default 1 GiB snapshot size limit, an upload at 4 MiB/s
 needs 256 seconds before capture/verification overhead; a 5-second acknowledgement timeout
 cannot prove that capture failed. The route therefore reports a retryable result rather than
 calling a slow capture an internal fault. Episode failure limits and automatic cleanup remain
@@ -1516,12 +1516,20 @@ Submit an idea for autonomous execution. This is the chat-first path used by the
   "resourceRequirements": {
     "minVcpu": 4,
     "minMemoryGb": 16,
-    "exclusiveNode": false
+    "exclusiveNode": false,
+    "requiredOs": "linux"
   }
 }
 ```
 
-`resourceRequirements` is additive modern workload input. The API validates known fields and persists the normalized JSON through task launch inputs. Legacy `vmSize` is still accepted for old clients as a deprecated compatibility hint; clients should not infer provider hardware from it. Profiles, skills, and triggers persist the same modern data as `resourceRequirementsJson` for compatibility, with explicit `null` clearing that layer and omitted fields preserving inherited behavior.
+`resourceRequirements.requiredOs` accepts `"linux"`, `"macos"` or `"any"`. Omit it to
+[inherit the next default](/docs/guides/compute-pools/#where-you-can-set-them). Use `"any"` to
+override a default without restricting placement. A Mac must belong to the caller and the active
+pool. A pinned node must also match. Instant containers accept Linux or any OS and reject macOS.
+
+The API validates known fields and saves the normalized JSON with the task. Legacy `vmSize` remains
+a compatibility hint. Profiles, skills, and triggers store `resourceRequirementsJson`, with explicit
+`null` clearing that layer and omitted fields preserving inherited behavior.
 
 Optional `nodeId` pins VM execution to a node owned by the caller. Nodes in `creating` or `running` status are accepted; a booting agent waits before workspace creation within the existing agent-ready deadline (default 15 minutes). A reported different VM agent build is refused, and a deadline failure identifies missing version or readiness. Ownership and placement admission are rechecked by `handleNodeSelection()` (`apps/api/src/durable-objects/task-runner/node-steps.ts`) before a workspace is allocated.
 
