@@ -24,22 +24,22 @@ The coordinator requested this as a separate prerequisite. Do not change the upd
 3. Keep the slots' MCS categories intact. Verify whether a shared broker socket can use the existing policy without changing those categories. Fail closed on an unreadable or rejected security context.
 4. Prove the existing inner rootless Docker works with enforcing SELinux and its two already-required devices. Do not broaden host device policy or assume mounting FUSE/TUN is enough.
 
-The security design review accepted this prototype. It is not a claim that the installed Fedora policy or devices have passed live verification. The standard Open Containers SELinux library derives labels from the installed policy; no process domain or global policy is changed. Each inner container inherits only its slot's validated random MCS level. The shared broker uses level `s0`; workspace processes keep their private categories.
+The security design review accepted this prototype. It is not a claim that the installed Fedora policy or devices have passed live verification. The standard Open Containers SELinux library derives labels from the installed policy. The rootless Docker helper alone selects the installed confined `container_userns_t` type, keeping its slot's validated random MCS level and existing kernel capability bounds. The shared broker uses level `s0`; workspace processes keep their default type and private categories. No global policy is changed.
 
 ## Verification depth
 
 Level 2 for the listener's bounded thread-local state changes. No lifecycle or remote-authority protocol changes are planned. The kernel's SELinux access decisions require live tests; a model of them would not validate real policy.
 
-| State/event | Required outcome |
-| --- | --- |
-| SELinux absent | Existing listener and container arguments remain effective; no label writes |
-| Enabled, context read fails | No listener or container starts with unknown confinement |
-| Socket context changed, listen succeeds | Restore prior context before another goroutine can use the thread |
-| Socket context changed, listen fails | Restore context, return the original failure |
-| Restoring context fails | Close the listener; do not return the contaminated thread to general use |
-| Concurrent unrelated socket creation | It never inherits the broker's temporary context |
-| Read-only shared mount | Still read-only after labeling |
-| Workspace-created link to outside SAM | Outside target's label and contents stay unchanged |
+| State/event                             | Required outcome                                                            |
+| --------------------------------------- | --------------------------------------------------------------------------- |
+| SELinux absent                          | Existing listener and container arguments remain effective; no label writes |
+| Enabled, context read fails             | No listener or container starts with unknown confinement                    |
+| Socket context changed, listen succeeds | Restore prior context before another goroutine can use the thread           |
+| Socket context changed, listen fails    | Restore context, return the original failure                                |
+| Restoring context fails                 | Close the listener; do not return the contaminated thread to general use    |
+| Concurrent unrelated socket creation    | It never inherits the broker's temporary context                            |
+| Read-only shared mount                  | Still read-only after labeling                                              |
+| Workspace-created link to outside SAM   | Outside target's label and contents stay unchanged                          |
 
 ## Acceptance
 
@@ -86,3 +86,11 @@ Security, Go, test, constitution and documentation source reviews passed. The te
 ## Integration with restricted Mac broker access
 
 Integrated main at `4537e8e78`, including the merged permission fix. Listener entry points now carry the context and layout required by `accountLauncher.openBroker`; Darwin uses that restricted ACL path and Linux keeps its existing mode and slot ownership. The SELinux launcher hook and setup-error listener cleanup are retained. The real-Docker fixture uses the same combined entry point. Go and security reviewers passed the resolution against both parents; focused tagged race tests passed (2.788s), Go vet passed, and the Darwin arm64 test build passed. Full package and enforcing-host validation remain separate gates.
+
+## Rootless proc-mount policy refinement
+
+An enforcing Fedora 44 run starts both workspace agents but refuses a nested workload's proc mount. The actual helper and daemon have no masked proc paths; the nested daemon has no SELinux option and the failed workload has empty SELinux labels. Installed `container-selinux` 2.251.0 permits ordinary `container_t` to remount proc, while `container_userns_t` permits mounting it. The latter remains MCS-constrained and nonpermissive.
+
+Security review approved a bounded prototype using that fixed type only for the SELinux inner helper, without changing capabilities, devices, mounts or networks and without a broader fallback. A complete installed-policy comparison expanded target attributes and retained conditional permissions. The types have no effective extended-ioctl rules; their 13 transition rules match after normalization. The additional non-self permissions concern proc/sysfs/devpts mounts, cgroup remount, limited devpts access, sysctl mountpoints and tmpfs relabel-from. Additional MAC capability permissions do not grant kernel capabilities: safety independently requires UID 1000, zero initial effective/permitted/inherited/ambient capabilities and the unchanged SETUID/GID bounding set, with the daemon's broader capabilities confined to its mapped child user namespace.
+
+The Start-path and mount-boundary tests fail without forwarding the fixed helper type. The live fixture now asserts actual workspace/helper types, matching private categories, initial kernel credential sets and UID mappings. Symmetric disposable-file controls deliberately expose identically owned and permissioned files at two private levels: each reader must read its own control and receive `EACCES` for the other. Missing files and namespace invisibility cannot pass this control. Full enforcing-host execution, non-SELinux control, actual staging chat and final security approval remain mandatory before merge.

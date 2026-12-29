@@ -77,8 +77,16 @@ func assertSELinuxMountBoundary(t *testing.T, layout Layout, name string, args [
 		t.Error("capability drop lost")
 	}
 	for _, option := range values(args, "--security-opt") {
-		if strings.Contains(option, "label=disable") || strings.Contains(option, "label=type:") {
+		if strings.Contains(option, "label=disable") || (strings.Contains(option, "label=type:") && (name != "inner" || option != "label=type:container_userns_t")) {
 			t.Errorf("confinement weakened: %s", option)
+		}
+	}
+	if name == "inner" {
+		if !slices.Contains(values(args, "--security-opt"), "label=type:container_userns_t") {
+			t.Error("rootless Docker lost its confined user-namespace type")
+		}
+		if !slices.Equal(values(args, "--cap-add"), []string{"SETUID", "SETGID"}) {
+			t.Error("rootless Docker's kernel capability bound changed")
 		}
 	}
 }
@@ -260,7 +268,7 @@ func checkSELinuxStart(t *testing.T, tc selinuxStartCase) {
 func assertInnerSELinuxContext(t *testing.T, tc selinuxStartCase, log string, inspect, inner int) {
 	t.Helper()
 	if !tc.enabled {
-		if inspect >= 0 || strings.Contains(log, "label=level:") {
+		if inspect >= 0 || strings.Contains(log, "label=level:") || strings.Contains(log, "label=type:") {
 			t.Fatal("non-SELinux Start changed labels")
 		}
 		return
@@ -274,6 +282,12 @@ func assertInnerSELinuxContext(t *testing.T, tc selinuxStartCase, log string, in
 	}
 	if !strings.Contains(log[inner:], "--security-opt label=level:"+level) {
 		t.Fatal("Start did not forward its slot's private categories")
+	}
+	if !strings.Contains(log[inner:], "--security-opt label=type:container_userns_t") {
+		t.Fatal("Start did not select the confined rootless Docker type")
+	}
+	if strings.Contains(log[:inner], "label=type:") {
+		t.Fatal("Start changed the workspace's process type")
 	}
 }
 

@@ -234,6 +234,11 @@ func (c containerLauncher) innerArgs(spec launchSpec, level string) []string {
 	if c.innerProfile != "" {
 		args = append(args, dockerSecurityOption, "apparmor="+c.innerProfile)
 	}
+	if c.selinux {
+		// The installed rootless policy permits proc mounts and keeps MCS confinement. Initial
+		// host-namespace kernel capabilities stay bounded to SETUID/GID, independently of MAC.
+		args = append(args, dockerSecurityOption, "label=type:container_userns_t")
+	}
 	if level != "" {
 		args = append(args, dockerSecurityOption, "label=level:"+level)
 	}

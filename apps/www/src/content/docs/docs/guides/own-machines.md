@@ -34,6 +34,9 @@ before you add one that holds something private.
 
 When Docker uses SELinux, SAM labels only its own folders that it shares with chats. It keeps
 SELinux on and leaves the labels of your home and other files alone.
+Only the rootless Docker helper uses the installed confined user-namespace policy, with its
+chat's private categories. The chat's process type and the helper's host kernel capabilities
+stay unchanged; SAM does not install a broader policy or disable label checks.
 
 ### Prepare a Mac
 

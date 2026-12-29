@@ -36,6 +36,7 @@ type containerProof struct {
 func TestContainersOnRealDocker(t *testing.T) {
 	p := newContainerProof(t)
 	p.startSlots()
+	p.checkSELinuxCategories()
 	p.checkUsage()
 	p.checkIsolation()
 	p.checkSecretAndBroker()
@@ -109,6 +110,7 @@ func newContainerProof(t *testing.T) *containerProof {
 		t.Fatal(err)
 	}
 	assertLauncherSELinuxMode(t, l)
+	t.Logf("actual Docker SELinux mode retained by launcher: %t", l.(containerLauncher).selinux)
 
 	r := newRigAt(t, l, layout)
 	brokered := liveProofBroker(t, ctx, l, layout, r)
@@ -432,6 +434,12 @@ func liveSELinuxPair(t *testing.T, ctx context.Context, id string) string {
 	if slotErr != nil || innerErr != nil || slotLevel != innerLevel {
 		t.Fatalf("workspace and nested Docker categories differ: %q/%q %v/%v", slotLevel, innerLevel, slotErr, innerErr)
 	}
+	slotContext, _ := selinux.NewContext(slot)
+	innerContext, _ := selinux.NewContext(inner)
+	if slotContext["type"] != "container_t" || innerContext["type"] != "container_userns_t" {
+		t.Fatal("workspace or rootless Docker process type changed")
+	}
+	assertLiveRootlessCredentials(t, ctx, id, innerLevel)
 	return slotLevel
 }
 
