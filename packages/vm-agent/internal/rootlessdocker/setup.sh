@@ -161,6 +161,25 @@ if [ "$need_install" = 1 ]; then
     echo "containerd.io ${containerd_version} is not available in Docker's repository for ${codename}" >&2
     exit 4
   fi
+  # replaces_installed <installed-ce> <installed-ctr> <ce-pin> <ctr-pin>: true when
+  # docker-ce or containerd.io is already installed at a version other than its pin,
+  # so the running daemon was started from binaries this install replaces.
+  replaces_installed() {
+    { [ -n "$1" ] && ! installed_matches "$1" "$3"; } ||
+      { [ -n "$2" ] && ! installed_matches "$2" "$4"; }
+  }
+  # A new pin on a node whose daemon already runs needs a restart: with the unit and
+  # its configuration unchanged the daemon block below would only start it, leaving
+  # the old binaries running while the version checks pass. The need is recorded before
+  # the packages change, so a run that dies during the install still restarts. A fresh
+  # node has nothing installed and nothing running, so it is not marked.
+  if replaces_installed \
+    "$(dpkg-query -W -f='${Version}' docker-ce 2>/dev/null || true)" \
+    "$(dpkg-query -W -f='${Version}' containerd.io 2>/dev/null || true)" \
+    "$docker_version" "$containerd_version"; then
+    log "pinned Docker or containerd version changes; the daemon will be restarted"
+    mark_daemon
+  fi
   log "installing docker-ce=${ce_pin} containerd.io=${ctr_pin} + helpers"
   # shellcheck disable=SC2086
   apt-get install -y -qq --allow-downgrades \
