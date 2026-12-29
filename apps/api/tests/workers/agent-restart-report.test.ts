@@ -151,7 +151,8 @@ describe('reports after a restart of the VM agent', () => {
     'an API without restart reports reads %s as its plain activity',
     (name) => {
       const olderApi = v.omit(AcpSessionActivityReportSchema, ['agentRestart']);
-      const { agentRestart: _dropped, ...plain } = contract[name];
+      const plain: Record<string, unknown> = { ...contract[name] };
+      delete plain.agentRestart;
       expect(v.parse(olderApi, contract[name])).toEqual(plain);
     }
   );
