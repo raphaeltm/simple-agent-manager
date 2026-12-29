@@ -99,7 +99,9 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 	// Start agent and send initial prompt in a background goroutine.
 	// The endpoint returns 202 immediately — the agent runs asynchronously.
 	s.configureStartInteractions(host, workspaceID, sessionID, body.AcpInteractions)
-	// Publish before selection; either accepted startup prompt consumes this note once.
+	// Publish before asynchronous selection can make the host ready. A queued wake message
+	// can win admission before the bootstrap prompt; it must receive these instructions too.
+	// In particular this carries failedRestoreAgentInstructions from the existing API path.
 	host.SetNextPromptNote(body.InjectedInstructions, true)
 	go s.startAgentWithPrompt(host, workspaceID, sessionID, body.AgentType, body.InitialPrompt, "", startFingerprint)
 
