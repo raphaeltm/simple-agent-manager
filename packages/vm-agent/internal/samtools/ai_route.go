@@ -82,8 +82,7 @@ func aiTarget(r *http.Request, upstream Upstream) (forwardTarget, *refusal) {
 	// Codex chats in one workspace share config.toml, so a chat holding its person's own key can be
 	// pointed at this address for a moment. Its call must fail, not run on SAM's credential and SAM's
 	// bill. An own-key call does not use SAM's credential for its model; SAM took any key there.
-	if auth := r.Header.Get("Authorization"); auth != "" && auth != "Bearer "+AIStandInKey &&
-		!strings.HasPrefix(r.URL.Path, ownKeyPathPrefix) {
+	if !strings.HasPrefix(r.URL.Path, ownKeyPathPrefix) && presentsAnotherKey(r.Header) {
 		return forwardTarget{}, &refusal{status: http.StatusUnauthorized, message: "this address is for a chat that uses SAM's AI proxy"}
 	}
 	var base, token string
@@ -175,6 +174,24 @@ func (p *Proxy) withholdForeignAnswer(res *http.Response) error {
 	res.ContentLength = int64(len(body))
 	res.Body = io.NopCloser(strings.NewReader(body))
 	return nil
+}
+
+// presentsAnotherKey reports whether a call carries an AI key other than AIStandInKey. Harnesses send
+// their key as Authorization (Codex) or as an API-key header (Claude Code, Anthropic SDKs), so both are
+// checked. When Authorization is the stand-in, it is what identifies the chat, and any other key header
+// is dropped before forwarding (dropClientCredentials).
+func presentsAnotherKey(h http.Header) bool {
+	if auth := h.Get("Authorization"); auth != "" {
+		return auth != "Bearer "+AIStandInKey
+	}
+	for _, name := range []string{"X-Api-Key", "Api-Key"} {
+		for _, v := range h.Values(name) {
+			if v != "" && v != AIStandInKey {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // dropClientCredentials removes every credential a client could have put on a request, other than

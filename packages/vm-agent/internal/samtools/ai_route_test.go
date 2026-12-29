@@ -165,17 +165,23 @@ func TestAIRouteReplacesEveryClientCredential(t *testing.T) {
 // not run on the workspace's credential.
 func TestAIRouteRefusesACallWithAnotherKey(t *testing.T) {
 	for name, tc := range map[string]struct {
-		auth string
-		want int
+		headers map[string]string
+		want    int
 	}{
-		"a person's own key": {"Bearer own-key-fixture", http.StatusUnauthorized},
-		"an own-key chat":    {"Bearer " + OwnKeyStandInKey, http.StatusUnauthorized},
-		"control: stand-in":  {"Bearer " + AIStandInKey, http.StatusOK},
+		"a person's own key":              {map[string]string{"Authorization": "Bearer own-key-fixture"}, http.StatusUnauthorized},
+		"a person's own key as X-Api-Key": {map[string]string{"X-Api-Key": "own-key-fixture"}, http.StatusUnauthorized},
+		"a person's own key as Api-Key":   {map[string]string{"Api-Key": "own-key-fixture"}, http.StatusUnauthorized},
+		"an own-key chat":                 {map[string]string{"Authorization": "Bearer " + OwnKeyStandInKey}, http.StatusUnauthorized},
+		"an own-key chat as X-Api-Key":    {map[string]string{"X-Api-Key": OwnKeyStandInKey}, http.StatusUnauthorized},
+		"control: stand-in":               {map[string]string{"Authorization": "Bearer " + AIStandInKey}, http.StatusOK},
+		"control: stand-in as X-Api-Key":  {map[string]string{"X-Api-Key": AIStandInKey}, http.StatusOK},
+		"control: stand-in as Api-Key":    {map[string]string{"Api-Key": AIStandInKey}, http.StatusOK},
+		"control: no key header at all":   {map[string]string{}, http.StatusOK},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cp := newFakeControlPlane(t, nil)
 			proxy := openAIProxy(t, cp.Server, "/ai/v1")
-			res, _ := do(t, "POST", localURL(proxy, "/ai/v1/responses"), map[string]string{"Authorization": tc.auth}, nil)
+			res, _ := do(t, "POST", localURL(proxy, "/ai/v1/responses"), tc.headers, nil)
 			if reached := len(cp.seen()) == 1; res.StatusCode != tc.want || reached != (tc.want == http.StatusOK) {
 				t.Fatalf("status = %d, want %d; reached SAM: %v", res.StatusCode, tc.want, reached)
 			}

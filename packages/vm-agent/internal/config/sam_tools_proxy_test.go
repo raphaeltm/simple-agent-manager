@@ -41,6 +41,11 @@ func TestLoadLocalRouteSwitches(t *testing.T) {
 		"SAM_TOOLS_PROXY_ENABLED":    func(c *Config) bool { return c.SamToolsProxyEnabled },
 		"SAM_AI_PROXY_LOCAL_ENABLED": func(c *Config) bool { return c.SamAIProxyLocalEnabled },
 	}
+	// Clear both, so a value inherited from the caller's environment cannot decide the other switch.
+	for name := range switches {
+		t.Setenv(name, "")
+		os.Unsetenv(name)
+	}
 	for name, enabled := range switches {
 		t.Run(name, func(t *testing.T) { testLocalRouteSwitch(t, name, enabled, switches) })
 	}

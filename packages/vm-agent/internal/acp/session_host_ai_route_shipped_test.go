@@ -138,6 +138,13 @@ func runShippedCLI(t *testing.T, h aiHarness, binary string, args []string, opti
 	if !reached["POST "+h.basePath+h.callPath] {
 		t.Fatalf("the CLI's model call never reached SAM (reached: %v, exit: %v)\n%s", reached, runErr, out)
 	}
+	assertRawCLIRequests(t, recorder, reached, optional)
+}
+
+// assertRawCLIRequests checks every request the CLI wrote to the local address: its key only as
+// Authorization: Bearer, and no AI call the listener does not forward.
+func assertRawCLIRequests(t *testing.T, recorder *recordingListener, reached map[string]bool, optional string) {
+	t.Helper()
 	recorder.mu.Lock()
 	raw := recorder.raw.String()
 	recorder.mu.Unlock()
