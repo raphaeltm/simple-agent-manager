@@ -24,7 +24,6 @@ describe('resolveInstantSamToolsLocalAddress', () => {
     vi.mocked(resolveAdminSetting).mockResolvedValue(false);
 
     await expect(resolveInstantSamToolsLocalAddress(env, probe)).resolves.toBe(false);
-    // The default-off configuration must pay zero extra I/O on the cold-start path.
     expect(nodeAgentRequest).not.toHaveBeenCalled();
   });
 

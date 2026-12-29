@@ -5,9 +5,9 @@
  * Two independent conditions must both hold, and the resolver keys on each ACTUAL condition
  * rather than a proxy for it (rule 74):
  *
- *  1. The admin kill switch `chat.instantSamToolsLocalAddressEnabled` is on. Default OFF for the
- *     first staging exercise; the merged default is ON. This is the way back if the path misbehaves
- *     (tracked for removal in tasks/backlog/2026-12-28-remove-instant-sam-tools-local-address-switch.md).
+ *  1. The admin kill switch `chat.instantSamToolsLocalAddressEnabled` is on, which is the default.
+ *     It is the way back if the path misbehaves (tracked for removal in
+ *     tasks/backlog/2026-12-28-remove-instant-sam-tools-local-address-switch.md).
  *
  *  2. The vm-agent running in THIS container advertises the `samToolsLocalAddress` capability. The
  *     condition is "this agent understands a non-loopback `http://sam-tools.internal` SAM entry and
@@ -16,8 +16,8 @@
  *     image is capable, so a config/deploy skew (switch flipped on before the capable image is
  *     live, or an older container reused on wake) cannot hand the agent an address it rejects.
  *
- * The probe runs only when the switch is on, so the default-off configuration pays zero extra
- * I/O on the Instant cold-start path.
+ * The probe is one request to the container that was just started, and it runs only when the
+ * switch is on.
  *
  * The token-bearing entry is delivered only on positive evidence: the switch reads off, or the
  * agent answered without the capability. When either cannot be checked the answer is the internal

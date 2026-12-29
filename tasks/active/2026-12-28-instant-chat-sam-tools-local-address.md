@@ -62,8 +62,10 @@ agent receives only a token-less local address.
       credentials; manual redirect; always check the host.
 - [x] (no caching added) Per-isolate caching only for values stable between rotations (cannot outlive a
       credential-generation rotation).
-- [ ] Typed admin setting (kill switch); ON by default for new starts/wakes; a
-      tracked task to remove the switch; a test in the OFF configuration.
+- [x] Typed admin setting (kill switch); ON by default for new starts/wakes; a
+      tracked task to remove the switch; a test in the OFF configuration. The real start path
+      with the real setting is covered both ways in
+      `apps/api/tests/unit/services/instant-session-sam-tools-address.test.ts`.
 
 - [x] Copy only an allowlist of request headers from the container; everything that says who
       is calling or from where comes from the Durable Object.
@@ -120,6 +122,15 @@ agent receives only a token-less local address.
 - [ ] Durable Object rebuild while the container runs -> next call works
 - [ ] webhook-claim path works under the same address
 
+Notes:
+
+- Token lifetime: the token idles out after 8 hours unused and ends 24 hours after it was issued.
+  Nothing renews it for Instant; a wake issues a new one. A chat awake for longer gets the API's 401
+  until it sleeps and wakes. Same limit as the direct configuration. Covered by a unit test only.
+- Triggers and schedules start a rented-VM chat even with an Instant profile (item 1 of
+  `tasks/backlog/2026-11-16-staging2-observations-during-inbox-e.md`), so an Instant chat started
+  that way cannot be shown. A dispatched task with nobody in the chat uses the same launch code.
+
 ## Staging log
 
 - 2026-12-28 22:04-22:22Z, `staging`, commit 1dc148c12, first exercise: not passed. Interception
@@ -149,6 +160,6 @@ agent receives only a token-less local address.
   - OPEN: the exact token comparison over command lines, environments and files returned in no chat.
     The test script stalled inside the container, cause not proven. By shape only, the VM agent's
     store held a stand-in and no real token in every setting-on chat, and a real token in the control.
-  - The VM agent also tried to renew the stand-in (`mcp-token/renew`, 404). Calls kept working; this
-    belongs to the renewal follow-up.
+  - The VM agent also tried to renew the stand-in (`mcp-token/renew`, 404). Calls kept working. Fixed:
+    the agent no longer asks SAM to renew an internal-address entry.
   - Found on the way: `tasks/backlog/2026-12-29-instant-stop-hangs-behind-recovery-start.md`.

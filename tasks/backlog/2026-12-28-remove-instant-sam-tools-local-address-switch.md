@@ -8,8 +8,7 @@ Once the path has run reliably in production for long enough, the switch should 
 token-less local address is the only path and there is no dead fallback to maintain.
 
 This task tracks that removal (condition 5 of the design, rule 42 — no untracked degrading
-placeholders). The switch is `false` by default for the first staging exercise; the merged
-default is `true`.
+placeholders). The switch is `true` by default.
 
 ## Prerequisites before removal
 

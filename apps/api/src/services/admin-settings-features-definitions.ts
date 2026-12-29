@@ -434,10 +434,9 @@ export const FEATURE_SETTINGS: AdminSettingDefinition[] = [
   ),
   switchDefinition(
     'chat.instantSamToolsLocalAddressEnabled',
-    // TODO(before merge): flip to true per condition 5 (default ON for new starts/wakes). Kept
-    // OFF for the first staging exercise so the real slice is proven before it becomes default.
-    // Removal of this switch is tracked in tasks/backlog/2026-12-28-remove-instant-sam-tools-local-address-switch.md.
-    false,
+    // On by default; the switch is only the way back. Its removal is tracked in
+    // tasks/backlog/2026-12-28-remove-instant-sam-tools-local-address-switch.md.
+    true,
     'Chat',
     'Route an Instant (Cloudflare container) chat’s SAM tools through a token-less local address so the coding agent never holds the SAM tools token. Turn off to fall back to the direct token-bearing path.',
     {}
