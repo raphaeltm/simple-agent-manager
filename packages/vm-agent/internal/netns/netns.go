@@ -13,18 +13,31 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 )
 
 // ErrNamespaceChanged means the namespace at a path is no longer the one that was
 // resolved, for example because the process holding it exited and its pid was reused.
 var ErrNamespaceChanged = errors.New("network namespace changed")
 
-// Target is a network namespace by path, with the identity it must still have when
-// it is entered. The path alone is not enough: /proc/<pid>/ns/net names whatever
-// process holds that pid now.
+// Target is a network namespace, with the identity it must still have when it is
+// entered. A target made by Identify names it by path, which alone is not enough:
+// /proc/<pid>/ns/net names whatever process holds that pid now, so the path is opened
+// again and checked against ID before entering. A target made by FromFile holds the
+// namespace open, and entering it uses that descriptor and never a path.
 type Target struct {
 	Path string
 	ID   string
+	file *os.File
+}
+
+// Close releases the descriptor a FromFile target holds. It does nothing for a target
+// named by path.
+func (t Target) Close() error {
+	if t.file == nil {
+		return nil
+	}
+	return t.file.Close()
 }
 
 // literalAddress refuses an address whose host is not an IP literal, so nothing is

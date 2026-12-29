@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"os"
 	"runtime"
 	"time"
 
@@ -22,6 +23,31 @@ func Identify(path string) (Target, error) {
 }
 
 func identity(st unix.Stat_t) string { return fmt.Sprintf("%d:%d", st.Dev, st.Ino) }
+
+// FromFile makes a target of a namespace the caller has open, and takes ownership of f:
+// the target's Close closes it. Use it when the namespace was found through a path
+// someone else controls. The checks run on f, and entering the target uses f, so no
+// path is looked up again between them.
+func FromFile(f *os.File) (Target, error) {
+	var st unix.Stat_t
+	if err := unix.Fstat(int(f.Fd()), &st); err != nil {
+		_ = f.Close()
+		return Target{}, fmt.Errorf("read network namespace: %w", err)
+	}
+	return Target{ID: identity(st), file: f}, nil
+}
+
+// descriptor is what setns enters for target, and the function that releases it.
+func (t Target) descriptor() (int, func(), error) {
+	if t.file != nil {
+		return int(t.file.Fd()), func() { runtime.KeepAlive(t.file) }, nil
+	}
+	fd, err := OpenVerified(t)
+	if err != nil {
+		return -1, nil, err
+	}
+	return fd, func() { _ = unix.Close(fd) }, nil
+}
 
 // OpenVerified opens target's namespace and returns the descriptor, or ErrNamespaceChanged if
 // the namespace it holds is not target.ID: the path could name another process's namespace by
@@ -112,8 +138,8 @@ func Listen(target Target, network, address string) (net.Listener, error) {
 // fn made if the thread cannot return to the agent's own namespace.
 //
 // setns changes the calling OS thread only, so fn runs on a goroutine of its own,
-// locked to its thread. The namespace descriptor is checked against target.ID before
-// entering it. If switching back fails, that goroutine returns still locked and the
+// locked to its thread. A target named by path is opened and checked against target.ID
+// before entering it; a FromFile target is entered through the descriptor it holds. If switching back fails, that goroutine returns still locked and the
 // Go runtime ends the thread instead of reusing it in the wrong namespace. The
 // caller's thread never moves.
 func inNamespace(target Target, fn func() error, undo func()) error {
@@ -125,11 +151,11 @@ func inNamespace(target Target, fn func() error, undo func()) error {
 // onLockedThread does the switch. It must run on a goroutine that ends when it
 // returns.
 func onLockedThread(target Target, fn func() error, undo func()) error {
-	fd, err := OpenVerified(target)
+	fd, release, err := target.descriptor()
 	if err != nil {
 		return err
 	}
-	defer unix.Close(fd)
+	defer release()
 
 	runtime.LockOSThread()
 	self, err := unix.Open("/proc/thread-self/ns/net", unix.O_RDONLY|unix.O_CLOEXEC, 0)

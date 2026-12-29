@@ -59,15 +59,35 @@ func (h *Host) ChildPID() (int, error) {
 	return pid, nil
 }
 
+// ErrDetachedNamespaceMissing means RootlessKit's detached network namespace file was
+// not there: the daemon has not started yet, or RootlessKit runs without
+// --detach-netns, which every node SAM creates passes (dockerd-rootless.sh adds it).
+var ErrDetachedNamespaceMissing = errors.New("RootlessKit's detached network namespace file is missing")
+
+// errNotDockerUserNamespace means a network namespace was not created by the Docker
+// user, for example the VM's own.
+var errNotDockerUserNamespace = errors.New("network namespace does not belong to the Docker user")
+
 // NetworkNamespace is RootlessKit's network namespace, where every container of the
-// Docker user has its address. The agent's port proxy dials container ports there.
+// Docker user has its address. The agent's port proxy dials container ports there, and
+// the git credential and SAM tools listeners open there.
 //
-// The pid comes from a file the Docker user controls, so the namespace is accepted
-// only if it is one the Docker user created: its owning user namespace must belong to
-// the Docker user, which the VM's own namespace (owned by root's) never does. The
-// process must also belong to the Docker user and still be the process the pid file
-// named: a pidfd taken before the checks must still be live after them, so a pid
-// reused in between is refused rather than trusted.
+// RootlessKit runs with --detach-netns: its child runs in the VM's own network namespace,
+// and the containers' namespace exists only as the file
+// <runtime dir>/dockerd-rootless/netns, bind-mounted in the child's mount namespace
+// (slirp4netns opens the same file). The child's /proc/<pid>/ns/net is not that
+// namespace. It shows only the child's main thread, which is the VM's namespace, or the
+// detached one if a goroutine that enters it happened to run on that thread. That
+// differs from node to node, so it is never read.
+//
+// The file sits in a directory the Docker user controls, and the agent reads it as root.
+// So it is opened once, refusing a link as its last component and any /proc link on
+// the way, with every link resolved inside the child's root. All the checks then run on
+// that descriptor, and the returned target enters through it: it is a namespace file,
+// of a network namespace, whose owning user namespace the Docker user created, and it is
+// neither the agent's own nor the host's. The child must belong to the Docker user and
+// still be the process the pid file named: a pidfd taken before the open must still be
+// live after it, so a pid reused in between is refused. The caller closes the target.
 func (h *Host) NetworkNamespace() (netns.Target, error) {
 	pid, err := h.ChildPID()
 	if err != nil {
@@ -87,38 +107,83 @@ func (h *Host) NetworkNamespace() (netns.Target, error) {
 	if int(st.Uid) != h.uid {
 		return netns.Target{}, fmt.Errorf("RootlessKit child %d belongs to uid %d, not the Docker user %d", pid, st.Uid, h.uid)
 	}
-	target, err := netns.Identify(proc + "/ns/net")
+	f, err := h.openDetachedNamespace(proc)
 	if err != nil {
-		return netns.Target{}, err
+		return netns.Target{}, fmt.Errorf("RootlessKit child %d: %w", pid, err)
 	}
-	if err := checkNamespaceOwner(target, h.uid); err != nil {
+	if err := checkNamespaceFile(f, h.uid); err != nil {
+		_ = f.Close()
 		return netns.Target{}, fmt.Errorf("RootlessKit child %d: %w", pid, err)
 	}
 	if err := unix.PidfdSendSignal(pidfd, 0, nil, 0); err != nil {
+		_ = f.Close()
 		return netns.Target{}, fmt.Errorf("RootlessKit child %d exited while its namespace was read: %w", pid, err)
 	}
-	return target, nil
+	return netns.FromFile(f)
 }
 
-// errNotDockerUserNamespace means a network namespace was not created by the Docker
-// user, for example the VM's own.
-var errNotDockerUserNamespace = errors.New("network namespace does not belong to the Docker user")
+// openDetachedNamespace opens the detached namespace file as the child at proc sees it.
+// Links on the way resolve inside the child's root (RootlessKit's --copy-up=/run makes
+// /run/user one), a link at the end or a /proc link anywhere is refused, and nothing is
+// created.
+func (h *Host) openDetachedNamespace(proc string) (*os.File, error) {
+	root, err := unix.Open(proc+"/root", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open root directory: %w", err)
+	}
+	defer unix.Close(root)
+	rel := strings.TrimPrefix(filepath.Join(h.RuntimeDir(), "dockerd-rootless", "netns"), "/")
+	fd, err := unix.Openat2(root, rel, &unix.OpenHow{
+		Flags:   unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_IN_ROOT | unix.RESOLVE_NO_MAGICLINKS,
+	})
+	if errors.Is(err, unix.ENOENT) {
+		return nil, fmt.Errorf("%w (/%s)", ErrDetachedNamespaceMissing, rel)
+	}
+	if errors.Is(err, unix.ELOOP) {
+		return nil, fmt.Errorf("%w: /%s is reached through a link the agent does not follow", errNotDockerUserNamespace, rel)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("open detached network namespace /%s: %w", rel, err)
+	}
+	return os.NewFile(uintptr(fd), "/"+rel), nil
+}
 
-// checkNamespaceOwner refuses target unless it is still the namespace that was
-// identified, is not the agent's own, and its owning user namespace was created by uid.
-func checkNamespaceOwner(target netns.Target, uid int) error {
-	self, err := netns.Identify("/proc/self/ns/net")
+// checkNamespaceFile refuses f unless it is a network namespace whose owning user
+// namespace uid created, and is neither the agent's own namespace nor the host's
+// (init's). Every check reads f, never a path to it.
+func checkNamespaceFile(f *os.File, uid int) error {
+	fd := int(f.Fd())
+	var fs unix.Statfs_t
+	if err := unix.Fstatfs(fd, &fs); err != nil {
+		return fmt.Errorf("read namespace file: %w", err)
+	}
+	if fs.Type != unix.NSFS_MAGIC {
+		return fmt.Errorf("%w: it is not a namespace file", errNotDockerUserNamespace)
+	}
+	kind, err := unix.IoctlRetInt(fd, unix.NS_GET_NSTYPE)
 	if err != nil {
-		return err
+		return fmt.Errorf("read namespace type: %w", err)
 	}
-	if self.ID == target.ID {
-		return fmt.Errorf("%w: it is the agent's own", errNotDockerUserNamespace)
+	if kind != unix.CLONE_NEWNET {
+		return fmt.Errorf("%w: it is not a network namespace", errNotDockerUserNamespace)
 	}
-	fd, err := netns.OpenVerified(target)
-	if err != nil {
-		return err
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return fmt.Errorf("read network namespace: %w", err)
 	}
-	defer unix.Close(fd)
+	for _, other := range []struct{ path, name string }{
+		{"/proc/self/ns/net", "the agent's own"},
+		{"/proc/1/ns/net", "the host's"},
+	} {
+		var ost unix.Stat_t
+		if err := unix.Stat(other.path, &ost); err != nil {
+			return fmt.Errorf("read %s network namespace: %w", other.name, err)
+		}
+		if ost.Dev == st.Dev && ost.Ino == st.Ino {
+			return fmt.Errorf("%w: it is %s", errNotDockerUserNamespace, other.name)
+		}
+	}
 	userns, err := unix.IoctlRetInt(fd, unix.NS_GET_USERNS)
 	if err != nil {
 		return fmt.Errorf("read owning user namespace: %w", err)

@@ -115,6 +115,11 @@ VM agent
       under `user.slice/user-*.slice/user@*.service/user.slice/` directly. Covered by
       `TestResolveCgroupPathFindsUserDaemonScopeBehindABusySystemSlice`, which fails without the
       direct lookup. Still to confirm on a live node.)
+- [x] RootlessKit namespace resolved from its detached namespace file, not `/proc/<pid>/ns/net`
+      (found live 2026-12-29, see "Staging run"): opened once without following links, every
+      check on the descriptor, entered through the same descriptor (`netns.FromFile`)
+- [ ] Re-prove SAM tools, port proxy and the tools-port refusal on a fresh cold switch-on node
+      after the resolver fix
 - [x] Debug package diagnostics for the user daemon (`debug_package_rootless.go`)
 - [x] Heartbeat/ready report the applied mode and problem
 - [x] Tests for each of the above (`config/docker_mode_test.go`, `netns/netns_test.go`,
@@ -144,6 +149,52 @@ Docs
 - [ ] Move samtools onto `internal/netns` after the proxy owner's PR lands
 - [x] Backlog note: the switch reads false when settings are unavailable; revisit when the default
       turns on (`tasks/backlog/2026-12-28-rootless-docker-settings-outage-default.md`)
+
+## Staging run 2026-12-28/29 (staging2, build 36ff04c23)
+
+What tonight's live run showed: function, cost and parity. It gave no new evidence of the
+isolation benefit: the metadata checks read the same with the switch off and on (the root daemon
+already blocks them), and the containment probes did not run. Containment was not re-tested on this
+build. Those results are a precondition for recommending the switch on by default.
+
+Results (GCP n2d-standard-2 unless noted; switch on vs off):
+
+- Functional suite (docker-in-docker devcontainer): W01-W20 pass in both modes (1:55 on, 2:01
+  off). W21, a cold pull inside the suite, fails identically in both modes on one layer: a suite
+  artefact, not a regression.
+- Two workspaces on one node: in both modes the second reaches the first's port, from the
+  workspace and from a nested container (same 172.17.0.0/16 bridge). One Docker user per node keeps
+  today's behaviour between a node's workspaces.
+- Git push fails with "Proxy CONNECT aborted" in both modes: not a regression of this change.
+- Relay check, switch on, signed-in owner, redirect followed: the SAM tools port is refused (403),
+  a workspace port is served (200). Not run with the switch off.
+- Start (submit to task running): cold Hetzner 3m29 and 2m42 on; cold GCP 3m46 on, 4m11 off;
+  warm GCP 42-62 s on, 40-41 s off.
+- Cold pull of python:3.12, three runs: 26.6/26.9/26.7 s on, 19.3/19.9/18.6 s off (+40%).
+  Many-small-files build 76.7 s on, 58.4 s off (+31%). npm on a bind mount 18.6 s on, 15.2 s off.
+  buildx container driver 24.6 s on, 22.9 s off. Compose up 10.3 s on, 11.4 s off.
+- The Docker user's daemon on these nodes uses the `overlayfs` storage driver (containerd
+  snapshotter) with cgroup v2, and RootlessKit's `slirp4netns` network helper (MTU 65520) with the
+  `builtin` port driver and `--detach-netns`. The cold-pull and small-files costs point at one of
+  these. Not tuned in this PR: it matters for on-by-default, not for merging with the switch off.
+
+Bug found, merge-blocking: on a cold switch-on GCP node the chat started without SAM tools
+(`container_namespace_unresolved`: "it is the agent's own"). Two earlier switch-on nodes (GCP and
+Hetzner) had SAM tools. Same flags and same process tree on all three. With `--detach-netns`
+RootlessKit's child runs in the VM's network namespace, and the containers' namespace exists only as
+the file `<runtime dir>/dockerd-rootless/netns` in the child's mount namespace. The resolver read
+`/proc/<child>/ns/net`, which shows only the child's main thread. On the two working nodes that
+thread was in the detached namespace, which is why they worked; on the third it was the VM's.
+Inference, not confirmed in RootlessKit's source: the child enters the detached namespace from Go
+goroutines, so this is decided by scheduling at daemon start, once per node. The fix reads only the
+namespace file, so it does not depend on that race. `TestNetworkNamespaceOpensTheDetachedNamespaceFile`
+covers both layouts, and fails on the old lookup for the cold node's layout with the production
+error text.
+
+Not tested on this build: containment probes; sleep, wake and delete leftovers; the VM agent restart
+case (keeps the user daemon and its workspaces running); Hetzner functional rows (the test user has
+no Hetzner credential and the admin agent's AI gateway balance is empty); the relay check with the
+switch off; node reboot. The terminal row no longer applies (human terminals were removed in #3246).
 
 ## Acceptance criteria
 

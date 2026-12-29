@@ -11,7 +11,8 @@ import (
 
 // WorkspaceNetwork names the network namespace a node's container addresses live in,
 // when it is not the agent's own. On a node whose workspaces run on the Docker user's
-// daemon that is RootlessKit's namespace (rootlessdocker.Host).
+// daemon that is RootlessKit's namespace (rootlessdocker.Host). The caller closes each
+// target it gets.
 type WorkspaceNetwork interface {
 	NetworkNamespace() (netns.Target, error)
 }
@@ -46,6 +47,7 @@ func (b *workspaceNetworkBox) dial(ctx context.Context, network, address string)
 	if err != nil {
 		return nil, fmt.Errorf("workspace network namespace: %w", err)
 	}
+	defer target.Close()
 	return netns.DialContext(ctx, target, network, address)
 }
 
@@ -77,5 +79,6 @@ func (s *Server) sharedWorkspaceNamespaceID() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	_ = target.Close()
 	return target.ID, nil
 }

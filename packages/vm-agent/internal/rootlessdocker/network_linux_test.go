@@ -3,7 +3,9 @@
 package rootlessdocker
 
 import (
+	"context"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,76 +32,245 @@ func hostWithChild(t *testing.T, uid int, pid string) *Host {
 	return h
 }
 
-// startNamespacedChild starts a process in a user and network namespace of its own,
-// created by this test's user, as RootlessKit's child is created by the Docker user.
-func startNamespacedChild(t *testing.T) int {
+// namespaceFile is where RootlessKit's detached network namespace file is for h.
+func namespaceFile(t *testing.T, h *Host) string {
 	t.Helper()
-	cmd := exec.Command("unshare", "--user", "--net", "sleep", "60")
+	return filepath.Join(childPIDDir(t, h), "netns")
+}
+
+// startPlainChild starts a process of this test's user that is in no namespace of its
+// own, and points h's pid file at it.
+func startPlainChild(t *testing.T) *Host {
+	t.Helper()
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	return hostWithChild(t, os.Getuid(), strconv.Itoa(cmd.Process.Pid))
+}
+
+// startRootlessKitChild starts a process laid out like RootlessKit's child with
+// --detach-netns: a user and mount namespace of this test's user, and a network
+// namespace that exists only as the file bound at the namespace file path inside that
+// mount namespace. script runs in the child after the file is bound, with $1 the file,
+// and must end by exec'ing something long-running. It skips where user namespaces
+// cannot be made, and where the namespace cannot be entered (that needs root).
+func startRootlessKitChild(t *testing.T, script string) (*Host, int) {
+	t.Helper()
+	if os.Geteuid() != 0 {
+		t.Skip("entering another network namespace needs root, as the VM agent runs")
+	}
+	h := &Host{uid: os.Getuid(), runDir: t.TempDir()}
+	file := namespaceFile(t, h)
+	if err := os.WriteFile(file, nil, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	ready := filepath.Join(t.TempDir(), "ready")
+	body := `set -e; unshare --net mount --bind /proc/self/ns/net "$1"; nsenter --net="$1" ip link set lo up; : > "$2"; ` + script
+	cmd := exec.Command("unshare", "--user", "--map-root-user", "--mount", "--propagation", "private",
+		"sh", "-c", body, "sh", file, ready)
 	if err := cmd.Start(); err != nil {
 		t.Skipf("cannot start a namespaced child: %v", err)
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	self, err := netns.Identify("/proc/self/ns/net")
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := "/proc/" + strconv.Itoa(cmd.Process.Pid) + "/ns/net"
-	for i := 0; i < 200; i++ {
-		if got, err := netns.Identify(path); err == nil && got.ID != self.ID {
-			return cmd.Process.Pid
+	for i := 0; i < 300; i++ {
+		if _, err := os.Stat(ready); err == nil {
+			if err := os.WriteFile(filepath.Join(filepath.Dir(file), "child_pid"), []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			return h, cmd.Process.Pid
+		}
+		if err := cmd.Process.Signal(syscall.Signal(0)); err != nil {
+			t.Skipf("namespaced child exited (user namespaces not permitted here): %v", err)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if err := cmd.Process.Signal(syscall.Signal(0)); err != nil {
-		t.Skipf("namespaced child exited (user namespaces not permitted here): %v", err)
-	}
-	t.Skip("namespaced child never entered its own network namespace")
-	return 0
+	t.Skip("namespaced child never bound its namespace file")
+	return nil, 0
 }
 
-func TestNetworkNamespaceOfTheDockerUsersChild(t *testing.T) {
-	pid := startNamespacedChild(t)
-	h := hostWithChild(t, os.Getuid(), strconv.Itoa(pid))
-	got, err := h.NetworkNamespace()
-	if err != nil {
-		t.Fatalf("NetworkNamespace: %v", err)
+// The detached namespace is found in both layouts seen on staging2 on 2026-12-29: the
+// child's main thread in the VM's own namespace (the node where SAM tools were refused)
+// and in the detached one (the nodes where they opened). The target can be listened in
+// and dialed through, and the VM's namespace cannot reach the listener.
+func TestNetworkNamespaceOpensTheDetachedNamespaceFile(t *testing.T) {
+	for name, script := range map[string]string{
+		"main thread in the VM's namespace":     `exec sleep 60`,
+		"main thread in the detached namespace": `exec nsenter --net="$1" sleep 60`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, pid := startRootlessKitChild(t, script)
+			got, err := h.NetworkNamespace()
+			if err != nil {
+				t.Fatalf("NetworkNamespace: %v", err)
+			}
+			defer got.Close()
+			want, err := netns.Identify("/proc/" + strconv.Itoa(pid) + "/root" + namespaceFile(t, h))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.ID != want.ID {
+				t.Fatalf("got namespace %s, want the detached one %s", got.ID, want.ID)
+			}
+			if got.Path != "" {
+				t.Fatalf("target names a path (%q); it must enter through its descriptor", got.Path)
+			}
+
+			listener, err := netns.Listen(got, "tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatalf("listen in the detached namespace: %v", err)
+			}
+			defer listener.Close()
+			go func() {
+				if c, err := listener.Accept(); err == nil {
+					_ = c.Close()
+				}
+			}()
+			conn, err := netns.DialContext(context.Background(), got, "tcp", listener.Addr().String())
+			if err != nil {
+				t.Fatalf("dial in the detached namespace: %v", err)
+			}
+			_ = conn.Close()
+			if c, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second); err == nil {
+				_ = c.Close()
+				t.Fatal("the VM's own namespace reached a listener in the detached namespace")
+			}
+		})
 	}
-	want, err := netns.Identify("/proc/" + strconv.Itoa(pid) + "/ns/net")
-	if err != nil {
+}
+
+func TestNetworkNamespaceRefusesAMissingNamespaceFile(t *testing.T) {
+	h := startPlainChild(t)
+	_, err := h.NetworkNamespace()
+	if !errors.Is(err, ErrDetachedNamespaceMissing) {
+		t.Fatalf("error = %v, want ErrDetachedNamespaceMissing", err)
+	}
+	if !strings.Contains(err.Error(), "detached network namespace file is missing") {
+		t.Fatalf("error %q does not name the missing file", err)
+	}
+}
+
+// The namespace file is in a directory the Docker user controls: a link put in its
+// place is not followed, whatever it points at.
+func TestNetworkNamespaceRefusesALinkInPlaceOfTheNamespaceFile(t *testing.T) {
+	regular := filepath.Join(t.TempDir(), "regular")
+	if err := os.WriteFile(regular, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got != want {
-		t.Fatalf("got %+v, want %+v", got, want)
+	for name, dest := range map[string]string{
+		"the agent's namespace": "/proc/self/ns/net",
+		"the host's namespace":  "/proc/1/ns/net",
+		"a regular file":        regular,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := startPlainChild(t)
+			if err := os.Symlink(dest, namespaceFile(t, h)); err != nil {
+				t.Fatal(err)
+			}
+			_, err := h.NetworkNamespace()
+			if !errors.Is(err, errNotDockerUserNamespace) || !strings.Contains(err.Error(), "link") {
+				t.Fatalf("error = %v, want a refused link", err)
+			}
+		})
 	}
 }
 
-// A process of the Docker user that is still in the VM's own namespace (such as the
-// network helper) must not be accepted: dialing there would reach the VM's network as
-// root.
-func TestNetworkNamespaceRefusesTheVMsOwnNamespace(t *testing.T) {
-	startNamespacedChild(t) // skip where namespaces cannot be made, like the passing case
-	h := hostWithChild(t, os.Getuid(), strconv.Itoa(os.Getpid()))
+func TestNetworkNamespaceRefusesASubstitutedFile(t *testing.T) {
+	h := startPlainChild(t)
+	if err := os.WriteFile(namespaceFile(t, h), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	_, err := h.NetworkNamespace()
-	if !errors.Is(err, errNotDockerUserNamespace) {
-		t.Fatalf("error = %v, want errNotDockerUserNamespace", err)
+	if !errors.Is(err, errNotDockerUserNamespace) || !strings.Contains(err.Error(), "not a namespace file") {
+		t.Fatalf("error = %v, want a refused regular file", err)
 	}
 }
 
-// The VM's own namespace is refused twice over: as the agent's own, and because root's
-// user namespace owns it. The test below covers the owner check on its own.
+// A namespace bound in place of the file is refused when it is the agent's own (the
+// VM's) or another kind of namespace, even though it is a real namespace file.
+func TestNetworkNamespaceRefusesANamespaceBoundInPlace(t *testing.T) {
+	for name, tc := range map[string]struct{ bind, want string }{
+		"the agent's network namespace": {"/proc/self/ns/net", "the agent's own"},
+		"a UTS namespace":               {"/proc/self/ns/uts", "not a network namespace"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if os.Geteuid() != 0 {
+				t.Skip("binding a namespace file needs a user namespace; run as root")
+			}
+			h := &Host{uid: os.Getuid(), runDir: t.TempDir()}
+			file := namespaceFile(t, h)
+			if err := os.WriteFile(file, nil, 0o400); err != nil {
+				t.Fatal(err)
+			}
+			ready := filepath.Join(t.TempDir(), "ready")
+			// No --net: the bound namespace is the VM's, as RootlessKit's child sees it.
+			cmd := exec.Command("unshare", "--mount", "--propagation", "private", "sh", "-c",
+				`set -e; mount --bind "$3" "$1"; : > "$2"; exec sleep 60`, "sh", file, ready, tc.bind)
+			if err := cmd.Start(); err != nil {
+				t.Skipf("cannot start a child with its own mount namespace: %v", err)
+			}
+			t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+			for i := 0; ; i++ {
+				if _, err := os.Stat(ready); err == nil {
+					break
+				}
+				if i == 300 {
+					t.Skip("child never bound the namespace file")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if err := os.WriteFile(filepath.Join(filepath.Dir(file), "child_pid"), []byte(strconv.Itoa(cmd.Process.Pid)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, err := h.NetworkNamespace()
+			if !errors.Is(err, errNotDockerUserNamespace) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want a refusal naming %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// checkNamespaceFile on descriptors any user can open: the agent's own network
+// namespace, another kind of namespace, and a regular file are all refused.
+func TestCheckNamespaceFileRefusesWhatIsNotTheDockerUsersNetwork(t *testing.T) {
+	regular := filepath.Join(t.TempDir(), "regular")
+	if err := os.WriteFile(regular, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		"/proc/self/ns/net": "the agent's own",
+		"/proc/self/ns/uts": "not a network namespace",
+		regular:             "not a namespace file",
+	} {
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = checkNamespaceFile(f, os.Getuid())
+		_ = f.Close()
+		if !errors.Is(err, errNotDockerUserNamespace) || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s: error = %v, want a refusal naming %q", path, err, want)
+		}
+	}
+}
 
 // The owner check alone, on a namespace that is not the agent's own: a user namespace
 // created by another uid is refused.
 func TestNamespaceOwnedByAnotherUserIsRefused(t *testing.T) {
-	pid := startNamespacedChild(t)
-	target, err := netns.Identify("/proc/" + strconv.Itoa(pid) + "/ns/net")
-	if err != nil {
-		t.Fatal(err)
+	_, pid := startRootlessKitChild(t, `exec nsenter --net="$1" sleep 60`)
+	open := func() *os.File {
+		f, err := os.Open("/proc/" + strconv.Itoa(pid) + "/ns/net")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+		return f
 	}
-	if err := checkNamespaceOwner(target, os.Getuid()); err != nil {
+	if err := checkNamespaceFile(open(), os.Getuid()); err != nil {
 		t.Fatalf("own user's namespace refused: %v", err)
 	}
-	if err := checkNamespaceOwner(target, os.Getuid()+1); !errors.Is(err, errNotDockerUserNamespace) {
+	if err := checkNamespaceFile(open(), os.Getuid()+1); !errors.Is(err, errNotDockerUserNamespace) {
 		t.Fatalf("error = %v, want errNotDockerUserNamespace", err)
 	}
 }

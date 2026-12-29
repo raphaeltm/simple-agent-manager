@@ -87,6 +87,7 @@ func (s *Server) refreshWorkspaceNetworkListener(box *workspaceNetworkBox, curre
 	if err != nil {
 		return current, err.Error()
 	}
+	defer target.Close()
 	if current != nil && current.id == target.ID && current.serving() {
 		return current, ""
 	}
