@@ -46,14 +46,24 @@ behind a check that fails if a test is in no shard or in both.
       on overlapping patterns (`^Test[A-N]` lists all 41 `TestN*` tests as in both) and on a
       compile error; passes on the real package (492 + 576 = 1068)
 - [x] `shards` with a deliberately failing first shard runs the second and exits 1
-- [ ] CI on the branch: shard durations (not `(cached)`), test counts, measured job duration
-- [ ] Before/after numbers in the PR
+- [x] CI on the branch (run 52539776453, e5e7171ce, VM Agent Test passed 14:34:11-14:49:36Z):
+      others 2m28s; check 19s (492 + 576 = 1068 listed); shard A-M `ok ... 298.795s`, shard N-Z
+      `ok ... 286.205s` (both real runs, not `(cached)`); job 15m25s against 25 min (main's job
+      took 14m43s at 047d3fca2, where the single race step took 12m04s)
+- [x] Before/after numbers in the PR (one batched body edit, with the video record)
+- [x] `TestSleepRetriesConversationAtUncompressedLimit` (reported slow on another branch) is
+      `//go:build !race`, so it is in neither shard: `go test -race -list` omits it and plain
+      `-list` shows it. It runs alone in the non-race snapshot step (`-timeout=8m`): 102.4 s in
+      this run. Slow, not hung (another agent saw io.Copy still moving data at ~2m40s for four
+      subtests on a 150-175 MiB/s disk), so no backlog task.
 
 ## Throughput (rule 81)
 
-Before: one run of 585-600 s against 600 s (0-2.5% margin). After: two runs of about half each,
-so roughly 300 s against 600 s (about 50% margin each). At the current tail growth a shard nears
+Before: one run of 585-600 s against 600 s (0-2.5% margin). After, measured in CI: 298.8 s
+(301 s / 50% left) and 286.2 s (314 s / 52% left). With #3351 counted (+26 tests / +46 s in A-M,
++10 / +24 s in N-Z, measured locally by its author): about 344 s and 314 s, so 256 s (43%) and
+286 s (48%) left. At the current tail growth a shard nears
 the limit only after the package roughly doubles; the script's comment says to add a shard or move
 a boundary letter then. The job grows by the other packages' slowest run (~110 s), because they
-no longer overlap internal/server; the measured job duration replaces this estimate once CI
-runs. The job limit stays 25 min.
+no longer overlap internal/server: measured 15m25s against main's 14m43s. The job limit stays
+25 min.
