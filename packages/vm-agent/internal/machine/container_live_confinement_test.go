@@ -175,7 +175,8 @@ class Broker(http.client.HTTPConnection):
   self.sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
   self.sock.connect(path)
 c=Broker('localhost',timeout=5); c.connect()
-print(c.sock.getsockopt(socket.SOL_SOCKET,socket.SO_PEERSEC,4096).decode().strip('\x00\n'),flush=True)
+# Python limits getsockopt buffers to 1024 bytes.
+print(c.sock.getsockopt(socket.SOL_SOCKET,socket.SO_PEERSEC,1024).decode().strip('\x00\n'),flush=True)
 for slot,token in [(own,secret),(peer,secret),(own,'wrong-secret')]:
  c.request('GET','/slots/'+slot+'/usage',headers={'Authorization':'Bearer '+token})
  r=c.getresponse(); print(r.status,flush=True); r.read()
