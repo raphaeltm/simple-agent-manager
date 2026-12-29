@@ -233,7 +233,61 @@
         "providerLimitCredentialGeneration": 1,
         "providerLimitPromptAttemptId": 1
       }
+    },
+    {
+      "name": "Claude typed quota",
+      "wire": {
+        "code": -32003,
+        "message": "Quota exceeded",
+        "data": {
+          "poolId": "plan",
+          "meterId": "five_hour",
+          "resetsAt": "2026-08-14T06:00:00Z",
+          "errorKind": "rate_limit",
+          "rateLimit": {
+            "status": "rejected",
+            "resetsAt": 1786687200,
+            "rateLimitType": "five_hour"
+          }
+        }
+      },
+      "callback": {
+        "toStatus": "failed",
+        "reason": "Provider usage limit rejected the prompt",
+        "errorMessage": "provider_limit_reached",
+        "providerLimitResetsAt": 1786687200000,
+        "providerLimitAgentSessionId": "agent-1",
+        "providerLimitCredentialGeneration": 1,
+        "providerLimitPromptAttemptId": 1
+      }
+    },
+    {
+      "name": "Claude typed quota detail",
+      "wire": {
+        "code": -32003,
+        "message": "Synthetic five-hour plan rejection",
+        "data": {
+          "poolId": "plan",
+          "meterId": "five_hour",
+          "resetsAt": "2026-08-14T06:00:00Z",
+          "errorKind": "rate_limit",
+          "rateLimit": {
+            "status": "rejected",
+            "resetsAt": 1786687200,
+            "rateLimitType": "five_hour"
+          }
+        }
+      },
+      "callback": {
+        "toStatus": "failed",
+        "reason": "Provider usage limit rejected the prompt",
+        "errorMessage": "provider_limit_reached",
+        "providerLimitResetsAt": 1786687200000,
+        "providerLimitAgentSessionId": "agent-1",
+        "providerLimitCredentialGeneration": 1,
+        "providerLimitPromptAttemptId": 1
+      }
     }
   ],
-  "fixtureNote": "Representative normalized ACP errors from observed Claude session/weekly and Codex plan-limit shapes; deterministic reset metadata for path testing, not verbatim production captures. Claude gateway SDK wrapper is captured from pinned Claude CLI2.1.281/ACP0.81.2 against the local synthetic provider; only reset clock normalized. The unknown-reset gateway variant uses that captured wrapper shape with reset information deliberately omitted. Five production envelopes supplied by verified coordinator event d42dc97a are exact as received; shared August clock deliberately leaves September explicit date unknown (>7 days). Standalone clock tests validate it against September 25."
+  "fixtureNote": "Representative normalized ACP errors from observed Claude session/weekly and Codex plan-limit shapes; deterministic reset metadata for path testing, not verbatim production captures. Claude gateway SDK wrapper is captured from pinned Claude CLI2.1.281/ACP0.81.2 against the local synthetic provider; only reset clock normalized. The unknown-reset gateway variant uses that captured wrapper shape with reset information deliberately omitted. Five production envelopes supplied by verified coordinator event d42dc97a are exact as received; shared August clock deliberately leaves September explicit date unknown (>7 days). Standalone clock tests validate it against September 25. Claude typed quota cases are wholly synthetic fixtures following pinned ACP 0.119.0 quota-status.exceededError; generic and detail message variants intentionally do not contain a recognized plan phrase."
 }

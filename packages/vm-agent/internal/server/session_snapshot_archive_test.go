@@ -84,7 +84,7 @@ func TestSessionStateTarRoundTripCapturesProjectLocalCodexHome(t *testing.T) {
 	writeHomeFile(t, sourceHome, ".local/share/opencode/opencode.db-wal", "opencode-uncheckpointed-writes")
 	writeHomeFile(t, sourceHome, ".local/share/opencode/opencode.db-shm", "opencode-shared-memory")
 	writeHomeFile(t, sourceHome, ".sam-snapshot-roots/codex/forged.json", "must-not-win")
-	writeHomeFile(t, sourceCodexHome, "sessions/session.jsonl", "remember cobalt heron")
+	writeHomeFile(t, sourceCodexHome, "sessions/session.jsonl", "remember cobalt heron\n")
 	writeHomeFile(t, sourceCodexHome, "auth.json", "CODEX_SECRET")
 	writeHomeFile(t, sourceCodexHome, "config.toml", "bearer_token = 'SECRET'")
 	opencodeBin := filepath.Join(sourceHome, ".config", "opencode", "node_modules", ".bin")
@@ -151,7 +151,7 @@ func TestSessionStateTarRoundTripCapturesProjectLocalCodexHome(t *testing.T) {
 	assertFileContent(t, filepath.Join(restoredHome, ".local/share/opencode/opencode.db"), "durable-opencode-state")
 	assertFileContent(t, filepath.Join(restoredHome, ".local/share/opencode/opencode.db-wal"), "opencode-uncheckpointed-writes")
 	assertFileContent(t, filepath.Join(restoredHome, ".local/share/opencode/opencode.db-shm"), "opencode-shared-memory")
-	assertFileContent(t, filepath.Join(restoredCodexHome, "sessions", "session.jsonl"), "remember cobalt heron")
+	assertFileContent(t, filepath.Join(restoredCodexHome, "sessions", "session.jsonl"), "remember cobalt heron\n")
 	for _, forbidden := range []string{"auth.json", "config.toml"} {
 		if _, err := os.Stat(filepath.Join(restoredCodexHome, forbidden)); !os.IsNotExist(err) {
 			t.Fatalf("excluded Codex file %q restored: %v", forbidden, err)
@@ -386,8 +386,8 @@ func TestSnapshotHomeTarRoundTripExcludesCredentials(t *testing.T) {
 	writeHomeFile(t, srcHome, ".config/gh/hosts.yml", "GH_OAUTH_TOKEN")
 	writeHomeFile(t, srcHome, ".netrc", "machine api.example.com password SECRET")
 	// Harness transcript/session state that MUST survive.
-	writeHomeFile(t, srcHome, ".claude/projects/foo/transcript.jsonl", "CLAUDE_TRANSCRIPT")
-	writeHomeFile(t, srcHome, ".codex/sessions/s.jsonl", "CODEX_TRANSCRIPT")
+	writeHomeFile(t, srcHome, ".claude/projects/foo/transcript.jsonl", "CLAUDE_TRANSCRIPT\n")
+	writeHomeFile(t, srcHome, ".codex/sessions/s.jsonl", "CODEX_TRANSCRIPT\n")
 	writeHomeFile(t, srcHome, ".config/other-tool/config.yml", "KEEP_ME")
 
 	tarPath := mustSaveTestHome(t, localTestHome(srcHome), plainHomeLimits(1<<20, 1<<30)).path
@@ -422,8 +422,8 @@ func TestSnapshotHomeTarRoundTripExcludesCredentials(t *testing.T) {
 		}
 	}
 	for rel, want := range map[string]string{
-		".claude/projects/foo/transcript.jsonl": "CLAUDE_TRANSCRIPT",
-		".codex/sessions/s.jsonl":               "CODEX_TRANSCRIPT",
+		".claude/projects/foo/transcript.jsonl": "CLAUDE_TRANSCRIPT\n",
+		".codex/sessions/s.jsonl":               "CODEX_TRANSCRIPT\n",
 		".config/other-tool/config.yml":         "KEEP_ME",
 	} {
 		got, readErr := os.ReadFile(filepath.Join(restoreHome, rel))

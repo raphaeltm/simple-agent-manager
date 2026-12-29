@@ -42,19 +42,29 @@ func ClassifyProviderLimit(err error, now time.Time) *ProviderLimitError {
 	}
 	var request *acpsdk.RequestError
 	if errors.As(err, &request) {
-		if request.Code != -32603 {
+		// Claude ACP 0.119.0 reports rejected quota windows as -32003;
+		// -32603 remains the legacy/internal provider-error envelope.
+		if request.Code != -32603 && request.Code != -32003 {
 			return nil
 		}
 		var data map[string]any
 		if json.Unmarshal(request.Data, &data) != nil {
 			data = nil
 		}
+		// The quota code alone is not provider evidence. Keep the existing
+		// reset/plan checks below, and accept only Claude's typed rate_limit.
+		if request.Code == -32003 && data["errorKind"] != "rate_limit" {
+			return nil
+		}
 		if data["errorKind"] == "authentication_failed" || data["codexErrorInfo"] == "unauthorized" {
 			return nil
 		}
 		message := request.Message
 		nested := message == "Internal error"
-		if nested {
+		// Only the legacy internal-error envelope puts a provider message in
+		// data.message. Quota errors carry recovery fields at the top level;
+		// copied nested text must not supply plan evidence for that code.
+		if nested && request.Code == -32603 {
 			message, _ = data["message"].(string)
 		}
 		// Only normalize the top-level typed provider SDK label. Nested/tool

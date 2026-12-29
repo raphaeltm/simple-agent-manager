@@ -26,7 +26,9 @@ func ClassifyPromptError(err error) string {
 	}
 	var requestError *acpsdk.RequestError
 	if errors.As(err, &requestError) {
-		if requestError.Code != -32603 {
+		// Quota errors without reset/plan evidence still use the typed
+		// overload/auth classification, never an untrusted message match.
+		if requestError.Code != -32603 && requestError.Code != -32003 {
 			return ""
 		}
 		var data map[string]any
