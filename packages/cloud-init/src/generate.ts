@@ -67,6 +67,9 @@ export function generateCloudInit(
     '{{ cf_ip_fetch_timeout }}': variables.cfIpFetchTimeout ?? '10',
     '{{ provider }}': variables.provider ?? '',
     '{{ devcontainer_cache_enabled }}': variables.devcontainerCacheEnabled ?? 'false',
+    // Only a rootless node gets the line, so a root-daemon node renders what it always did.
+    '{{ docker_mode_env }}':
+      variables.dockerMode === 'rootless' ? '\n      Environment=SAM_DOCKER_MODE=rootless' : '',
     '{{ workspace_build_queue_depth }}': variables.workspaceBuildQueueDepth ?? '1',
     '{{ swap_size_mb }}': variables.swapSizeMb ?? '2048',
     '{{ swap_swappiness }}': variables.swapSwappiness ?? '60',
