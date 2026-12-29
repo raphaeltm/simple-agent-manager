@@ -103,27 +103,55 @@ Boundary guidance and sanctioned Valibot patterns are in
 
 ## SonarCloud on PR head
 
-`pnpm quality:sonarcloud-head` (`check-sonarcloud-head.ts`, logic in `sonarcloud-head-gate.ts`)
-is the CI job `SonarCloud on PR head`. SonarCloud runs as Automatic Analysis, a GitHub App
-(`sonarqubecloud`, app id 12526) that posts the check run `SonarCloud Code Analysis`; no workflow
-produced it before, so a red or absent result never failed CI. The job runs on ready PRs after
-every other job (same `needs` as the gate, which depends on it), reads the newest run from that
-app on `github.event.pull_request.head.sha` once, and never sleeps on a runner: "re-run failed
-jobs" is the retry. Main pushes are not gated (`deploy.yml`: SonarCloud must not hold back a
-release).
+`pnpm quality:sonarcloud-head` (`check-sonarcloud-head.ts`; classification and verdict in
+`sonarcloud-head-gate.ts`, the exception in `sonarcloud-exception.ts`, API clients in
+`sonarcloud-clients.ts`) is the CI job `SonarCloud on PR head`. SonarCloud runs as Automatic
+Analysis, a GitHub App (`sonarqubecloud`, app id 12526) that posts the check run `SonarCloud Code
+Analysis`; no workflow produced it before, so a red or absent result never failed CI. The job runs
+on ready PRs after every other job except PR Evidence (the gate's `needs`, minus itself; the gate
+depends on it), reads the newest run from that app on `github.event.pull_request.head.sha` once,
+and never waits for SonarCloud on a runner. The retry is re-running this one job: its summary
+prints `gh run rerun <run-id> --job <job-id>`, which re-runs the gate too (`--failed` does not
+pick it up while it only warns). Main pushes are not gated (`deploy.yml`: SonarCloud must not hold
+back a release).
 
-| SonarCloud on the head                      | Switch in ci.yml             | Message                                                        |
-| ------------------------------------------- | ---------------------------- | -------------------------------------------------------------- |
-| success                                     | none                         | passes                                                         |
-| failure or another non-success conclusion   | `SONARCLOUD_GATE_ON_FAILURE` | quality gate failed / not success                              |
-| analysis still running                      | `SONARCLOUD_GATE_ON_FAILURE` | still analysing; re-run failed jobs when it finishes           |
-| no run, under 20 min after the push         | `SONARCLOUD_GATE_ON_MISSING` | not started yet; re-run when it posts                          |
-| no run, 20+ min after the push, or no suite | `SONARCLOUD_GATE_ON_MISSING` | SonarCloud skipped this commit; not a finding against the code |
+| SonarCloud on the head                    | Switch in ci.yml             | Message                                                        |
+| ----------------------------------------- | ---------------------------- | -------------------------------------------------------------- |
+| success                                   | none                         | passes                                                         |
+| failure or another non-success conclusion | `SONARCLOUD_GATE_ON_FAILURE` | quality gate failed / not success                              |
+| analysis still running                    | `SONARCLOUD_GATE_ON_FAILURE` | still analysing; re-run this job when it finishes              |
+| no run, under 20 min                      | `SONARCLOUD_GATE_ON_MISSING` | not started yet; re-run when it posts                          |
+| no run, 20+ min                           | `SONARCLOUD_GATE_ON_MISSING` | SonarCloud skipped this commit; not a finding against the code |
 
 Each switch is `block` or `report`; any other value blocks. An API failure fails closed unless
-both switches are `report`. The only exception is a review (Approve or Comment) by a GitHub user
-with live `admin` permission, submitted on the exact head commit, never edited by anyone else,
-containing `SonarCloud exception: <reason>`. Labels and the PR body are never read.
+both switches are `report`, and then the warning says the result is unknown.
+
+The 20 minutes (`SONARCLOUD_GATE_START_WAIT_SECONDS`) are counted from when SonarCloud's chance to
+run began: the later of the push (GitHub's creation of the SonarCloud check suite; when there is no
+suite, this workflow run's `created_at`, which a re-run does not reset) and the PR's creation (a
+head pushed before its PR was opened is analysed when the PR opens). A run that started is given
+20 minutes from its own start to finish. N exceeds the measured maximum of each leg on its own
+(start 878 s, duration 885 s); it is not meant to be their sum, and halving it would cut into both.
+
+**Exception.** An agent-written PR conversation comment, `SonarCloud exception: never ran` or
+`SonarCloud exception: finding incorrect`, with `Commit: <full head SHA>`; the format and the rules
+for agents are in the staging reference (`.agent-instructions/reference/rules/13-staging-verification-full.md`,
+"SonarCloud exception"). What the job checks: the author is a user with `write`/`admin`
+permission or an allowed app account (`SONARCLOUD_EXCEPTION_BOTS`, default `simple-agent-manager`,
+shared by every agent); nobody else edited it; it is not hidden; it names the exact head; "never
+ran" only when SonarCloud produced no verdict after the window (a live result always wins);
+"finding incorrect" only on a failed result whose latest SonarCloud analysis is the head, with a
+line per failed condition and per finding behind a rating or hotspot condition (read from
+SonarCloud's public API: `project_pull_requests/list`, `qualitygates/project_status`,
+`issues/search`, `hotspots/search`), each reason at least `SONARCLOUD_EXCEPTION_MIN_REASON_CHARS`
+(40) characters, no two alike. Whether a reason is true is left to the reader: the job prints the
+whole comment, quoted, with workflow commands suspended while it prints. Labels and the PR body
+are never read.
+
+Other overrides, all with code defaults: `SONARCLOUD_APP_ID`, `SONARCLOUD_APP_SLUG`,
+`SONARCLOUD_CHECK_NAME`, `SONARCLOUD_JOB_NAME`, `SONARCLOUD_API_URL`, `SONARCLOUD_PROJECT_KEY`
+(default: `sonar.projectKey` in `sonar-project.properties`), `SONARCLOUD_API_TIMEOUT_MS`,
+`SONARCLOUD_API_ATTEMPTS`, `SONARCLOUD_API_RETRY_DELAY_MS`.
 
 ### Measurements (2026-12-29)
 
@@ -138,7 +166,9 @@ containing `SonarCloud exception: <reason>`. Labels and the PR body are never re
 
 Both switches ship as `report` (project policy f9ae7f88). Blocking on failure has measured noise
 of zero beyond the incident class (every red merge is an instance of it); blocking on a missing
-result would stop about a quarter of pushes, so it is the owner's call.
+result would stop about a quarter of pushes, so it is the owner's call (idea
+01MB12PSTTZ6ZQ5RFVAN1V8SGY). Before blocking on a missing result, note the job has no repository
+guard: a fork without SonarCloud would see every ready PR as missing.
 
 ## Agent instruction delivery and budget
 

@@ -108,12 +108,36 @@ All checks — including **SonarCloud Code Analysis** — MUST pass before merge
 
 CI reads SonarCloud's result for you. The `SonarCloud on PR head` job (`scripts/quality/check-sonarcloud-head.ts`) runs on every ready PR after the rest of the suite, reads the SonarCloud app's check run on the exact head commit, and the required `Durable Object Workers` gate depends on it. Do not report "SonarCloud passed" from memory or from an older commit: quote that job's summary, which names the check run, its conclusion and completion time.
 
-- **Red, or still running:** governed by `SONARCLOUD_GATE_ON_FAILURE` in ci.yml. Fix the findings and push; for a run that was still going, re-run the failed jobs once it finishes (`gh run rerun <run-id> --failed`).
-- **No result:** SonarCloud skips some pushes (about a quarter in December 2026) and posts nothing. Governed by `SONARCLOUD_GATE_ON_MISSING`. Re-run the failed jobs if a result appears later, or push a new commit.
-- **Both switches are `report` for now** (warning only) while the measured noise is reviewed. A warning from this job still means SonarCloud is not green on this commit, and the rule above still applies.
-- **Exception:** only the repository owner can grant one, by submitting a review (Approve or Comment) on the exact head commit whose text contains `SonarCloud exception: <reason>`; then re-run the failed jobs. Reviews by apps or agents, by non-admins, on older commits, or edited by someone else do not count. A label or PR-body note is not an exception.
+- **Red, or still running:** governed by `SONARCLOUD_GATE_ON_FAILURE` in ci.yml. Fix the findings and push. For a run that was still going, re-run this one job once it finishes; its summary prints the command (`gh run rerun <run-id> --job <job-id>`, which re-runs the merge gate too). `gh run rerun --failed` does not re-run it while the job only warns.
+- **No result:** SonarCloud skips some pushes (about a quarter in December 2026) and posts nothing. Governed by `SONARCLOUD_GATE_ON_MISSING`. Re-run the job if a result appears later, or push a new commit.
+- **Both switches are `report` for now** (warning only) until the owner decides on the measured noise. A warning from this job still means SonarCloud is not green on this commit, and the rule above still applies. A `could not decide` warning means the result is unknown: read the SonarCloud check yourself.
 
-GitHub may label some checks as informational, advisory, or not strictly required by branch protection. If the check is red or reports failure, agents must still treat it as a real merge blocker. Failed PR Evidence, SonarCloud, lint-adjacent, quality, or evidence checks must be inspected and resolved before merge. Do not summarize them away as "non-blocking" unless the repository explicitly documents that exact check as non-blocking or a human explicitly approves the exception in the PR (for SonarCloud, only the owner's review described above).
+#### SonarCloud exception (agent-written)
+
+SonarCloud is the one check an agent may pass on its own judgment, in exactly two cases, by posting a **PR conversation comment** (not a PR-body edit, which restarts all of CI) and then re-running the job:
+
+```text
+SonarCloud exception: never ran
+Commit: <the full 40-character head SHA>
+Reason: <why this is SonarCloud failing to run, not a problem with the code>
+```
+
+```text
+SonarCloud exception: finding incorrect
+Commit: <the full 40-character head SHA>
+new_security_rating: <why this failed condition is wrong>
+AaLARsj01zgZ-uHyrrEe: <why this finding is wrong>
+go:S2612: <why every finding of this rule here is wrong>
+```
+
+- **never ran** counts only when SonarCloud produced no verdict on the head: no check run 20 minutes after its chance to run began (the later of the push and the PR's creation), a run that started 20 minutes ago and never finished, or a run that ended without a quality-gate result. Earlier than that the job says "too early". A result SonarCloud posts later always wins over this comment, so **re-run the job right before merging on a "never ran" exception, and merge only on that run**.
+- **finding incorrect** counts only when SonarCloud failed on the head and its latest analysis of the PR is that commit. Every failed condition needs its own line (the metric key), and every finding behind a failed rating or hotspot condition needs its own line (the issue or hotspot key, or a rule key covering all its findings). Each reason needs at least 40 characters and no two may be the same. A blanket line does not pass. The job checks that every key is covered; whether each reason is true is for the reader, and the job prints the whole comment in its summary.
+- **Who may write one:** users with write or admin permission on the repository, and the SAM app account `simple-agent-manager` (one identity shared by every agent, not a per-agent permission). Comments by other apps or by users with read access, comments edited by anyone but their author, hidden comments, and comments naming another commit do not count. A push needs a new comment.
+- **The bar is very good reasoning.** Use it when SonarCloud genuinely failed to run, or when you can show a finding is wrong. It is not a way around findings you have not read. A code-level suppression comment still needs the owner's approval each time.
+
+This exception is specific to SonarCloud. For every other check, the general rule below is unchanged: only a human can approve an exception, in the PR.
+
+GitHub may label some checks as informational, advisory, or not strictly required by branch protection. If the check is red or reports failure, agents must still treat it as a real merge blocker. Failed PR Evidence, SonarCloud, lint-adjacent, quality, or evidence checks must be inspected and resolved before merge. Do not summarize them away as "non-blocking" unless the repository explicitly documents that exact check as non-blocking or a human explicitly approves the exception in the PR (for SonarCloud, the agent-written exception described above).
 
 ### 1. Staging Deployment Must Be Green
 

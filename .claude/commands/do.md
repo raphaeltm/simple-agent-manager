@@ -366,7 +366,7 @@ The PR is open as a draft from Phase 3 and ready from Phase 4, so CI and CodeRab
 
    Do not re-trigger CodeRabbit in a loop (the one retry of a failed request run is not a re-trigger); request again only for a materially new ready state. A review that lands after you stopped waiting but before merge is binding. One that lands after merge goes through a follow-up PR.
 
-6. **Once CI is fully green and the CodeRabbit step is complete** (its feedback resolved, or no review arrived within the wait), merge the PR:
+6. **Once CI is fully green and the CodeRabbit step is complete** (its feedback resolved, or no review arrived within the wait), merge the PR. Green CI is not enough for SonarCloud while its job only warns: read the `SonarCloud on PR head` job summary on the final head and do not merge on its warning unless it accepted a `SonarCloud exception:` comment (staging reference, "SonarCloud exception"; for "never ran", re-run that job right before merging and merge only on that run):
 
    ```
    gh pr merge <pr-number> --squash --delete-branch
