@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -78,8 +80,11 @@ func TestWakeDownloadCannotOutlastTheSnapshotOperationTimeout(t *testing.T) {
 		trip.store.download = sendInParts(8, 150*time.Millisecond)
 
 		isolateStartupSnapshotHome(t, t.TempDir())
-		if err := trip.tryRestoreHome(); err == nil {
-			t.Fatal("restore succeeded, want the download stopped at the snapshot operation timeout")
+		err := trip.tryRestoreHome()
+		// The parts keep arriving, so this is the deadline and not the stall check.
+		if err == nil || strings.Contains(err.Error(), "stalled") ||
+			!(errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "deadline exceeded") || strings.Contains(err.Error(), "Client.Timeout")) {
+			t.Fatalf("restore error = %v, want the download stopped at the snapshot operation timeout", err)
 		}
 	})
 }

@@ -68,6 +68,9 @@ func (a *snapshotHomeArchiver) captureRequired(ctx context.Context) error {
 	a.roots = roots
 	inventories := make([][]snapshotInventoryEntry, len(roots))
 	var conversation *snapshotConversation
+	// The roots that hold the conversation are saved first, the others after them in their own
+	// order: an agent folder kept outside HOME must not use the room the conversation needs.
+	var first, later []int
 	for index, root := range roots {
 		if root.logicalName == snapshotRootAttachments {
 			continue
@@ -85,12 +88,13 @@ func (a *snapshotHomeArchiver) captureRequired(ctx context.Context) error {
 			return entry.kind == "f" && a.conversation.file(entry.rel)
 		}) {
 			conversation = &a.conversation
+			first = append(first, index)
+		} else {
+			later = append(later, index)
 		}
 	}
-	for index, root := range roots {
-		if root.logicalName == snapshotRootAttachments {
-			continue
-		}
+	for _, index := range append(first, later...) {
+		root := roots[index]
 		plan := planRequiredSnapshotGroups(root, inventories[index], a.limits.fileBytes, conversation)
 		a.skipped = append(a.skipped, plan.skipped...)
 		a.leftOut = append(a.leftOut, plan.leftOut...)

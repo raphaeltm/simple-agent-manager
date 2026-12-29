@@ -97,6 +97,81 @@ func TestSleepKeepsASmallConversationWhenAgentStateDoesNotFit(t *testing.T) {
 	}
 }
 
+// A conversation that is larger than the whole save cannot be kept. The save must say so by name,
+// so the chat is not put to sleep as if nothing were lost.
+func TestSleepNamesAConversationThatCannotFitAsLost(t *testing.T) {
+	for _, tc := range conversationFirstCases {
+		t.Run(tc.agentType, func(t *testing.T) {
+			forEachSnapshotRuntime(t, compressedSnapshotConfig(4*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
+				trip.agentType = tc.agentType
+				writeNestedHomeFile(t, trip.home, tc.conversation, incompressible(1, 6*testMiB))
+				manifest := trip.sleep()
+				named := slices.ContainsFunc(manifest.Skipped, func(entry snapshotSkippedEntry) bool {
+					return entry.Path == "~/"+tc.conversation
+				})
+				if manifest.Status != "degraded" || !named {
+					t.Fatalf("manifest = %s/%s skipped %#v, want the conversation named as lost", manifest.Status, manifest.Degradation, manifest.Skipped)
+				}
+			})
+		})
+	}
+}
+
+// Another agent's folder can be a root of its own, saved before HOME. Its files must not take the
+// room of a conversation that lives in HOME.
+func TestSleepSavesTheConversationBeforeAnotherAgentFolder(t *testing.T) {
+	forEachSnapshotRuntime(t, compressedSnapshotConfig(4*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
+		const conversationPath, otherFolder = ".claude/projects/-w/acp-1.jsonl", "work/codex"
+		trip.agentType = "claude-code"
+		conversation := incompressible(1, 2*testMiB)
+		writeNestedHomeFile(t, trip.home, conversationPath, conversation)
+		t.Setenv("CODEX_HOME", filepath.Join(trip.home, otherFolder))
+		for index := range 3 {
+			writeNestedHomeFile(t, trip.home, fmt.Sprintf("%s/log/%02d.bin", otherFolder, index), incompressible(int64(200+index), testMiB))
+		}
+
+		manifest := trip.sleep()
+		lost := 0
+		for _, entry := range manifest.Skipped {
+			if strings.HasSuffix(entry.Path, ".jsonl") {
+				t.Errorf("lost the conversation %q (%s), want the other agent's files lost instead", entry.Path, entry.Reason)
+			}
+			if strings.HasSuffix(entry.Path, ".bin") {
+				lost++
+			}
+		}
+		// Without this the case would not have run out of room, and would prove nothing.
+		if manifest.Status != "degraded" || lost != 3 {
+			t.Fatalf("manifest = %s/%s skipped %#v, want the three files of the other agent lost", manifest.Status, manifest.Degradation, manifest.Skipped)
+		}
+
+		home := t.TempDir()
+		isolateStartupSnapshotHome(t, home)
+		t.Setenv("CODEX_HOME", filepath.Join(home, otherFolder))
+		trip.restoreHome()
+		assertStartupPreservedFile(t, filepath.Join(home, conversationPath), conversation)
+	})
+}
+
+// The control plane sends the save limit. The agent's own fallback is 100 MiB, so a save above
+// that only works if the delivered limit is the one applied, at sleep and again at wake.
+func TestSleepAndWakeUseTheDeliveredLimitAboveTheAgentFallback(t *testing.T) {
+	if testing.Short() {
+		t.Skip("saves and restores more than 100 MiB")
+	}
+	const size = defaultSnapshotTotalBudgetBytes + 4*testMiB
+	forEachSnapshotRuntime(t, compressedSnapshotConfig(size+16*testMiB, 256*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
+		trip.agentType = "claude-code"
+		conversation := incompressible(1, int(size))
+		writeNestedHomeFile(t, trip.home, ".claude/projects/-w/acp-1.jsonl", conversation)
+		manifest := trip.mustSleepCompletely()
+		if saved := manifest.Artifacts["home"].SizeBytes; saved <= defaultSnapshotTotalBudgetBytes {
+			t.Fatalf("home archive is %d bytes, want it above the agent's %d byte fallback", saved, defaultSnapshotTotalBudgetBytes)
+		}
+		assertStartupPreservedFile(t, filepath.Join(trip.wake(), ".claude/projects/-w/acp-1.jsonl"), conversation)
+	})
+}
+
 func planGroupFiles(groups []*snapshotHomeGroup) [][]string {
 	var files [][]string
 	for _, group := range groups {

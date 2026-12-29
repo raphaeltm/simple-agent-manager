@@ -211,7 +211,7 @@ before you try again.
 | Email         | `agentEmail.*` (below)                                                                                                                                                                                                                                                | see below                                         | Limits for agent email (preview)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | —                                                                                 |
 | Security      | `security.twoFactorStepUpMaxAgeSeconds`, `security.twoFactorMaxFailedAttempts`, `security.twoFactorLockoutSeconds`                                                                                                                                                    | 600 (60–86,400), 10 (3–100), 900 (60–86,400)      | How long a second-factor check counts as fresh for changes that ask again; wrong codes in a row (across one account's sessions) before verification locks; how long it stays locked. See [Two-factor authentication](/docs/guides/two-factor-authentication/)                                                                                                                                                                                                                                                                                                                                                       | —                                                                                 |
 
-**Operations** also holds the [lifecycle latency budgets](#lifecycle-latency-monitoring), the [sleep snapshot](#sleep-snapshots) limit, limits for [workflows](#workflows), [linked work](#linked-work), pull
+**Operations** also holds the [lifecycle latency budgets](#lifecycle-latency-monitoring), the [sleep snapshot](#sleep-snapshots) size and retention settings, limits for [workflows](#workflows), [linked work](#linked-work), pull
 request tracking, the GitHub trigger queue, the Account Map, [workload identity](/docs/guides/workload-identity/)
 tokens, the [SAM assistant](/docs/reference/configuration/#private-sam-assistant-runtime-controls),
 the [Google Cloud machine catalog](#google-cloud-machine-catalog),
@@ -537,15 +537,17 @@ When a chat sleeps, SAM compresses the files outside the repository before savin
 copy is limited by `sessionSnapshots.saveMaxMb`: the megabytes one save can take for everything
 together (the agent's session state, the files outside the repository and the unpublished
 repository work). The default is 1,024 (1 GiB); admins can set a whole number from 256 to 2,048. A
-change applies from the next save, and a save made under a larger limit still wakes. An
-installation whose file store takes each save as one request of at most 1 GiB (a self-hosted box
-without its own store key) uses 1,024 at most, whatever is set here.
+change applies from the next save, and a save made under a larger limit still wakes. A self-hosted
+box without its own store key can upload at most 1 GiB at a time. Its limit never goes above 1,024,
+whatever you set.
 
 `sessionSnapshots.keepDays` sets how many days a sleeping chat stays wakeable before its save is
 deleted and the chat ends as Expired. The default is 7; admins can set a whole number from 1 to 365. A change applies to chats that go to sleep from then on; a chat that is already asleep keeps
 the date it got. Until an admin saves a value, the older variables `SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES`
 and `SESSION_SNAPSHOT_TTL_DAYS` still apply where they are set
-(`resolveSessionSnapshotLimits` in `apps/api/src/services/session-snapshot-limits.ts`).
+(`resolveSessionSnapshotLimits` in `apps/api/src/services/session-snapshot-limits.ts`). Until you
+save a value, the `saveMaxMb` card shows 1,024 (**Source: default**), even if the variable sets
+another size.
 
 `sessionSnapshots.uncompressedMaxMb` limits how many megabytes of those files one save can hold
 before compression, which is also the most a wake writes back to disk. The default is 2,048; admins can set a whole number from

@@ -5,6 +5,7 @@ import type { Env } from '../../../src/env';
 import { buildSleepInstruction } from '../../../src/routes/mcp/sleep-instructions';
 import { updateAdminSettings } from '../../../src/services/admin-settings';
 import { findAdminSetting } from '../../../src/services/admin-settings-registry';
+import { __resetAdminSettingsCacheForTest } from '../../../src/services/admin-settings-resolution';
 import { installBoxObjectUrlSigner } from '../../../src/services/r2-s3-client';
 import {
   resolveSessionSnapshotConfig,
@@ -133,18 +134,103 @@ describe('sleep save limits', () => {
     });
   });
 
-  it('falls back to the variable or the default when the settings cannot be read', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const broken = {
-      DATABASE: {},
-      SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: String(300 * MB),
-    } as unknown as Env;
-    expect(await resolveSessionSnapshotLimits(broken)).toEqual({
-      ttlDays: 7,
-      totalBudgetBytes: 300 * MB,
-      entryThresholdBytes: 300 * MB,
+  describe('when a setting cannot be read', () => {
+    let warn: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     });
-    warn.mockRestore();
+    afterEach(() => {
+      warn.mockRestore();
+    });
+
+    /** The warnings this resolver logged, one object per unreadable setting. */
+    function warnings(): Array<{ setting: string; fallback: string }> {
+      return warn.mock.calls
+        .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
+        .filter((entry) => entry.event === 'session_snapshot.limits_unavailable')
+        .map((entry) => ({ setting: String(entry.setting), fallback: String(entry.fallback) }));
+    }
+
+    /** Makes every later settings read fail, as an unreachable database does. */
+    function breakSettingsReads(): void {
+      __resetAdminSettingsCacheForTest();
+      vi.spyOn(env.DATABASE, 'prepare').mockImplementation(() => {
+        throw new Error('D1 is unreachable');
+      });
+    }
+
+    it('keeps saves for the longest allowed time when it never read the retention', async () => {
+      freshEnv({
+        SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: String(300 * MB),
+        SESSION_SNAPSHOT_TTL_DAYS: '3',
+      });
+      breakSettingsReads();
+      // An admin may have saved up to 365 days. Stamping the variable's 3 days on a save would
+      // delete it early, so the unknown case keeps it for the longest an admin can set.
+      expect(await resolveSessionSnapshotLimits(env)).toEqual({
+        ttlDays: 365,
+        totalBudgetBytes: 300 * MB,
+        entryThresholdBytes: 300 * MB,
+      });
+      expect(warnings()).toEqual([
+        { setting: 'sessionSnapshots.saveMaxMb', fallback: 'safe_default' },
+        { setting: 'sessionSnapshots.keepDays', fallback: 'safe_default' },
+      ]);
+    });
+
+    it('keeps the values it read last', async () => {
+      freshEnv({
+        SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: String(300 * MB),
+        SESSION_SNAPSHOT_TTL_DAYS: '3',
+      });
+      await save([
+        { name: 'sessionSnapshots.saveMaxMb', value: 2048 },
+        { name: 'sessionSnapshots.keepDays', value: 30 },
+      ]);
+      const saved = { ttlDays: 30, totalBudgetBytes: 2 * GB, entryThresholdBytes: 2 * GB };
+      expect(await resolveSessionSnapshotLimits(env)).toEqual(saved);
+      expect(warnings()).toEqual([]);
+
+      breakSettingsReads();
+      expect(await resolveSessionSnapshotLimits(env)).toEqual(saved);
+      expect(warnings()).toEqual([
+        { setting: 'sessionSnapshots.saveMaxMb', fallback: 'last_read' },
+        { setting: 'sessionSnapshots.keepDays', fallback: 'last_read' },
+      ]);
+    });
+
+    it('remembers that nothing was saved, so the variable still applies', async () => {
+      freshEnv({ SESSION_SNAPSHOT_TTL_DAYS: '3' });
+      expect(await resolveSessionSnapshotLimits(env)).toMatchObject({ ttlDays: 3 });
+      breakSettingsReads();
+      expect(await resolveSessionSnapshotLimits(env)).toEqual({
+        ttlDays: 3,
+        totalBudgetBytes: GB,
+        entryThresholdBytes: GB,
+      });
+    });
+
+    it('does not let one unusable stored value hide the other setting', async () => {
+      freshEnv({ SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: String(300 * MB) });
+      await save([
+        { name: 'sessionSnapshots.saveMaxMb', value: 512 },
+        { name: 'sessionSnapshots.keepDays', value: 30 },
+      ]);
+      // A stored save size below the range, as an older or hand-edited row could hold.
+      sqlite
+        .prepare("UPDATE platform_settings SET value = '5' WHERE key = 'sessionSnapshots.saveMaxMb'")
+        .run();
+      __resetAdminSettingsCacheForTest();
+      expect(await resolveSessionSnapshotLimits(env)).toEqual({
+        ttlDays: 30,
+        totalBudgetBytes: 300 * MB,
+        entryThresholdBytes: 300 * MB,
+      });
+      expect(warnings()).toEqual([
+        { setting: 'sessionSnapshots.saveMaxMb', fallback: 'safe_default' },
+      ]);
+    });
   });
 
   it('never offers more than a box without its own store key can take in one upload', async () => {

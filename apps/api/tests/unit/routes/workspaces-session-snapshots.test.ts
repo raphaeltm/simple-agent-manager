@@ -201,7 +201,14 @@ describe('workspaces session snapshot callback routes', () => {
     await expect(res.json()).resolves.toMatchObject({
       snapshotId: 'snapshot-1',
       generation: 'generation-1',
-      config: { homeCompression: 'zstd', uncompressedMaxBytes: 2048 * 1024 * 1024 },
+      config: {
+        homeCompression: 'zstd',
+        uncompressedMaxBytes: 2048 * 1024 * 1024,
+        // The save limits reach the agent unchanged: it sizes the archive from these.
+        ttlDays: 7,
+        totalBudgetBytes: 1024,
+        entryThresholdBytes: 512,
+      },
       upload: {
         home: 'https://relay.example.test/legacy-home',
         wip: 'https://relay.example.test/legacy-wip',
@@ -498,6 +505,106 @@ describe('workspaces session snapshot callback routes', () => {
     expect(tooLarge.status).toBe(400);
     expect(mocks.generateSessionSnapshotDirectUploadUrl).toHaveBeenCalledTimes(2);
     expect(mocks.recordSessionSnapshotArtifactAuthorization).toHaveBeenCalledTimes(2);
+  });
+
+  it('relays a 300 MiB upload under the default save limit and refuses one over it', async () => {
+    const defaults = { ...runtimeBindings, SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: undefined } as Env;
+    // The route decides from the declared length before it reads the body.
+    const upload = (contentLength: number) =>
+      app.request(
+        '/api/workspaces/WS_1/session-snapshot/artifacts/home?chatSessionId=chat-1&generation=generation-1',
+        {
+          method: 'PUT',
+          headers: {
+            Authorization: 'Bearer callback-token',
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': String(contentLength),
+            'X-SAM-Content-SHA256': HOME_SHA256,
+          },
+          body: 'home',
+        },
+        defaults
+      );
+
+    expect((await upload(300 * 1024 * 1024)).status).toBe(200);
+    expect((await upload(1024 * 1024 * 1024)).status).toBe(200);
+    expect(r2.put).toHaveBeenCalledTimes(2);
+
+    const tooLarge = await upload(1024 * 1024 * 1024 + 1);
+    expect(tooLarge.status).toBe(400);
+    await expect(tooLarge.json()).resolves.toMatchObject({
+      message: 'Snapshot artifact exceeds configured total budget',
+    });
+    expect(r2.put).toHaveBeenCalledTimes(2);
+  });
+
+  it('completes a save that fills the default 1 GiB limit and refuses one byte more', async () => {
+    const defaults = { ...runtimeBindings, SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: undefined } as Env;
+    const GIB = 1024 * 1024 * 1024;
+    // The archive and the repository bundle share the limit, so the check is on their sum.
+    const complete = (homeBytes: number, wipBytes: number) => {
+      r2.head.mockImplementation(async (key: string) =>
+        key.endsWith('home.tar')
+          ? { size: homeBytes, checksums: { sha256: checksumBytes(HOME_SHA256) } }
+          : key.endsWith('wip.bundle')
+            ? { size: wipBytes, checksums: { sha256: checksumBytes(WIP_SHA256) } }
+            : null
+      );
+      return app.request(
+        '/api/workspaces/WS_1/session-snapshot/complete',
+        {
+          method: 'POST',
+          headers: { Authorization: 'Bearer callback-token', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chatSessionId: 'chat-1',
+            agentSessionId: 'agent-session-1',
+            generation: 'generation-1',
+            runtime: 'vm',
+            status: 'available',
+            degradation: 'none',
+            baseCommit: BASE_COMMIT,
+            manifest: {
+              version: 1,
+              chatSessionId: 'chat-1',
+              workspaceId: 'WS_1',
+              agentSessionId: 'agent-session-1',
+              acpSessionId: 'acp-session-1',
+              agentType: 'claude-code',
+              baseCommit: BASE_COMMIT,
+              git: { branch: 'main', detached: false },
+              status: 'available',
+              degradation: 'none',
+              skipped: [],
+              artifacts: {
+                home: { sizeBytes: homeBytes, sha256: HOME_SHA256 },
+                wip: { sizeBytes: wipBytes, sha256: WIP_SHA256 },
+              },
+              createdAt: '2026-12-28T00:00:00.000Z',
+            },
+          }),
+        },
+        defaults
+      );
+    };
+
+    // 770 MB of agent state, the size that failed three sleeps under the 256 MiB limit.
+    const incident = await complete(770 * 1000 * 1000, 20 * 1024 * 1024);
+    expect(incident.status).toBe(200);
+    const full = await complete(GIB - 3, 3);
+    expect(full.status).toBe(200);
+    expect(mocks.completeSessionSnapshot).toHaveBeenCalledTimes(2);
+    expect(mocks.completeSessionSnapshot).toHaveBeenLastCalledWith(
+      expect.anything(),
+      defaults,
+      expect.objectContaining({ artifactSizes: { homeBytes: GIB - 3, wipBytes: 3 } })
+    );
+
+    const over = await complete(GIB - 3, 4);
+    expect(over.status).toBe(400);
+    await expect(over.json()).resolves.toMatchObject({
+      message: 'Snapshot artifacts exceed configured total budget',
+    });
+    expect(mocks.completeSessionSnapshot).toHaveBeenCalledTimes(2);
   });
 
   it('verifies the current relay node independently from the workspace bearer', async () => {

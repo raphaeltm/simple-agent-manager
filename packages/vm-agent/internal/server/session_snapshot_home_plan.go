@@ -162,12 +162,10 @@ func planRequiredSnapshotGroups(root snapshotArchiveRoot, entries []snapshotInve
 	var plan snapshotRequiredPlan
 	var first, large []*snapshotHomeGroup
 	folders := conversationFolders(entries, conversation)
-	var leading *snapshotHomeGroup
-	var current *snapshotHomeGroup
+	var leading, current *snapshotHomeGroup
 	for _, entry := range entries {
 		display := snapshotDisplayPath(root.logicalName, entry.rel)
 		needed := conversation == nil || conversation.owns(entry.rel)
-		isConversation := conversation != nil && entry.kind == "f" && conversation.file(entry.rel)
 		switch {
 		case entry.kind == "d" && folders[entry.rel]:
 			// Before the file, or a restore would create the folder itself and lose its mode.
@@ -175,40 +173,18 @@ func planRequiredSnapshotGroups(root snapshotArchiveRoot, entries []snapshotInve
 				leading = &snapshotHomeGroup{label: display}
 			}
 			leading.add(entry)
-			continue
 		case entry.kind == "d":
-		case entry.kind != "f":
-			lost := nonRegularSnapshotEntry(display, snapshotOmittedKindForFindType(entry.kind), root.path, entry.rel, entry.linkTarget)
-			if lost.omittedKind != "" && entry.kind == "l" && root.leadsToHarnessState(entry.rel) {
-				// The link is not restored, so the harness would not find its conversations after a wake.
-				lost = snapshotSkippedEntry{Path: display, Reason: "symbolic link to the agent's state"}
-			}
-			plan.skipped = append(plan.skipped, lost)
-			continue
-		case entry.size > fileLimit && !needed && entry.size >= snapshotRequiredChunkBytes:
-			plan.leftOut = append(plan.leftOut, snapshotLeftOutEntry{Path: display, Reason: snapshotLeftOutTooBig, SizeBytes: entry.size, Files: 1})
-			continue
-		case entry.size > fileLimit:
-			plan.tooBig = true
-			plan.skipped = append(plan.skipped, snapshotSkippedEntry{Path: display, Reason: "entry exceeds size threshold", SizeBytes: entry.size})
-			continue
-		case isConversation || entry.size >= snapshotRequiredChunkBytes:
-			group := &snapshotHomeGroup{label: display, entries: []snapshotInventoryEntry{entry}, bytes: entry.size, files: 1}
-			switch {
-			case isConversation:
-				first = append(first, group)
-			case needed:
-				large = append(large, group)
-			default:
-				plan.others = append(plan.others, group)
-			}
-			continue
+			current = plan.addSmall(current, display, entry)
+		case plan.refuses(root, entry, display, fileLimit, needed):
+		case conversation != nil && conversation.file(entry.rel):
+			first = append(first, singleFileGroup(display, entry))
+		case entry.size < snapshotRequiredChunkBytes:
+			current = plan.addSmall(current, display, entry)
+		case needed:
+			large = append(large, singleFileGroup(display, entry))
+		default:
+			plan.others = append(plan.others, singleFileGroup(display, entry))
 		}
-		if current == nil || current.bytes+entry.size > snapshotRequiredChunkBytes {
-			current = &snapshotHomeGroup{label: display}
-			plan.groups = append(plan.groups, current)
-		}
-		current.add(entry)
 	}
 	smallestFirst(first)
 	smallestFirst(large)
@@ -218,6 +194,44 @@ func planRequiredSnapshotGroups(root snapshotArchiveRoot, entries []snapshotInve
 	}
 	plan.groups = slices.Concat(first, plan.groups, large)
 	return plan
+}
+
+// refuses records an entry that cannot be saved, because it is not a regular file or is over the
+// per-file limit, and reports whether it did.
+func (plan *snapshotRequiredPlan) refuses(root snapshotArchiveRoot, entry snapshotInventoryEntry, display string, fileLimit int64, needed bool) bool {
+	switch {
+	case entry.kind != "f":
+		lost := nonRegularSnapshotEntry(display, snapshotOmittedKindForFindType(entry.kind), root.path, entry.rel, entry.linkTarget)
+		if lost.omittedKind != "" && entry.kind == "l" && root.leadsToHarnessState(entry.rel) {
+			// The link is not restored, so the harness would not find its conversations after a wake.
+			lost = snapshotSkippedEntry{Path: display, Reason: "symbolic link to the agent's state"}
+		}
+		plan.skipped = append(plan.skipped, lost)
+	case entry.size > fileLimit && !needed && entry.size >= snapshotRequiredChunkBytes:
+		plan.leftOut = append(plan.leftOut, snapshotLeftOutEntry{Path: display, Reason: snapshotLeftOutTooBig, SizeBytes: entry.size, Files: 1})
+	case entry.size > fileLimit:
+		plan.tooBig = true
+		plan.skipped = append(plan.skipped, snapshotSkippedEntry{Path: display, Reason: "entry exceeds size threshold", SizeBytes: entry.size})
+	default:
+		return false
+	}
+	return true
+}
+
+// addSmall puts entry in the current chunk group, or in a new one when that group is full, and
+// returns the group it went into.
+func (plan *snapshotRequiredPlan) addSmall(current *snapshotHomeGroup, display string, entry snapshotInventoryEntry) *snapshotHomeGroup {
+	if current == nil || current.bytes+entry.size > snapshotRequiredChunkBytes {
+		current = &snapshotHomeGroup{label: display}
+		plan.groups = append(plan.groups, current)
+	}
+	current.add(entry)
+	return current
+}
+
+// singleFileGroup is a group of one file, saved or dropped by itself.
+func singleFileGroup(display string, entry snapshotInventoryEntry) *snapshotHomeGroup {
+	return &snapshotHomeGroup{label: display, entries: []snapshotInventoryEntry{entry}, bytes: entry.size, files: 1}
 }
 
 // conversationFolders returns the folders that hold the current conversation file, up to the root.

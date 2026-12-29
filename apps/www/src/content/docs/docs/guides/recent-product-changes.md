@@ -9,8 +9,8 @@ This page summarizes recent changes that affect how people use SAM. Use it as a 
 
 ### For self-hosters & admins
 
-**Before updating,** check one Cloudflare token permission (below); there are no new secrets,
-settings or database migrations.
+**Before updating,** check one Cloudflare token permission (below). There are no new secrets or
+database migrations, and no setting you have to change.
 
 - **New VMs use Cloudflare Tunnel by default.** A newly created VM now reaches the control plane
   through an outbound Cloudflare Tunnel instead of a public IP address, unless
@@ -23,8 +23,8 @@ settings or database migrations.
   release.
   → [VM transport and TLS](/docs/reference/configuration/#vm-transport-and-tls)
 - **A sleeping chat can save 1 GiB, and admins set the limit.** One sleep save could hold 256 MiB;
-  the default is now 1 GiB, and the agent's current conversation is saved before its other files,
-  so a chat with a lot of agent state no longer loses the conversation. Two new settings in
+  the default is now 1 GiB. For Claude Code and Codex, the current conversation is now saved
+  before the agent's other files, so a chat with a lot of agent state no longer loses it. Two new settings in
   **Admin → Settings**, `sessionSnapshots.saveMaxMb` (256 to 2,048) and `sessionSnapshots.keepDays`
   (1 to 365, default 7), replace the variables `SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES` and
   `SESSION_SNAPSHOT_TTL_DAYS` once saved. Stored saves can take up to four times the space they

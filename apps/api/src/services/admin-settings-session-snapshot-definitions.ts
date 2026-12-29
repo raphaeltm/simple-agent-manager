@@ -7,15 +7,26 @@ export const MAX_SESSION_SNAPSHOT_UNCOMPRESSED_MB = 16_384;
 /** Megabytes one sleep save may take after compression (`session-snapshot-limits.ts`). */
 export const DEFAULT_SESSION_SNAPSHOT_SAVE_MAX_MB = 1024;
 /**
- * At the measured ~25 MB/s, a save above this no longer fits the final eviction capture (300 s)
- * or an Instant wake (120 s for launch plus restore). See rule 81 and the task that set it,
+ * The lowest an admin may set: the limit every installation ran with before this setting, so
+ * nothing smaller has been run.
+ */
+const MIN_SESSION_SNAPSHOT_SAVE_MB = 256;
+/**
+ * The highest an admin may set. At the measured ~25 MB/s, 2 GiB takes about 85 s to move: well
+ * inside the final eviction capture (300 s) and most of what an Instant wake has for launch plus
+ * restore (120 s), so a larger save would regularly miss the wake. One upload to the store may be
+ * 5 GiB, which is not the bound here. See rule 81 and the task that set it,
  * `tasks/archive/2026-12-28-sleep-save-size-admin-setting.md`.
  */
 const MAX_SESSION_SNAPSHOT_SAVE_MB = 2048;
 
 /** Days a sleeping chat's save is kept (`session-snapshot-limits.ts`). */
 export const DEFAULT_SESSION_SNAPSHOT_TTL_DAYS = 7;
-const MAX_SESSION_SNAPSHOT_TTL_DAYS = 365;
+/**
+ * A year, so a forgotten chat's save does not cost storage for ever. Also what a save gets when
+ * the setting cannot be read: kept too long costs storage, deleted too early cannot be undone.
+ */
+export const MAX_SESSION_SNAPSHOT_TTL_DAYS = 365;
 
 export const DEFAULT_SLEEP_QUESTION_MINUTES = 5;
 const MAX_SLEEP_QUESTION_MINUTES = 60;
@@ -32,7 +43,7 @@ export const SESSION_SNAPSHOT_SETTINGS: readonly AdminSettingDefinition[] = [
     DEFAULT_SESSION_SNAPSHOT_SAVE_MAX_MB,
     'Operations',
     'Most megabytes one sleep save can take after compression: the agent state, the files outside the repository and the unpublished repository work together. Applies from the next save; existing saves still wake. Until a value is saved here, SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES applies if it is set. A self-hosted box without its own store key holds at most 1024.',
-    { min: 256, max: MAX_SESSION_SNAPSHOT_SAVE_MB }
+    { min: MIN_SESSION_SNAPSHOT_SAVE_MB, max: MAX_SESSION_SNAPSHOT_SAVE_MB }
   ),
   {
     ...integerDefinition(

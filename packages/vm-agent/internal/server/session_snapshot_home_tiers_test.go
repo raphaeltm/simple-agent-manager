@@ -163,7 +163,7 @@ func (trip *sleepRoundTrip) tryRestoreHome() error {
 	if err != nil {
 		trip.t.Fatal(err)
 	}
-	limits := snapshotRestoreHomeLimits(restore, choosePositiveInt64(restore.Config.TotalBudgetBytes, defaultSnapshotTotalBudgetBytes))
+	limits := snapshotRestoreHomeLimits(restore, snapshotRestoreTotalBudget(restore))
 	idleTimeout := cmp.Or(trip.idleTimeout, defaultSnapshotTransferIdleTimeout)
 	if trip.container {
 		return trip.server.downloadAndExtractContainerHome(ctx, &containerSnapshotTarget{}, restore.Download.Home, "token", idleTimeout, limits)

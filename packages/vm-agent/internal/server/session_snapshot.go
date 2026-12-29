@@ -395,7 +395,8 @@ func (s *Server) snapshotDownload(ctx context.Context, downloadPath, token strin
 		return nil, err
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(res.Body, 64*1024))
+		// The error text is small. A server that stops sending it must not hold the wake.
+		body, _ := io.ReadAll(io.LimitReader(newIdleReader(res.Body, defaultSnapshotTransferIdleTimeout), 64*1024))
 		_ = res.Body.Close()
 		return nil, fmt.Errorf("artifact download failed HTTP %d: %s", res.StatusCode, strings.TrimSpace(string(body)))
 	}
@@ -404,8 +405,9 @@ func (s *Server) snapshotDownload(ctx context.Context, downloadPath, token strin
 
 // snapshotDownloadClient is the client a wake downloads a save with. http.Client.Timeout also
 // covers reading the body, so the callback timeout (30s) would cut off any save that takes longer
-// to download, however steadily it arrives. The whole download gets the snapshot operation
-// timeout instead, like the upload, and idleReader stops one that stalls.
+// to download, however steadily it arrives. A download may instead run as long as the snapshot
+// operation timeout, like the upload, and idleReader stops one that stalls. The wake's own
+// deadline still covers the downloads together with everything else the wake does.
 func (s *Server) snapshotDownloadClient() *http.Client {
 	return s.controlPlaneHTTPClient(s.sessionSnapshotOperationTimeout())
 }

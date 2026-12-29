@@ -4,17 +4,23 @@
  * The one resolver every consumer reads (rule 24): the upload routes, the completion check, the
  * expiry stamps, the sleep instructions and the sizes sent to the VM agent. Precedence for each
  * value: the admin setting once an admin has saved it, then the older Worker variable, then the
- * default. A settings read that fails falls back to the variable or the default and is logged,
- * so an unreadable setting cannot keep a machine awake or a chat asleep.
+ * default.
+ *
+ * When a setting cannot be read, the value this Worker read last is used. With none, the size
+ * falls back to the variable or the default, and the retention to the longest an admin can set:
+ * a save kept too long costs storage, a save stamped too short is deleted for good.
  */
 import type * as schema from '../db/schema';
 import type { Env } from '../env';
+import { resolveD1BindingIdentity } from '../lib/d1-session';
 import { log } from '../lib/logger';
 import { parsePositiveInt } from '../lib/route-helpers';
-import { resolveAdminSettingDetailsMany } from './admin-settings-resolution';
+import { resolveAdminSettingDetails } from './admin-settings-resolution';
 import {
   DEFAULT_SESSION_SNAPSHOT_SAVE_MAX_MB,
   DEFAULT_SESSION_SNAPSHOT_TTL_DAYS,
+  MAX_SESSION_SNAPSHOT_TTL_DAYS,
+  type SessionSnapshotSettingName,
 } from './admin-settings-session-snapshot-definitions';
 import { resolveR2ObjectUrlSigner } from './r2-s3-client';
 import {
@@ -36,41 +42,61 @@ export interface SessionSnapshotLimits {
 
 export type SessionSnapshotConfig = SessionSnapshotTransferConfig & SessionSnapshotLimits;
 
-interface SavedLimits {
-  saveMaxMb?: number;
-  keepDays?: number;
+/** What an admin saved for one setting, or that nothing is saved, or that it could not be read. */
+type SavedSetting = { read: true; value: number | undefined } | { read: false };
+
+/** The last answer this Worker read for each setting, per database. */
+const lastRead = new WeakMap<object, Partial<Record<SessionSnapshotSettingName, SavedSetting>>>();
+
+/** One record per database, changed in place: the two settings are read side by side. */
+function lastReadFor(env: Env): Partial<Record<SessionSnapshotSettingName, SavedSetting>> {
+  const database = resolveD1BindingIdentity(env.DATABASE);
+  if (!database) return {};
+  let known = lastRead.get(database);
+  if (!known) {
+    known = {};
+    lastRead.set(database, known);
+  }
+  return known;
 }
 
-/** Only what an admin saved. A value that came from the variable or the default is ignored here. */
-async function savedLimits(env: Env): Promise<SavedLimits> {
+/**
+ * Only what an admin saved: a value that came from the variable or the default counts as none.
+ * Each setting is read by itself, so one unreadable setting does not hide the other. Both reads
+ * share the settings cache, so this costs at most one database read a minute.
+ */
+async function savedSetting(env: Env, name: SessionSnapshotSettingName): Promise<SavedSetting> {
+  const known = lastReadFor(env);
   try {
-    const [saveMax, keepDays] = await resolveAdminSettingDetailsMany(env, [
-      'sessionSnapshots.saveMaxMb',
-      'sessionSnapshots.keepDays',
-    ]);
-    return {
-      saveMaxMb:
-        saveMax?.source === 'database' && typeof saveMax.value === 'number'
-          ? saveMax.value
-          : undefined,
-      keepDays:
-        keepDays?.source === 'database' && typeof keepDays.value === 'number'
-          ? keepDays.value
+    const setting = await resolveAdminSettingDetails(env, name);
+    const saved: SavedSetting = {
+      read: true,
+      value:
+        setting.source === 'database' && typeof setting.value === 'number'
+          ? setting.value
           : undefined,
     };
+    known[name] = saved;
+    return saved;
   } catch (error) {
+    const earlier = known[name];
     log.warn('session_snapshot.limits_unavailable', {
+      setting: name,
+      fallback: earlier ? 'last_read' : 'safe_default',
       error: error instanceof Error ? error.message : String(error),
     });
-    return {};
+    return earlier ?? { read: false };
   }
 }
 
 export async function resolveSessionSnapshotLimits(env: Env): Promise<SessionSnapshotLimits> {
-  const saved = await savedLimits(env);
+  const [saveMax, keepDays] = await Promise.all([
+    savedSetting(env, 'sessionSnapshots.saveMaxMb'),
+    savedSetting(env, 'sessionSnapshots.keepDays'),
+  ]);
   const configuredBudgetBytes =
-    saved.saveMaxMb !== undefined
-      ? saved.saveMaxMb * BYTES_PER_MB
+    saveMax.read && saveMax.value !== undefined
+      ? saveMax.value * BYTES_PER_MB
       : parsePositiveInt(
           env.SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES,
           DEFAULT_SESSION_SNAPSHOT_SAVE_MAX_MB * BYTES_PER_MB
@@ -82,9 +108,10 @@ export async function resolveSessionSnapshotLimits(env: Env): Promise<SessionSna
     resolveR2ObjectUrlSigner(env)?.maxPutBytes ?? configuredBudgetBytes
   );
   return {
-    ttlDays:
-      saved.keepDays ??
-      parsePositiveInt(env.SESSION_SNAPSHOT_TTL_DAYS, DEFAULT_SESSION_SNAPSHOT_TTL_DAYS),
+    ttlDays: keepDays.read
+      ? (keepDays.value ??
+        parsePositiveInt(env.SESSION_SNAPSHOT_TTL_DAYS, DEFAULT_SESSION_SNAPSHOT_TTL_DAYS))
+      : MAX_SESSION_SNAPSHOT_TTL_DAYS,
     totalBudgetBytes,
     entryThresholdBytes: parsePositiveInt(
       env.SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES,

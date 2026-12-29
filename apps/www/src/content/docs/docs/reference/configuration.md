@@ -461,7 +461,7 @@ prefixes do not have age-only lifecycle rules.
 
 | Pulumi option               | Default | Object prefix                 | Description                                                               |
 | --------------------------- | ------- | ----------------------------- | ------------------------------------------------------------------------- |
-| `sessionSnapshotTtlDays`    | `7`     | `session-snapshots/`          | Worker-owned retention from actual sleep; no age-only R2 lifecycle        |
+| `sessionSnapshotTtlDays`    | `7`     | `session-snapshots/`          | Session retention until an admin saves `sessionSnapshots.keepDays`; no age-only R2 lifecycle |
 | `diagnosticIncidentTtlDays` | `7`     | configured private            | Private diagnostic artifact retention                                     |
 | `tempUploadTtlDays`         | `1`     | `temp-uploads/`               | Abandoned presigned browser upload retention                              |
 | `ttsTtlDays`                | `30`    | `tts/`                        | Regenerable TTS audio-cache retention                                     |
