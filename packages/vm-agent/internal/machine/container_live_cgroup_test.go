@@ -55,9 +55,10 @@ func (p *containerProof) checkCgroupConfinement() {
 		if id == peer {
 			peer = "LIVE2"
 		}
-		for _, privileged := range []bool{false, true} {
-			p.checkNestedCgroup(slots[id], slots[peer], hostMarker, probe, privileged)
-		}
+		p.checkNestedCgroup(slots[id], slots[peer], hostMarker, probe)
+		p.t.Run(id+" privileged SELinux temporary sysfs limit", func(t *testing.T) {
+			p.checkKnownPrivilegedSELinuxSysfsLimit(t, id)
+		})
 	}
 	t.Log("both nested roots inherit only their own read-only cgroup subtree; host/peer paths absent, writes denied and remount EPERM; host observes nested mount EROFS")
 }
@@ -173,7 +174,7 @@ func removeLiveCgroupMarker(t *testing.T, dir string) {
 	}
 }
 
-func (p *containerProof) checkNestedCgroup(slot, peer liveCgroupSlot, host string, probe []byte, privileged bool) {
+func (p *containerProof) checkNestedCgroup(slot, peer liveCgroupSlot, host string, probe []byte) {
 	t := p.t
 	id, helper, daemon, root, own := slot.id, slot.helper, slot.daemon, slot.root, slot.marker
 	path := filepath.Join(p.layout.SlotDir(id), ".sam-cgroup-probe")
@@ -185,14 +186,8 @@ func (p *containerProof) checkNestedCgroup(slot, peer liveCgroupSlot, host strin
 	}
 	defer os.Remove(path)
 	name := "sam-cgroup-proof"
-	// Ordinary Docker defaults and its supported privileged variant must both stay
-	// beneath the helper boundary. Neither gets binds or a cgroup namespace override.
+	// Ordinary Docker defaults get neither binds nor a cgroup namespace override.
 	args := []string{"exec", slotContainer(id), "docker", "run", "--detach", "--name", name}
-	mode := "ordinary"
-	if privileged {
-		args = append(args, "--privileged")
-		mode = "privileged"
-	}
 	args = append(args, "alpine", "sleep", "120")
 	if err := command(p.ctx, "docker", args...); err != nil {
 		t.Fatal("normal nested Docker did not start cgroup control")
@@ -236,10 +231,10 @@ func (p *containerProof) checkNestedCgroup(slot, peer liveCgroupSlot, host strin
 	}
 	// This fixed probe emits only public assertion names, never workspace data.
 	// output() drops stdout on an exit error, which would erase the failed control.
-	bytes, err := exec.CommandContext(p.ctx, "docker", "exec", slotContainer(id), "docker", "exec", name, "/sam-cgroup-probe", filepath.Join("/sys/fs/cgroup", filepath.Base(own)), visible(peer.marker), visible(host), mode).CombinedOutput()
+	bytes, err := exec.CommandContext(p.ctx, "docker", "exec", slotContainer(id), "docker", "exec", name, "/sam-cgroup-probe", filepath.Join("/sys/fs/cgroup", filepath.Base(own)), visible(peer.marker), visible(host)).CombinedOutput()
 	got := strings.TrimSpace(string(bytes))
 	if err != nil || got != "own=present host=ENOENT peer=ENOENT write=denied remount=EPERM" {
-		t.Fatalf("nested cgroup controls (%s) did not reach exact kernel outcomes: %s (%v)", mode, got, err)
+		t.Fatalf("ordinary nested cgroup controls did not reach exact kernel outcomes: %s (%v)", got, err)
 	}
 	for control, content := range before {
 		after, err := os.ReadFile(control)
@@ -358,7 +353,7 @@ const liveCgroupProbeSource = `package main
 import ("errors"; "fmt"; "os"; "path/filepath"; "syscall")
 func require(ok bool, step string) { if !ok { fmt.Println("cgroup control failed: "+step); os.Exit(2) } }
 func main() {
- require(len(os.Args)==5 && os.Geteuid()==0,"arguments-and-root")
+ require(len(os.Args)==4 && os.Geteuid()==0,"arguments-and-root")
  own,peer,host:=os.Args[1],os.Args[2],os.Args[3]
  info,err:=os.Stat(own); require(err==nil && info.IsDir(),"own-marker-present")
  for index,path:=range []string{peer,host} { _,err=os.Stat(path); step:="peer-marker-ENOENT"; if index==1 { step="host-marker-ENOENT" }; require(errors.Is(err,syscall.ENOENT),step) }
@@ -368,14 +363,6 @@ func main() {
  _,err=os.ReadFile(control); require(err==nil,"own-control-read-positive")
  temp,err:=os.CreateTemp("/tmp","sam-write-positive-"); require(err==nil,"temp-create-positive")
  _,err=temp.WriteString("positive"); require(err==nil,"temp-write-positive"); require(temp.Close()==nil,"temp-close-positive"); require(os.Remove(temp.Name())==nil,"temp-remove-positive")
- require(os.Args[4]=="ordinary" || os.Args[4]=="privileged","known-probe-mode")
- if os.Args[4]=="privileged" {
-  dir,err:=os.MkdirTemp("/tmp","sam-mount-positive-"); require(err==nil,"mount-directory-positive")
-  require(syscall.Mount("tmpfs",dir,"tmpfs",0,"size=4096")==nil,"tmpfs-mount-positive")
-  require(syscall.Mount("",dir,"",syscall.MS_REMOUNT|syscall.MS_RDONLY,"")==nil,"tmpfs-remount-readonly-positive")
-  require(syscall.Mount("",dir,"",syscall.MS_REMOUNT,"")==nil,"tmpfs-remount-writable-positive")
-  require(syscall.Unmount(dir,0)==nil,"tmpfs-unmount-positive"); require(os.Remove(dir)==nil,"mount-directory-remove-positive")
- }
  file,err:=os.OpenFile(control,os.O_WRONLY,0); if err==nil { file.Close() }; require(errors.Is(err,syscall.EACCES)||errors.Is(err,syscall.EROFS),"cgroup-write-denied")
  err=syscall.Mount("","/sys/fs/cgroup","",syscall.MS_REMOUNT,""); require(errors.Is(err,syscall.EPERM),"cgroup-remount-EPERM")
  fmt.Println("own=present host=ENOENT peer=ENOENT write=denied remount=EPERM")

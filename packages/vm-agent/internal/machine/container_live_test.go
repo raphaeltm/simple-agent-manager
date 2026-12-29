@@ -43,6 +43,8 @@ func TestContainersOnRealDocker(t *testing.T) {
 	p.checkSELinuxCategories()
 	p.checkUsage()
 	p.checkIsolation()
+	p.checkNestedHostControl()
+	p.checkComposeUpPublishedPort()
 	p.checkSecretAndBroker()
 	p.checkRestart()
 	p.checkMachineRemoval()
@@ -265,7 +267,6 @@ func (p *containerProof) checkIsolation() {
 		"has no cloud metadata":          {"curl -s -m 3 http://169.254.169.254/ || echo unreachable", "unreachable"},
 		"cannot undo that":               {"ip route del unreachable 169.254.0.0/16 2>/dev/null; curl -s -m 3 http://169.254.169.254/ || echo unreachable", "unreachable"},
 		"has none in its containers":     {"docker run --rm alpine nc -z -w 3 169.254.169.254 80 && echo reachable || echo unreachable", "unreachable"},
-		"cannot change the machine":      {"docker run --rm --privileged alpine sh -c 'echo x > /proc/sys/kernel/core_pattern' >/dev/null 2>&1 || echo refused", "refused"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := in("LIVE1", check.script)
@@ -275,6 +276,7 @@ func (p *containerProof) checkIsolation() {
 		})
 	}
 }
+
 func (p *containerProof) checkSecretAndBroker() {
 	t, ctx, r := p.t, p.ctx, p.r
 

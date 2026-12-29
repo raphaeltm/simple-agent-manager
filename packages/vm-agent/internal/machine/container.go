@@ -260,6 +260,8 @@ func (c containerLauncher) innerArgs(spec launchSpec, level string) []string {
 		// Reuse the helper's read-only cgroup subtree instead of asking the confined inner
 		// runtime to mount a new cgroup filesystem. "host" here is this explicitly private
 		// helper namespace, never the machine's namespace.
+		// Known limit: inherited read-only sysfs prevents privileged nested starts on SELinux.
+		// Keep it read-only; follow-up: 01MB1WQEHSY8DG1F9T2EW3V88P.
 		args = append(args, "--cgroupns=private")
 		return sharedSELinuxMounts(append(args, innerDockerImage, "dockerd", "--host="+innerDockerHost(slotInside), "--default-cgroupns-mode=host"), true)
 	}

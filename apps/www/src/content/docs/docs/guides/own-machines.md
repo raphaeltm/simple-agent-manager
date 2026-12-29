@@ -122,6 +122,11 @@ Each chat gets its own container with SAM's default image. Agents can:
 
 Tools that need installing with `apt` can run in a container instead.
 
+On Fedora with SELinux on, containers started with `--privileged` do not start inside a chat.
+This affects tools that need that mode, such as running Docker inside another container or a local
+Kubernetes cluster. Ordinary containers, image builds and `docker compose` can run. SAM keeps the
+machine's protection on.
+
 ### On a Mac
 
 Each chat gets a hidden user account of its own, because apps for Apple's devices cannot be built in a
