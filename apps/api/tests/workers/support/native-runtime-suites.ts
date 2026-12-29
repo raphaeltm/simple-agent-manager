@@ -9,4 +9,5 @@ export const NATIVE_RUNTIME_SUITES = [
   'tests/workers/sam-grounding-runtime.test.ts',
   'tests/workers/sam-live-stream.test.ts',
   'tests/workers/smtp-client-workerd.test.ts',
+  'tests/workers/sam-tools-loopback-workerd.test.ts',
 ];

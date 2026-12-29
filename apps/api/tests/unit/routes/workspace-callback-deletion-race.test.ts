@@ -31,6 +31,7 @@ const activeWorkspace = {
   status: 'creating',
   nodeId: 'node-1',
   nodeStatus: 'running',
+  callbackGeneration: null,
 };
 
 function makeDb(workspaceReads: Array<Record<string, unknown>>) {
