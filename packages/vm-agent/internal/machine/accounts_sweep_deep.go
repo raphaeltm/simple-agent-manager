@@ -11,10 +11,11 @@ import (
 
 // deepFolder is a folder the walk reached too deep to go into at once.
 type deepFolder struct {
-	path string
-	key  inodeKey
-	full bool
-	own  bool // below the chat folder of a number walked for
+	path   string
+	key    inodeKey
+	full   bool
+	own    bool   // below the chat folder of a number walked for
+	ownUID uint32 // the user of that number
 }
 
 // reach opens a deep folder again from its root, by the names on its path, without following links,

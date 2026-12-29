@@ -155,6 +155,7 @@ func (l Layout) settle(number int, failed error, now time.Time) error {
 		// Retired already, such as while the chat slept: the number goes to no other chat, so this one
 		// may go, as when it was retired.
 		slog.Warn("machine: a retired workspace account is not clear, and the workspace goes", "user", accountName(number), "error", failed)
+		files.drop(number)
 		return nil
 	}
 	note, ok := readNote(pending)
@@ -179,12 +180,14 @@ func (l Layout) settle(number int, failed error, now time.Time) error {
 	return errors.Join(failed, writeNote(pending, note))
 }
 
-// retire takes a number out of use for good, and says why in the service's log and in the note.
+// retire takes a number out of use for good, and says why in the service's log and in the note. Its
+// release waits for no walk any more: should its owner put it back in use, no walk still has it.
 func (l Layout) retire(number int, why error, now time.Time) error {
 	slog.Error("machine: a workspace account could not be cleared and goes to no other workspace", "user", accountName(number), "error", why)
 	if err := writeNote(l.retired(number), accountNote{Since: now, Reason: why.Error()}); err != nil {
 		return errors.Join(why, err)
 	}
+	files.drop(number)
 	if err := os.Remove(l.clearing(number)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}

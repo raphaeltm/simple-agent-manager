@@ -82,12 +82,15 @@ type sweepWalk struct {
 	since  time.Time
 	// skip leaves out a folder, such as one macOS lets no service into.
 	skip func(path string, st *unix.Stat_t) bool
-	// ownFolders are the chat folders of the numbers walked for. Below them files of the users are
-	// closed, emptied and removed as anywhere, but no folder is removed or taken away, and a folder the
-	// walk cannot look into is left out: the release deletes each of them next (deleteSlotDir, vacate),
-	// and the link that holds the number goes only after it. own: the walk is below one of them now.
-	ownFolders map[inodeKey]bool
+	// ownFolders are the chat folders of the numbers walked for, each with the user of its number.
+	// Below one, files of the users are closed, emptied and removed as anywhere, and a folder the walk
+	// cannot look into counts as anywhere; a folder of another released user goes or is taken away as
+	// anywhere too. Only the folders of that chat's own user stay: the release deletes the chat folder
+	// next (deleteSlotDir, vacate), and the link that holds the number goes only after it. own: the
+	// walk is below one of them now, that of ownUID.
+	ownFolders map[inodeKey]uint32
 	own        bool
+	ownUID     uint32
 	// protected says whether a folder that could not be opened is one macOS keeps from everyone. st is
 	// what the walk knows of it, nil when it could not even look at it.
 	protected func(path string, st *unix.Stat_t, err error) bool
@@ -169,9 +172,6 @@ func (w *sweepWalk) stuckAt(uid uint32, path string, err error) {
 }
 
 func (w *sweepWalk) couldNotLook(path string, st *unix.Stat_t, err error) {
-	if w.own {
-		return // its chat's folder goes next with all of it, and holds the number until then
-	}
 	if w.protected(path, st, err) {
 		w.skipped = append(w.skipped, path)
 		return
@@ -225,7 +225,7 @@ func (w *sweepWalk) root(ctx context.Context, root string) error {
 			continue
 		}
 		queued := len(w.deep)
-		w.own = next.own
+		w.own, w.ownUID = next.own, next.ownUID
 		err := w.dir(ctx, fd, next.path, &st, dev, 0, next.full)
 		if err == nil {
 			w.leave(parent, next.path, filepath.Base(next.path), &st, len(w.deep) > queued)
@@ -262,8 +262,8 @@ func (w *sweepWalk) root(ctx context.Context, root string) error {
 // of others, so that the next chat with the number has no folder of its own there. One with deeper
 // folders still to walk below it is left for the next round, when they are gone.
 func (w *sweepWalk) leave(parent int, path, name string, es *unix.Stat_t, pending bool) {
-	if w.own || !w.users[es.Uid] || isTakenAway(es) {
-		return // in a released chat's folder, not the users', or taken away already (removeTakenAway removes it once empty)
+	if _, chat := w.ownFolders[keyOf(es)]; chat || (w.own && es.Uid == w.ownUID) || !w.users[es.Uid] || isTakenAway(es) {
+		return // a released chat's folder or its own in it, not the users', or taken away already (removeTakenAway removes it once empty)
 	}
 	if w.unlinking != nil {
 		w.unlinking(path)
@@ -386,7 +386,9 @@ func (w *sweepWalk) list(ctx context.Context, folder *os.File, fd int, path stri
 					w.couldNotLook(child, &es, errTooDeep)
 					continue
 				}
-				w.deep = append(w.deep, deepFolder{path: child, key: keyOf(&es), full: moved, own: w.own || w.ownFolders[keyOf(&es)]})
+				// A chat folder is one level below its root, never this deep: a deep folder is below one
+				// when the folder it is in is.
+				w.deep = append(w.deep, deepFolder{path: child, key: keyOf(&es), full: moved, own: w.own, ownUID: w.ownUID})
 				continue
 			}
 			gotIn, err := w.enter(ctx, fd, child, name, &es, dev, depth+1, moved)
@@ -419,9 +421,11 @@ func (w *sweepWalk) removedOf(uid uint32) {
 // enter walks a folder below and then leaves it, and says whether it got in. The chat folder of a
 // number walked for, and all below it, is walked as one of its own (ownFolders).
 func (w *sweepWalk) enter(ctx context.Context, parent int, path, name string, es *unix.Stat_t, dev uint64, depth int, full bool) (bool, error) {
-	wasOwn := w.own
-	defer func() { w.own = wasOwn }()
-	w.own = w.own || w.ownFolders[keyOf(es)]
+	wasOwn, wasUID := w.own, w.ownUID
+	defer func() { w.own, w.ownUID = wasOwn, wasUID }()
+	if uid, ok := w.ownFolders[keyOf(es)]; ok {
+		w.own, w.ownUID = true, uid
+	}
 	queued := len(w.deep)
 	gotIn, err := w.subdir(ctx, parent, path, name, es, dev, depth, full)
 	if err != nil || !gotIn {

@@ -1,6 +1,7 @@
 package machine
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,13 +15,8 @@ import (
 )
 
 // The walk of a release goes into the chat's own folder too, which the slot manager deletes next:
-// files of the user go from it, but its folders stay, and one the walk cannot look into, as macOS keeps
-// some in a home from every service, does not keep the number waiting. The folders of other chats are
-// walked as ever.
+// files of the user go from it, but its folders stay. The folders of other chats are walked as ever.
 func TestTheWalkLeavesTheFoldersOfTheReleasedChatsOwnFolderToTheSlotManager(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root opens any folder")
-	}
 	withJanitor(t)
 	a, _ := onAMac(t)
 	layout := a.layout
@@ -30,13 +26,7 @@ func TestTheWalkLeavesTheFoldersOfTheReleasedChatsOwnFolderToTheSlotManager(t *t
 	number := newChat(t, a, "A")
 	newChat(t, a, "B")
 	useSweep(t, number, layout.Chats())
-	kept := filepath.Join(layout.SlotDir("A"), "home", "Pictures")
-	writeLeft(t, filepath.Join(kept, "photo"), 0o644)
-	if err := os.Chmod(kept, 0); err != nil { // stands in for a folder macOS keeps from the service
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(kept, 0o755) })
-	own := filepath.Join(layout.SlotDir("A"), "home", "notes", "todo")
+	own := filepath.Join(layout.Chats(), strconv.Itoa(number), "home", "notes", "todo")
 	writeLeft(t, own, 0o644)
 	inOther := filepath.Join(layout.SlotDir("B"), "home", "left")
 	writeLeft(t, inOther, 0o644)
@@ -49,7 +39,7 @@ func TestTheWalkLeavesTheFoldersOfTheReleasedChatsOwnFolderToTheSlotManager(t *t
 	if _, waiting := layout.waiting(number, time.Now()); waiting {
 		t.Error("the number waits for its own chat's folder")
 	}
-	if !slices.Contains(seen, filepath.Join(layout.Chats(), strconv.Itoa(number), "home", "notes")) {
+	if !slices.Contains(seen, filepath.Dir(own)) {
 		t.Error("the walk did not go into the released chat's own folder")
 	}
 	if !absent(inOther) {
@@ -57,24 +47,124 @@ func TestTheWalkLeavesTheFoldersOfTheReleasedChatsOwnFolderToTheSlotManager(t *t
 	}
 }
 
-// Two numbers released in one pass: the files one chat's user put in a folder the other chat opened
-// to others go too, though the other's own folder is not taken away or removed by the walk.
-func TestAFileOfOneReleasedChatInTheFolderOfAnotherReleasedInThePassGoes(t *testing.T) {
+// A folder in the released chat's own folder that the walk cannot look into keeps the number waiting,
+// as anywhere: others may have put files there, and the chat's folder may outlive the pass.
+func TestAFolderTheWalkCannotLookIntoInTheChatsOwnFolderKeepsTheNumberWaiting(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root opens any folder")
+	}
 	layout, a := chatsLayout(t)
 	sweeper := useSweep(t, 3, layout.Chats())
-	shared := filepath.Join(layout.Chats(), "4", "home", "shared")
-	left := filepath.Join(shared, "left")
+	closed := filepath.Join(layout.Chats(), "3", "home", "shared")
+	writeLeft(t, filepath.Join(closed, "left"), 0o644)
+	if err := os.Chmod(closed, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o755) })
+
+	err := sweeper.try(t.Context(), a, 3)
+	if err == nil || !strings.Contains(err.Error(), closed) {
+		t.Fatalf("the number does not wait for a folder in its chat's folder the walk could not look into: %v", err)
+	}
+}
+
+// Two numbers released in one pass: what one chat's user made in the folder of the other, files and
+// folders, goes as anywhere. Only the other chat's own folders, and its folder, stay for its release.
+func TestWhatOneReleasedChatMadeInTheFolderOfAnotherReleasedInThePassGoes(t *testing.T) {
+	layout, a := chatsLayout(t)
+	sweeper := useSweep(t, 3, layout.Chats())
+	chat := filepath.Join(layout.Chats(), "4")
+	made := filepath.Join(chat, "home", "made")
+	left := filepath.Join(made, "left")
 	writeLeft(t, left, 0o644)
 	sweeper.wanting[4] = time.Now().Add(-time.Minute) // number 4's release asked first, and waits too
 
 	if err := sweeper.try(t.Context(), a, 3); err != nil {
 		t.Fatalf("the number waits: %v", err)
 	}
-	if !absent(left) {
-		t.Error("a file of the released user stays in the folder of another chat released in the same pass")
+	if !absent(left) || !absent(made) {
+		t.Error("what the released user made stays in the folder of another chat released in the same pass")
 	}
-	if absent(shared) {
-		t.Error("the walk removed a folder of another chat released in the same pass")
+	if absent(chat) {
+		t.Error("the walk removed the folder of another chat released in the same pass")
+	}
+}
+
+// Only below a released chat's own folder are the users' folders left standing: the walk leaves that
+// folder as it was when it comes back up, for the folders beside it and for a deep one below it.
+func TestOnlyTheReleasedChatsOwnFolderKeepsTheUsersFolders(t *testing.T) {
+	layout, a := chatsLayout(t)
+	sweeper := useSweep(t, 3, layout.Chats())
+	inOwn := filepath.Join(layout.Chats(), "3", "home", "made")
+	deepInOwn := filepath.Join(layout.Chats(), "3", "home", "deep")
+	for range sweepMaxDepth + 2 {
+		deepInOwn = filepath.Join(deepInOwn, "d")
+	}
+	var beside []string
+	for i := range 12 { // so that some come after the chat's own folder, in any order of listing
+		beside = append(beside, filepath.Join(layout.Chats(), strconv.Itoa(10+i), "home", "made"))
+	}
+	for _, dir := range append([]string{inOwn, deepInOwn}, beside...) {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := sweeper.try(t.Context(), a, 3); err != nil {
+		t.Fatalf("the number waits: %v", err)
+	}
+	for _, dir := range []string{inOwn, deepInOwn} {
+		if absent(dir) {
+			t.Errorf("the walk removed %s in the released chat's own folder", strings.TrimPrefix(dir, layout.Chats()))
+		}
+	}
+	for _, dir := range beside {
+		if !absent(dir) {
+			t.Errorf("the walk left the released user's folder %s beside the chat's own folder", strings.TrimPrefix(dir, layout.Chats()))
+		}
+	}
+}
+
+// A file macOS keeps from the walk (EPERM) in a folder it keeps from everybody else, as in a chat's
+// Library, is left as vacate leaves it, not stuck; one with a name elsewhere, or in a folder others
+// can get to, is stuck.
+func TestAFileMacOSKeepsFromTheWalkIsLeftOnlyWhereNobodyElseGetsAtIt(t *testing.T) {
+	was, wasRoot, wasGroup := openEntryAt, rootUID, rootGID
+	t.Cleanup(func() { openEntryAt, rootUID, rootGID = was, wasRoot, wasGroup })
+	rootUID, rootGID = os.Getuid(), os.Getgid() // the folders that keep the files are taken away
+	openEntryAt = func(dir int, name string, flags int, mode uint32) (int, error) {
+		if strings.HasPrefix(name, "kept") {
+			return -1, unix.EPERM // how macOS refuses root a file it guards
+		}
+		return was(dir, name, flags, mode)
+	}
+	root := t.TempDir()
+	guarded, open := filepath.Join(root, "guarded"), filepath.Join(root, "open")
+	writeLeft(t, filepath.Join(guarded, "kept"), 0o644)
+	writeLeft(t, filepath.Join(guarded, "kept-twice"), 0o644)
+	if err := os.Link(filepath.Join(guarded, "kept-twice"), filepath.Join(t.TempDir(), "other")); err != nil {
+		t.Fatal(err)
+	}
+	writeLeft(t, filepath.Join(open, "kept"), 0o644)
+	t.Cleanup(func() { _, _ = os.Chmod(guarded, 0o755), os.Chmod(open, 0o755) })
+	walk := newSweepWalk(sweepUsers{uint32(os.Getuid()): true})
+	walk.protected = func(path string, _ *unix.Stat_t, err error) bool {
+		return path == guarded && errors.Is(err, unix.EPERM)
+	}
+	if err := walk.root(t.Context(), root); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(walk.skipped, filepath.Join(guarded, "kept")) {
+		t.Errorf("a guarded file in a guarded folder is not left out: skipped %v", walk.skipped)
+	}
+	tally := walk.tally[uint32(os.Getuid())]
+	if tally == nil || tally.stuckN != 2 {
+		t.Fatalf("want the file with a name elsewhere and the one in an open folder stuck, got %+v", tally)
+	}
+	for _, path := range []string{filepath.Join(guarded, "kept-twice"), filepath.Join(open, "kept")} {
+		if !slices.ContainsFunc(tally.stuck, func(s string) bool { return strings.HasPrefix(s, path+":") }) {
+			t.Errorf("%s is not stuck: %v", path, tally.stuck)
+		}
 	}
 }
 
@@ -131,6 +221,9 @@ func TestAGuardedFolderInAChatsLibraryIsLeftOutOnlyWhileClosed(t *testing.T) {
 	}
 	if !look(guarded) {
 		t.Error("a guarded folder of the chat's own, closed all the way, is not left out")
+	}
+	if !look(filepath.Join(home, "Library")) {
+		t.Error("the chat's closed Library, where macOS guards some files too, is not left out")
 	}
 	if look(other) || look(elsewhere) {
 		t.Error("a folder that is not in the Library, or not the chat's own, is left out")
@@ -371,6 +464,8 @@ func TestTheClearBeforeANewChatOnlyTakesTheNameOfAFileWithOthers(t *testing.T) {
 	t.Cleanup(func() { sharedFolders = was })
 	sharedFolders = []string{shared}
 	useSweep(t, 0, shared) // the first number, the one the new chat gets, is this test's user
+	walked := &walkedLog{}
+	sweepWalked = walked.hook
 	kept := filepath.Join(elsewhere, "kept")
 	writeLeft(t, kept, 0o644)
 	name := filepath.Join(shared, "name")
@@ -386,6 +481,9 @@ func TestTheClearBeforeANewChatOnlyTakesTheNameOfAFileWithOthers(t *testing.T) {
 	}
 	if info.Size() == 0 || info.Mode().Perm() != 0o644 {
 		t.Errorf("the file's other name is %v with %d bytes, want it as it was", info.Mode(), info.Size())
+	}
+	if walked.count(shared) == 0 {
+		t.Error("the clear before the new chat did not walk the shared folders below their top level")
 	}
 }
 
@@ -461,5 +559,160 @@ func TestTheWalksBoundsKeepTheirDefaultsForABadValue(t *testing.T) {
 	}
 	if got := sweepTryTimeoutSetting("10m"); got != containerRemoveTimeout {
 		t.Errorf("a try waits %v for the walk, longer than the whole release (%v)", got, containerRemoveTimeout)
+	}
+}
+
+// A number retired while its release still waited for the walk leaves the walk with it. Should its
+// owner put it back in use, the next chat with it keeps its files through the walks of other releases.
+// Both ways to retirement: the hour runs out in the release, or the number was retired already.
+func TestANumberPutBackInUseAfterItWasRetiredKeepsItsNewChatsFiles(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root opens any folder")
+	}
+	for name, retire := range map[string]func(t *testing.T, a accountLauncher, number int){
+		"the hour runs out": func(t *testing.T, a accountLauncher, number int) {
+			timePasses(t, a.layout, number, clearRetireAfter)
+			if err := a.Remove(t.Context(), "A"); err != nil || !a.layout.isRetired(number) {
+				t.Fatalf("the number was not retired: %v", err)
+			}
+		},
+		"retired already": func(t *testing.T, a accountLauncher, number int) {
+			if err := a.layout.retire(number, errors.New("found by hand"), time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.Remove(t.Context(), "A"); err != nil {
+				t.Fatalf("the chat of a retired number did not go: %v", err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			j := withJanitor(t)
+			a, _ := onAMac(t)
+			layout := a.layout
+			if err := os.MkdirAll(layout.Slots(), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			number := newChat(t, a, "A")
+			root := t.TempDir()
+			sweeper := useSweep(t, number, root)
+			closed := filepath.Join(root, "closed") // the walk cannot look there, so its release waits
+			writeLeft(t, filepath.Join(closed, "file"), 0o644)
+			if err := os.Chmod(closed, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(closed, 0o755) })
+			j.stuck[number] = true
+			j.plant(number, "a job for cron") // something the user made, which retires the number in time
+			if err := a.Remove(t.Context(), "A"); err == nil {
+				t.Fatal("the chat was removed")
+			}
+			retire(t, a, number)
+			if sweeper.covers(number) {
+				t.Error("the walk still has the retired number")
+			}
+
+			// The chat's place goes, the owner puts the number back in use, and the folder opens.
+			delete(j.stuck, number)
+			if err := errors.Join(os.Remove(layout.SlotDir("A")), os.Remove(layout.retired(number)), os.Chmod(closed, 0o755)); err != nil {
+				t.Fatal(err)
+			}
+			if got := newChat(t, a, "B"); got != number {
+				t.Fatalf("the next chat got number %d, want %d once it was back in use", got, number)
+			}
+			mine := filepath.Join(root, "new-chat-file")
+			writeLeft(t, mine, 0o644)
+			other := newChat(t, a, "C")
+			if err := a.Remove(t.Context(), "C"); err != nil {
+				t.Fatalf("chat %d was not removed: %v", other, err)
+			}
+			if absent(mine) {
+				t.Error("the walk for another release deleted a file of the chat that has the number now")
+			}
+		})
+	}
+}
+
+// A new chat gets no number that the walk under way is for, though nothing asks for it any more.
+func TestANewChatGetsNoNumberTheWalkUnderWayIsFor(t *testing.T) {
+	withJanitor(t)
+	_, a := chatsLayout(t)
+	sweeper := useSweep(t, 0, t.TempDir())
+	sweeper.pass = &sweepPass{numbers: []int{0}, done: make(chan struct{})}
+	if got := newChat(t, a, "A"); got == 0 {
+		t.Error("a new chat got the number the walk under way is for")
+	}
+	close(sweeper.pass.done)
+	if got := newChat(t, a, "B"); got != 0 {
+		t.Errorf("the next chat got number %d, want 0 once the walk ended", got)
+	}
+}
+
+// A folder of the user that moved, or whose name another has now, by the time the walk takes it away
+// keeps the round from proving anything.
+func TestAFolderThatMovedBeforeItIsTakenAwayIsMissedThisRound(t *testing.T) {
+	for name, swap := range map[string]bool{"moved": false, "swapped": true} {
+		t.Run(name, func(t *testing.T) {
+			was := openEntryAt
+			t.Cleanup(func() { openEntryAt = was })
+			root := t.TempDir()
+			folder := filepath.Join(root, "made")
+			others := filepath.Join(folder, "others") // stands in for files the walk must leave: it is left out
+			if err := os.MkdirAll(others, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			openEntryAt = func(dir int, entry string, flags int, mode uint32) (int, error) {
+				if entry == "made" && flags&unix.O_DIRECTORY != 0 {
+					if err := os.Rename(folder, filepath.Join(root, "moved")); err != nil {
+						t.Error(err)
+					}
+					if swap {
+						if err := os.Mkdir(folder, 0o755); err != nil {
+							t.Error(err)
+						}
+					}
+				}
+				return was(dir, entry, flags, mode)
+			}
+			walk := newSweepWalk(sweepUsers{uint32(os.Getuid()): true})
+			walk.skip = func(path string, _ *unix.Stat_t) bool { return path == others }
+			if err := walk.root(t.Context(), root); err != nil {
+				t.Fatal(err)
+			}
+			if walk.missed == 0 {
+				t.Error("a folder that moved before it was taken away does not keep the round from proving anything")
+			}
+		})
+	}
+}
+
+// The walk's bounds are read when the service starts: with none set, each is its default.
+func TestTheWalksBoundsAreTheirDefaultsWhenTheServiceStarts(t *testing.T) {
+	for _, name := range []string{sweepTryTimeoutEnv, sweepPassTimeoutEnv, inventoryTimeoutEnv} {
+		if os.Getenv(name) != "" {
+			t.Skipf("%s is set here", name)
+		}
+	}
+	if sweepTryTimeout != time.Minute || sweepPassTimeout != 3*time.Hour || inventoryTimeout != 2*time.Hour {
+		t.Errorf("the walk starts with a try of %v, a pass of %v and a list of %v, want 1m, 3h and 2h", sweepTryTimeout, sweepPassTimeout, inventoryTimeout)
+	}
+}
+
+// A pass leaves out guarded folders by what protectedIn says of the chat folders, those of the chats'
+// Libraries included, not by what macOS keeps from everybody alone.
+func TestAPassLeavesOutTheGuardedFoldersOfTheChatsLibraries(t *testing.T) {
+	layout, a := chatsLayout(t)
+	sweeper := useSweep(t, 3, t.TempDir())
+	was := sweepProtection
+	t.Cleanup(func() { sweepProtection = was })
+	var asked []string
+	sweepProtection = func(chats string) func(string, *unix.Stat_t, error) bool {
+		asked = append(asked, chats)
+		return was(chats)
+	}
+	if err := sweeper.try(t.Context(), a, 3); err != nil {
+		t.Fatalf("the number waits: %v", err)
+	}
+	if len(asked) == 0 || slices.ContainsFunc(asked, func(chats string) bool { return chats != layout.Chats() }) {
+		t.Errorf("the pass's rounds asked for the folders to leave out under %q, want the chat folders %q", asked, layout.Chats())
 	}
 }

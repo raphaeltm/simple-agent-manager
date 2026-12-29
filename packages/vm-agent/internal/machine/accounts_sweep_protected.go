@@ -42,13 +42,14 @@ func protectedIn(chats string) func(path string, st *unix.Stat_t, err error) boo
 	}
 }
 
-// inClosedLibrary says whether path is a folder below chats/N/home/Library that, like every folder on
-// its way from chats/N, belongs to N's user and lets nobody else in.
+// inClosedLibrary says whether path is chats/N/home/Library or a folder below it that, like every
+// folder on its way from chats/N, belongs to N's user and lets nobody else in. (The Library itself
+// counts for the files macOS guards right in it.)
 func inClosedLibrary(chats, path string, st *unix.Stat_t) bool {
 	sep := string(filepath.Separator)
 	rest, ok := strings.CutPrefix(strings.TrimPrefix(path, dataVolume), chats+sep)
 	parts := strings.Split(rest, sep)
-	if !ok || len(parts) < 4 || parts[1] != "home" || parts[2] != "Library" {
+	if !ok || len(parts) < 3 || parts[1] != "home" || parts[2] != "Library" {
 		return false
 	}
 	number, err := strconv.Atoi(parts[0])

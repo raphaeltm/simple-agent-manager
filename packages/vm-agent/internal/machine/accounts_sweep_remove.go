@@ -5,6 +5,7 @@ package machine
 
 import (
 	"errors"
+	"path/filepath"
 
 	"golang.org/x/sys/unix"
 )
@@ -15,7 +16,7 @@ func (w *sweepWalk) remove(parent int, path, name string, es *unix.Stat_t) bool 
 	if !isRegular(es) || (w.onlyUnlink && es.Nlink > 1) {
 		return w.unlinkSame(parent, path, name, es, 0)
 	}
-	fd, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	fd, err := openEntryAt(parent, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if gone(err) {
 		w.went = true
 		return false
@@ -24,7 +25,7 @@ func (w *sweepWalk) remove(parent int, path, name string, es *unix.Stat_t) bool 
 		return w.unlinkSame(parent, path, name, es, 0) // no need to empty a file whose only name goes
 	}
 	if err != nil {
-		w.stuckAt(es.Uid, path, err)
+		w.refused(path, es, err)
 		return false
 	}
 	defer unix.Close(fd)
@@ -121,6 +122,26 @@ func (w *sweepWalk) unlinkSame(parent int, path, name string, es *unix.Stat_t, f
 	case flags&unix.AT_REMOVEDIR != 0 && (errors.Is(err, unix.ENOTEMPTY) || errors.Is(err, unix.EEXIST)):
 		return false
 	}
-	w.stuckAt(es.Uid, path, err)
+	if flags&unix.AT_REMOVEDIR != 0 {
+		w.stuckAt(es.Uid, path, err)
+	} else {
+		w.refused(path, es, err)
+	}
 	return false
+}
+
+// openEntryAt opens an entry the walk looked at; tests make it refuse.
+var openEntryAt = unix.Openat
+
+// refused counts a file the walk could not open or remove as stuck, unless macOS keeps it from the
+// walk (EPERM) in a folder it keeps from everybody else too, as it does in the Library of a chat's
+// home, closed all the way (protected, inClosedLibrary): vacate leaves those as well. A file with a
+// name elsewhere is stuck all the same, since that name may be where others can get at it.
+func (w *sweepWalk) refused(path string, es *unix.Stat_t, err error) {
+	var folder unix.Stat_t
+	if errors.Is(err, unix.EPERM) && es.Nlink <= 1 && unix.Lstat(filepath.Dir(path), &folder) == nil && w.protected(filepath.Dir(path), &folder, err) {
+		w.skipped = append(w.skipped, path)
+		return
+	}
+	w.stuckAt(es.Uid, path, err)
 }

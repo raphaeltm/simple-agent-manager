@@ -44,8 +44,9 @@ type takenFolder struct {
 
 // takeAway gives a folder of a user that keeps files of others to root (takenAwayMode).
 func (w *sweepWalk) takeAway(parent int, path, name string, es *unix.Stat_t) {
-	fd, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	fd, err := openEntryAt(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if gone(err) {
+		w.missed++ // it moved since the walk went through it: this round proves nothing of it
 		return
 	}
 	if err != nil {
@@ -54,8 +55,12 @@ func (w *sweepWalk) takeAway(parent int, path, name string, es *unix.Stat_t) {
 	}
 	defer unix.Close(fd)
 	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil || keyOf(&st) != keyOf(es) || st.Uid != es.Uid {
-		return // swapped, or already taken away
+	if err := unix.Fstat(fd, &st); err != nil || keyOf(&st) != keyOf(es) {
+		w.missed++ // another folder has its name now, so it moved too
+		return
+	}
+	if st.Uid != es.Uid {
+		return // taken away already
 	}
 	// The access list goes first: an entry for the user would still let the next chat add or remove
 	// names, and a folder that is root's already is not taken away again, so one left would stay.

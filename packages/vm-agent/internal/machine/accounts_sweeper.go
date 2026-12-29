@@ -106,6 +106,8 @@ var files = newFileSweeper()
 var (
 	sweepUserOf                           = func(number int) uint32 { return uint32(firstUserID + number) }
 	sweepWalked, sweepLooked, sweepListed func(path string)
+	// sweepProtection says which folders a pass's walk may leave out (protectedIn); tests watch it.
+	sweepProtection = protectedIn
 )
 
 type fileSweeper struct {
@@ -311,6 +313,23 @@ func (s *fileSweeper) latestWant() time.Time {
 	return latest
 }
 
+// drop takes a number whose release no longer waits for the walk, as when it was retired, out of
+// every later walk.
+func (s *fileSweeper) drop(number int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.forget(number)
+}
+
+// covers says whether a walk may still remove files of a number's user: a release asks for it, or the
+// walk under way is for it. Such a number goes to no new chat (claim), whose files it would delete.
+func (s *fileSweeper) covers(number int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, wanted := s.wanting[number]
+	return wanted || (s.pass != nil && !s.pass.ended() && slices.Contains(s.pass.numbers, number))
+}
+
 // forget takes a number out of every later walk; its release no longer waits for one.
 func (s *fileSweeper) forget(number int) {
 	delete(s.wanting, number)
@@ -330,7 +349,7 @@ func (p *sweepPass) run() {
 	for {
 		for _, root := range p.roots {
 			walk := newSweepWalk(p.users)
-			walk.skip, walk.ownFolders, walk.protected, walk.parents = skip, own, protectedIn(p.layout.Chats()), p.parents
+			walk.skip, walk.ownFolders, walk.protected, walk.parents = skip, own, sweepProtection(p.layout.Chats()), p.parents
 			walk.verify, walk.since, walk.walked, walk.looked, walk.listed, walk.round = p.round > 0, p.since, p.walked, p.looked, p.listed, p.round
 			err := walk.root(ctx, root) // only an ended context stops a walk early
 			p.add(walk)
@@ -402,17 +421,18 @@ func (p *sweepPass) describe() string {
 	return fmt.Sprintf("%s, %d of %d places done, %d entries, begun %s", phase, p.rootsDone, len(p.roots), p.entries, p.started.UTC().Format(time.RFC3339))
 }
 
-// ownFolders are the chat folders of the pass's own numbers (sweepWalk.ownFolders). Those still hold
-// the chat's home, with folders macOS lets no service delete, and the release deletes them next
-// (deleteSlotDir, vacate) before the link that holds the number goes; files of the users in them, the
-// chat's own and those others put in folders it opened, are still closed, emptied and removed. Known
-// by file, under every path.
-func (p *sweepPass) ownFolders() map[inodeKey]bool {
-	own := map[inodeKey]bool{}
+// ownFolders are the chat folders of the pass's own numbers, each with its number's user
+// (sweepWalk.ownFolders). Those still hold the chat's home, with folders macOS lets no service delete,
+// and the release deletes them next (deleteSlotDir, vacate) before the link that holds the number
+// goes; files of the users in them, the chat's own and those others put in folders it opened, are
+// still closed, emptied and removed, and folders of the other users as anywhere. Known by file, under
+// every path.
+func (p *sweepPass) ownFolders() map[inodeKey]uint32 {
+	own := map[inodeKey]uint32{}
 	for _, number := range p.numbers {
 		var st unix.Stat_t
 		if unix.Lstat(filepath.Join(p.layout.Chats(), strconv.Itoa(number)), &st) == nil && isDir(&st) {
-			own[keyOf(&st)] = true
+			own[keyOf(&st)] = sweepUserOf(number)
 		}
 	}
 	return own

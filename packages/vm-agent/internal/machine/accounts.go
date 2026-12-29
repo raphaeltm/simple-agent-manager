@@ -156,7 +156,8 @@ var numbering sync.Mutex
 
 // claim gives a new chat the lowest number that is free. A chat has its number for as long as there is a
 // link to its folder, and the link goes last (deleteSlotDir). So a stop halfway keeps no number.
-// A number that waits for its next try, or that this start tried already (tried), is not free.
+// A number that waits for its next try, that a walk for the files of released numbers may still
+// delete files of (covers), or that this start tried already (tried), is not free.
 func (a accountLauncher) claim(slotDir string, tried map[int]bool) (int, error) {
 	numbering.Lock()
 	defer numbering.Unlock()
@@ -167,7 +168,7 @@ func (a accountLauncher) claim(slotDir string, tried map[int]bool) (int, error) 
 	now := time.Now()
 	number := freeNumber(taken, func(number int) bool {
 		_, waiting := a.layout.waiting(number, now)
-		return tried[number] || waiting || macDocker{a.layout}.mayHold(number) || a.layout.isRetired(number)
+		return tried[number] || waiting || macDocker{a.layout}.mayHold(number) || a.layout.isRetired(number) || files.covers(number)
 	})
 	if number < 0 {
 		return 0, a.noRoom(len(taken))
