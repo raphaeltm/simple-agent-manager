@@ -109,12 +109,13 @@ VM agent
 - [x] Git credential callback listener inside the RootlessKit namespace in rootless mode
       (`workspace_network_listener.go`: serves only `GET /git-credential`, follows a daemon
       restart, closes on server stop)
-- [ ] Live on a switch-on node: git push from a workspace. Both staging runs so far failed in both
-      modes with "Proxy CONNECT aborted", a relay bug on main fixed by #3352 (now merged into this
-      branch); to re-run in the Hetzner run on `staging`
+- [x] Live on a switch-on node: git push from a workspace. Earlier runs failed in both modes with
+      "Proxy CONNECT aborted", a relay bug on main fixed by #3352; passed in both modes in Staging
+      run 3 (Hetzner, 870a3f7ed)
 - [x] The user daemon keeps the journald log driver the node log reader needs: `setup.sh` copies
-      `/etc/docker/daemon.json` without `cgroup-parent` and `live-restore`. Live check that the
-      node log view shows a switch-on workspace's container logs: Hetzner run
+      `/etc/docker/daemon.json` without `cgroup-parent` and `live-restore`
+- [ ] Live check that the node log view shows a switch-on workspace's container logs (not run in
+      Staging run 3; planned for Staging run 4)
 - [ ] Resource history: confirm live that the cgroup walk finds rootless container scopes
       (2026-12-28 21:20Z: the bounded walk visits system.slice first and stops after 5000 entries,
       so it could miss scopes under the Docker user's systemd manager. `ResolveCgroupPath` now looks
@@ -146,10 +147,15 @@ Docs
 
 ### Infrastructure (rule 22: merge-blocking)
 
-- [ ] Cloud-init change proven on a real Hetzner VM and a real GCP VM through the staging flow
+- [x] Cloud-init change proven on a real Hetzner VM and a real GCP VM through the staging flow
+      (GCP: Staging runs 1 and 2; Hetzner: Staging run 3, D1 `docker_mode_applied=rootless`)
 - [ ] Switch-on node: user daemon up, root daemon stopped, metadata rule present; reboot keeps all
-      three and an existing workspace starts
-- [ ] Node teardown and workspace delete leave nothing behind
+      three and an existing workspace starts. No product route reboots a node (no reboot action in
+      the ops tools; node "stop" tears the VM down), and host access is not allowed; Raphaël
+      decides between rebooting a node himself during a staging run and making it a switch-on
+      precondition (`tasks/backlog/2026-12-29-rootless-docker-default-on-preconditions.md`)
+- [ ] Node teardown and workspace delete leave nothing behind (node teardown shown in every run;
+      the workspace-delete leftover check is planned for Staging run 4)
 - [ ] Restart recovery with the switch on: whichever of this PR and #3351 merges second checks on
       staging that a running chat resumes after a VM agent restart on a switch-on node (#3351's
       recovery has only been shown with the switch off)
@@ -168,6 +174,9 @@ Docs
       (`tasks/backlog/2026-12-29-verify-workload-cgroup-script-rootless.md`)
 - [x] Backlog note: the switch reads false when settings are unavailable; revisit when the default
       turns on (`tasks/backlog/2026-12-28-rootless-docker-settings-outage-default.md`)
+- [x] Backlog task for the preconditions for on-by-default (containment, the metadata block shown
+      live, Codex, network helper measurement, reboot if waived, slice 2, the crossing write-up):
+      `tasks/backlog/2026-12-29-rootless-docker-default-on-preconditions.md`
 
 ## Staging run 2026-12-28/29 (staging2, build 36ff04c23)
 
@@ -219,6 +228,36 @@ as well as Claude Code; suspend/resume and sleep/wake); containment probes; slee
 case (keeps the user daemon and its workspaces running); Hetzner functional rows (the test user has
 no Hetzner credential and the admin agent's AI gateway balance is empty); the relay check with the
 switch off; node reboot. The terminal row no longer applies (human terminals were removed in #3246).
+
+## Staging run 3 (staging, build 870a3f7ed, 2026-12-29 11:06-11:43Z)
+
+Hetzner cx33, docker-in-docker devcontainer, fixture project created and deleted in the run. The
+smoke user is superadmin: the switch was read (false) and written back unchanged first.
+
+| Row | Switch off (default) | Switch on |
+| --- | -------------------- | --------- |
+| Node records the mode | n/a | `docker_mode_applied = rootless`, no problem |
+| SAM tools (`get_instructions`) on a cold node | yes | yes |
+| Container root on the host | `uid_map 0 0 4294967295` | root maps to uid 1001 |
+| No SAM token in the workspace env or config | yes | yes |
+| Compose build, volume, healthcheck | healthy 6.8 s, local port 200 | healthy 6.95 s, local port 200 |
+| `expose_port` (preview URL) | 200 | 200 |
+| Relay asked for the SAM tools port | 403 | 403 |
+| git push of a new branch, then delete | pass | pass |
+| File browsing (list, view, git status) | not tested | 200, 200, 200 |
+
+Start (submit to running): cold off 4m09, warm off 2m10, cold on 3m25. Cleanup: switch back off
+and read back `false` in D1; both nodes deleted (200) and their D1 rows gone; the project gone;
+`staging` released 11:43:38Z. Provider-side deletion is shown by the D1 rows only.
+
+Not tested in this run: local forward (shares `dialWorkspace` with `expose_port`, wiring covered by
+`TestWorkspaceNetworkCarriesEveryContainerDial`); file browsing with the switch off; Codex;
+containment; sleep/wake; node reboot; the resource-history cgroup walk and network history; the
+node log view; a default workspace with the switch on; workspace-delete leftovers.
+
+Validator re-run after this run: FAIL on the live items above (cgroup walk, reboot, delete
+leftovers, sleep/wake, node log view, default workspace). Coordinator decision: Staging run 4 on
+`staging` covers all but the reboot; the reboot goes to Raphaël.
 
 ## Staging run 2 (staging2, build b9a53e13b, 2026-12-29 03:28-03:58Z)
 
@@ -272,7 +311,7 @@ leftovers; the relay check with the switch off; the resource-history cgroup walk
 - [ ] Start time (cold and warm node), cold pull, Compose up and a large build measured switch off
       vs on; network helper chosen from measurements
 - [ ] SAM tools proxy live checks from #3329 re-run on a switch-on node
-- [ ] Staging video recorded and reviewed (rule 13)
+- [x] Staging video recorded and reviewed (rule 13): Library `/pr-evidence/3338/`
 
 ## References
 
