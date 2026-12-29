@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -21,8 +22,8 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
-	scheduleRoot, launchdRecords = filepath.Join(root, "at"), filepath.Join(root, "launchd")
-	for _, dir := range []string{filepath.Join(scheduleRoot, "tabs"), filepath.Join(scheduleRoot, "jobs"), filepath.Join(scheduleRoot, "spool"), launchdRecords} {
+	scheduleRoot, launchdRecords, mailRoot = filepath.Join(root, "at"), filepath.Join(root, "launchd"), filepath.Join(root, "mail")
+	for _, dir := range []string{filepath.Join(scheduleRoot, "tabs"), filepath.Join(scheduleRoot, "jobs"), filepath.Join(scheduleRoot, "spool"), launchdRecords, mailRoot} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			panic(err)
 		}
@@ -34,11 +35,12 @@ func TestMain(m *testing.M) {
 }
 
 // plantedJanitor remembers what a test left for a number's user, deletes it when asked, and says
-// what is still there. A number in stuck keeps what was planted.
+// what is still there. A number in stuck keeps what was planted; one in blind cannot be looked at.
 type plantedJanitor struct {
 	mu      sync.Mutex
 	planted map[int][]string
 	stuck   map[int]bool
+	blind   map[int]bool
 	cleared []int
 }
 
@@ -51,7 +53,7 @@ func (j *plantedJanitor) plant(number int, what string) {
 	j.planted[number] = append(j.planted[number], what)
 }
 
-func (j *plantedJanitor) clear(_ context.Context, number int) error {
+func (j *plantedJanitor) clear(_ context.Context, _ accountLauncher, number int) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	j.cleared = append(j.cleared, number)
@@ -64,8 +66,11 @@ func (j *plantedJanitor) clear(_ context.Context, number int) error {
 func (j *plantedJanitor) leftovers(_ context.Context, _ accountLauncher, number int) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if j.blind[number] {
+		return errors.New("the check timed out")
+	}
 	if left := j.planted[number]; len(left) > 0 {
-		return fmt.Errorf("%s is still there", left[0])
+		return leftover{fmt.Sprintf("%s is still there", left[0])}
 	}
 	return nil
 }
@@ -74,7 +79,7 @@ func (j *plantedJanitor) leftovers(_ context.Context, _ accountLauncher, number 
 func withJanitor(t *testing.T) *plantedJanitor {
 	t.Helper()
 	was := janitor
-	j := &plantedJanitor{stuck: map[int]bool{}}
+	j := &plantedJanitor{stuck: map[int]bool{}, blind: map[int]bool{}}
 	janitor = j
 	t.Cleanup(func() { janitor = was })
 	return j
@@ -237,8 +242,9 @@ func TestJobsAndRecordsOfAUserAreFound(t *testing.T) {
 	output := filepath.Join(scheduleRoot, "spool", "out")
 	turnedOff := filepath.Join(launchdRecords, "disabled."+strconv.Itoa(me)+".plist")
 	items := filepath.Join(launchdRecords, "loginitems."+strconv.Itoa(me)+".plist")
+	mail := filepath.Join(mailRoot, name)
 	other := filepath.Join(scheduleRoot, "tabs", "_samws8")
-	for _, path := range []string{table, job, output, turnedOff, items, other} {
+	for _, path := range []string{table, job, output, turnedOff, items, mail, other} {
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -248,9 +254,9 @@ func TestJobsAndRecordsOfAUserAreFound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found = append(found, launchdLeft(me)...)
+	found = append(found, launchdLeft(name, me)...)
 	slices.Sort(found)
-	want := []string{table, job, output, turnedOff, items}
+	want := []string{table, job, output, turnedOff, items, mail}
 	slices.Sort(want)
 	if !slices.Equal(found, want) {
 		t.Errorf("found %q, want %q", found, want)
@@ -271,15 +277,20 @@ Shared Memory:
 T     ID     KEY        MODE       OWNER    GROUP  CREATOR   CGROUP NATTCH  SEGSZ  CPID  LPID   ATIME    DTIME    CTIME
 m  65537 0x0000162f --rw-rw-rw-     owner    staff  _samws4  _samws4      0   4096  4321  4321 no-entry no-entry 10:01:03
 m  65538 0x00001630 --rw-------     owner    staff    owner    staff      0   4096  4322  4322 no-entry no-entry 10:01:04
+m  65541 0x00001633 --rw-------  _samws4    staff  _samws9    staff      0   4096  4323  4323 no-entry no-entry 10:01:07
 Semaphores:
 T     ID     KEY        MODE       OWNER    GROUP  CREATOR   CGROUP NSEMS   OTIME    CTIME
 s  65539 0x00001631 --ra-ra-ra-     5204     5204     5204     5204     1 no-entry 10:01:05
 s  65540 0x00001632 --ra-ra-ra-  _samws40 _samws40 _samws40 _samws40     1 no-entry 10:01:06
 `
-	got := ipcOwnedBy(listing, 4)
-	want := []ipcObject{{"q", "65536"}, {"m", "65537"}, {"s", "65539"}}
-	if !slices.Equal(got, want) {
-		t.Errorf("found %v, want %v", got, want)
+	made, given := ipcObjects(listing, 4)
+	if want := []ipcObject{{"q", "65536"}, {"m", "65537"}, {"s", "65539"}}; !slices.Equal(made, want) {
+		t.Errorf("found %v made by the user, want %v", made, want)
+	}
+	// Another chat made this one and gave it to the user: it is deleted with the user's, and it does
+	// not count against the number.
+	if want := []ipcObject{{"m", "65541"}}; !slices.Equal(given, want) {
+		t.Errorf("found %v given to the user, want %v", given, want)
 	}
 }
 
@@ -349,7 +360,9 @@ func TestAReleaseThatStaysUnclearPastTheBoundRetiresTheNumber(t *testing.T) {
 		t.Fatal("the number was not retired")
 	}
 	var out strings.Builder
-	printAccounts(&out, l.layout)
+	if err := printAccounts(&out, l.layout); err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(out.String(), "0 numbers wait to be cleared, 1 are retired") || !strings.Contains(out.String(), accountName(first)+"\tretired since ") || !strings.Contains(out.String(), "a process is still there") {
 		t.Errorf("machine accounts says:\n%s", out.String())
 	}
@@ -397,4 +410,168 @@ func TestARetiredNumberGetsNoEntriesWhenTheServiceStarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.want(t, "after the service started", []string{accountName(4)}, []string{accountName(4)})
+}
+
+func TestACheckThatCannotLookRetiresNothing(t *testing.T) {
+	j := withJanitor(t)
+	layout, a := chatsLayout(t)
+	// Before a new chat: the start fails, and the number goes back without being retired.
+	j.blind[0] = true
+	if at, err := a.Prepare(layout.SlotDir("A")); err == nil {
+		t.Fatalf("the chat got user %d from a check that could not look", at.UserID)
+	}
+	if layout.isRetired(0) || exists(layout.checking(0)) {
+		t.Error("a check that could not look retired the number, or left its note")
+	}
+	if _, err := os.Lstat(layout.SlotDir("A")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the chat kept a link: %v", err)
+	}
+	j.blind[0] = false
+	if got := newChat(t, a, "A"); got != 0 {
+		t.Errorf("once the check could look, the chat got number %d, want 0", got)
+	}
+}
+
+func TestAReleaseThatCannotLookPastTheBoundWaits(t *testing.T) {
+	j := withJanitor(t)
+	l, _ := onAMac(t)
+	if err := os.MkdirAll(l.layout.Slots(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	first := newChat(t, l, "A")
+	j.blind[first] = true
+	if err := l.Remove(t.Context(), "A"); err == nil {
+		t.Fatal("a chat whose check could not look was removed")
+	}
+	note, _ := readNote(l.layout.clearing(first))
+	note.Since = note.Since.Add(-2 * clearRetireAfter)
+	if err := writeNote(l.layout.clearing(first), note); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Remove(t.Context(), "A"); err == nil || l.layout.isRetired(first) {
+		t.Fatalf("past the bound a check that could not look retired the number (%v)", err)
+	}
+	if !exists(l.layout.clearing(first)) {
+		t.Error("the number is no longer noted as waiting")
+	}
+	j.blind[first] = false
+	if err := l.Remove(t.Context(), "A"); err != nil || exists(l.layout.clearing(first)) {
+		t.Errorf("once the check could look, the release ended with %v", err)
+	}
+}
+
+func TestAServiceThatStoppedDuringTheCheckChecksAgain(t *testing.T) {
+	j := withJanitor(t)
+	layout, a := chatsLayout(t)
+	// The service claimed number 0 for chat A, wrote that it checks it, and stopped.
+	if _, err := a.claim(layout.SlotDir("A")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeNote(layout.checking(0), accountNote{Since: time.Now(), Reason: "checking"}); err != nil {
+		t.Fatal(err)
+	}
+	j.plant(0, "a job for cron")
+	j.stuck[0] = true
+	got := newChat(t, a, "A")
+	if got == 0 || !layout.isRetired(0) {
+		t.Errorf("the chat got number %d; retired %v", got, layout.isRetired(0))
+	}
+	// Once its check passed, the chat wakes without another.
+	j.cleared = nil
+	if again := newChat(t, a, "A"); again != got || len(j.cleared) > 0 {
+		t.Errorf("the chat woke on number %d after %v clears", again, j.cleared)
+	}
+	if exists(layout.checking(got)) {
+		t.Error("the note of the check stayed")
+	}
+}
+
+func TestANumberThatCannotBeRetiredStaysTaken(t *testing.T) {
+	j := withJanitor(t)
+	layout, a := chatsLayout(t)
+	j.plant(0, "a process")
+	j.stuck[0] = true
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into any folder")
+	}
+	// No note can be written where retired numbers go.
+	retired := filepath.Dir(layout.retired(0))
+	if err := errors.Join(os.MkdirAll(layout.State(), 0o700), os.Mkdir(retired, 0o500)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(retired, 0o700) })
+	if _, err := a.Prepare(layout.SlotDir("A")); err == nil {
+		t.Fatal("the chat started")
+	}
+	if target, err := os.Readlink(layout.SlotDir("A")); err != nil || filepath.Base(target) != "0" {
+		t.Errorf("the number that could be neither cleared nor retired is not held: %q %v", target, err)
+	}
+}
+
+func TestASleepingChatOnARetiredNumberKeepsItsEntries(t *testing.T) {
+	l, r := onAMac(t)
+	owners := processOwners
+	t.Cleanup(func() { processOwners = owners })
+	processOwners = func(context.Context) (string, error) { return strconv.Itoa(firstUserID+3) + "\n", nil }
+	// Its release ran out of time while it slept; it kept its link, and woke.
+	if err := errors.Join(os.MkdirAll(l.layout.Slots(), 0o755), os.MkdirAll(filepath.Join(l.layout.Chats(), "3"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(l.layout.Chats(), "3"), l.layout.SlotDir("S")); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.layout.retire(3, leftover{"a process is still there"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.closeChats(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	r.socket(t)
+	if err := l.openBroker(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	r.want(t, "after the service started", []string{accountName(3)}, []string{accountName(3)})
+}
+
+func TestFindTellsALeftoverFromACheckThatCouldNotLook(t *testing.T) {
+	exitOne := exec.Command("/bin/sh", "-c", "exit 1").Run()
+	killed := exec.Command("/bin/sh", "-c", "kill -9 $$").Run()
+	for _, c := range []struct {
+		name, out, complaints string
+		err                   error
+		found, blind          bool
+	}{
+		{name: "nothing", err: nil},
+		{name: "a file", out: "/private/tmp/x\n", err: nil, found: true},
+		{name: "a file and complaints", out: "/private/tmp/x\n", complaints: "find: /private/var/db/x: Operation not permitted\n", err: exitOne, found: true},
+		{name: "only folders macOS keeps shut", complaints: "find: /private/var/db/ConfigurationProfiles/Store: Operation not permitted\n", err: exitOne},
+		{name: "a file that went while find walked", complaints: "find: /private/tmp/a: No such file or directory\n", err: exitOne},
+		{name: "another complaint", complaints: "find: fts_read: Input/output error\n", err: exitOne, blind: true},
+		{name: "killed", err: killed, blind: true},
+		{name: "timed out", err: context.DeadlineExceeded, blind: true},
+	} {
+		err := foundShared(c.out, c.complaints, c.err)
+		if isLeftover(err) != c.found || (err != nil && !c.found) != c.blind {
+			t.Errorf("%s: %v (leftover %v)", c.name, err, isLeftover(err))
+		}
+	}
+}
+
+func TestMountsOfAUserAreFound(t *testing.T) {
+	listing := `/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)
+/dev/disk5s1 on /private/tmp/a b/mnt (hfs, local, nodev, nosuid, noowners, nobrowse, mounted by _samws4)
+/dev/disk6s1 on /private/tmp/c (hfs, local, nodev, nosuid, noowners, nobrowse, mounted by _samws40)
+/dev/disk7s1 on /Volumes/Owner (apfs, local, nodev, nosuid, journaled, noowners, mounted by owner)
+`
+	if got, want := mountsBy(listing, "_samws4"), []string{"/private/tmp/a b/mnt"}; !slices.Equal(got, want) {
+		t.Errorf("found %q, want %q", got, want)
+	}
+}
+
+func TestTheCheckLooksRightInsideTheSharedFolders(t *testing.T) {
+	// A file such as /private/tmp/x is the first place a chat would leave one.
+	args := sharedLeftArgs("5204")
+	if i := slices.Index(args, "-mindepth"); i < 0 || args[i+1] != "1" {
+		t.Errorf("find runs with %q", args)
+	}
 }

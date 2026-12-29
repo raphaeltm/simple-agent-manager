@@ -66,7 +66,7 @@ func Main(args []string) int {
 	case "docker":
 		err = dockerCommand(ctx, layout, flags.Args())
 	case "accounts":
-		printAccounts(os.Stdout, layout)
+		err = printAccounts(os.Stdout, layout)
 	case "uninstall":
 		err = uninstall(ctx, layout)
 	default:

@@ -112,8 +112,14 @@ func (accountLauncher) number(slotDir string) (int, error) {
 
 func (a accountLauncher) Prepare(slotDir string) (place, error) {
 	number, err := a.number(slotDir)
-	if errors.Is(err, os.ErrNotExist) {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
 		number, err = a.claimCleared(slotDir)
+	case err == nil && exists(a.layout.checking(number)):
+		// The service stopped while it checked the number for this chat, which never started.
+		if err = a.checkClaimed(slotDir, number); isLeftover(err) {
+			number, err = a.claimCleared(slotDir)
+		}
 	}
 	if err != nil {
 		return place{}, err
@@ -154,6 +160,10 @@ func (a accountLauncher) claim(slotDir string) (int, error) {
 		return 0, errors.New("this Mac has no room for another workspace")
 	}
 	folder := filepath.Join(a.layout.Chats(), strconv.Itoa(number))
+	// The note goes first: a chat whose link is there and the note too is checked before it starts.
+	if err := writeNote(a.layout.checking(number), accountNote{Since: time.Now(), Reason: "checked before a new workspace has it"}); err != nil {
+		return 0, err
+	}
 	if err := errors.Join(os.MkdirAll(folder, 0o700), os.Symlink(folder, slotDir)); err != nil {
 		return 0, err
 	}
@@ -441,21 +451,15 @@ func (a accountLauncher) Remove(ctx context.Context, workspaceID string) error {
 }
 
 func (a accountLauncher) release(ctx context.Context, workspaceID string, number int) error {
-	if err := a.kill(ctx, number); err != nil {
-		return err
-	}
+	// The user and its jobs go first, so none runs while the rest is cleared.
+	steps := janitor.clear(ctx, a, number)
 	macDocker{a.layout}.endContainers(ctx, number, workspaceID)
 	a.leaveBuilds(ctx, workspaceID, number)
-	if err := a.clearAccount(ctx, number); err != nil {
-		return err
-	}
+	steps = errors.Join(steps, a.clearAccount(ctx, number))
 	// What a chat locked, even root cannot delete, and not all of it stays while the chat sleeps. find
 	// complains about folders of the user's settings, which macOS lets no service open.
 	dir := filepath.Dir(filepath.Dir(a.socket(number)))
 	_ = command(ctx, "/usr/bin/find", "-P", "-x", dir, "-path", filepath.Join(dir, "work"), "-prune", "-o",
 		"-uid", strconv.Itoa(firstUserID+number), "-flags", "+uchg,uappnd", "-exec", "/usr/bin/chflags", "-h", "nouchg,nouappnd", "{}", "+")
-	if err := errors.Join(janitor.clear(ctx, number), a.access().dismiss(ctx, number)); err != nil {
-		return err
-	}
-	return janitor.leftovers(ctx, a, number)
+	return decide(ctx, a, number, errors.Join(steps, a.access().dismiss(ctx, number)))
 }
