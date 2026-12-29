@@ -161,6 +161,10 @@ func newConfinementFixture(t *testing.T, runtime confinementRuntime) confinement
 		FileRawTimeout:       10 * time.Second,
 		FileDownloadTimeout:  10 * time.Second,
 		FileDownloadMaxBytes: 1 << 20,
+		// Uploads, for the path-operand tests in file_path_operand_test.go.
+		FileUploadMaxBytes:      1 << 20,
+		FileUploadBatchMaxBytes: 1 << 20,
+		FileUploadTimeout:       10 * time.Second,
 	}
 	workspace := &WorkspaceRuntime{
 		ID:               confinementWorkspaceID,
@@ -201,6 +205,7 @@ func newConfinementFixture(t *testing.T, runtime confinementRuntime) confinement
 	mux.HandleFunc("GET /workspaces/{workspaceId}/files/find", s.handleFileFind)
 	mux.HandleFunc("GET /workspaces/{workspaceId}/files/raw", s.handleFileRaw)
 	mux.HandleFunc("GET /workspaces/{workspaceId}/files/download", s.handleFileDownload)
+	mux.HandleFunc("POST /workspaces/{workspaceId}/files/upload", s.handleFileUpload)
 	fixture.handler = mux
 	return fixture
 }
