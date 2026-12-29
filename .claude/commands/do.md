@@ -49,6 +49,11 @@ You may add sub-tasks for implementation details, but these 7 phase-level items 
 
 Also create `.do-state.md` in the repo root (local-only, snapshot-visible; never commit) as a complementary external memory file. See `.claude/rules/14-do-workflow-persistence.md` for the full spec. Re-read it at every phase boundary.
 
+Keep it untracked and not Git-ignored so ordinary snapshot staging includes it.
+`.tmp/` does not survive sleep: put scripts and notes needed after a wake in
+`~/keep`, without credentials. Saves have size and retention limits and can fail;
+the task and PR remain the durable record.
+
 ---
 
 ## Phase 1: Research & Task Creation
