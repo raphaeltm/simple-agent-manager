@@ -334,3 +334,15 @@ func TestTheFilterCheckLoadsMissingRulesAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The shipped retry window tries the owner several times and, with one more owner try and the
+// outsider's (each up to nc's 2 s timeout and its 1 s wait), still fits inside one check.
+func TestTheOwnerRetryDefaultsFitInsideOneCheck(t *testing.T) {
+	if samToolsOwnerRetryWindow < 10*samToolsOwnerRetryPause {
+		t.Errorf("window %s tries the owner fewer than 10 times at %s", samToolsOwnerRetryWindow, samToolsOwnerRetryPause)
+	}
+	const oneTry = 3 * time.Second
+	if samToolsOwnerRetryWindow+2*oneTry > samToolsGuardTimeout {
+		t.Errorf("window %s and two tries of %s do not fit in the check's %s", samToolsOwnerRetryWindow, oneTry, samToolsGuardTimeout)
+	}
+}

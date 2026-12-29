@@ -2,8 +2,8 @@ package machine
 
 // What keeps each slot's SAM tools listeners to that slot must be in force whenever a listener is
 // open. In a container that is its network namespace, and there is nothing to check. On a Mac it is
-// the packet filter (accounts_sam_tools.go), which another program, the owner or an update of macOS
-// can turn off or reload. guardSamTools checks it before a listener opens and on its own timer
+// the packet filter (accounts_sam_tools.go, accounts_sam_tools_guard.go), which another program,
+// the owner or an update of macOS can turn off or reload. guardSamTools checks it before a listener opens and on its own timer
 // (watchSamTools, every samToolsGuardInterval). When it fails, every listener closes and none adds a
 // token until it passes again; then the next check opens them again at their addresses.
 //

@@ -6,7 +6,7 @@ draft PR; part 2, skipping stopped slots, left as a follow-up on the idea).
 ## Problem
 
 On an own Mac the machine service checks its packet filter every 15 s (`GuardSamTools`,
-`guardFilter` in `packages/vm-agent/internal/machine/accounts_sam_tools.go`). One part is a test
+`guardFilter`, now in `packages/vm-agent/internal/machine/accounts_sam_tools_guard.go`). One part is a test
 connection as user 6202 to a guard port, which must succeed. One refusal failed the whole check, and
 `slotManager.guardSamTools` then closed every chat's SAM tools listeners until a later check passed.
 
@@ -36,7 +36,10 @@ owner connection means the filter refuses more, never less.
       window; outsider let through fails and is tried once; broken owner test fails after one try;
       the check's deadline ends the tries. Removing the retry turns the first case red.
 - [x] Docs: `architecture/security.md` guard paragraph.
-- [ ] Live on a Mac under the same hammer: listeners stay open; with the rules removed the guard
+- [x] Review: tries paced to the end of the window; shipped defaults tested to fit inside one check;
+      wording narrowed to what was measured; the guard code moved to `accounts_sam_tools_guard.go`
+      (file size rule).
+- [ ] Live on a Mac under the same load: listeners stay open; with the rules removed the guard
       still closes them at once. Also measure whether a chat's own calls to its listener are refused
       under that load (the user-visible half; this PR does not change it).
 
@@ -44,5 +47,5 @@ owner connection means the filter refuses more, never less.
 
 - Under loopback load that refuses some owner connections, the guard does not close the listeners.
 - Rules removed, or an outsider let through, still close every listener at the next check.
-- Worst case: a check where the owner is always refused takes about 3 s more than before (inside the
-  10 s check bound) and then fails as before.
+- Worst case: a check where the owner is always refused takes up to about 3 s plus one try longer
+  than before (inside the 10 s check bound) and then fails as before.
