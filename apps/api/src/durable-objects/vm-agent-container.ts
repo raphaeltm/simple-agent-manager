@@ -19,6 +19,7 @@ import {
 import {
   instantFailedRestoreStart,
   instantRecoveryPointStart,
+  instantStartWithQueuedPrompt,
   instantTranscriptFallbackStart,
 } from '../services/instant-transcript-fallback';
 import { signCallbackToken, signNodeCallbackToken, signNodeManagementToken } from '../services/jwt';
@@ -1238,6 +1239,13 @@ export class VmAgentContainer extends Container<Env> {
         }
       }
       if (freshStart) {
+        // The person's queued message that woke this chat is the fresh agent's first prompt.
+        const start = await instantStartWithQueuedPrompt(
+          this.env,
+          freshStartInput,
+          freshStart,
+          capabilities
+        );
         const started = await this.withLifecycleLock(async () => {
           const lifecycle = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
           if (lifecycle === 'stopping' || lifecycle === 'stopped') return null;
@@ -1253,7 +1261,7 @@ export class VmAgentContainer extends Container<Env> {
                   'X-SAM-Node-Id': config.nodeId,
                   'X-SAM-Workspace-Id': config.workspaceId,
                 },
-                body: JSON.stringify(freshStart),
+                body: JSON.stringify(start),
                 signal: AbortSignal.timeout(this.getRuntimeSettings().portReadyTimeoutMs),
               }
             ),

@@ -473,6 +473,12 @@ The agent also receives recovery instructions with its first prompt, including w
 message, scheduled reminder or event wakes the chat. It should recover needed files before
 continuing work that depends on them.
 
+When your message woke the chat, it is the fresh agent's first prompt and the recovery
+instructions come with it, so the agent answers your message once (`resolveFreshStartQueuedPrompt`
+in `apps/api/src/services/fresh-start-queued-prompt.ts`, `instantStartWithQueuedPrompt` in
+`apps/api/src/services/instant-transcript-fallback.ts`). An agent built before this change first
+answers SAM's recovery prompt and then your message.
+
 <!-- The existing failedRestoreAgentInstructions block is attached before asynchronous startup
 in handleStartAgentSession and consumed by AcceptedPrompt.Run, whichever prompt wins admission. -->
 

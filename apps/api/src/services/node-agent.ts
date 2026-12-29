@@ -1,5 +1,8 @@
 // FILE SIZE EXCEPTION: Cross-boundary node-agent request layer marginally over the limit; interactive/background timeout tiers and cf-container interruption classification are one cohesive concern. Split candidate if it grows further. See .claude/rules/18-file-size-limits.md
-import type { McpServerEntry } from '@simple-agent-manager/shared';
+import {
+  type McpServerEntry,
+  VM_PROMPT_DELIVERY_PROTOCOL_VERSION,
+} from '@simple-agent-manager/shared';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 
@@ -683,12 +686,26 @@ export async function startAgentSessionOnNode(
   taskContext?: AgentSessionTaskContext,
   injectedInstructions?: string,
   options?: GuardedNodeAgentMutationOptions,
-  acpInteractions?: ReturnType<typeof buildAcpInteractionRuntimeConfig>
+  acpInteractions?: ReturnType<typeof buildAcpInteractionRuntimeConfig>,
+  /**
+   * The queued prompt delivery `initialPrompt` is (a wake's fresh start, idea
+   * 01MB1T41694KACJRHEJ6ZA4E5B). The VM agent records it as handed to this start, so the delivery
+   * runner's own later submit of it is a duplicate. Only for agents advertising `queuedPromptStart`.
+   */
+  queuedPrompt?: { deliveryId: string; messageId: string }
 ): Promise<unknown> {
   const body: Record<string, unknown> = {
     settingsResolved: overrides?.settingsResolved,
     agentType,
     initialPrompt,
+    ...(queuedPrompt
+      ? {
+          protocolVersion: VM_PROMPT_DELIVERY_PROTOCOL_VERSION,
+          deliveryId: queuedPrompt.deliveryId,
+          messageId: queuedPrompt.messageId,
+          queuedPrompt: true,
+        }
+      : {}),
     acpInteractions:
       acpInteractions ?? buildAcpInteractionRuntimeConfig(env, taskContext?.taskMode),
   };

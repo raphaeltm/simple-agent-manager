@@ -35,6 +35,7 @@ import {
   SESSION_RECOVERY_CONTINUE_TASK_PROMPT,
   SESSION_RECOVERY_INITIAL_PROMPT,
 } from '../../src/services/session-sleep-fallback-messages';
+import { TRANSCRIPT_ONLY_SLEEP_FALLBACK_REASON } from '../../src/services/session-snapshot-restore-response';
 import { buildSessionSnapshotR2Key } from '../../src/services/session-snapshots';
 import { ensurePoolsWithStarterMachines } from '../helpers/capacity-pool-picks';
 import {
@@ -254,8 +255,17 @@ async function provisionReplacementWorkspace(f: Fixture, generation = 2) {
 type NodeCall = { path: string; body: Record<string, unknown> | null };
 
 /** VM agent double for the replacement workspace; the restore reports `restoreStatus`. */
-function installReplacementVm(nodeId: string, workspaceId: string, restoreStatus: string) {
+function installReplacementVm(
+  nodeId: string,
+  workspaceId: string,
+  restore: string | Record<string, unknown>
+) {
+  const restoreResponse = typeof restore === 'string' ? { status: restore } : restore;
   const calls: NodeCall[] = [];
+  // The VM agent's receipt contract: a start that carried a queued delivery (`queuedPrompt`)
+  // makes a later submit of that delivery a duplicate, not a turn (queued_prompt_start_test.go).
+  const startedDeliveries = new Set<string>();
+  const duplicates: NodeCall[] = [];
   const base = getNodeBackendBaseUrl(nodeId, testEnv);
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const request = input instanceof Request ? input : new Request(String(input), init);
@@ -269,22 +279,41 @@ function installReplacementVm(nodeId: string, workspaceId: string, restoreStatus
       return Response.json({
         ...versionedPromptCapabilities(RUNTIME_IDENTITY),
         sessionRuntimeContract: { supported: true, version: 1 },
+        queuedPromptStart: true,
       });
     }
+    const start = /\/agent-sessions\/([^/]+)\/start$/.exec(url.pathname);
+    if (start && body?.queuedPrompt === true && typeof body.deliveryId === 'string') {
+      startedDeliveries.add(body.deliveryId);
+      return Response.json(
+        acceptedPromptResponse(start[1]!, body.deliveryId, RUNTIME_IDENTITY, Date.now()),
+        { status: 202 }
+      );
+    }
     if (/\/agent-sessions\/[^/]+\/restore$/.test(url.pathname)) {
-      return Response.json({ status: restoreStatus });
+      return Response.json(restoreResponse);
     }
     const prompt = /\/agent-sessions\/([^/]+)\/prompt$/.exec(url.pathname);
     if (prompt) {
+      const deliveryId = String(body?.deliveryId);
+      if (startedDeliveries.has(deliveryId)) {
+        duplicates.push(calls.pop()!);
+        return Response.json({
+          ...acceptedPromptResponse(prompt[1]!, deliveryId, RUNTIME_IDENTITY, Date.now()),
+          status: 'duplicate',
+        });
+      }
       return Response.json(
-        acceptedPromptResponse(prompt[1]!, String(body?.deliveryId), RUNTIME_IDENTITY, Date.now())
+        acceptedPromptResponse(prompt[1]!, deliveryId, RUNTIME_IDENTITY, Date.now())
       );
     }
     return Response.json({ ok: true });
   });
   return {
     starts: () => calls.filter((call) => /\/agent-sessions\/[^/]+\/start$/.test(call.path)),
+    /** Prompts that started a turn; a duplicate of a delivery a start carried is not one. */
     prompts: () => calls.filter((call) => /\/agent-sessions\/[^/]+\/prompt$/.test(call.path)),
+    duplicates: () => duplicates,
   };
 }
 
@@ -609,6 +638,106 @@ describe('a restored task woken by a queued message', () => {
     ]);
     expect(await continuationRows(f)).toEqual([]);
     expect(await runDueDelivery(f, Date.now() + 2 * config.retryMaxMs)).toBeNull();
+  });
+});
+
+/** Put the task to sleep the way the VM sleep path leaves it, then queue its user's reply. */
+async function sleepAndQueueFollowUp(f: Fixture, followUp: string) {
+  const now = new Date().toISOString();
+  await env.DATABASE.batch([
+    env.DATABASE.prepare(
+      "UPDATE tasks SET status = 'sleeping', execution_step = NULL WHERE id = ?"
+    ).bind(f.taskId),
+    env.DATABASE.prepare(
+      `UPDATE workspaces SET status = 'deleted', runtime_deletion_confirmed_at = ? WHERE id = ?`
+    ).bind(now, f.workspaceId),
+    env.DATABASE.prepare(
+      "UPDATE agent_sessions SET status = 'stopped' WHERE workspace_id = ?"
+    ).bind(f.workspaceId),
+    env.DATABASE.prepare(
+      "UPDATE session_snapshots SET sleeping_at = ?, sleep_status = 'sleeping' WHERE chat_session_id = ?"
+    ).bind(now, f.chatSessionId),
+  ]);
+  await sqlRows(
+    f.stub,
+    "UPDATE chat_sessions SET status = 'sleeping' WHERE id = ?",
+    f.chatSessionId
+  );
+  await f.stub.acceptPromptDelivery({
+    deliveryId: `follow-up-${f.id}`,
+    targetSessionId: f.chatSessionId,
+    displayContent: followUp,
+    senderType: 'human',
+    senderId: f.userId,
+    messageClass: 'deliver',
+    sourceKind: 'user_followup',
+    ttlMs: config.ttlMs,
+  });
+}
+
+async function deliveryState(f: Fixture, deliveryId: string) {
+  const [row] = await sqlRows(
+    f.stub,
+    'SELECT delivery_state FROM session_inbox WHERE id = ?',
+    deliveryId
+  );
+  return row?.delivery_state ?? null;
+}
+
+/** The text of every agent turn the VM was asked to run: start prompts and delivered prompts. */
+function agentTurns(vm: ReturnType<typeof installReplacementVm>): string[] {
+  return [
+    ...vm.starts().map((call) => String(call.body?.initialPrompt ?? '')),
+    ...vm.prompts().map((call) => String(call.body?.prompt ?? '')),
+  ];
+}
+
+// Idea 01MB1T41694KACJRHEJ6ZA4E5B: a wake that cannot resume the saved agent starts a fresh one.
+// Its first prompt used to be the recovery text ("answer the latest queued follow-up") while the
+// queued message was then delivered as well, so the agent answered it twice.
+describe('a task woken by a queued message that starts a fresh agent', () => {
+  it.each([
+    ['a failed restore', { status: 'degraded' }],
+    [
+      'a transcript-only sleep fallback',
+      { status: 'transcript-replay', reason: TRANSCRIPT_ONLY_SLEEP_FALLBACK_REASON },
+    ],
+  ])('after %s, runs one agent turn, carrying the queued message', async (_name, restore) => {
+    const f = await agentOnVm('task');
+    const followUp = 'Did CI pass? Fix it if not.';
+    await sleepAndQueueFollowUp(f, followUp);
+    expect(await runDueDelivery(f)).toMatchObject({
+      kind: 'retry',
+      error: expect.stringContaining(`Session is waking (${f.taskId})`),
+    });
+    const replacement = await provisionReplacementWorkspace(f);
+    const vm = installReplacementVm(replacement.nodeId, replacement.workspaceId, restore);
+
+    await runInDurableObject(taskRunner(f.taskId), (instance) => instance.alarm());
+    expect(await taskRow(f.taskId)).toEqual({ status: 'in_progress', execution_step: 'running' });
+    await waitForWakeReadiness(f);
+    // Drain every delivery the wake left due, as the alarm would.
+    for (let pass = 1; pass <= 4; pass++) {
+      if ((await runDueDelivery(f, Date.now() + pass * config.retryMaxMs)) === null) break;
+    }
+
+    // Liveness: the fresh agent was started at all.
+    expect(vm.starts()).toHaveLength(1);
+    const turns = agentTurns(vm);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]).toContain(followUp);
+    // The start carried the queued delivery's identity; the runner's own submit was a duplicate.
+    expect(vm.starts()[0]!.body).toMatchObject({
+      queuedPrompt: true,
+      deliveryId: `follow-up-${f.id}`,
+      messageId: expect.any(String),
+    });
+    expect(String(vm.starts()[0]!.body?.injectedInstructions)).toContain(
+      "which is this turn's prompt from the person"
+    );
+    expect(vm.duplicates()).toHaveLength(1);
+    expect(await deliveryState(f, `follow-up-${f.id}`)).toBe('acked');
+    expect(await continuationRows(f)).toEqual([]);
   });
 });
 

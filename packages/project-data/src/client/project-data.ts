@@ -3035,6 +3035,16 @@ export async function acceptPromptDelivery(
   return stub.acceptPromptDelivery(input);
 }
 
+/** The person's queued message a wake's fresh agent start carries, or null. */
+export async function getFreshStartQueuedPrompt(
+  env: Env,
+  projectId: string,
+  targetSessionId: string
+): Promise<AgentMailboxMessage | null> {
+  const stub = await getStub(env, projectId);
+  return stub.getFreshStartQueuedPrompt(targetSessionId);
+}
+
 export async function enqueueMailboxMessage(
   env: Env,
   projectId: string,

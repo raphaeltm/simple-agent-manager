@@ -9,6 +9,7 @@ import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { buildSamBootstrapInstructions } from './agent-bootstrap-prompt';
 import { persistFreshStartNotice } from './agent-session-acp-lifecycle';
+import { loadFreshStartQueuedPrompt, supportsQueuedPromptStart } from './fresh-start-queued-prompt';
 import { failedRestoreAgentInstructions } from './session-kept-save-messages';
 import { keepSaveAfterFailedRestore, parseRestoredParts } from './session-kept-saves';
 import type { SessionRuntimeContract } from './session-runtime-contract';
@@ -144,4 +145,36 @@ export async function instantRecoveryPointStart(
   if (!parts?.home || !parts.repository) return null;
   const record = await loadSleepFallback(env, input);
   return record?.recoveryPoint ? sleepFallbackStart(input, record) : null;
+}
+
+/**
+ * An Instant fresh start that carries the person's queued message as its prompt when one waits
+ * and this container's agent supports it (`services/fresh-start-queued-prompt.ts`). The wake runs
+ * inside the delivery attempt for that message; the start's receipt makes the attempt's own
+ * submit a duplicate, so the message is answered once.
+ */
+export async function instantStartWithQueuedPrompt(
+  env: Env,
+  input: InstantFreshStartInput,
+  start: Record<string, unknown>,
+  capabilities: unknown
+): Promise<Record<string, unknown>> {
+  if (!supportsQueuedPromptStart(capabilities)) return start;
+  const queued = await loadFreshStartQueuedPrompt(
+    env,
+    input.projectId,
+    input.chatSessionId,
+    String(start.initialPrompt)
+  );
+  if (!queued) return start;
+  return {
+    ...start,
+    deliveryId: queued.deliveryId,
+    messageId: queued.messageId,
+    queuedPrompt: true,
+    initialPrompt: queued.prompt,
+    injectedInstructions: [start.injectedInstructions, queued.recoveryInstructions]
+      .filter(Boolean)
+      .join('\n\n'),
+  };
 }

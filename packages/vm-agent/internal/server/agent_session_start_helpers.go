@@ -15,9 +15,14 @@ import (
 )
 
 type agentSessionStartRequest struct {
-	ProtocolVersion  int                             `json:"protocolVersion,omitempty"`
-	DeliveryID       string                          `json:"deliveryId,omitempty"`
-	MessageID        string                          `json:"messageId,omitempty"`
+	ProtocolVersion int    `json:"protocolVersion,omitempty"`
+	DeliveryID      string `json:"deliveryId,omitempty"`
+	MessageID       string `json:"messageId,omitempty"`
+	// QueuedPrompt says the initial prompt is the queued prompt delivery DeliveryID itself,
+	// handed to this start instead of being sent after it (a wake that starts a fresh agent).
+	// Its receipt then carries the fingerprint a prompt submit of that delivery carries, so
+	// the control plane's later submit of the same delivery is a duplicate, not a second turn.
+	QueuedPrompt     bool                            `json:"queuedPrompt,omitempty"`
 	AgentType        string                          `json:"agentType"`
 	InitialPrompt    string                          `json:"initialPrompt"`
 	McpServers       []acp.McpServerEntry            `json:"mcpServers,omitempty"`
@@ -69,6 +74,9 @@ func decodeAgentSessionStart(w http.ResponseWriter, r *http.Request) (*agentSess
 			writeError(w, http.StatusBadRequest, "deliveryId has an invalid format")
 			return nil, false
 		}
+	} else if body.QueuedPrompt {
+		writeError(w, http.StatusBadRequest, "queuedPrompt requires deliveryId")
+		return nil, false
 	}
 
 	return &body, true
@@ -85,9 +93,20 @@ func logAgentSessionStartOverrides(workspaceID, sessionID string, body *agentSes
 
 }
 
-func (s *Server) claimAgentSessionStart(w http.ResponseWriter, workspaceID, sessionID string, body *agentSessionStartRequest) (persistence.PromptDeliveryReceipt, bool) {
-	hash := agentStartDeliveryFingerprint(body.ProtocolVersion, body.MessageID,
+// agentStartReceiptFingerprint is the receipt fingerprint of a versioned start. A start that
+// carries a queued prompt delivery records that delivery's own prompt fingerprint
+// (promptDeliveryFingerprint), so the delivery reads as already handed to a turn.
+func agentStartReceiptFingerprint(body *agentSessionStartRequest) string {
+	if body.QueuedPrompt {
+		// handleSendPrompt trims the prompt before fingerprinting it.
+		return promptDeliveryFingerprint(body.ProtocolVersion, body.MessageID, strings.TrimSpace(body.InitialPrompt))
+	}
+	return agentStartDeliveryFingerprint(body.ProtocolVersion, body.MessageID,
 		body.InitialPrompt, body.InjectedInstructions, body.AcpInteractions)
+}
+
+func (s *Server) claimAgentSessionStart(w http.ResponseWriter, workspaceID, sessionID string, body *agentSessionStartRequest) (persistence.PromptDeliveryReceipt, bool) {
+	hash := agentStartReceiptFingerprint(body)
 	receipt, _, conflict, receiptErr := s.store.AcceptPromptDelivery(workspaceID, sessionID,
 		body.DeliveryID, body.ProtocolVersion, hash)
 	if receiptErr != nil {

@@ -7,6 +7,7 @@ const recoveryMocks = vi.hoisted(() => ({
   transcriptStart: vi.fn(),
   recoveryPointStart: vi.fn(),
   failedRestoreStart: vi.fn(),
+  startWithQueuedPrompt: vi.fn(),
   persistRecovering: vi.fn(),
   persistRecovered: vi.fn(),
   persistFailed: vi.fn(),
@@ -49,6 +50,7 @@ vi.mock('../../../src/services/instant-transcript-fallback', () => ({
   instantTranscriptFallbackStart: recoveryMocks.transcriptStart,
   instantRecoveryPointStart: recoveryMocks.recoveryPointStart,
   instantFailedRestoreStart: recoveryMocks.failedRestoreStart,
+  instantStartWithQueuedPrompt: recoveryMocks.startWithQueuedPrompt,
 }));
 
 vi.mock('../../../src/services/container-wake-commit', () => ({
@@ -282,6 +284,7 @@ function callProxyHttp(fake: unknown, request: Request): Promise<Response> {
 beforeEach(() => {
   vi.clearAllMocks();
   recoveryMocks.transcriptStart.mockResolvedValue(null);
+  recoveryMocks.startWithQueuedPrompt.mockImplementation(async (_env, _input, start) => start);
   recoveryMocks.recoveryPointStart.mockResolvedValue(null);
   recoveryMocks.loadContext.mockResolvedValue(runtimeContext);
   recoveryMocks.loadLiveAuthority.mockResolvedValue({
@@ -866,6 +869,31 @@ describe('VmAgentContainer snapshot recovery state machine', () => {
     );
     expect(recoveryMocks.commitWake).toHaveBeenCalledTimes(1);
     expect(values.get('lifecycleStatus')).toBe('running');
+  });
+
+  it("sends the person's queued message as the fresh start, checked against this container", async () => {
+    const { fake } = makeRecoveryFake();
+    const fresh = { protocolVersion: 1, initialPrompt: 'Rebuild', deliveryId: 'sleep-fallback-1' };
+    const carried = {
+      ...fresh,
+      initialPrompt: 'Did CI pass?',
+      queuedPrompt: true,
+      deliveryId: 'q-1',
+    };
+    recoveryMocks.transcriptStart.mockResolvedValue(fresh);
+    recoveryMocks.startWithQueuedPrompt.mockResolvedValue(carried);
+    await expect(callEnsureAwake(fake)).resolves.toEqual({ ok: true, status: 'running' });
+    const requests = fake.containerFetch.mock.calls.map(([request]) => request as Request);
+    const started = requests.find((request) => new URL(request.url).pathname.endsWith('/start'));
+    await expect(started!.json()).resolves.toEqual(carried);
+    // It decides from the capabilities this live container advertised, not from a deploy.
+    const [, input, start, capabilities] = recoveryMocks.startWithQueuedPrompt.mock.calls[0]!;
+    expect(input).toMatchObject({
+      chatSessionId: expect.any(String),
+      projectId: expect.any(String),
+    });
+    expect(start).toEqual(fresh);
+    expect(capabilities).toMatchObject({ sessionRuntimeContract: { supported: true } });
   });
 
   it.each(['stopping', 'stopped'])(

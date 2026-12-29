@@ -59,7 +59,7 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	startFingerprint := evictionStartFingerprint(*body)
-	if s.respondToEvictionOwnedStart(w, workspaceID, sessionID, startFingerprint, body.ProtocolVersion, body.DeliveryID, agentStartDeliveryFingerprint(body.ProtocolVersion, body.MessageID, body.InitialPrompt, body.InjectedInstructions, body.AcpInteractions)) {
+	if s.respondToEvictionOwnedStart(w, workspaceID, sessionID, startFingerprint, body.ProtocolVersion, body.DeliveryID, agentStartReceiptFingerprint(body)) {
 		return
 	}
 	if !s.registerAgentStartContext(w, workspaceID, sessionID, runtime.ProjectID, body) {
