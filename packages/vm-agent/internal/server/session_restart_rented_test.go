@@ -37,8 +37,15 @@ type rentedVM struct {
 	mu         sync.Mutex
 	activities []string             // what the chat's agent said it was doing
 	settled    []agentRestartReport // the last word on each return of a chat
+	settledAs  []settledActivity    // what the chat was doing, said with each of them
 	deaf       int                  // answers "try later" to this many of them
 	unknown    int                  // then refuses the agent's token for this many of them
+}
+
+// settledActivity is the activity a settling report travelled with.
+type settledActivity struct {
+	activity        string
+	promptStartedAt *int64
 }
 
 // told returns what SAM was told since the last call.
@@ -57,13 +64,16 @@ func newRentedVM(t *testing.T) *rentedVM {
 	vm.control = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		answer := map[string]any{}
 		var report struct {
-			Activity     string
-			AgentRestart *agentRestartReport
+			Activity        string
+			PromptStartedAt *int64
+			AgentRestart    *agentRestartReport
 		}
 		if strings.HasSuffix(r.URL.Path, "/activity") && json.NewDecoder(r.Body).Decode(&report) == nil {
 			vm.mu.Lock()
 			vm.activities = append(vm.activities, report.Activity)
-			settled := report.Activity == "idle" && report.AgentRestart != nil
+			// As SAM decides (`handleAgentRestartReport`): a report that says the chat is back, or
+			// "idle", settles its return.
+			settled := report.AgentRestart != nil && (report.Activity == "idle" || report.AgentRestart.Restored)
 			refusal := 0
 			switch {
 			case settled && vm.deaf > 0:
@@ -74,6 +84,7 @@ func newRentedVM(t *testing.T) *rentedVM {
 				refusal = http.StatusUnauthorized
 			case settled:
 				vm.settled = append(vm.settled, *report.AgentRestart)
+				vm.settledAs = append(vm.settledAs, settledActivity{report.Activity, report.PromptStartedAt})
 			}
 			vm.mu.Unlock()
 			if refusal != 0 {
@@ -1194,6 +1205,48 @@ func TestEndingLeftoverAgentsRacesNoCopyOfTheWorkspace(t *testing.T) {
 	}
 }
 
+// While SAM cannot be told how a chat came back, the person sends a message and the agent is still on
+// it when the report arrives. The report says so: SAM stores the activity a report carries, and an
+// "idle" would undo the "prompting" of that turn.
+func TestAReportThatArrivesLateSaysTheTurnInProgress(t *testing.T) {
+	delay := sessionResumeDelay
+	sessionResumeDelay = 100 * time.Millisecond
+	defer func() { sessionResumeDelay = delay }()
+	vm := newRentedVM(t)
+	s := vm.startAgent("hang")
+	vm.startChat(s, "session")
+	waitUntil(t, func() bool { return vm.listed(s, "session") == "prompting" }, "the turn")
+	vm.mu.Lock()
+	vm.deaf = 1000
+	vm.mu.Unlock()
+
+	after := vm.startAgent("hang")
+	after.ResumeRememberedSessions()
+	waitUntil(t, func() bool { return vm.listed(after, "session") == "ready" }, "the chat")
+	sent := time.Now().UnixMilli()
+	if code := vm.prompt(after, "session", "next"); code != http.StatusAccepted {
+		t.Fatalf("prompt: %d", code)
+	}
+	waitUntil(t, func() bool { return vm.listed(after, "session") == "prompting" }, "the new turn")
+	vm.mu.Lock()
+	asked := 1000 - vm.deaf
+	vm.deaf = 0
+	vm.mu.Unlock()
+	if asked == 0 {
+		t.Fatal("SAM was not asked while it could not answer")
+	}
+	waitForResumes(t, after)
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
+	if len(vm.settled) != 1 || !vm.settled[0].Restored {
+		t.Fatalf("SAM was told: %+v", vm.settled)
+	}
+	said := vm.settledAs[0]
+	if said.activity != "prompting" || said.promptStartedAt == nil || *said.promptStartedAt < sent {
+		t.Errorf("the report said %q, turn start %v, of a turn started at or after %d", said.activity, said.promptStartedAt, sent)
+	}
+}
+
 // While SAM cannot be told how a chat came back, the person goes on and a turn finishes. The report
 // that finally arrives names no cut-off turn: there is nothing left to continue.
 func TestAReportThatArrivesLateNamesNoFinishedTurn(t *testing.T) {
@@ -1286,8 +1339,9 @@ func TestARepeatedStartKeepsWhatTheRecordSaysOfTheTurns(t *testing.T) {
 
 	after := vm.startAgent("hang")
 	resumeAndWait(t, after)
-	if cut := vm.record(after, "session").CutOffTurns; len(cut) != 1 || cut[0] != first {
-		t.Fatalf("cut-off turns on record: %v", cut)
+	cut := vm.record(after, "session").CutOffTurns
+	if len(cut) != 1 || cut[0] < first {
+		t.Fatalf("cut-off turns on record: %v (the turn began at %d)", cut, first)
 	}
 	if code := vm.prompt(after, "session", "second"); code != http.StatusAccepted {
 		t.Fatalf("prompt: %d", code)
@@ -1300,8 +1354,8 @@ func TestARepeatedStartKeepsWhatTheRecordSaysOfTheTurns(t *testing.T) {
 	if record.Profile.Model != "repeated" {
 		t.Fatalf("the repeated start was not taken: %+v", record.Profile)
 	}
-	if len(record.CutOffTurns) != 1 || record.CutOffTurns[0] != first || record.TurnStartedAt != second {
-		t.Errorf("after the repeated start: cut off %v, working since %d (want %d, %d)", record.CutOffTurns, record.TurnStartedAt, first, second)
+	if len(record.CutOffTurns) != 1 || record.CutOffTurns[0] != cut[0] || record.TurnStartedAt != second {
+		t.Errorf("after the repeated start: cut off %v, working since %d (want %d, %d)", record.CutOffTurns, record.TurnStartedAt, cut[0], second)
 	}
 }
 

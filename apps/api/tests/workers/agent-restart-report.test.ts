@@ -85,7 +85,11 @@ async function seedChat(taskStatus: string | null) {
   return {
     ...chat,
     chatSessionId,
-    async report(activity: string, agentRestart: Partial<AgentRestartReport>) {
+    async report(
+      activity: string,
+      agentRestart: Partial<AgentRestartReport>,
+      extra: { promptStartedAt?: number } = {}
+    ) {
       const response = await app.request(
         `/api/projects/${chat.projectId}/acp-sessions/${chat.agentSessionId}/activity`,
         {
@@ -93,6 +97,7 @@ async function seedChat(taskStatus: string | null) {
           headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({
             activity,
+            ...extra,
             nodeId: chat.nodeId,
             agentType: 'claude-code',
             agentRestart: {
@@ -129,9 +134,12 @@ async function seedChat(taskStatus: string | null) {
 }
 
 describe('reports after a restart of the VM agent', () => {
-  it.each(['tryFailed', 'back'] as const)('reads all of what the agent sends: %s', (name) => {
-    expect(v.parse(AcpSessionActivityReportSchema, contract[name])).toEqual(contract[name]);
-  });
+  it.each(['tryFailed', 'back', 'backDuringTurn'] as const)(
+    'reads all of what the agent sends: %s',
+    (name) => {
+      expect(v.parse(AcpSessionActivityReportSchema, contract[name])).toEqual(contract[name]);
+    }
+  );
 
   beforeEach(() => resetAcpActivityAdmissionForTests());
 
@@ -193,6 +201,27 @@ describe('reports after a restart of the VM agent', () => {
     });
     await chat.report('idle', { attempt: 1, startedAt: 1_234 });
     expect(await chat.state()).toMatchObject({ activity: 'idle', agentRestartStartedAt: null });
+  });
+
+  // The chat is back and its agent already took a message while the report was repeated: the
+  // report settles the return and leaves the chat working on that message.
+  it('settles a return reported while the chat is working, and keeps it working', async () => {
+    const chat = await seedChat('in_progress');
+    await chat.report('recovering', { attempt: 0, elapsedMs: 0, startedAt: 1_234 });
+    const cutOffTurn = Date.now() - MINUTE;
+    const promptStartedAt = Date.now() - 1_000;
+    await chat.report(
+      'prompting',
+      { restored: true, startedAt: 1_234, cutOffTurn, cutOffTurns: [cutOffTurn] },
+      { promptStartedAt }
+    );
+    expect(await chat.state()).toMatchObject({
+      activity: 'prompting',
+      agentRestartStartedAt: null,
+    });
+    const events = await chat.events();
+    expect(events.at(-1)).toMatchObject({ outcome: 'continued', restored: true });
+    expect(await chat.messages()).toHaveLength(1);
   });
 
   it('keeps every try and its reason', async () => {
@@ -274,6 +303,25 @@ describe('reports after a restart of the VM agent', () => {
       const longAgo = await seedChat('in_progress');
       await longAgo.report('idle', { cutOffTurn: now, cutOffTurns: [now - 45 * MINUTE, now] });
       expect((await longAgo.events()).at(-1)?.outcome).toBe('continued');
+    });
+
+    // The agent sends when each cut-off happened, and names the turn by when it began. A turn that
+    // began long before the window and was cut off twice within it counts twice, not once.
+    it('counts when restarts cut work off, not when the turns began', async () => {
+      await set(LIMIT, '1');
+      await set(WINDOW, '30');
+      const now = Date.now();
+      const longTurn = now - 90 * MINUTE;
+
+      const twice = await seedChat('in_progress');
+      await twice.report('idle', { cutOffTurn: longTurn, cutOffTurns: [now - MINUTE, now] });
+      expect((await twice.events()).at(-1)?.outcome).toBe('not_continued');
+      expect((await twice.messages()).at(-1)?.content).toContain('2 times within 30 minutes');
+
+      // Control: one cut-off of that long turn is continued, and is counted once, not twice.
+      const once = await seedChat('in_progress');
+      await once.report('idle', { cutOffTurn: longTurn, cutOffTurns: [now] });
+      expect((await once.events()).at(-1)?.outcome).toBe('continued');
     });
 
     it('never continues by itself when the limit is 0, and says so', async () => {

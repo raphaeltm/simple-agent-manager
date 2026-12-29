@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/workspace/vm-agent/internal/acp"
 	"github.com/workspace/vm-agent/internal/diagredact"
 )
 
@@ -25,9 +26,10 @@ const maxRestartReportDelay = time.Minute
 var restartReportTries = 10
 
 // agentRestartReport tells SAM how a chat is coming back after a restart of this agent. It travels
-// with the chat's activity: "recovering" while tries are left, "idle" when the chat is back and also
-// when it was given up. SAM ends a chat whose agent reports an error, and this one still has its
-// files: the next message starts its agent again. An older SAM reads the activity and ignores the rest.
+// with the chat's activity: "recovering" while tries are left; when the chat is back, what its agent
+// is doing at that moment; "idle" when it was given up. SAM settles the return on a report that says
+// Restored, or on "idle". SAM ends a chat whose agent reports an error, and a given-up chat still has
+// its files: the next message starts its agent again.
 type agentRestartReport struct {
 	// StartedAt (Unix ms) names this return of the chat, so that a repeated report is one event.
 	StartedAt int64 `json:"startedAt"`
@@ -38,24 +40,33 @@ type agentRestartReport struct {
 	Error     string `json:"error,omitempty"`
 	// CutOffTurn is when the turn started (Unix ms) that the restart cut off. SAM continues it, once.
 	CutOffTurn int64 `json:"cutOffTurn,omitempty"`
-	// CutOffTurns are all of them since the agent last finished a turn, this one included.
+	// CutOffTurns are when (Unix ms) restarts cut off a turn since the agent last finished one, this
+	// cut-off included. SAM counts those within its window.
 	CutOffTurns []int64 `json:"cutOffTurns,omitempty"`
 }
 
 // restartReportBody is pinned for both sides by
 // packages/shared/tests/fixtures/agent-restart-report-contract.json.
 type restartReportBody struct {
-	Activity     string             `json:"activity"`
-	NodeID       string             `json:"nodeId"`
-	AgentType    string             `json:"agentType"`
-	AgentRestart agentRestartReport `json:"agentRestart"`
+	Activity        string             `json:"activity"`
+	PromptStartedAt *int64             `json:"promptStartedAt,omitempty"`
+	NodeID          string             `json:"nodeId"`
+	AgentType       string             `json:"agentType"`
+	AgentRestart    agentRestartReport `json:"agentRestart"`
 }
 
-func (s *Server) sendRestartReport(m rememberedSession, activity string, report agentRestartReport) (int, error) {
+// restartActivity is the activity a restart report travels with, and when the turn in progress
+// began if it is "prompting".
+type restartActivity struct {
+	activity        string
+	promptStartedAt *int64
+}
+
+func (s *Server) sendRestartReport(m rememberedSession, activity restartActivity, report agentRestartReport) (int, error) {
 	if m.ProjectID == "" || s.acpConfig.ControlPlaneURL == "" {
 		return http.StatusNoContent, nil // nobody to tell
 	}
-	payload, err := json.Marshal(restartReportBody{Activity: activity, NodeID: s.acpConfig.NodeID, AgentType: m.AgentType, AgentRestart: report})
+	payload, err := json.Marshal(restartReportBody{Activity: activity.activity, PromptStartedAt: activity.promptStartedAt, NodeID: s.acpConfig.NodeID, AgentType: m.AgentType, AgentRestart: report})
 	if err != nil {
 		return 0, err
 	}
@@ -86,7 +97,7 @@ func (s *Server) noteRestart(m rememberedSession, report agentRestartReport) {
 	if !s.fullRestartRecovery() {
 		return
 	}
-	if status, err := s.sendRestartReport(m, "recovering", report); err != nil || status >= 300 {
+	if status, err := s.sendRestartReport(m, restartActivity{activity: "recovering"}, report); err != nil || status >= 300 {
 		slog.Warn("SAM not told about a chat after a restart", "sessionId", m.SessionID, "attempt", report.Attempt, "status", status, "error", err)
 	}
 }
@@ -95,13 +106,17 @@ func (s *Server) noteRestart(m rememberedSession, report agentRestartReport) {
 // a chat that was given up says why, only if it arrives. A refusal is an answer too, SAM no longer has
 // this chat then. A 401 is not: the workspace's token may be renewed after the restart. A report that
 // never arrives leaves the cut-off turn recorded, and the next restart reports it.
-func (s *Server) confirmRestart(name string, m rememberedSession, report agentRestartReport) {
+//
+// host is the chat's agent when it is back, else nil. It takes messages while the report is
+// repeated, so each send says what it is doing then: SAM stores the activity a report carries, and a
+// repeated "idle" would undo the "prompting" of a message the agent took meanwhile.
+func (s *Server) confirmRestart(name string, m rememberedSession, report agentRestartReport, host *acp.SessionHost) {
 	if !s.fullRestartRecovery() {
 		return
 	}
 	delay := sessionResumeDelay
 	for try := 1; ; try, delay = try+1, min(2*delay, maxRestartReportDelay) {
-		status, err := s.sendRestartReport(m, "idle", report)
+		status, err := s.sendRestartReport(m, restartReportActivity(host), report)
 		retry := err != nil || status >= 500 || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status == http.StatusUnauthorized
 		if !retry {
 			if status >= 300 {
@@ -135,6 +150,19 @@ func (s *Server) confirmRestart(name string, m rememberedSession, report agentRe
 			report.CutOffTurn, report.CutOffTurns = 0, nil // a turn finished or the chat stopped since: nothing to continue
 		}
 	}
+}
+
+// restartReportActivity is what a settling report says the chat's agent is doing. Only a turn in
+// progress is passed on, with when it began, as the host's own reports do: an agent that fails
+// reports that itself, and a settling report must not end a chat that can still be started.
+func restartReportActivity(host *acp.SessionHost) restartActivity {
+	if host != nil {
+		if startedAt, ok := host.ActivePromptStartedAt(); ok {
+			epoch := startedAt.UnixMilli()
+			return restartActivity{activity: "prompting", promptStartedAt: &epoch}
+		}
+	}
+	return restartActivity{activity: "idle"}
 }
 
 func restartErrorText(err error) string {

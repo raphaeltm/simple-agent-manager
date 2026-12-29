@@ -458,7 +458,7 @@ On a person's own machine the workspace's agent runs as the same user as the cod
 file is not out of the coding agent's reach there. Each file holds ids (workspace, chat, project,
 task), the chat's settings (agent type, model, permission mode, effort, interaction deadlines, the
 worktree if not the main checkout), its last requested status, the coding agent's conversation id,
-and, on a rented VM, when the current turn began and the last 21 turns a restart cut off (one more than the highest
+and, on a rented VM, when the current turn began and when restarts cut off the last 21 turns (one more than the highest
 continuation limit, so a limit of 20 can still stop a chat; `maxCutOffTurns`). It holds no credential: the agent fetches the chat's keys from SAM
 when it starts the coding agent, as it does for any start. A chat whose model endpoint address
 carries a user name, password or query is not kept at all, on a rented VM or an own machine, and
@@ -500,7 +500,11 @@ event `agent_session.resumed_after_restart` or `agent_session.resume_failed`.
 shape is pinned for both sides by `packages/shared/tests/fixtures/agent-restart-report-contract.json`.
 While attempts remain the activity is `recovering`, and the chat shows **Agent restarting.
 Messages will wait.** The final report is `idle`, whether the chat came back or was given up,
-because SAM ends a chat whose agent reports an error, and this one can still be started. The agent
+because SAM ends a chat whose agent reports an error, and this one can still be started. A chat
+that is back can take messages while that report is repeated, so each repeat says what its agent
+is doing at that moment: `prompting`, with the turn's start, while it works on one
+(`restartReportActivity`). SAM settles the return on a report that says `restored`, or on `idle`
+(`handleAgentRestartReport`), so a late report never marks a working chat idle. The agent
 repeats the final report, 10 times over about 7 minutes (`restartReportTries`); if SAM never accepts
 it, the node event `agent_session.restart_unreported` records that, and a cut-off turn stays to be
 reported after the next restart, unless a later turn finishes first. A repeat sent after a turn
@@ -513,7 +517,8 @@ message through the same durable delivery as after an eviction (`queueRestoredSe
 a line in the chat saying the agent restarted. The message that was being answered is never sent
 again. SAM stops continuing by itself after `chat.restartContinuationLimit` cut-off turns (3) within
 `chat.restartContinuationWindowMinutes` (60), and says so in the chat: the work itself may be what
-brings the agent down. The count starts over only when a turn finishes normally. A chat that has no
+brings the agent down. The window counts when each restart cut the work off, not when the turn began,
+so a long turn cut off twice in a minute counts twice (`rememberCutOff`, `continueCutOffTurn`). The count starts over only when a turn finishes normally. A chat that has no
 running task gets a line in the chat instead of a continuation.
 
 **Messages sent meanwhile.** A message that finds no agent gets `404`, and SAM sends it again, at

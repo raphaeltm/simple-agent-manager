@@ -39,8 +39,10 @@ type rememberedSession struct {
 	// TurnStartedAt is set (Unix ms) while the coding agent works on a message, so that a restart
 	// knows it cut the work off, and which work.
 	TurnStartedAt int64 `json:",omitempty"`
-	// CutOffTurns are the turns a restart cut off since the agent last finished one. SAM stops
-	// continuing by itself when they pile up: the work itself may be what brings the agent down.
+	// CutOffTurns says when (Unix ms) a restart cut off a turn, once for each turn cut off since the
+	// agent last finished one. SAM stops continuing by itself when they pile up within its window:
+	// the work itself may be what brings the agent down. They are the times of the cut-offs, not of
+	// the turns' starts, because a turn that began long ago and is cut off now counts as now.
 	CutOffTurns []int64 `json:",omitempty"`
 	// UnreportedCutOff is the last of them until SAM has confirmed that it knows.
 	UnreportedCutOff int64 `json:",omitempty"`
@@ -219,7 +221,9 @@ func (s *Server) rememberCutOff(remembered *rememberedSession) bool {
 		return false
 	}
 	remembered.UnreportedCutOff = remembered.TurnStartedAt
-	remembered.CutOffTurns = append(remembered.CutOffTurns, remembered.TurnStartedAt)
+	// This runs when the new agent starts, so the time is when the restart was noticed, a little
+	// after the old agent ended. That only ever counts a cut-off as more recent than it was.
+	remembered.CutOffTurns = append(remembered.CutOffTurns, time.Now().UnixMilli())
 	if extra := len(remembered.CutOffTurns) - maxCutOffTurns; extra > 0 {
 		remembered.CutOffTurns = remembered.CutOffTurns[extra:]
 	}

@@ -248,7 +248,7 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession, cutO
 		// Host setup restarts Docker, which cuts every agent off. Without it nothing can be opened.
 		s.recordResume(remembered, 0, 0, err)
 		release()
-		s.confirmRestart(name, remembered, report(0, err))
+		s.confirmRestart(name, remembered, report(0, err), nil)
 		return
 	}
 	for attempt := 1; attempt <= sessionResumeAttempts; attempt++ {
@@ -274,7 +274,7 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession, cutO
 			restored := report(attempt, nil)
 			restored.Restored, restored.CutOffTurn, restored.CutOffTurns = true, remembered.UnreportedCutOff, remembered.CutOffTurns
 			release()
-			s.confirmRestart(name, remembered, restored)
+			s.confirmRestart(name, remembered, restored, host)
 			host.ReportCurrentActivity() // SAM sends messages from here on
 			return
 		}
@@ -298,7 +298,7 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession, cutO
 		restored := report(sessionResumeAttempts, nil)
 		restored.Restored, restored.CutOffTurn, restored.CutOffTurns = true, remembered.UnreportedCutOff, remembered.CutOffTurns
 		release()
-		s.confirmRestart(name, remembered, restored)
+		s.confirmRestart(name, remembered, restored, host)
 		if host != nil {
 			host.ReportCurrentActivity()
 		}
@@ -306,7 +306,7 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession, cutO
 	}
 	s.endRetryingFailedStart(remembered)
 	release()
-	s.confirmRestart(name, remembered, report(sessionResumeAttempts, err))
+	s.confirmRestart(name, remembered, report(sessionResumeAttempts, err), nil)
 }
 
 // endRetryingFailedStart unmarks the chat's host when its return stops: a failed start from then on

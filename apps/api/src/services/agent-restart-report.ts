@@ -38,7 +38,10 @@ export interface AgentRestartReport {
   error?: string;
   /** When the turn began that the restart cut off, until SAM has acknowledged it. */
   cutOffTurn?: number;
-  /** All turns that restarts cut off since the chat last finished one. */
+  /**
+   * When (Unix ms) restarts cut off a turn since the chat last finished one, this cut-off included:
+   * the times of the cut-offs, not of the turns' starts.
+   */
   cutOffTurns?: number[];
 }
 
@@ -48,7 +51,11 @@ export interface AgentRestartReportInput {
   chatSessionId: string;
   workspaceId: string | null;
   nodeId: string;
-  /** `idle` settles the return: the chat is back, or was given up. */
+  /**
+   * The chat's activity the report travels with. A report that says `restored`, or `idle`, settles
+   * the return: the chat is back, or was given up. A chat that is back may already be working on a
+   * message it took while the agent repeated the report, so its report can say `prompting`.
+   */
   activity: string;
   report: AgentRestartReport;
 }
@@ -140,10 +147,10 @@ async function continueCutOffTurn(
   // normally, which starts the count again. The cap stops an honest agent from continuing work that
   // keeps killing it; it is no defence against a caller that lies. Such a caller holds the
   // workspace's callback token and can already make the chat's agent work as often as it likes.
-  // This turn always counts, however long ago it began.
-  const earlier = new Set((input.report.cutOffTurns ?? []).filter((t) => t > since));
-  earlier.delete(cutOffTurn);
-  const count = earlier.size + 1;
+  // The agent sends when each cut-off happened (`rememberCutOff` in `packages/vm-agent`), so the
+  // window counts restarts, not turn starts: a turn that began long ago and was cut off just now
+  // counts as now. This cut-off always counts, even if the report took long to arrive.
+  const count = Math.max(1, (input.report.cutOffTurns ?? []).filter((t) => t > since).length);
   if (count > limit) {
     await tell(
       input,
@@ -184,7 +191,8 @@ export async function handleAgentRestartReport(
     ? { ...input.report, error: redactSecretPatterns(redactUrlQueryStrings(input.report.error)) }
     : input.report;
   let outcome: Outcome = 'returning';
-  if (input.activity === 'idle') {
+  // Reports sent while tries are left say `recovering` and never `restored`.
+  if (input.activity === 'idle' || report.restored) {
     if (!report.restored) {
       outcome = 'given_up';
       await tellGivenUp(env, input, report);

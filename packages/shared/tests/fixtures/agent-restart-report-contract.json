@@ -24,5 +24,19 @@
       "cutOffTurn": 1797999990000,
       "cutOffTurns": [1797999000000, 1797999990000]
     }
+  },
+  "backDuringTurn": {
+    "activity": "prompting",
+    "promptStartedAt": 1798000050000,
+    "nodeId": "node-1",
+    "agentType": "claude-code",
+    "agentRestart": {
+      "startedAt": 1798000000000,
+      "attempt": 1,
+      "elapsedMs": 4000,
+      "restored": true,
+      "cutOffTurn": 1797999990000,
+      "cutOffTurns": [1797999990000]
+    }
   }
 }
