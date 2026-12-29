@@ -1,7 +1,7 @@
 /**
  * Credential sync belongs to one generation of a workspace's runtime. A recovery keeps the workspace
- * and node ids and rotates `callback_generation`, so the generation is the only thing that tells the
- * two runtimes apart once every status reads `running` again.
+ * and node ids and rotates `callback_generation`, so once every status reads `running` again the
+ * generation is the only difference this route compares.
  *
  * Real: the route, signed RS256 callback tokens, the recovery writes, encryption and SQLite.
  */
