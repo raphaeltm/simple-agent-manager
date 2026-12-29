@@ -26,8 +26,9 @@ Finished, but not in a release when this was written.
   [Faster Xcode builds](/docs/guides/own-machines/#faster-xcode-builds),
   [Update your tools](/docs/guides/own-machines/#update-your-tools)
 - **A sleeping chat can save 1 GiB** (was 256 MiB). Claude Code's and Codex's current conversation is
-  saved before the agent's other files, so a chat with a lot of agent state is less likely to lose it. A
-  conversation that does not fit beside the repository is still left out.
+  saved before the agent's other files, so a chat with a lot of agent state is less likely to lose it. If
+  the conversation does not fit beside the repository, you still have all messages in the chat, but a fresh
+  agent takes over after the wake.
   → [What gets restored](/docs/guides/instant-sessions/#what-gets-restored)
 - **Later chats on a rented machine start sooner.** SAM installs the coding agent once per machine and
   copies it into the workspaces that follow, instead of downloading it each time.
@@ -58,8 +59,8 @@ The release each change arrived in is named in brackets.
 
 - Do you run the installation? **Before** you update, check
   [one token permission](#for-self-hosters--admins-1).
-- Did you add a Mac on v2026.12.27? Restart it once, after the Mac itself has updated to
-  `v2026.12.28` or later.
+- Did you add a Mac on v2026.12.27? Once your installation runs `v2026.12.28` or later, leave the Mac
+  online for ten minutes so that it can update itself. Then restart it once.
 - Does a profile use GPT-5.6 Sol, GPT-5.6 Terra or SubQ Savant 1.4 Free? See [Model changes](#model-changes).
 - Did you use the terminal in a workspace? It is gone: ask the agent to run commands in the chat.
 

@@ -132,8 +132,9 @@ Because of the shared ports, a chat on a Mac can also reach the servers of other
 
 Chats get the full speed of the Mac's processor and disk, so while a chat builds an app, your own programs can
 become slower. With older versions of SAM, a chat's build fell far behind when anything else was busy on the Mac,
-such as a simulator. If you added your Mac with a version before `v2026.12.28`, restart the Mac once after it
-has updated to `v2026.12.28` or later.
+such as a simulator. If you added your Mac with a version before `v2026.12.28`, restart it once. Do that after
+your installation has updated to `v2026.12.28` or later and the Mac has been online for ten minutes since, so
+that it could update itself.
 
 A simulator that starts for the first time keeps the processor busy for a minute or more, and a build at that
 time takes about twice as long. SAM tells the agents on a Mac to build first and start the simulator after that.
