@@ -322,9 +322,22 @@ class ContainerVmAgent {
     if (!this.lostReadyCalls.has(call)) await this.reportReady(call);
   }
 
+  /** Signals that reached the platform while it was destroying the container. */
+  signalsDuringDestroy = 0;
+  private beingDestroyed = false;
+
   /** SIGTERM: only a process that still runs can act on it. */
   terminate(): void {
+    if (this.beingDestroyed) this.signalsDuringDestroy += 1;
     if (!this.hung) this.stop();
+  }
+
+  /** SIGKILL. The platform still reports the container as running until it is gone. */
+  async destroy(): Promise<void> {
+    this.beingDestroyed = true;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    this.beingDestroyed = false;
+    this.stop();
   }
 
   stop(): void {
@@ -549,8 +562,6 @@ describe('Instant session wake after idle sleep', () => {
     );
     // The container runtime the Durable Object drives.
     Object.assign(instance, {
-      stop: async () => vmAgent.terminate(),
-      destroy: async () => vmAgent.stop(),
       getState: async () => ({ status: vmAgent.running ? 'running' : 'stopped' }),
       containerFetch: (request: Request) => vmAgent.fetch(request),
     });
@@ -961,6 +972,8 @@ describe('Instant session wake after idle sleep', () => {
         vmAgent.start();
       }
     );
+    vi.spyOn(Container.prototype, 'stop').mockImplementation(async () => vmAgent.terminate());
+    vi.spyOn(Container.prototype, 'destroy').mockImplementation(async () => vmAgent.destroy());
     container = newContainer();
     Object.assign(env, {
       VM_AGENT_CONTAINER: { idFromName: (name: string) => name, get: () => container },
@@ -2348,6 +2361,7 @@ describe('Instant session wake after idle sleep', () => {
         expect(await wake).toMatchObject({ ok: false, status: 'stopped' });
         expect(vmAgent.running).toBe(false);
         expect(vmAgent.starts).toBe(0);
+        expect(vmAgent.signalsDuringDestroy).toBe(0);
         expect(runtimeRows()).toMatchObject(ARCHIVED_RUNTIME);
       });
     });

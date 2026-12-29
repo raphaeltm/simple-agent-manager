@@ -170,6 +170,8 @@ export class VmAgentContainer extends Container<Env> {
   private guardedSdkStart = false;
   /** Set while a wake starts its container. An explicit stop or delete ends that start. */
   private wakeStart: AbortController | null = null;
+  /** Set while the container of a chat that ended is destroyed. */
+  private destroying = false;
 
   constructor(ctx: DurableObjectState<Record<string, never>>, env: Env) {
     super(ctx, env);
@@ -526,7 +528,21 @@ export class VmAgentContainer extends Container<Env> {
       await this.ctx.storage.delete(SOURCE_TASK_WAKE_GUARD_KEY);
       await this.ctx.storage.delete(SAM_TOOLS_AUTH_KEY);
     });
-    await this.destroy();
+    this.destroying = true;
+    try {
+      await this.destroy();
+    } finally {
+      this.destroying = false;
+    }
+  }
+
+  /**
+   * A start or restore that a delete ended also stops its container. That signal must not cross
+   * `destroy()`: on staging, Cloudflare then kept a new, empty machine assigned to this object.
+   */
+  override async stop(...args: Parameters<Container['stop']>): Promise<void> {
+    if (this.destroying) return;
+    await super.stop(...args);
   }
 
   async markActiveWorkStarted(input: {

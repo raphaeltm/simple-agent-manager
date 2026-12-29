@@ -78,3 +78,18 @@ once, so no test had a start that waits for a container that does not answer.
 
 **Prevention.** While the stand-in container hangs, it now ignores the normal end signal, and a start
 waits for it like the library. One test runs the library itself.
+
+## Found on staging2 (2026-12-29): the slot stayed taken after the delete
+
+On `44f5aad66` a delete ended the start and destroyed the container within 6 s, but Cloudflare then
+kept a new, empty machine assigned to the deleted chat's object (container status "stopped"). It
+counted: with two live chats beside it, a third start was refused three times for the limit of 3.
+
+Cause in our code: the ended start cleans up after itself (`degradeRecovery` → `this.stop()`), so its
+signal crossed `destroyForUser`'s `destroy()`. A stop with no start in progress has no such second
+caller, and left nothing behind. `VmAgentContainer.stop()` now does nothing while the container is
+being destroyed. The three "ends a restart in progress" tests fail without that guard.
+
+- [x] No signal crosses `destroy()` (`instant-idle-sleep-wake.test.ts`, `signalsDuringDestroy`)
+- [x] The staging proof samples which objects hold a container for minutes after the delete, not only
+      the first "0 in use" (results in the PR)
