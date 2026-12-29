@@ -270,6 +270,7 @@ agentSessionRoutes.post(
           nodeId: node.id,
           workspaceId: workspace.id,
           userId,
+          containerHoldsAuth: () => getVmAgentContainer(c.env, node.id).holdsSamToolsAuth(),
         }));
       if (mcpToken && samToolsInternalAddress) {
         await getVmAgentContainer(c.env, node.id).recordSamToolsAuth(sessionId, mcpToken);

@@ -438,7 +438,7 @@ export const FEATURE_SETTINGS: AdminSettingDefinition[] = [
     // tasks/backlog/2026-12-28-remove-instant-sam-tools-local-address-switch.md.
     true,
     'Chat',
-    'Route an Instant (Cloudflare container) chat’s SAM tools through a token-less local address so the coding agent never holds the SAM tools token. Turn off to fall back to the direct token-bearing path.',
+    'Route an Instant (Cloudflare container) chat’s SAM tools through a token-less local address so the coding agent never holds the SAM tools token. Turn off to fall back to the direct token-bearing path. A chat changes over at its next start or wake.',
     {}
   ),
 ];

@@ -5,8 +5,9 @@ import { approvedCommandCallbackRoutes } from './routes/workspaces/approved-comm
 
 export { McpRateCounter } from './durable-objects/mcp-rate-counter';
 export { WorkspaceBootLog } from './durable-objects/workspace-boot-log';
-// SDK 0.3.7 requires this helper when reconstructing a running Container.
-// Builders register no outbound interceptors, so their network traffic stays direct.
+// SDK 0.3.7 requires this helper when reconstructing a running Container, and it runs
+// VmAgentContainer's outbound handler for the SAM tools internal address. Builders register no
+// outbound interceptors, so their network traffic stays direct.
 export { ContainerProxy } from '@cloudflare/containers';
 import { adminAgentEmailRoutes } from './routes/admin-agent-email';
 import { cliOperationReceiptRoutes } from './routes/cli-operation-receipts';
@@ -34,11 +35,9 @@ export { ProjectData } from './project-data-wiring';
 // Inert tombstones: wrangler migrations v7-v9 created these classes for the retired
 // anonymous-trial product, so they must stay exported (see durable-objects/retired-trial.ts).
 export { TrialCounter, TrialEventBus, TrialOrchestrator } from './durable-objects/retired-trial';
-export { VmAgentContainer } from './durable-objects/vm-agent-container';
-// Side effect: registers the Instant SAM tools outbound-HTTP interception handler on
-// VmAgentContainer at module load, before the first container is constructed, so the
-// container intercepts sam-tools.internal from boot. See the module header.
-import './durable-objects/vm-agent-container-sam-tools';
+// From the module that registers the SAM tools outbound handler on the class, not from
+// vm-agent-container: without the handler no Instant chat has SAM tools.
+export { VmAgentContainer } from './durable-objects/vm-agent-container-sam-tools';
 export type { Env } from './env';
 export { Sandbox as SandboxDO } from '@cloudflare/sandbox';
 

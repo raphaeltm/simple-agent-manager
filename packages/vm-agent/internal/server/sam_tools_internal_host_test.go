@@ -1,8 +1,11 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -29,6 +32,9 @@ func TestNormalizeMcpServers_AcceptsOnlyTheExactInternalHost(t *testing.T) {
 		"http://user@sam-tools.internal/s/agent-session-1/mcp",
 		"http://sam-tools.internal/mcp",
 		"http://localhost/mcp", // loopback still needs an explicit port
+		// The host after the @ is where the call would go.
+		"http://localhost:x@evil.example/mcp",
+		"http://127.0.0.1:41234@evil.example:80/mcp",
 	} {
 		if _, err := normalizeMcpServers([]acp.McpServerEntry{{URL: url, Token: "t"}}); err == nil {
 			t.Errorf("%q accepted", url)
@@ -36,9 +42,32 @@ func TestNormalizeMcpServers_AcceptsOnlyTheExactInternalHost(t *testing.T) {
 	}
 	// Loopback with a port and https keep working.
 	if _, err := normalizeMcpServers([]acp.McpServerEntry{
-		{URL: "http://127.0.0.1:41234/mcp"}, {URL: "https://api.example.com/mcp"},
+		{URL: "http://127.0.0.1:41234/mcp"}, {URL: "http://localhost:41234/mcp"}, {URL: "https://api.example.com/mcp"},
 	}); err != nil {
 		t.Fatalf("existing addresses refused: %v", err)
+	}
+}
+
+// The Worker's half of this contract is tests/unit/services/sam-tools-internal-address.test.ts.
+func TestSamToolsInternalAddressMatchesTheSharedContract(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "sam-tools-internal-address-v1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var contract struct{ Host, EntryURL, StandInToken, Capability string }
+	if err := json.Unmarshal(raw, &contract); err != nil {
+		t.Fatal(err)
+	}
+	if acp.SamToolsInternalHost != contract.Host {
+		t.Errorf("host = %q, want %q", acp.SamToolsInternalHost, contract.Host)
+	}
+	entry := acp.McpServerEntry{URL: contract.EntryURL, Token: contract.StandInToken, Name: acp.SamMcpServerName}
+	if !acp.SamMcpEntryIsInternalHost(entry) {
+		t.Error("the entry the Worker delivers is not recognized")
+	}
+	s, _ := newMcpTestServer(t)
+	if s.agentCapabilities()[contract.Capability] != true {
+		t.Errorf("capability %q is not advertised", contract.Capability)
 	}
 }
 

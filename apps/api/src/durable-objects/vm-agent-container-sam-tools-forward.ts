@@ -19,6 +19,7 @@
  * This module is pure (no import of the Durable Object class) so the Durable Object can import
  * it without a cycle and it can be unit-tested with a fake storage and fetch.
  */
+import { log } from '../lib/logger';
 import { parseSamToolsInternalRequest } from '../services/sam-tools-internal-address';
 
 /** Durable Object storage key holding the auth of every session the current container runs. */
@@ -100,11 +101,25 @@ export async function resetSamToolsAuth(
 }
 
 /**
+ * Whether SAM already holds a token for a session of the running container outside it. Launch and
+ * destroy clear the record, so anything recorded belongs to a container whose agent took the
+ * internal address.
+ */
+export async function hasSamToolsAuth(storage: SamToolsAuthStorage): Promise<boolean> {
+  return ((await storage.get<SamToolsAuthEntry[]>(SAM_TOOLS_AUTH_KEY)) ?? []).length > 0;
+}
+
+/**
  * Why an intercepted call was forwarded or refused. Each refusal names one condition so the
  * Durable Object's log can be aggregated by cause (rule 74).
  */
 export type SamToolsOutboundOutcome =
-  'forwarded' | 'malformed_address' | 'no_auth_recorded' | 'foreign_session' | 'no_loopback';
+  | 'forwarded'
+  | 'malformed_address'
+  | 'no_auth_recorded'
+  | 'foreign_session'
+  | 'no_loopback'
+  | 'forward_failed';
 
 export interface SamToolsOutboundResult {
   response: Response;
@@ -119,8 +134,9 @@ export interface SamToolsOutboundResult {
  * recorded, or the address names a session this container does not own — never a pass-through,
  * so the agent fails closed rather than ever reaching a server with no token.
  *
- * The request body (a small JSON-RPC envelope) is buffered; the response (which may be large
- * or long-held) streams straight back through `fetch`.
+ * Both bodies stream through, so neither a large call nor a large or long-held answer is held in
+ * the Durable Object's memory. A forward that throws answers 502 and is never repeated here: the
+ * API may already have acted on it.
  */
 export async function handleSamToolsOutboundForContainer(
   request: Request,
@@ -164,12 +180,12 @@ export async function handleSamToolsOutboundForContainer(
 
   const method = request.method.toUpperCase();
   const hasBody = method !== 'GET' && method !== 'HEAD';
-  const body = hasBody ? await request.arrayBuffer() : undefined;
 
   const upstream = new Request(upstreamUrl, {
     method: request.method,
     headers,
-    body,
+    // Node's fetch, which runs the unit tests, requires `duplex` with a streamed body.
+    ...(hasBody && request.body ? { body: request.body, duplex: 'half' } : {}),
     redirect: 'manual',
   });
   const forwarded = (response: Response): SamToolsOutboundResult => ({
@@ -177,7 +193,20 @@ export async function handleSamToolsOutboundForContainer(
     outcome: 'forwarded',
     requestedSessionId: parsed.agentSessionId,
   });
-  const response = await loopback(upstream);
+  let response: Response;
+  try {
+    response = await loopback(upstream);
+  } catch (error) {
+    log.error('sam_tools.outbound_forward_failed', {
+      requestedSessionId: parsed.agentSessionId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return {
+      response: new Response('SAM tools are unavailable', { status: 502 }),
+      outcome: 'forward_failed',
+      requestedSessionId: parsed.agentSessionId,
+    };
+  }
   // Never hand a cookie the API might set back into the container.
   if (!response.headers.has('set-cookie')) {
     return forwarded(response);

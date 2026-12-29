@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 
 	"github.com/workspace/vm-agent/internal/acp"
@@ -24,11 +25,10 @@ func normalizeMcpServers(entries []acp.McpServerEntry) ([]acp.McpServerEntry, er
 		// stores it in tasks.error_message / agent_sessions.error_message — plaintext columns
 		// that any project member with task:read (including viewers) can read. So the message
 		// must name the index only, never the value.
-		isLocalhost := strings.HasPrefix(u, "http://localhost:") || strings.HasPrefix(u, "http://127.0.0.1:")
 		// The one non-loopback plain-http host allowed is an Instant chat's internal SAM tools
 		// address, an exact host on this agent's samToolsLocalAddress capability
 		// (acp.IsSamToolsInternalURL). Every other http host is still refused.
-		if !strings.HasPrefix(u, "https://") && !isLocalhost && !acp.IsSamToolsInternalURL(u) {
+		if !strings.HasPrefix(u, "https://") && !isPlainLoopbackURL(u) && !acp.IsSamToolsInternalURL(u) {
 			return nil, fmt.Errorf("mcpServers[%d].url must use HTTPS (or http:// on localhost/127.0.0.1 with an explicit port)", i)
 		}
 		// Header values reach TOML files and HTTP requests, so a malformed header fails
@@ -46,6 +46,18 @@ func normalizeMcpServers(entries []acp.McpServerEntry) ([]acp.McpServerEntry, er
 		}
 	}
 	return normalized, nil
+}
+
+// isPlainLoopbackURL reports that raw is plain http to localhost or 127.0.0.1 with an explicit port.
+// It compares the parsed host: a prefix check would also accept http://localhost:x@other.example/,
+// whose host is other.example.
+func isPlainLoopbackURL(raw string) bool {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme != "http" || parsed.User != nil || parsed.Port() == "" {
+		return false
+	}
+	host := parsed.Hostname()
+	return host == "localhost" || host == "127.0.0.1"
 }
 
 func (s *Server) registerSessionMcpServers(workspaceID, sessionID string, entries []acp.McpServerEntry) {

@@ -6,11 +6,9 @@
  * The platform behaviour itself (interception firing, the container id the library passes) is
  * proven on staging; this pins SAM's side of the contract.
  */
-import '../../../src/durable-objects/vm-agent-container-sam-tools';
-
 import { describe, expect, it, vi } from 'vitest';
 
-import { VmAgentContainer } from '../../../src/durable-objects/vm-agent-container';
+import { VmAgentContainer } from '../../../src/durable-objects/vm-agent-container-sam-tools';
 import { SAM_TOOLS_AUTH_KEY } from '../../../src/durable-objects/vm-agent-container-sam-tools-forward';
 import { SAM_TOOLS_INTERNAL_HOST } from '../../../src/services/sam-tools-internal-address';
 
@@ -113,6 +111,24 @@ describe('Instant SAM tools interception chain', () => {
     );
 
     expect(res.status).toBe(404);
+  });
+
+  it('answers 503 once when the object cannot be reached', async () => {
+    const handleSamToolsOutbound = vi.fn(async (_request: Request): Promise<Response> => {
+      throw new Error('Durable Object reset');
+    });
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { env } = envWith({ handleSamToolsOutbound });
+
+    const res = await registeredHandler()(call(`/s/${OWNER_SESSION}/mcp`), env, {
+      containerId: CONTAINER_ID,
+      className: 'VmAgentContainer',
+    });
+
+    expect(res.status).toBe(503);
+    expect(handleSamToolsOutbound).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(logged.mock.calls)).toContain('sam_tools.outbound_object_failed');
+    logged.mockRestore();
   });
 
   it('fails closed when the object has no token recorded', async () => {

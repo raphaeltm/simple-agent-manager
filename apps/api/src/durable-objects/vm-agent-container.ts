@@ -84,6 +84,7 @@ import {
 } from './vm-agent-container-runtime';
 import {
   handleSamToolsOutboundForContainer,
+  hasSamToolsAuth,
   recordSamToolsAuth,
   resetSamToolsAuth,
   SAM_TOOLS_AUTH_KEY,
@@ -536,6 +537,11 @@ export class VmAgentContainer extends Container<Env> {
    */
   async recordSamToolsAuth(agentSessionId: string, token: string): Promise<void> {
     await recordSamToolsAuth(this.ctx.storage, agentSessionId, token);
+  }
+
+  /** Whether this container's sessions already reach SAM's tools through the internal address. */
+  async holdsSamToolsAuth(): Promise<boolean> {
+    return hasSamToolsAuth(this.ctx.storage);
   }
 
   /**

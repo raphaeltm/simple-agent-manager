@@ -29,13 +29,18 @@ import { log } from '../lib/logger';
 import { maybeJsonRecord } from '../lib/runtime-validation';
 import { resolveAdminSetting } from './admin-settings-resolution';
 import { nodeAgentRequest } from './node-agent';
-import { getSessionSnapshotRequestTimeoutMs } from './node-agent-session-snapshots';
 import { SAM_TOOLS_LOCAL_ADDRESS_CAPABILITY } from './sam-tools-internal-address';
 
 export interface InstantSamToolsLocalAddressProbe {
   nodeId: string;
   workspaceId: string;
   userId: string;
+  /**
+   * For a session added to a running container: whether SAM already holds a token of that container
+   * outside it. The coding agent runs by then, so SAM's own record decides before anything the
+   * container answers.
+   */
+  containerHoldsAuth?: () => Promise<boolean>;
 }
 
 /**
@@ -66,8 +71,9 @@ export async function isInstantSamToolsLocalAddressSwitchEnabled(env: Env): Prom
 }
 
 /**
- * Returns false only when the kill switch is off or the container's agent answered without the
- * `samToolsLocalAddress` capability. Never throws: a failed probe resolves to true (see above).
+ * Returns false only when the kill switch is off, or the container's agent answered without the
+ * `samToolsLocalAddress` capability and SAM holds no token of that container already. Never throws:
+ * a failed probe resolves to true (see above).
  * Used by the paths that create a session from the Worker and must probe capabilities themselves;
  * the wake path uses the two helpers above against the capabilities response it already fetched.
  */
@@ -80,6 +86,7 @@ export async function resolveInstantSamToolsLocalAddress(
   }
 
   try {
+    if (await probe.containerHoldsAuth?.()) return true;
     const capabilities = await nodeAgentRequest(
       probe.nodeId,
       env,
@@ -92,7 +99,6 @@ export async function resolveInstantSamToolsLocalAddress(
         // a container just to probe a capability.
         recoverContainerOnTimeout: false,
         noWakeContainer: true,
-        requestTimeoutMs: getSessionSnapshotRequestTimeoutMs(env),
       }
     );
     if (!maybeJsonRecord(capabilities)) throw new Error('capabilities response is not an object');

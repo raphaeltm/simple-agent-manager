@@ -2,14 +2,14 @@
 
 ## Problem
 
-When an Instant container is alive but too busy to answer, a timed-out request starts recovery
+When an Instant container is alive but does not answer, a timed-out request starts recovery
 (see `2026-07-21-instant-container-request-timeout-cancellation.md`). From then on the user cannot
 stop or delete the chat for minutes: the request gets no answer at all.
 
 ## Context
 
-Seen on staging2 on 2026-12-29 while testing PR #3348. A test script had starved two containers of
-CPU or disk. For both chats:
+Seen on staging2 on 2026-12-29 while testing PR #3348, when two containers had stopped answering.
+For both chats:
 
 - `vm_agent_container_recovery_started` was logged with cause `request_timeout`.
 - `POST .../sessions/:id/stop` returned nothing within 300 seconds, twice.

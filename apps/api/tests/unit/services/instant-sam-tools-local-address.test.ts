@@ -73,6 +73,35 @@ describe('resolveInstantSamToolsLocalAddress', () => {
     await expect(resolveInstantSamToolsLocalAddress(env, probe)).resolves.toBe(true);
   });
 
+  // A coding agent already runs when a session is added, so SAM's record outranks the answer.
+  it('added session: SAM holding a token of the container decides before the container is asked', async () => {
+    vi.mocked(resolveAdminSetting).mockResolvedValue(true);
+    vi.mocked(nodeAgentRequest).mockResolvedValue({ samToolsLocalAddress: false });
+    const added = (containerHoldsAuth: () => Promise<boolean>) =>
+      resolveInstantSamToolsLocalAddress(env, { ...probe, containerHoldsAuth });
+
+    await expect(added(async () => true)).resolves.toBe(true);
+    expect(nodeAgentRequest).not.toHaveBeenCalled();
+
+    // Nothing recorded: the container's agent is asked, as at a first start.
+    await expect(added(async () => false)).resolves.toBe(false);
+    expect(nodeAgentRequest).toHaveBeenCalledOnce();
+
+    // The record cannot be read: the address, never the token.
+    await expect(added(() => Promise.reject(new Error('object unavailable')))).resolves.toBe(true);
+    expect(nodeAgentRequest).toHaveBeenCalledOnce();
+  });
+
+  it('added session: the setting off still wins over a recorded token', async () => {
+    vi.mocked(resolveAdminSetting).mockResolvedValue(false);
+    const containerHoldsAuth = vi.fn(async () => true);
+
+    await expect(
+      resolveInstantSamToolsLocalAddress(env, { ...probe, containerHoldsAuth })
+    ).resolves.toBe(false);
+    expect(containerHoldsAuth).not.toHaveBeenCalled();
+  });
+
   it('returns true when the capability response is malformed (not an object)', async () => {
     vi.mocked(resolveAdminSetting).mockResolvedValue(true);
     vi.mocked(nodeAgentRequest).mockResolvedValue('not-an-object');

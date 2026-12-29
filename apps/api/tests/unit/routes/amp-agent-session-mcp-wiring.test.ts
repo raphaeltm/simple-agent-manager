@@ -12,6 +12,7 @@ const {
   insertAgentSessionMock,
   resolveLocalAddressMock,
   recordSamToolsAuthMock,
+  holdsSamToolsAuthMock,
 } = vi.hoisted(() => ({
   createAgentSessionOnNodeMock: vi.fn(async () => undefined),
   storeMcpTokenMock: vi.fn(async () => undefined),
@@ -19,6 +20,7 @@ const {
   insertAgentSessionMock: vi.fn(async (_value: Record<string, unknown>) => undefined),
   resolveLocalAddressMock: vi.fn(async () => true),
   recordSamToolsAuthMock: vi.fn(async (_session: string, _token: string) => undefined),
+  holdsSamToolsAuthMock: vi.fn(async () => true),
 }));
 
 vi.mock('../../../src/auth', () => ({
@@ -61,7 +63,10 @@ vi.mock('../../../src/services/instant-sam-tools-local-address', () => ({
 
 vi.mock('../../../src/services/vm-agent-container', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/services/vm-agent-container')>()),
-  getVmAgentContainer: () => ({ recordSamToolsAuth: recordSamToolsAuthMock }),
+  getVmAgentContainer: () => ({
+    recordSamToolsAuth: recordSamToolsAuthMock,
+    holdsSamToolsAuth: holdsSamToolsAuthMock,
+  }),
 }));
 
 vi.mock('../../../src/routes/projects/_helpers', () => ({
@@ -548,6 +553,17 @@ describe('Amp project-chat MCP wiring', () => {
       expect(JSON.stringify(createAgentSessionOnNodeMock.mock.lastCall)).not.toContain(
         'mcp-token-123'
       );
+    });
+
+    it('Instant: lets the container’s own Durable Object say whether it holds a token', async () => {
+      nodeRow.runtime = 'cf-container';
+      expect((await createSession()).status).toBe(201);
+
+      const probe = resolveLocalAddressMock.mock.lastCall?.at(1) as unknown as {
+        containerHoldsAuth: () => Promise<boolean>;
+      };
+      await expect(probe.containerHoldsAuth()).resolves.toBe(true);
+      expect(holdsSamToolsAuthMock).toHaveBeenCalledOnce();
     });
 
     it('Instant: starts nothing when the token cannot be recorded', async () => {

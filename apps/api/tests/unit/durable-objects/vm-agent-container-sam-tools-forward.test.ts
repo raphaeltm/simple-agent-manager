@@ -315,6 +315,45 @@ describe('handleSamToolsOutboundForContainer', () => {
     expect(seen).not.toContain(TOKEN);
   });
 
+  it('streams the call’s body through and never follows a redirect with the token', async () => {
+    const intercepted = interceptedRequest(`/s/${OWNER_SESSION}/mcp`);
+    const buffered = vi.spyOn(intercepted, 'arrayBuffer');
+    const fetchImpl = mockFetch();
+    await handleSamToolsOutboundForContainer(
+      intercepted,
+      storageWithAuth(),
+      BASE_DOMAIN,
+      fetchImpl
+    );
+
+    const forwarded = fetchImpl.mock.calls[0][0];
+    expect(forwarded.redirect).toBe('manual');
+    expect(buffered).not.toHaveBeenCalled();
+    expect(await forwarded.json()).toEqual({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
+  });
+
+  it('answers 502 once when the forward throws, naming the cause but not the token', async () => {
+    const fetchImpl = vi.fn(async (_request: Request): Promise<Response> => {
+      throw new Error('loopback reset');
+    });
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { response: res, outcome } = await handleSamToolsOutboundForContainer(
+      interceptedRequest(`/s/${OWNER_SESSION}/mcp`),
+      storageWithAuth(),
+      BASE_DOMAIN,
+      fetchImpl
+    );
+
+    expect(res.status).toBe(502);
+    expect(outcome).toBe('forward_failed');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const lines = JSON.stringify(logged.mock.calls);
+    expect(lines).toContain('sam_tools.outbound_forward_failed');
+    expect(lines).toContain('loopback reset');
+    expect(lines + (await res.text())).not.toContain(TOKEN);
+    logged.mockRestore();
+  });
+
   it('fail closed: no loopback binding returns 404 for an owner request', async () => {
     const { response: res, outcome } = await handleSamToolsOutboundForContainer(
       interceptedRequest(`/s/${OWNER_SESSION}/mcp`),

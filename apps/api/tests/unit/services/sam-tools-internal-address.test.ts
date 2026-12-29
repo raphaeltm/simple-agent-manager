@@ -1,11 +1,34 @@
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
+import { buildInstantSamMcpEntry } from '../../../src/services/mcp-connection-resolution';
 import {
   buildSamToolsInternalMcpUrl,
   parseSamToolsInternalRequest,
   SAM_TOOLS_INTERNAL_HOST,
   SAM_TOOLS_INTERNAL_ORIGIN,
+  SAM_TOOLS_LOCAL_ADDRESS_CAPABILITY,
 } from '../../../src/services/sam-tools-internal-address';
+
+// The VM agent's half is TestSamToolsInternalAddressMatchesTheSharedContract
+// (packages/vm-agent/internal/server/sam_tools_internal_host_test.go).
+it('delivers what the contract shared with the VM agent says', () => {
+  const contract: unknown = JSON.parse(
+    readFileSync(
+      new URL('../../../../../tests/fixtures/sam-tools-internal-address-v1.json', import.meta.url),
+      'utf8'
+    )
+  );
+  const entry = buildInstantSamMcpEntry('agent-session-1');
+
+  expect({
+    host: SAM_TOOLS_INTERNAL_HOST,
+    entryUrl: entry.url,
+    standInToken: entry.token,
+    capability: SAM_TOOLS_LOCAL_ADDRESS_CAPABILITY,
+  }).toEqual(contract);
+});
 
 describe('buildSamToolsInternalMcpUrl', () => {
   it('builds the token-less internal address for a session', () => {
