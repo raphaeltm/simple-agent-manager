@@ -287,12 +287,12 @@ class ContainerVmAgent {
     this.running = false;
   }
 
-  async fetch(request: Request): Promise<Response> {
+  async fetch(request: Request, signal?: AbortSignal | null): Promise<Response> {
     if (!this.running) throw new TypeError('Network connection lost.');
     const { pathname } = new URL(request.url);
     this.requests.push({ method: request.method, path: pathname });
     this.onRequest?.();
-    if (this.hung) await neverAnswer(request.signal);
+    if (this.hung) await neverAnswer(signal ?? request.signal);
     if (pathname === '/health') return Response.json({ status: 'healthy' });
     await this.slow.get(pathname.slice(pathname.lastIndexOf('/')));
     if (pathname === '/workspaces' && request.method === 'POST') {
@@ -485,7 +485,8 @@ describe('Instant session wake after idle sleep', () => {
           // The direct port: unlike `containerFetch`, it can never start a container.
           getTcpPort: () => ({
             fetch: (input: string | Request, init?: RequestInit) =>
-              vmAgent.fetch(new Request(input, init)),
+              // The caller's own signal: Node may collect the one a Request derives from it.
+              vmAgent.fetch(new Request(input, init), init?.signal),
           }),
         },
         waitUntil: (promise: Promise<unknown>) => background.push(promise),
