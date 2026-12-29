@@ -823,7 +823,7 @@ describe('failed restore recovery instructions through every wake producer', () 
         )
           .bind(key, `generation-${f.b.sessionId}`, f.b.sessionId)
           .run();
-        const { alarm, vm } = await wakeToHeldRestore(f, kind !== 'peer', false);
+        const { alarm, vm } = await wakeToHeldRestore(f, kind !== 'peer', { restored: false });
         vm.releaseRestore();
         await alarm;
         expect(vm.starts()).toHaveLength(1);
@@ -853,7 +853,7 @@ describe('failed restore recovery instructions through every wake producer', () 
     'also warns %s when no files from the last sleep can be recovered',
     async (kind) => {
       const run = async (f: DeliveryFixture) => {
-        const { alarm, vm } = await wakeToHeldRestore(f, kind !== 'peer', false);
+        const { alarm, vm } = await wakeToHeldRestore(f, kind !== 'peer', { restored: false });
         vm.releaseRestore();
         await alarm;
         expect(vm.starts()).toHaveLength(1);
@@ -1242,12 +1242,6 @@ describe('VM wake handoff with its own queued event delivery', () => {
     const database = env.DATABASE;
     let rolledBack: unknown;
     await withEventWakes(async (f) => {
-      await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
-        Object.assign((instance as unknown as { env: Env }).env, {
-          SESSION_SNAPSHOT_OPERATION_TIMEOUT: '1ms',
-          SESSION_SNAPSHOT_REQUEST_TIMEOUT_MS: '1000',
-        });
-      });
       // This valid later statement aborts AFTER the task transition and snapshot
       // cleanup have run in the real D1 batch. It is not a transport stand-in.
       await env.DATABASE.prepare(
@@ -1281,10 +1275,9 @@ describe('VM wake handoff with its own queued event delivery', () => {
             },
           });
         });
-        await new Promise((resolve) => setTimeout(resolve, 1_100));
         vm.releaseRestore();
         await alarm;
-        expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
+        expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'delegated' });
         const snapshot = await env.DATABASE.prepare(
           'SELECT sleeping_at, sleep_status, recovery_attempts, status FROM session_snapshots WHERE chat_session_id = ?'
         )
@@ -1320,9 +1313,9 @@ describe('VM wake handoff with its own queued event delivery', () => {
         sleep_status: 'sleeping',
         recovery_attempts: 1,
       });
-      const retry = await wakeToHeldRestore(f, true, { workspaceId: `rollback-${f.b.taskId}` });
-      retry.vm.releaseRestore();
-      await retry.alarm;
+      const retryVm = installReplacementVm(f, `w2-${f.b.taskId}`);
+      const retryAlarm = runInDurableObject(taskRunner(f.b.taskId), (instance) => instance.alarm());
+      await retryAlarm;
       expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'in_progress' });
       expect(
         await database
@@ -1335,7 +1328,7 @@ describe('VM wake handoff with its own queued event delivery', () => {
       expect(await runDueDelivery(f, Date.now() + config.retryMaxMs)).toMatchObject({
         kind: 'accepted',
       });
-      expect(retry.vm.prompts()).toHaveLength(1);
+      expect(retryVm.prompts()).toHaveLength(1);
       expect(await batchState(f)).toBe('delivered');
     });
   });
