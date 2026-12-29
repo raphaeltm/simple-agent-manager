@@ -57,20 +57,43 @@ planned. No raw production logs or identifiers belong in this public record.
 - [x] Hold original event/message until handoff commit, including error mirrors.
 - [x] Retain sleep eligibility/budget until commit; failed replacement detaches safely.
 - [x] Re-wake through the real path and test burst cap plus permanent authority controls.
-- [ ] Drive several seconds of database failure on real SQL and prove tests red on main;
+- [x] Drive several seconds of database failure on real SQL and prove tests red on main;
       remove each new guard separately and record the red test.
 - [x] Check first starts, Instant and old-agent API compatibility. Instant's separate
       exhaustion behavior remains; coordinated owner will follow up after #3369 and this
       PR (`tasks/backlog/2026-12-29-instant-temporary-credential-wake.md`).
-- [ ] Document retry schedule and worst-case latency; update behavior docs.
+- [x] Document retry schedule and worst-case latency; update behavior docs.
 - [ ] Complete lint/typecheck/test/build and specialist/task-completion review.
 - [ ] Verify normal and controlled-failure rented-VM wakes on staging2 through installer;
       clean resources immediately; upload annotated MP4.
 - [ ] Finish PR/CI/CodeRabbit gates, merge and watch main CI. Never release production.
-- [ ] Add PR/proof note to original incident idea and leave it open; record post-release
+- [x] Add PR/proof note to original incident idea and leave it open; record post-release
       check for authority-revoked task failures after temporary database errors.
 
 ## References
 
 Rules 49, 54, 58, 61, 66, 67, 81; `vm-wake-event-delivery-handoff.test.ts`;
 `session-snapshot-recovery-budget.ts`; `callbackretry/retry.go`.
+
+## Validation checkpoint
+
+PR #3392. Combined candidate includes restart #3391 head 346cc884d for one live
+proof; it still waits for #3391 and #3374 to land first. The combined real-SQL wake
+suite passes all 34 cases. All 14 new implementation guard mutations fail their
+intended tests and are restored. Final Go and Cloudflare specialists found no
+blocking defect; their extra contract, truncated-response and persisted-context
+assertions are included. Lint, typecheck and build pass. Full serial unit tests,
+isolated full Go server tests, live staging2 proof and task-completion review remain.
+
+The full server suite inherited external Codex state and failed six existing
+home-capture controls; clearing that override makes all six pass. Follow-up:
+`tasks/backlog/2026-12-29-isolate-snapshot-test-state-roots.md`.
+
+Credential lookup is bounded by 30 seconds total/six requests, five seconds each,
+with jittered waits 1–1.5, 2–3, 4–6, 5–7.5 and 5–7.5 seconds, clipped at the total
+deadline. Generic restore request/retry decisions retain an existing envelope of
+up to 30 minutes from first restore admission (20-minute admission deadline plus
+a final capabilities/restore pair at five minutes each), excluding control-plane
+I/O and asynchronous bootstrap/finalization. No unconditional wall-clock wake
+bound exists if D1/DO calls or alarm delivery are unavailable. Explicit cached
+credential exhaustion stops that attempt immediately and invokes safe re-sleep.
