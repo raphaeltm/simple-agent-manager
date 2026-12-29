@@ -23,8 +23,9 @@ side files with the default mode unless the database file already exists with a 
   rootless nodes, so the folder keeps its search bits (0711), not 0700.
 - Own machines keep each chat's state in 0700 folders (`internal/machine/layout.go`,
   `accounts.go`), so the change only ever leaves their modes as they are.
-- Every runtime starts through `main`, so one call there covers workspace, deployment and
-  standalone (Instant, own machine) agents.
+- Every agent mode (workspace, deployment, standalone) builds its server with `server.New`, which
+  opens the state store through `openServerPersistence`, so one call there covers them all and is
+  reached by the root tests the same way.
 
 ## Implementation checklist
 
@@ -32,15 +33,19 @@ side files with the default mode unless the database file already exists with a 
       files), `Secure` (folder loses group/other read and write; top-level files owner-only;
       named private trees owner-only; never loosens; refuses a sticky or root folder), `Modes`
 - [x] `PrepareSQLite` before each of the five SQLite opens
-- [x] `secureStateFiles` at agent start in `main`, logging the resulting modes
-- [x] Unit tests (statefiles, main) and root tests through `openServerPersistence` and
-      `openSQLiteDB`: fresh start and restart over loose files, another account cannot read
+- [x] `secureStateFolder` (`internal/server/state_files.go`) at every agent start, called from `openServerPersistence` so every agent mode runs it, logging the resulting modes
+- [x] Unit tests (statefiles) and root tests through `openServerPersistence` and
+      `openSQLiteDB`: fresh start, and restart after an earlier agent was killed with loose
+      databases and spool folders; another account cannot read
       databases, side files or message databases, or list the folder; owner-path controls
 - [x] CI root step runs `TestStateFiles_`
 - [x] Each guard removed once: all tests went red except the 0600 create mode, which the chmod
       right after it already covers
 - [x] Docs: `reference/vm-agent.md` "Private state files"
-- [ ] Reviews: security-auditor, go-specialist
+- [x] Reviews: go-specialist ADDRESSED (no existing database opened by prepare code, call moved
+      into `openServerPersistence`, walk continues past errors, killed-agent restart test);
+      security-auditor ADDRESSED (no Critical/High/Medium; LOW shared-folder guard now also on
+      the spool folders; LOW lock drop fixed with the above; the third LOW is tracked privately)
 - [ ] Live: one staging node, chat starts and answers, agent restart, chat answers again, modes
       read from the agent log
 - [ ] PR, CI, CodeRabbit request, staging MP4, merge

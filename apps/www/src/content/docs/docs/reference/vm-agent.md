@@ -381,9 +381,10 @@ If the agent ends while it clones a repository, the next build of that workspace
 
 ### Private state files
 
-At every start, before any store opens, the agent tightens its state folder, the folder of
-`PERSISTENCE_DB_PATH` (`secureStateFiles` in `packages/vm-agent/state_files.go`, `Secure` in
-`packages/vm-agent/internal/statefiles/statefiles.go`):
+At every start, just before the state store opens, the agent tightens its state folder, the
+folder of `PERSISTENCE_DB_PATH` (`secureStateFolder` in
+`packages/vm-agent/internal/server/state_files.go`, called from `openServerPersistence`; `Secure`
+in `packages/vm-agent/internal/statefiles/statefiles.go`):
 
 - The folder loses its read and write permission for other accounts, so they can pass through it
   to a folder they need but cannot list it.
@@ -391,7 +392,8 @@ At every start, before any store opens, the agent tightens its state folder, the
 - The resource-history and diagnostic spool folders (`RESOURCE_HISTORY_SPOOL_DIR`,
   `ERROR_REPORT_SPOOL_DIR`) become private with everything in them.
 
-It never adds a permission, follows no links, and refuses a shared folder such as `/tmp`. Other
+It never adds a permission, follows no links, and refuses a shared folder such as `/tmp`, for the
+state folder and the spool folders alike. Other
 folders inside, such as the devcontainer image cache, keep their own modes. Each SQLite database
 is created at mode `0600` before it is first opened, and SQLite gives the side files it creates
 later (`-wal`, `-shm`) the same mode (`PrepareSQLite` in the same file). The agent logs the

@@ -22,16 +22,26 @@ var sqliteSideFiles = []string{"-wal", "-shm", "-journal"}
 
 // PrepareSQLite makes sure the database at path exists and is readable by its owner only, with
 // any side files left by an earlier run, before SQLite opens it. A database SQLite then creates
-// side files for gives them the same mode. An in-memory or empty path is left alone.
+// side files for gives them the same mode. An existing database is never opened here: closing a
+// descriptor would drop this process's SQLite locks on it. Links are never followed (ownerOnly
+// changes regular files only), and an in-memory or empty path is left alone.
 func PrepareSQLite(path string) error {
 	if path == "" || path == ":memory:" || strings.HasPrefix(path, "file:") {
 		return nil
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
-		return fmt.Errorf("prepare database %s: %w", path, err)
-	}
-	if err := f.Close(); err != nil {
+	_, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		f, createErr := os.OpenFile(path, os.O_RDONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+		if createErr != nil && !errors.Is(createErr, fs.ErrExist) {
+			return fmt.Errorf("prepare database %s: %w", path, createErr)
+		}
+		if f != nil {
+			if err := f.Close(); err != nil {
+				return fmt.Errorf("prepare database %s: %w", path, err)
+			}
+		}
+	case err != nil:
 		return fmt.Errorf("prepare database %s: %w", path, err)
 	}
 	paths := []string{path}
@@ -66,9 +76,8 @@ func Secure(dir string, private ...string) error {
 	if !info.IsDir() {
 		return fmt.Errorf("secure %s: not a folder", dir)
 	}
-	if info.Mode()&os.ModeSticky != 0 || filepath.Dir(dir) == dir {
-		// A shared folder such as /tmp holds other accounts' files; it is not the agent's to change.
-		return fmt.Errorf("secure %s: a shared folder, not the agent's own; move the agent's state out of it", dir)
+	if err := refuseShared(dir, info); err != nil {
+		return err
 	}
 	var errs []error
 	if err := removeBits(dir, info.Mode(), 0o066); err != nil {
@@ -118,26 +127,54 @@ func Modes(dir string) string {
 	return strings.Join(parts, " ")
 }
 
+// refuseShared refuses a folder that holds other accounts' files, such as /tmp or /: it is not
+// the agent's to change.
+func refuseShared(dir string, info fs.FileInfo) error {
+	if info.Mode()&os.ModeSticky != 0 || filepath.Dir(filepath.Clean(dir)) == filepath.Clean(dir) {
+		return fmt.Errorf("secure %s: a shared folder, not the agent's own; move the agent's state out of it", dir)
+	}
+	return nil
+}
+
 func securePrivateTree(root string) error {
 	if root == "" {
 		return nil
 	}
-	if _, err := os.Lstat(root); errors.Is(err, fs.ErrNotExist) {
+	info, err := os.Lstat(root)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	return filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
+	if err != nil {
+		return fmt.Errorf("secure %s: %w", root, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("secure %s: not a folder", root)
+	}
+	if err := refuseShared(root, info); err != nil {
+		return err
+	}
+	var errs []error
+	walkErr := filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			return walkErr
+			errs = append(errs, walkErr)
+			return nil
 		}
 		if !d.IsDir() && !d.Type().IsRegular() {
 			return nil
 		}
 		info, err := d.Info()
 		if err != nil {
-			return err
+			if !errors.Is(err, fs.ErrNotExist) {
+				errs = append(errs, err)
+			}
+			return nil
 		}
-		return removeBits(p, info.Mode(), 0o077)
+		if err := removeBits(p, info.Mode(), 0o077); err != nil {
+			errs = append(errs, err)
+		}
+		return nil
 	})
+	return errors.Join(append(errs, walkErr)...)
 }
 
 // ownerOnly removes every group and other bit from the regular file at path, if it exists.
@@ -160,7 +197,7 @@ func removeBits(path string, mode fs.FileMode, bits fs.FileMode) error {
 	if perm&bits == 0 {
 		return nil
 	}
-	if err := os.Chmod(path, perm&^bits); err != nil {
+	if err := os.Chmod(path, perm&^bits); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("secure %s: %w", path, err)
 	}
 	return nil

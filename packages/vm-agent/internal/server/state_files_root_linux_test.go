@@ -4,6 +4,7 @@ package server
 
 import (
 	"database/sql"
+	"errors"
 	"os"
 	"os/exec"
 	"os/user"
@@ -16,7 +17,6 @@ import (
 
 	"github.com/workspace/vm-agent/internal/config"
 	"github.com/workspace/vm-agent/internal/persistence"
-	"github.com/workspace/vm-agent/internal/statefiles"
 )
 
 // These tests read files as another account, which needs root. CI runs them as root in VM Agent
@@ -68,14 +68,15 @@ func runAsNobody(t *testing.T, u *user.User, argv ...string) bool {
 	return cmd.Run() == nil
 }
 
-// startAgentStores does what an agent start does with the state folder: secure it (main), open
-// the state store (openServerPersistence) and a chat's message database (openSQLiteDB), and
-// write to both so SQLite keeps its side files.
+// startAgentStores does what an agent start does with the state folder: open the state store
+// (openServerPersistence, which secures the folder first) and a chat's message database
+// (openSQLiteDB), and write to both so SQLite keeps its side files.
 func startAgentStores(t *testing.T, dir string) (*persistence.Store, *sql.DB, string) {
 	t.Helper()
-	cfg := &config.Config{PersistenceDBPath: filepath.Join(dir, "state.db")}
-	if err := statefiles.Secure(dir); err != nil {
-		t.Fatalf("secure: %v", err)
+	cfg := &config.Config{
+		PersistenceDBPath:       filepath.Join(dir, "state.db"),
+		ResourceHistorySpoolDir: filepath.Join(dir, "resource-history"),
+		ErrorReportSpoolDir:     filepath.Join(dir, "diagnostic-incidents"),
 	}
 	store, err := openServerPersistence(cfg, nil)
 	if err != nil {
@@ -133,34 +134,66 @@ func TestStateFiles_FreshStartKeepsDatabasesAndSideFilesPrivate(t *testing.T) {
 	}
 }
 
-// A node whose earlier agent left its databases at SQLite's default modes: the next start makes
-// them private, and the agent keeps what they hold.
+const oldAgentEnv = "SAM_STATE_FILES_OLD_AGENT_DB"
+
+// TestStateFilesOldAgentHelper is not a test on its own: run with oldAgentEnv set, it is an
+// earlier agent that opens a database the way agents did before (SQLite creates every file 0644
+// under umask 022), writes to it, and is killed without closing it, leaving its side files.
+func TestStateFilesOldAgentHelper(t *testing.T) {
+	path := os.Getenv(oldAgentEnv)
+	if path == "" {
+		t.Skip("helper process for TestStateFiles_RestartOverLooseFilesMakesThemPrivate")
+	}
+	db, err := sql.Open("sqlite", "file:"+path+"?cache=shared&mode=rwc&_journal_mode=WAL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS old (v TEXT); INSERT INTO old VALUES ('kept')`); err != nil {
+		t.Fatal(err)
+	}
+	_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+}
+
+// A node whose earlier agent was killed with its databases at SQLite's default modes: the next
+// start makes them private, and the agent keeps what they hold.
 func TestStateFiles_RestartOverLooseFilesMakesThemPrivate(t *testing.T) {
 	nobody := stateFilesNobody(t)
 	dir := stateFolder(t)
 	msgPath := messageReporterDBPath(filepath.Join(dir, "state.db"), "ws-1")
 	for _, path := range []string{filepath.Join(dir, "state.db"), msgPath} {
-		// Opened the way agents did before: SQLite creates everything 0644.
-		db, err := sql.Open("sqlite", "file:"+path+"?cache=shared&mode=rwc&_journal_mode=WAL")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.Exec(`PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS old (v TEXT); INSERT INTO old VALUES ('kept')`); err != nil {
-			t.Fatal(err)
+		cmd := exec.Command(os.Args[0], "-test.run", "^TestStateFilesOldAgentHelper$")
+		cmd.Env = append(os.Environ(), oldAgentEnv+"="+path)
+		err := cmd.Run()
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+			t.Fatalf("precondition: the old agent should be killed, got %v", err)
 		}
 		info, _ := os.Stat(path + "-wal")
 		if info == nil || info.Mode().Perm() != 0o644 {
-			t.Fatalf("precondition: an old agent's %s-wal should be 0644, got %v", filepath.Base(path), info)
+			t.Fatalf("precondition: a killed old agent's %s-wal should be 0644, got %v", filepath.Base(path), info)
 		}
-		// Leave the side files behind, as a killed agent does.
-		defer db.Close()
 	}
-	if !runAsNobody(t, nobody, "cat", msgPath) {
-		t.Fatal("precondition: the loose message database should be readable before the fix runs")
+	// Spool folders an earlier agent left loose, with a file another account could read by name.
+	spooled := []string{filepath.Join(dir, "resource-history", "sample.json"), filepath.Join(dir, "diagnostic-incidents", "incident.json")}
+	for _, p := range spooled {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !runAsNobody(t, nobody, "cat", msgPath+"-wal") || !runAsNobody(t, nobody, "cat", spooled[0]) {
+		t.Fatal("precondition: the loose files should be readable before the fix runs")
 	}
 
 	_, msgDB, _ := startAgentStores(t, dir)
 	assertPrivateToAgent(t, nobody, dir, msgPath)
+	for _, p := range spooled {
+		if runAsNobody(t, nobody, "cat", p) {
+			t.Errorf("another account can read %s", p)
+		}
+	}
 	var v string
 	if err := msgDB.QueryRow(`SELECT v FROM old`).Scan(&v); err != nil || v != "kept" {
 		t.Fatalf("agent lost what its message database held: %q %v", v, err)

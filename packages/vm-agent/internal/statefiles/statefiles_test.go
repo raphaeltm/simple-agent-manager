@@ -75,7 +75,7 @@ func TestPrepareSQLite_TightensWhatAnEarlierRunLeft(t *testing.T) {
 	}
 }
 
-func TestPrepareSQLite_RefusesALinkAndLeavesMemoryAlone(t *testing.T) {
+func TestPrepareSQLite_LeavesALinkAndMemoryAlone(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "target")
 	write(t, target, 0o644)
@@ -83,8 +83,9 @@ func TestPrepareSQLite_RefusesALinkAndLeavesMemoryAlone(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	if err := PrepareSQLite(link); err == nil {
-		t.Error("want an error for a database path that is a link")
+	// A link is not the agent's file to change; SQLite decides what to do with it.
+	if err := PrepareSQLite(link); err != nil {
+		t.Errorf("PrepareSQLite(link): %v", err)
 	}
 	if got := mode(t, target); got != 0o644 {
 		t.Errorf("the link's target was changed: %04o", got)
@@ -186,6 +187,14 @@ func TestSecure_RefusesASharedFolder(t *testing.T) {
 	}
 	if err := Secure("/"); err == nil {
 		t.Error("want an error for /")
+	}
+	// A private folder pointed at a shared one is refused the same way.
+	own := t.TempDir()
+	if err := Secure(own, shared); err == nil {
+		t.Error("want an error for a sticky shared private folder")
+	}
+	if got := mode(t, someone); got != 0o644 {
+		t.Errorf("a file in the shared private folder was changed: %04o", got)
 	}
 }
 
