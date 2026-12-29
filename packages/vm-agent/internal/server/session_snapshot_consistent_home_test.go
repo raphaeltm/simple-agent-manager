@@ -93,57 +93,7 @@ func TestSleepRefusesConversationStateThatNeverStabilizes(t *testing.T) {
 		t.Run(tc.agentType, func(t *testing.T) {
 			for _, failure := range []string{"growing", "partial-record", "shrinking"} {
 				t.Run(failure, func(t *testing.T) {
-					forEachSnapshotRuntime(t, compressedSnapshotConfig(8*testMiB, 16*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
-						t.Setenv("TMPDIR", t.TempDir())
-						trip.agentType = tc.agentType
-						trip.server.config.SessionSnapshotHomeRetryTimeout = 150 * time.Millisecond
-						trip.server.config.SessionSnapshotHomeRetryInterval = 10 * time.Millisecond
-						path := filepath.Join(trip.home, tc.conversation)
-						initial := captureTranscript(tc.agentType)
-						if failure == "partial-record" {
-							initial += "{\"type\":"
-						}
-						writeNestedHomeFile(t, trip.home, tc.conversation, initial)
-						reads := 0
-						var started time.Time
-						installCaptureWriter(t, tc.conversation, func() {
-							reads++
-							if reads == 1 {
-								started = time.Now()
-							}
-							archives, err := filepath.Glob(filepath.Join(os.TempDir(), "sam-session-home-*.tar"))
-							if err != nil || len(archives) != 1 {
-								t.Fatalf("attempt %d has %d HOME files (%v), want just its own", reads, len(archives), err)
-							}
-							switch failure {
-							case "growing":
-								appendCaptureRecord(t, path, "{\"type\":\"assistant\"}\n")
-							case "shrinking":
-								info, err := os.Stat(path)
-								if err != nil {
-									t.Fatal(err)
-								}
-								if err := os.Truncate(path, info.Size()-1); err != nil {
-									t.Fatal(err)
-								}
-							}
-						})
-						manifest := trip.sleep()
-						elapsed := time.Since(started)
-						if reads < 2 || elapsed < 150*time.Millisecond || elapsed > 3*time.Second {
-							t.Fatalf("%d reads took %s, want retries within bounded window", reads, elapsed)
-						}
-						if manifest.Status != "degraded" || manifest.Degradation != "home-skipped" || manifest.Artifacts["home"].SizeBytes != 0 || manifest.Artifacts["wip"].SizeBytes == 0 {
-							t.Fatalf("manifest = %#v, want visible HOME refusal with repository kept", manifest)
-						}
-						if !strings.Contains(fmt.Sprint(manifest.Skipped), "required HOME") {
-							t.Fatalf("missing consistency diagnostic: %#v", manifest.Skipped)
-						}
-						archives, err := filepath.Glob(filepath.Join(os.TempDir(), "sam-session-home-*.tar"))
-						if err != nil || len(archives) != 0 {
-							t.Fatalf("failed HOME captures leaked: %v (%v)", archives, err)
-						}
-					})
+					forEachSnapshotRuntime(t, compressedSnapshotConfig(8*testMiB, 16*testMiB), func(t *testing.T, trip *sleepRoundTrip) { captureConversationThatNeverStabilizes(t, trip, tc, failure) })
 				})
 			}
 		})
@@ -275,5 +225,69 @@ func TestSleepWaitsForTheLastConversationRecord(t *testing.T) {
 				assertRestoredTranscript(t, trip.wakeWhatWasSaved(), tc.conversation, initial+partial+rest)
 			})
 		})
+	}
+}
+
+func captureConversationThatNeverStabilizes(t *testing.T, trip *sleepRoundTrip, tc conversationFirstCase, failure string) {
+	t.Setenv("TMPDIR", t.TempDir())
+	trip.agentType = tc.agentType
+	trip.server.config.SessionSnapshotHomeRetryTimeout = 150 * time.Millisecond
+	trip.server.config.SessionSnapshotHomeRetryInterval = 10 * time.Millisecond
+	path := filepath.Join(trip.home, tc.conversation)
+	initial := captureTranscript(tc.agentType)
+	if failure == "partial-record" {
+		initial += "{\"type\":"
+	}
+	writeNestedHomeFile(t, trip.home, tc.conversation, initial)
+	reads := 0
+	var started time.Time
+	installCaptureWriter(t, tc.conversation, func() {
+		reads++
+		if reads == 1 {
+			started = time.Now()
+		}
+		assertCaptureTempFileCount(t, 1)
+		mutateRequiredCaptureFile(t, path, failure)
+	})
+	manifest := trip.sleep()
+	assertUnstableHomeManifest(t, manifest)
+	elapsed := time.Since(started)
+	if reads < 2 || elapsed < 150*time.Millisecond || elapsed > 3*time.Second {
+		t.Fatalf("%d reads took %s, want retries within bounded window", reads, elapsed)
+	}
+	assertCaptureTempFileCount(t, 0)
+}
+
+func assertUnstableHomeManifest(t *testing.T, manifest snapshotManifest) {
+	t.Helper()
+	if manifest.Status != "degraded" || manifest.Degradation != "home-skipped" || manifest.Artifacts["home"].SizeBytes != 0 || manifest.Artifacts["wip"].SizeBytes == 0 {
+		t.Fatalf("manifest = %#v, want visible HOME refusal with repository kept", manifest)
+	}
+	if !strings.Contains(fmt.Sprint(manifest.Skipped), "required HOME") {
+		t.Fatalf("missing consistency diagnostic: %#v", manifest.Skipped)
+	}
+}
+
+func assertCaptureTempFileCount(t *testing.T, want int) {
+	t.Helper()
+	archives, err := filepath.Glob(filepath.Join(os.TempDir(), "sam-session-home-*.tar"))
+	if err != nil || len(archives) != want {
+		t.Fatalf("temporary HOME files = %v (%v), want %d", archives, err, want)
+	}
+}
+
+func mutateRequiredCaptureFile(t *testing.T, path, failure string) {
+	t.Helper()
+	switch failure {
+	case "growing":
+		appendCaptureRecord(t, path, "{\"type\":\"assistant\"}\n")
+	case "shrinking":
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(path, info.Size()-1); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

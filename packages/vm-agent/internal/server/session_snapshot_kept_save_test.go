@@ -46,76 +46,7 @@ func TestKeptSaveUnpackScriptReadsRealCaptures(t *testing.T) {
 			return bundle
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			saved, remote := initSnapshotRemoteRepo(t)
-			mustWriteSnapshotFile(t, saved, "unpushed.txt", "unpushed commit")
-			runGit(t, saved, "add", "unpushed.txt")
-			runGit(t, saved, "commit", "-m", "unpushed")
-			mustWriteSnapshotFile(t, saved, "README.md", "staged")
-			runGit(t, saved, "add", "README.md")
-			mustWriteSnapshotFile(t, saved, "README.md", "staged and edited")
-			mustWriteSnapshotFile(t, saved, "untracked.bin", "\x00\xff\r\n")
-			bundle := capture(t, saved)
-			t.Cleanup(func() { _ = os.Remove(bundle) })
-
-			workspace := t.TempDir()
-			checkout := filepath.Join(workspace, "repo")
-			runGit(t, workspace, "clone", "--branch", "main", remote, checkout)
-			mustWriteSnapshotFile(t, checkout, "README.md", "newer work")
-			parts := filepath.Join(workspace, ".private")
-			prefix := filepath.Join(parts, "sam-kept-"+keptSaveFixtureID+"-")
-			body, err := os.ReadFile(bundle)
-			if err != nil {
-				t.Fatal(err)
-			}
-			// One save has a plain home archive, as before compression, and one a compressed archive
-			// of several frames.
-			home := t.TempDir()
-			writeNestedHomeFile(t, home, ".claude/session.jsonl", "transcript\n")
-			writeNestedHomeFile(t, home, "keep/notes", "kept")
-			limits := zstdHomeLimits(testMiB, testMiB)
-			if name == "container" {
-				limits.compression = ""
-			}
-			archive, err := os.ReadFile(mustSaveTestHome(t, localTestHome(home), limits).path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			// Split in two, as a save larger than one part is.
-			uploadKeptSaveFiles(t, name == "container", checkout, map[string][]byte{
-				"changes.bundle.0000": body[:len(body)/2],
-				"changes.bundle.0001": body[len(body)/2:],
-				"home.tar.0000":       archive,
-				"unpack.sh":           script,
-			})
-
-			cmd := exec.Command("sh", prefix+"unpack.sh")
-			cmd.Dir = checkout
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("unpack failed: %v\n%s", err, out)
-			}
-
-			recovered := filepath.Join(parts, "sam-recovered-"+keptSaveFixtureID, "repository")
-			for _, args := range [][]string{
-				{"rev-parse", "HEAD"},
-				{"status", "--porcelain=v1"},
-				{"diff"},
-				{"diff", "--cached"},
-				{"hash-object", "untracked.bin"},
-			} {
-				if got, want := gitOutput(t, recovered, args...), gitOutput(t, saved, args...); got != want {
-					t.Fatalf("recovered git %v = %q, want %q", args, got, want)
-				}
-			}
-			for file, want := range map[string]string{".claude/session.jsonl": "transcript\n", "keep/notes": "kept"} {
-				if got, err := os.ReadFile(filepath.Join(filepath.Dir(recovered), "home", file)); err != nil || string(got) != want {
-					t.Fatalf("recovered home %s = %q, %v", file, got, err)
-				}
-			}
-			if got, err := os.ReadFile(filepath.Join(checkout, "README.md")); err != nil || string(got) != "newer work" {
-				t.Fatalf("the checkout was changed: %q, %v", got, err)
-			}
-		})
+		t.Run(name, func(t *testing.T) { keptSaveUnpackRealCapture(t, name, capture, script) })
 	}
 }
 
@@ -211,72 +142,7 @@ func TestDegradedRestoreReportsWhichPartsCameBack(t *testing.T) {
 		{name: "only the agent failed", home: true, repository: true},
 	} {
 		for _, containerMode := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/container=%t", tc.name, containerMode), func(t *testing.T) {
-				t.Setenv("HOME", t.TempDir())
-				saved, remote := initSnapshotRemoteRepo(t)
-				mustWriteSnapshotFile(t, saved, "README.md", "uncommitted")
-				base, bundle, _, err := createWIPBundle(context.Background(), saved, 1<<20)
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() { _ = os.Remove(bundle) })
-				checkout := filepath.Join(t.TempDir(), "repo")
-				runGit(t, filepath.Dir(checkout), "clone", "--branch", "main", remote, checkout)
-
-				var s *Server
-				s, restoreRequest := newStandaloneRestoreHandlerServer(t, func(w http.ResponseWriter, r *http.Request) {
-					switch {
-					case strings.HasSuffix(r.URL.Path, "/session-snapshot/restore"):
-						// Fences the agent's start, so a restore that gets that far still ends degraded.
-						s.markEvictionFinalizing("ws")
-						_ = json.NewEncoder(w).Encode(map[string]any{
-							"available": true, "baseCommit": base,
-							"manifest": map[string]any{"agentType": "claude-code", "acpSessionId": "saved", "baseCommit": base},
-							"download": map[string]string{"home": "/home", "wip": "/wip"},
-						})
-					case r.URL.Path == "/home" && tc.homeFails, r.URL.Path == "/wip" && tc.repositoryFails:
-						_, _ = w.Write([]byte("not an archive"))
-					case r.URL.Path == "/home":
-						tw := tar.NewWriter(w)
-						writeTarFile(t, tw, ".claude/session.jsonl", "transcript")
-						_ = tw.Close()
-					case r.URL.Path == "/wip":
-						http.ServeFile(w, r, bundle)
-					default:
-						_, _ = w.Write([]byte(`{}`))
-					}
-				})
-				s.workspaces["ws"].WorkspaceDir = checkout
-				s.workspaces["ws"].ContainerWorkDir = checkout
-				if containerMode {
-					useDockerThatRunsHere(t)
-					s.config.Role = config.RoleWorkspace
-					// The control plane creates the session on a VM before it asks for the restore.
-					if _, _, err := s.agentSessions.CreateRouted("ws", "session", "Woken", "", "project", "chat"); err != nil {
-						t.Fatal(err)
-					}
-					s.config.ContainerMode = true
-					previous := prepareWorkspaceForRuntime
-					prepareWorkspaceForRuntime = func(context.Context, *config.Config, bootstrap.ProvisionState, *bootlog.Reporter) (bool, error) {
-						return false, nil
-					}
-					t.Cleanup(func() { prepareWorkspaceForRuntime = previous })
-				}
-
-				rec := httptest.NewRecorder()
-				s.handleRestoreAgentSession(rec, restoreRequest(context.Background()))
-				var got struct {
-					Status        string                 `json:"status"`
-					RestoredParts *restoredSnapshotParts `json:"restoredParts"`
-				}
-				if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-					t.Fatalf("%v: %s", err, rec.Body.String())
-				}
-				want := restoredSnapshotParts{Home: tc.home, Repository: tc.repository}
-				if got.Status != "degraded" || got.RestoredParts == nil || *got.RestoredParts != want {
-					t.Fatalf("restore = %s, want degraded with %+v", rec.Body.String(), want)
-				}
-			})
+			t.Run(fmt.Sprintf("%s/container=%t", tc.name, containerMode), func(t *testing.T) { degradedRestoreReportsParts(t, tc, containerMode) })
 		}
 	}
 }
@@ -340,5 +206,148 @@ func TestContainerHomeRestoreIntoFolderOwnedByAnotherUser(t *testing.T) {
 	// The folder the restore created itself still gets its saved mode and time.
 	if created, err := os.Stat(restored); err != nil || !created.ModTime().Equal(time.Unix(1_700_000_000, 0)) {
 		t.Fatalf("restored folder = %v, %v; want its saved time", created, err)
+	}
+}
+
+func keptSaveUnpackRealCapture(t *testing.T, name string, capture func(*testing.T, string) string, script []byte) {
+	saved, remote := initSnapshotRemoteRepo(t)
+	mustWriteSnapshotFile(t, saved, "unpushed.txt", "unpushed commit")
+	runGit(t, saved, "add", "unpushed.txt")
+	runGit(t, saved, "commit", "-m", "unpushed")
+	mustWriteSnapshotFile(t, saved, "README.md", "staged")
+	runGit(t, saved, "add", "README.md")
+	mustWriteSnapshotFile(t, saved, "README.md", "staged and edited")
+	mustWriteSnapshotFile(t, saved, "untracked.bin", "\x00\xff\r\n")
+	bundle := capture(t, saved)
+	t.Cleanup(func() { _ = os.Remove(bundle) })
+
+	workspace := t.TempDir()
+	checkout := filepath.Join(workspace, "repo")
+	runGit(t, workspace, "clone", "--branch", "main", remote, checkout)
+	mustWriteSnapshotFile(t, checkout, "README.md", "newer work")
+	parts := filepath.Join(workspace, ".private")
+	prefix := filepath.Join(parts, "sam-kept-"+keptSaveFixtureID+"-")
+	body, err := os.ReadFile(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One save has a plain home archive, as before compression, and one a compressed archive
+	// of several frames.
+	home := t.TempDir()
+	writeNestedHomeFile(t, home, ".claude/session.jsonl", "transcript\n")
+	writeNestedHomeFile(t, home, "keep/notes", "kept")
+	limits := zstdHomeLimits(testMiB, testMiB)
+	if name == "container" {
+		limits.compression = ""
+	}
+	archive, err := os.ReadFile(mustSaveTestHome(t, localTestHome(home), limits).path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Split in two, as a save larger than one part is.
+	uploadKeptSaveFiles(t, name == "container", checkout, map[string][]byte{
+		"changes.bundle.0000": body[:len(body)/2],
+		"changes.bundle.0001": body[len(body)/2:],
+		"home.tar.0000":       archive,
+		"unpack.sh":           script,
+	})
+
+	cmd := exec.Command("sh", prefix+"unpack.sh")
+	cmd.Dir = checkout
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("unpack failed: %v\n%s", err, out)
+	}
+
+	recovered := filepath.Join(parts, "sam-recovered-"+keptSaveFixtureID, "repository")
+	for _, args := range [][]string{
+		{"rev-parse", "HEAD"},
+		{"status", "--porcelain=v1"},
+		{"diff"},
+		{"diff", "--cached"},
+		{"hash-object", "untracked.bin"},
+	} {
+		if got, want := gitOutput(t, recovered, args...), gitOutput(t, saved, args...); got != want {
+			t.Fatalf("recovered git %v = %q, want %q", args, got, want)
+		}
+	}
+	for file, want := range map[string]string{".claude/session.jsonl": "transcript\n", "keep/notes": "kept"} {
+		if got, err := os.ReadFile(filepath.Join(filepath.Dir(recovered), "home", file)); err != nil || string(got) != want {
+			t.Fatalf("recovered home %s = %q, %v", file, got, err)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(checkout, "README.md")); err != nil || string(got) != "newer work" {
+		t.Fatalf("the checkout was changed: %q, %v", got, err)
+	}
+}
+
+func degradedRestoreReportsParts(t *testing.T, tc struct {
+	name             string
+	homeFails        bool
+	repositoryFails  bool
+	home, repository bool
+}, containerMode bool) {
+	t.Setenv("HOME", t.TempDir())
+	saved, remote := initSnapshotRemoteRepo(t)
+	mustWriteSnapshotFile(t, saved, "README.md", "uncommitted")
+	base, bundle, _, err := createWIPBundle(context.Background(), saved, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(bundle) })
+	checkout := filepath.Join(t.TempDir(), "repo")
+	runGit(t, filepath.Dir(checkout), "clone", "--branch", "main", remote, checkout)
+
+	var s *Server
+	s, restoreRequest := newStandaloneRestoreHandlerServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/session-snapshot/restore"):
+			// Fences the agent's start, so a restore that gets that far still ends degraded.
+			s.markEvictionFinalizing("ws")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"available": true, "baseCommit": base,
+				"manifest": map[string]any{"agentType": "claude-code", "acpSessionId": "saved", "baseCommit": base},
+				"download": map[string]string{"home": "/home", "wip": "/wip"},
+			})
+		case r.URL.Path == "/home" && tc.homeFails, r.URL.Path == "/wip" && tc.repositoryFails:
+			_, _ = w.Write([]byte("not an archive"))
+		case r.URL.Path == "/home":
+			tw := tar.NewWriter(w)
+			writeTarFile(t, tw, ".claude/session.jsonl", "transcript")
+			_ = tw.Close()
+		case r.URL.Path == "/wip":
+			http.ServeFile(w, r, bundle)
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	})
+	s.workspaces["ws"].WorkspaceDir = checkout
+	s.workspaces["ws"].ContainerWorkDir = checkout
+	if containerMode {
+		useDockerThatRunsHere(t)
+		s.config.Role = config.RoleWorkspace
+		// The control plane creates the session on a VM before it asks for the restore.
+		if _, _, err := s.agentSessions.CreateRouted("ws", "session", "Woken", "", "project", "chat"); err != nil {
+			t.Fatal(err)
+		}
+		s.config.ContainerMode = true
+		previous := prepareWorkspaceForRuntime
+		prepareWorkspaceForRuntime = func(context.Context, *config.Config, bootstrap.ProvisionState, *bootlog.Reporter) (bool, error) {
+			return false, nil
+		}
+		t.Cleanup(func() { prepareWorkspaceForRuntime = previous })
+	}
+
+	rec := httptest.NewRecorder()
+	s.handleRestoreAgentSession(rec, restoreRequest(context.Background()))
+	var got struct {
+		Status        string                 `json:"status"`
+		RestoredParts *restoredSnapshotParts `json:"restoredParts"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("%v: %s", err, rec.Body.String())
+	}
+	want := restoredSnapshotParts{Home: tc.home, Repository: tc.repository}
+	if got.Status != "degraded" || got.RestoredParts == nil || *got.RestoredParts != want {
+		t.Fatalf("restore = %s, want degraded with %+v", rec.Body.String(), want)
 	}
 }

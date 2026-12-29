@@ -232,29 +232,7 @@ func TestMovedAndEditedCommittedFileIsNeverLeftOut(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/%d", name, limit), func(t *testing.T) {
 				settings := compressedSnapshotConfig(8*testMiB, 64*testMiB)
 				settings["entryThresholdBytes"] = limit
-				forEachSnapshotRuntime(t, settings, func(t *testing.T, trip *sleepRoundTrip) {
-					edited := incompressible(1, 5*testMiB) + "edited"
-					trip.repoFiles = map[string]string{"old.bin": edited[:5*testMiB], "download.bin": incompressible(2, 4*testMiB)}
-					trip.committed = []string{"old.bin"}
-					trip.edit = func(repo string) {
-						if name == "staged" {
-							runGit(t, repo, move...)
-						} else {
-							if err := os.Remove(filepath.Join(repo, "old.bin")); err != nil {
-								t.Fatal(err)
-							}
-						}
-						mustWriteSnapshotFile(t, repo, "moved.bin", edited)
-						if name == "new name staged" {
-							runGit(t, repo, move...)
-						}
-					}
-					manifest := trip.mustSleepCompletely()
-					if got := importantLeftOut(manifest); !slices.Equal(got, []string{filepath.Join(trip.repo, "download.bin")}) {
-						t.Fatalf("left out %q, want only the download", got)
-					}
-					assertStartupPreservedFile(t, filepath.Join(trip.restoreRepository(manifest), "moved.bin"), edited)
-				})
+				forEachSnapshotRuntime(t, settings, func(t *testing.T, trip *sleepRoundTrip) { movedAndEditedCommittedFileCapture(t, trip, name, move) })
 			})
 		}
 	}
@@ -479,4 +457,28 @@ func TestKeptAndAttachedFilesThatDoNotFitAreImportant(t *testing.T) {
 			t.Fatalf("important = %q, want %q", got, want[:2])
 		}
 	})
+}
+
+func movedAndEditedCommittedFileCapture(t *testing.T, trip *sleepRoundTrip, name string, move []string) {
+	edited := incompressible(1, 5*testMiB) + "edited"
+	trip.repoFiles = map[string]string{"old.bin": edited[:5*testMiB], "download.bin": incompressible(2, 4*testMiB)}
+	trip.committed = []string{"old.bin"}
+	trip.edit = func(repo string) {
+		if name == "staged" {
+			runGit(t, repo, move...)
+		} else {
+			if err := os.Remove(filepath.Join(repo, "old.bin")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mustWriteSnapshotFile(t, repo, "moved.bin", edited)
+		if name == "new name staged" {
+			runGit(t, repo, move...)
+		}
+	}
+	manifest := trip.mustSleepCompletely()
+	if got := importantLeftOut(manifest); !slices.Equal(got, []string{filepath.Join(trip.repo, "download.bin")}) {
+		t.Fatalf("left out %q, want only the download", got)
+	}
+	assertStartupPreservedFile(t, filepath.Join(trip.restoreRepository(manifest), "moved.bin"), edited)
 }

@@ -398,7 +398,7 @@ func streamLocalSnapshotEntry(ctx context.Context, path, rel string, tolerant bo
 	header := &tar.Header{Typeflag: tar.TypeReg, Mode: int64(info.Mode().Perm()), ModTime: info.ModTime(), Size: info.Size()}
 	// A log can grow or shrink while it is read. tar pins the size in the header, so read
 	// exactly that much, padding a shortened file the way GNU tar does.
-	body := io.LimitReader(io.MultiReader(&contextReader{ctx: ctx, reader: file}, zeroReader{}), info.Size())
+	body := io.LimitReader(io.MultiReader(snapshotContextReader(ctx, file), zeroReader{}), info.Size())
 	if err := visit(rel, header, body); err != nil {
 		return err
 	}
@@ -418,17 +418,20 @@ func streamLocalSnapshotEntry(ctx context.Context, path, rel string, tolerant bo
 	return nil
 }
 
-type contextReader struct {
-	ctx    context.Context
-	reader io.Reader
+// The io.Reader method cannot take a context. Bind the attempt's context to this
+// synchronous adapter; it is consumed before streamLocalSnapshotEntry closes the file.
+func snapshotContextReader(ctx context.Context, reader io.Reader) io.Reader {
+	return snapshotReadFunc(func(p []byte) (int, error) {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		return reader.Read(p)
+	})
 }
 
-func (r *contextReader) Read(p []byte) (int, error) {
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return r.reader.Read(p)
-}
+type snapshotReadFunc func([]byte) (int, error)
+
+func (read snapshotReadFunc) Read(p []byte) (int, error) { return read(p) }
 
 type zeroReader struct{}
 
