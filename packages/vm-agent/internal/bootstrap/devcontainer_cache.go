@@ -55,11 +55,25 @@ func runRepoDevcontainerUp(ctx context.Context, cfg *config.Config, args []strin
 	run := func(parent context.Context, args []string) {
 		buildCtx, cancel := devcontainerBuildContext(parent, cfg)
 		defer cancel()
-		// The CLI comes from the VM agent's own PATH, like every other devcontainer call in this package.
-		output, err = exec.CommandContext(buildCtx, "devcontainer", args...).CombinedOutput() // NOSONAR go:S4036 -- see comment above
+		cmd, cmdErr := devcontainerCLI(buildCtx, cfg, args...)
+		if cmdErr != nil {
+			output, err, timedOut = nil, cmdErr, false
+			return
+		}
+		output, err = cmd.CombinedOutput()
 		timedOut = buildCtx.Err() == context.DeadlineExceeded
 	}
 	source := build.CacheFrom()
+	if source != "" {
+		// On a node whose devcontainer CLI runs as the Docker user, the client reads the restored
+		// cache itself, so it must be that user's. Build without it rather than fail.
+		if grantErr := grantToDevcontainerUser(cfg, build.Dir()); grantErr != nil {
+			slog.Warn("Cannot give the restored devcontainer cache to the Docker user; building without it",
+				"workspaceId", cfg.WorkspaceID, "error", grantErr)
+			build.Release()
+			source = ""
+		}
+	}
 	if source == "" {
 		run(ctx, args)
 		return output, timedOut, err

@@ -1445,7 +1445,7 @@ exit 1
 		Repository:   "owner/my-repo",
 	}
 
-	path, err := writeMountOverrideConfig(context.Background(), cfg, "sam-ws-abc123", "", "")
+	path, _, err := writeMountOverrideConfig(context.Background(), cfg, "sam-ws-abc123", "", "")
 	if err != nil {
 		t.Fatalf("writeMountOverrideConfig returned error: %v", err)
 	}
@@ -1499,7 +1499,7 @@ exit 1
 		Repository:   "owner/my-repo",
 	}
 
-	_, err := writeMountOverrideConfig(context.Background(), cfg, "sam-ws-abc123", "", "")
+	_, _, err := writeMountOverrideConfig(context.Background(), cfg, "sam-ws-abc123", "", "")
 	if err == nil {
 		t.Fatal("expected writeMountOverrideConfig to fail when runtime source is missing")
 	}
@@ -2375,7 +2375,7 @@ exit 1
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	usedFallback, err := ensureDevcontainerReady(ctx, cfg, "", "", "", nil)
+	usedFallback, err := ensureDevcontainerReady(ctx, cfg, "", "", "", nil, nil)
 	if err != nil {
 		t.Fatalf("ensureDevcontainerReady returned error: %v", err)
 	}
@@ -2469,7 +2469,7 @@ exit 0
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	usedFallback, err := ensureDevcontainerReady(ctx, cfg, "sam-ws-logfail", "", "", nil)
+	usedFallback, err := ensureDevcontainerReady(ctx, cfg, "sam-ws-logfail", "", "", nil, nil)
 	if err == nil {
 		t.Fatal("expected ensureDevcontainerReady to fail when build logs cannot be persisted")
 	}
@@ -2575,7 +2575,7 @@ func TestEnsureDevcontainerReadyNoFallbackWhenRepoConfigSucceeds(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	usedFallback, err := ensureDevcontainerReady(ctx, cfg, "", "", "", nil)
+	usedFallback, err := ensureDevcontainerReady(ctx, cfg, "", "", "", nil, nil)
 	if err != nil {
 		t.Fatalf("ensureDevcontainerReady returned error: %v", err)
 	}
@@ -2592,7 +2592,7 @@ func TestEnsureDevcontainerReadyNoConfigUsesLightweightDefault(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	usedFallback, err := ensureDevcontainerReady(ctx, cfg, "", "", "", nil)
+	usedFallback, err := ensureDevcontainerReady(ctx, cfg, "", "", "", nil, nil)
 	if err != nil {
 		t.Fatalf("ensureDevcontainerReady returned error: %v", err)
 	}
@@ -2618,7 +2618,7 @@ func TestEnsureDevcontainerReadyNoConfigLightweightStartupHonorsBuildTimeout(t *
 	defer cancel()
 
 	startedAt := time.Now()
-	_, err := ensureDevcontainerReady(ctx, cfg, "", "", "", nil)
+	_, err := ensureDevcontainerReady(ctx, cfg, "", "", "", nil, nil)
 	if err == nil {
 		t.Fatal("expected no-config lightweight startup to time out")
 	}
@@ -2630,7 +2630,7 @@ func TestEnsureDevcontainerReadyNoConfigLightweightStartupHonorsBuildTimeout(t *
 func TestEnsureDevcontainerReadyExplicitMissingNamedConfigDoesNotFallback(t *testing.T) {
 	cfg := newNoConfigDevcontainerReadyConfig(t, "/workspace/ws-missing-named-config", filepath.Join(t.TempDir(), "default-devcontainer.json"))
 
-	usedFallback, err := ensureDevcontainerReady(context.Background(), cfg, "", "", "python", nil)
+	usedFallback, err := ensureDevcontainerReady(context.Background(), cfg, "", "", "python", nil, nil)
 	if err == nil {
 		t.Fatal("expected missing explicit devcontainer config to fail")
 	}

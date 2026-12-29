@@ -1,0 +1,178 @@
+package bootstrap
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"github.com/workspace/vm-agent/internal/config"
+)
+
+// On a node whose workspaces run on the Docker user's daemon (config.DockerConfig.Rootless),
+// the devcontainer CLI runs as that user too, with an environment built here rather than the
+// agent's. Everything a repository's devcontainer.json makes the CLI do on the VM then happens
+// as that user: initializeCommand, the docker and compose clients reading build contexts,
+// env_file and build secrets, and ${localEnv:...} substitution, which sees only the variables
+// below. Nodes on root's daemon are unchanged.
+//
+// Known limitation, tracked in idea 01MB0BV7W8SAPRQ62Z26CJPD12 (option B of note
+// 01MB03QJF3WZF72F436ATVPYTH on idea 01M4ER0YBMJ03NN592BYBY6VSR): the host clone stays
+// root's, because root runs git in it at every start and a clone the Docker user owned
+// could plant git configuration that root would then run. So an initializeCommand that
+// writes in the repository fails on these nodes; devcontainerUserNotice says so in the boot
+// log and in the build error the recovery workspace shows.
+
+// devcontainerUserNotice is what a person sees when a repository's initializeCommand runs on
+// such a node: in the boot log always, and at the top of the build error if the build fails.
+const devcontainerUserNotice = "This repository's initializeCommand runs as the Docker user, " +
+	"not root, and cannot write in the repository on this node."
+
+// devcontainerUser is the VM account the devcontainer CLI runs as on a rootless node.
+type devcontainerUser struct {
+	name   string
+	uid    uint32
+	gid    uint32
+	groups []uint32
+	home   string
+}
+
+// lookupDevcontainerUser resolves the account by name. Tests replace it.
+var lookupDevcontainerUser = func(name string) (*devcontainerUser, error) {
+	u, err := user.Lookup(name)
+	if err != nil {
+		return nil, err
+	}
+	uid, err := parseID(u.Uid)
+	if err != nil {
+		return nil, fmt.Errorf("user id %q: %w", u.Uid, err)
+	}
+	gid, err := parseID(u.Gid)
+	if err != nil {
+		return nil, fmt.Errorf("group id %q: %w", u.Gid, err)
+	}
+	groupIDs, err := u.GroupIds()
+	if err != nil {
+		return nil, fmt.Errorf("groups: %w", err)
+	}
+	groups := make([]uint32, 0, len(groupIDs))
+	for _, g := range groupIDs {
+		id, err := parseID(g)
+		if err != nil {
+			return nil, fmt.Errorf("group id %q: %w", g, err)
+		}
+		groups = append(groups, id)
+	}
+	return &devcontainerUser{name: u.Username, uid: uid, gid: gid, groups: groups, home: u.HomeDir}, nil
+}
+
+func parseID(s string) (uint32, error) {
+	n, err := strconv.ParseUint(s, 10, 32)
+	return uint32(n), err
+}
+
+// devcontainerUserFor returns the account the devcontainer CLI runs as, or nil on a node on
+// root's daemon. It fails closed: a rootless node whose Docker user cannot be resolved, or
+// resolves to root, gets an error and never a root CLI.
+func devcontainerUserFor(cfg *config.Config) (*devcontainerUser, error) {
+	if cfg == nil || !cfg.Docker.Rootless() {
+		return nil, nil
+	}
+	name := strings.TrimSpace(cfg.Docker.RootlessUser)
+	if name == "" {
+		return nil, errors.New("devcontainer CLI: this node runs workspaces on a Docker user's daemon but names no Docker user")
+	}
+	u, err := lookupDevcontainerUser(name)
+	if err != nil {
+		return nil, fmt.Errorf("devcontainer CLI: cannot resolve Docker user %s: %w", name, err)
+	}
+	if u.uid == 0 {
+		return nil, fmt.Errorf("devcontainer CLI: Docker user %s is root", name)
+	}
+	return u, nil
+}
+
+// devcontainerCLI returns the command that runs the devcontainer CLI with args: as the agent on
+// a node on root's daemon, and as the Docker user with a built environment on a rootless node.
+func devcontainerCLI(ctx context.Context, cfg *config.Config, args ...string) (*exec.Cmd, error) {
+	// The CLI comes from the VM agent's own PATH, like every other devcontainer call in this package.
+	cmd := exec.CommandContext(ctx, "devcontainer", args...) // NOSONAR go:S4036 -- see comment above
+	u, err := devcontainerUserFor(cfg)
+	if err != nil || u == nil {
+		return cmd, err
+	}
+	env, err := devcontainerUserEnv(u)
+	if err != nil {
+		return nil, err
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: u.uid, Gid: u.gid, Groups: u.groups}}
+	cmd.Env = env
+	// The agent's own working directory may be one the Docker user cannot enter.
+	cmd.Dir = u.home
+	return cmd, nil
+}
+
+// devcontainerUserEnv is the whole environment of a devcontainer CLI run as the Docker user.
+// Nothing from the agent's environment is passed on except PATH (to find the CLI, node and
+// docker) and DOCKER_HOST, which prepareDockerDaemon pointed at this user's daemon.
+func devcontainerUserEnv(u *devcontainerUser) ([]string, error) {
+	dockerHost := os.Getenv("DOCKER_HOST")
+	if dockerHost == "" {
+		return nil, errors.New("devcontainer CLI: DOCKER_HOST is not set on a node that runs workspaces on a Docker user's daemon")
+	}
+	path := os.Getenv("PATH")
+	if path == "" {
+		path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	}
+	return []string{
+		"PATH=" + path,
+		"HOME=" + u.home,
+		"USER=" + u.name,
+		"LOGNAME=" + u.name,
+		"LANG=C.UTF-8",
+		"DOCKER_HOST=" + dockerHost,
+		"XDG_RUNTIME_DIR=/run/user/" + strconv.FormatUint(uint64(u.uid), 10),
+	}, nil
+}
+
+// grantToDevcontainerUser gives path, and everything under it, to the account the devcontainer
+// CLI runs as, so a file the agent wrote for the CLI (an override config, a restored build
+// cache) can be read by it. A node on root's daemon changes nothing.
+func grantToDevcontainerUser(cfg *config.Config, path string) error {
+	u, err := devcontainerUserFor(cfg)
+	if err != nil || u == nil || path == "" {
+		return err
+	}
+	return filepath.WalkDir(path, func(p string, _ fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if err := os.Lchown(p, int(u.uid), int(u.gid)); err != nil {
+			return fmt.Errorf("give %s to Docker user %s: %w", p, u.name, err)
+		}
+		return nil
+	})
+}
+
+// hasInitializeCommand reports whether a merged devcontainer configuration runs an
+// initializeCommand. read-configuration keeps the key as written (it is a host-side hook, not
+// image metadata); a string, a non-empty array or a non-empty object all run something.
+func hasInitializeCommand(merged map[string]interface{}) bool {
+	switch v := merged["initializeCommand"].(type) {
+	case string:
+		return strings.TrimSpace(v) != ""
+	case []interface{}:
+		return len(v) > 0
+	case map[string]interface{}:
+		return len(v) > 0
+	default:
+		return false
+	}
+}

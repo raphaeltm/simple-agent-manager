@@ -214,7 +214,7 @@ func Run(ctx context.Context, cfg *config.Config, reporter *bootlog.Reporter) er
 	// devcontainer configs are only supported via the control-plane POST /workspaces
 	// flow (PrepareWorkspace), which threads state.DevcontainerConfigName directly.
 	// The bootstrap-token path does not use the devcontainer cache.
-	usedFallback, err := ensureDevcontainerReady(ctx, cfg, volumeName, credHelperHostPath, "", nil)
+	usedFallback, err := ensureDevcontainerReady(ctx, cfg, volumeName, credHelperHostPath, "", nil, reporter)
 	if err != nil {
 		reporter.Log("devcontainer_up", "failed", "Devcontainer build failed", err.Error())
 		return err
@@ -388,7 +388,7 @@ func PrepareWorkspace(ctx context.Context, cfg *config.Config, state ProvisionSt
 	} else {
 		reporter.Log("devcontainer_up", "started", "Building devcontainer")
 		var devErr error
-		usedFallback, devErr = ensureDevcontainerReady(ctx, cfg, volumeName, credHelperHostPath, state.DevcontainerConfigName, cacheBuild)
+		usedFallback, devErr = ensureDevcontainerReady(ctx, cfg, volumeName, credHelperHostPath, state.DevcontainerConfigName, cacheBuild, reporter)
 		if devErr != nil {
 			reporter.Log("devcontainer_up", "failed", "Devcontainer build failed", devErr.Error())
 			return false, devErr
@@ -925,7 +925,7 @@ func ensureDevcontainerFallback(ctx context.Context, cfg *config.Config, volumeN
 //
 // cacheBuild is the devcontainer cache for this build, or nil. Its image feeds the
 // build, and the built image is stored in the background after a successful build.
-func ensureDevcontainerReady(ctx context.Context, cfg *config.Config, volumeName, credHelperHostPath, devcontainerConfigName string, cacheBuild *cache.Build) (bool, error) {
+func ensureDevcontainerReady(ctx context.Context, cfg *config.Config, volumeName, credHelperHostPath, devcontainerConfigName string, cacheBuild *cache.Build, reporter *bootlog.Reporter) (bool, error) {
 	defer cacheBuild.Release()
 	if _, err := findDevcontainerID(ctx, cfg); err == nil {
 		slog.Info("Devcontainer already running", "labelKey", cfg.ContainerLabelKey, "labelValue", cfg.ContainerLabelValue)
@@ -965,9 +965,10 @@ func ensureDevcontainerReady(ctx context.Context, cfg *config.Config, volumeName
 		// merged config so required fields (image/dockerFile/dockerComposeFile)
 		// remain intact.
 		var overridePath string
+		var runsInitializeCommand bool
 		if volumeName != "" {
 			var mountErr error
-			overridePath, mountErr = writeMountOverrideConfig(ctx, cfg, volumeName, credHelperHostPath, devcontainerConfigName)
+			overridePath, runsInitializeCommand, mountErr = writeMountOverrideConfig(ctx, cfg, volumeName, credHelperHostPath, devcontainerConfigName)
 			if mountErr != nil {
 				slog.Warn("Failed to prepare repo mount override config, falling back to default image", "error", mountErr)
 				fallbackOutput := []byte(fmt.Sprintf("failed to prepare repo devcontainer mount override: %v\n", mountErr))
@@ -982,6 +983,12 @@ func ensureDevcontainerReady(ctx context.Context, cfg *config.Config, volumeName
 			// Repo has config but no volume — use a credential-only override.
 			var credErr error
 			overridePath, credErr = writeCredentialOverrideConfig(credHelperHostPath)
+			if credErr == nil {
+				if credErr = grantToDevcontainerUser(cfg, overridePath); credErr != nil {
+					os.Remove(overridePath)
+					overridePath = ""
+				}
+			}
 			if credErr != nil {
 				slog.Warn("Failed to write credential override config", "error", credErr)
 				// Non-fatal: continue without pre-mounted credential helper.
@@ -992,12 +999,21 @@ func ensureDevcontainerReady(ctx context.Context, cfg *config.Config, volumeName
 		}
 
 		if !usedFallback {
+			if runsInitializeCommand && cfg.Docker.Rootless() {
+				slog.Info("Repository initializeCommand runs as the Docker user", "workspaceID", cfg.WorkspaceID, "user", cfg.Docker.RootlessUser)
+				reporter.Log("devcontainer_cli_user", "completed", devcontainerUserNotice)
+			}
 			args := devcontainerUpArgs(cfg, overridePath, devcontainerConfigName)
 			if cfg.AdditionalFeatures != "" {
 				slog.Info("Repo has its own devcontainer config, skipping additional-features injection")
 			}
 
 			output, timedOut, err := runRepoDevcontainerUp(ctx, cfg, args, cacheBuild)
+			if err != nil && runsInitializeCommand && cfg.Docker.Rootless() {
+				// The build error is what the recovery workspace shows, so a write the
+				// initializeCommand was refused is explained where the person looks.
+				output = append([]byte(devcontainerUserNotice+"\n\n"), output...)
+			}
 			if err != nil {
 				// Repo config failed — log the error and fall back to default image.
 				slog.Warn("Devcontainer build failed with repo config, falling back to default image", "error", err, "output", strings.TrimSpace(string(output)), "timedOut", timedOut)
@@ -1361,7 +1377,8 @@ const (
 	containerUserSourceExecFallback      = "docker exec id -un fallback"
 )
 
-func runReadConfiguration(ctx context.Context, workspaceDir, devcontainerConfigName string) (*devcontainerReadConfigurationResult, error) {
+func runReadConfiguration(ctx context.Context, cfg *config.Config, devcontainerConfigName string) (*devcontainerReadConfigurationResult, error) {
+	workspaceDir := cfg.WorkspaceDir
 	args := []string{
 		containerUserSourceReadConfiguration,
 		"--workspace-folder", workspaceDir,
@@ -1371,7 +1388,10 @@ func runReadConfiguration(ctx context.Context, workspaceDir, devcontainerConfigN
 		configPath := namedDevcontainerConfigPath(workspaceDir, devcontainerConfigName)
 		args = append(args, "--config", configPath)
 	}
-	cmd := exec.CommandContext(ctx, "devcontainer", args...)
+	cmd, err := devcontainerCLI(ctx, cfg, args...)
+	if err != nil {
+		return nil, err
+	}
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("devcontainer read-configuration failed: %w: %s", err, strings.TrimSpace(string(output)))
@@ -1432,7 +1452,7 @@ func extractContainerUserFromMetadataLabel(raw string) string {
 }
 
 func detectContainerUserFromReadConfiguration(ctx context.Context, cfg *config.Config, devcontainerConfigName string) string {
-	readResult, err := runReadConfiguration(ctx, cfg.WorkspaceDir, devcontainerConfigName)
+	readResult, err := runReadConfiguration(ctx, cfg, devcontainerConfigName)
 	if err != nil {
 		slog.Warn("Container user detection: read-configuration unavailable", "error", err)
 		return ""
@@ -1673,21 +1693,21 @@ func statContainerPathOwnership(ctx context.Context, containerID, path string) (
 // writeMountOverrideConfig resolves the repo devcontainer configuration via
 // `devcontainer read-configuration` and writes a full override config that
 // includes workspaceMount/workspaceFolder for named-volume workspaces.
-func writeMountOverrideConfig(ctx context.Context, cfg *config.Config, volumeName, credHelperHostPath, devcontainerConfigName string) (string, error) {
+func writeMountOverrideConfig(ctx context.Context, cfg *config.Config, volumeName, credHelperHostPath, devcontainerConfigName string) (string, bool, error) {
 	repoDirName := config.DeriveRepoDirName(cfg.Repository)
 	if repoDirName == "" {
 		repoDirName = filepath.Base(cfg.WorkspaceDir)
 	}
 
-	readResult, err := runReadConfiguration(ctx, cfg.WorkspaceDir, devcontainerConfigName)
+	readResult, err := runReadConfiguration(ctx, cfg, devcontainerConfigName)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if len(readResult.MergedConfiguration) == 0 {
-		return "", errors.New("devcontainer read-configuration returned empty mergedConfiguration")
+		return "", false, errors.New("devcontainer read-configuration returned empty mergedConfiguration")
 	}
 	if !hasMergedRuntimeSource(readResult.MergedConfiguration) {
-		return "", errors.New("devcontainer read-configuration mergedConfiguration missing image/dockerFile/dockerComposeFile")
+		return "", false, errors.New("devcontainer read-configuration mergedConfiguration missing image/dockerFile/dockerComposeFile")
 	}
 
 	normalizeMergedLifecycleCommands(readResult.MergedConfiguration)
@@ -1723,27 +1743,32 @@ func writeMountOverrideConfig(ctx context.Context, cfg *config.Config, volumeNam
 
 	configJSON, err := json.MarshalIndent(readResult.MergedConfiguration, "", "  ")
 	if err != nil {
-		return "", fmt.Errorf("failed to marshal merged mount override config: %w", err)
+		return "", false, fmt.Errorf("failed to marshal merged mount override config: %w", err)
 	}
 	configJSON = append(configJSON, '\n')
 
 	tmpFile, err := os.CreateTemp("", "devcontainer-mount-override-*.json")
 	if err != nil {
-		return "", fmt.Errorf("failed to create mount override config: %w", err)
+		return "", false, fmt.Errorf("failed to create mount override config: %w", err)
 	}
 
 	if _, err := tmpFile.Write(configJSON); err != nil {
 		_ = tmpFile.Close()
 		os.Remove(tmpFile.Name())
-		return "", fmt.Errorf("failed to write mount override config: %w", err)
+		return "", false, fmt.Errorf("failed to write mount override config: %w", err)
 	}
 	if err := tmpFile.Close(); err != nil {
 		os.Remove(tmpFile.Name())
-		return "", fmt.Errorf("failed to finalize mount override config: %w", err)
+		return "", false, fmt.Errorf("failed to finalize mount override config: %w", err)
+	}
+
+	if err := grantToDevcontainerUser(cfg, tmpFile.Name()); err != nil {
+		os.Remove(tmpFile.Name())
+		return "", false, err
 	}
 
 	slog.Info("Wrote mount override config", "path", tmpFile.Name(), "volume", volumeName, "workspaceFolder", "/workspaces/"+repoDirName)
-	return tmpFile.Name(), nil
+	return tmpFile.Name(), hasInitializeCommand(readResult.MergedConfiguration), nil
 }
 
 // runDevcontainerWithDefault writes a default devcontainer config and runs devcontainer up
@@ -1761,7 +1786,10 @@ func runDevcontainerWithDefault(ctx context.Context, cfg *config.Config, volumeN
 		args = append(args, "--additional-features", cfg.AdditionalFeatures)
 	}
 
-	cmd := exec.CommandContext(ctx, "devcontainer", args...)
+	cmd, err := devcontainerCLI(ctx, cfg, args...)
+	if err != nil {
+		return false, err
+	}
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return false, fmt.Errorf("devcontainer up failed: %w: %s", err, strings.TrimSpace(string(output)))
@@ -1781,7 +1809,10 @@ func runLightweightDevcontainerWithDefault(ctx context.Context, cfg *config.Conf
 	slog.Info("Using lightweight default devcontainer config", "configPath", configPath, "image", cfg.DefaultDevcontainerImage)
 
 	args := devcontainerUpArgs(cfg, configPath, "")
-	cmd := exec.CommandContext(ctx, "devcontainer", args...)
+	cmd, err := devcontainerCLI(ctx, cfg, args...)
+	if err != nil {
+		return false, err
+	}
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return false, fmt.Errorf("devcontainer up failed: %w: %s", err, strings.TrimSpace(string(output)))
