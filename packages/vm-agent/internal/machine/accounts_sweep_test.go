@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // useSweep gives a test its own walk over roots, in which the files of number belong to this test's
@@ -433,5 +435,45 @@ func TestAPlaceLeftOutIsLeftOutUnderEveryPath(t *testing.T) {
 	}
 	if !absent(walked) {
 		t.Error("the walk left out more than the place")
+	}
+}
+
+// A folder macOS keeps from root is left out only when no chat's user can write in it, or reach it;
+// any other makes the numbers wait.
+func TestAPlaceKeptFromRootIsLeftOnlyWhenNoChatCanWriteThere(t *testing.T) {
+	was := inChatsTemp
+	t.Cleanup(func() { inChatsTemp = was })
+	inChatsTemp = func(path string) bool { return path == "temp of a chat" }
+	folder := func(uid, gid uint32, mode uint32) *unix.Stat_t {
+		var st unix.Stat_t
+		st.Uid, st.Gid = uid, gid
+		st.Mode = unix.S_IFDIR
+		for bit := range 12 { // the field's type differs between systems
+			if mode&(1<<bit) != 0 {
+				st.Mode |= 1 << bit
+			}
+		}
+		return &st
+	}
+	chat := uint32(firstUserID + 3)
+	for _, c := range []struct {
+		name    string
+		st      *unix.Stat_t
+		err     error
+		path    string
+		leftOut bool
+	}{
+		{"closed to all but root", folder(0, 0, 0o755), unix.EPERM, "", true},
+		{"open to everybody", folder(0, 0, 0o777), unix.EPERM, "", false},
+		{"of a chat's user", folder(chat, 20, 0o700), unix.EPERM, "", false},
+		{"of a chat's group", folder(0, chat, 0o770), unix.EPERM, "", false},
+		{"not even seen by root", nil, unix.EPERM, "", true},
+		{"not seen, and kept from root for another reason", nil, unix.EACCES, "", false},
+		{"of a chat's user, in its own temp", folder(chat, chat, 0o700), unix.EPERM, "temp of a chat", true},
+		{"closed to the walk, not kept by macOS", folder(0, 0, 0o755), unix.EACCES, "", false},
+	} {
+		if got := protectedFromSweep(c.path, c.st, c.err); got != c.leftOut {
+			t.Errorf("%s: left out %v, want %v", c.name, got, c.leftOut)
+		}
 	}
 }

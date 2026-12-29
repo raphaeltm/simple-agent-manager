@@ -41,7 +41,6 @@ var sweepSkipped = []string{
 	"/private/var/db/mds/messages",
 	"/private/var/OOPJit",
 	"/private/var/db/AppleIntelligencePlatform",
-	"/private/var/protected/sfanalytics",
 	"/private/var/protected/trustd/private",
 }
 
@@ -363,10 +362,42 @@ func skippedBySweep() func(path string, st *unix.Stat_t) bool {
 }
 
 // protectedFromSweep says whether a folder the walk could not open is one macOS keeps from every
-// program that is not its own, root included: its system folders, data vaults and sandboxes. A chat
-// cannot write there either. Anything else that keeps the walk out makes the numbers wait.
-func protectedFromSweep(_ string, err error) bool {
-	return errors.Is(err, syscall.EPERM)
+// program that is not its own, root included (its system folders, data vaults and sandboxes), that no
+// chat's user can write in either. That holds when macOS does not even let root look at the folder,
+// which it does to every program without Apple's permission (no chat's user could make a file in any
+// of the 23 such folders of the test Mac, macOS 27.3), or when the folder's owner, group and mode keep
+// every chat's user out. The folders macOS keeps for a chat's user in /private/var/folders are the
+// exception: macOS's own programs write there as that user. Any other folder that keeps the walk out
+// makes the numbers wait, with the folder named.
+func protectedFromSweep(path string, st *unix.Stat_t, err error) bool {
+	switch {
+	case !errors.Is(err, syscall.EPERM):
+		return false
+	case st == nil || !chatsMay(st, 0o2):
+		return true
+	}
+	return inChatsTemp(path)
+}
+
+// chatsMay says whether a chat's user has the access in bits (0o2 write) to a folder, by its owner,
+// group and mode.
+func chatsMay(st *unix.Stat_t, bits uint16) bool {
+	return uint16(st.Mode)&bits != 0 || (isChatID(st.Uid) && uint16(st.Mode)&(bits<<6) != 0) ||
+		(isChatID(st.Gid) && uint16(st.Mode)&(bits<<3) != 0)
+}
+
+func isChatID(id uint32) bool { return id >= firstUserID && id <= firstUserID+accountLimit }
+
+// inChatsTemp says whether a path is below a folder that macOS keeps in /private/var/folders for a
+// chat's user.
+var inChatsTemp = func(path string) bool {
+	rest, ok := strings.CutPrefix(strings.TrimPrefix(path, dataVolume), "/private/var/folders/")
+	parts := strings.SplitN(rest, "/", 3)
+	if !ok || len(parts) < 3 {
+		return false
+	}
+	var st unix.Stat_t
+	return unix.Lstat(filepath.Join("/private/var/folders", parts[0], parts[1]), &st) == nil && isChatID(st.Uid)
 }
 
 // sweepShared is how the shared folders of the check of what a user left are walked before a new

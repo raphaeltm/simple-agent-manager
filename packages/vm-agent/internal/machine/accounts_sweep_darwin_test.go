@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -99,6 +100,53 @@ func TestMeasureTheListOfThisMac(t *testing.T) {
 	for _, folder := range i.folders {
 		t.Logf("open to everybody: %s", folder)
 	}
+}
+
+// TestListWhereRootCannotLook writes to SAM_PROTECTED_PROBE the folders of this Mac's data volume that
+// macOS keeps even from root, and the places left out. It only reads.
+func TestListWhereRootCannotLook(t *testing.T) {
+	out := os.Getenv("SAM_PROTECTED_PROBE")
+	if out == "" {
+		t.Skip("SAM_PROTECTED_PROBE is not set")
+	}
+	walk := newSweepWalk(sweepUsers{})
+	walk.skip, walk.protected = skippedBySweep(), protectedFromSweep
+	if err := walk.root(t.Context(), dataVolume, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	places := slices.Concat(walk.skipped, sweepSkipped)
+	t.Logf("%d kept from root, %d left out, %d not looked into", len(walk.skipped), len(sweepSkipped), len(walk.blind))
+	for _, b := range walk.blind {
+		t.Logf("not looked into: %s", b)
+	}
+	if err := os.WriteFile(out, []byte(strings.Join(places, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestTryToWriteThere, run as a chat's user, tries to make a new file in each folder listed in
+// SAM_WRITE_PROBE, and removes any it could make.
+func TestTryToWriteThere(t *testing.T) {
+	list := os.Getenv("SAM_WRITE_PROBE")
+	if list == "" {
+		t.Skip("SAM_WRITE_PROBE is not set")
+	}
+	data, err := os.ReadFile(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := map[string]int{}
+	for _, folder := range strings.Fields(string(data)) {
+		path := filepath.Join(folder, ".sam-write-probe")
+		fd, err := unix.Open(path, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+		if err == nil {
+			unix.Close(fd)
+			t.Errorf("a chat could write in %s (removed again: %v)", folder, os.Remove(path))
+			continue
+		}
+		refused[err.Error()]++
+	}
+	t.Logf("refused: %v", refused)
 }
 
 // lockedTree makes, in a new folder, what a user can lock against changes: a file, a folder with a

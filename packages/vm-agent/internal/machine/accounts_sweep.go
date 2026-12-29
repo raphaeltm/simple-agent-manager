@@ -66,8 +66,9 @@ type sweepWalk struct {
 	ours   map[inodeKey]unix.Timespec
 	// skip leaves out a folder, such as one macOS lets no service into.
 	skip func(path string, st *unix.Stat_t) bool
-	// protected says whether a folder that could not be opened is one macOS keeps from everyone.
-	protected func(path string, err error) bool
+	// protected says whether a folder that could not be opened is one macOS keeps from everyone. st is
+	// what the walk knows of it, nil when it could not even look at it.
+	protected func(path string, st *unix.Stat_t, err error) bool
 
 	// walked, when set, hears of each folder whose entries were gone through; tests use it.
 	walked func(path string)
@@ -86,7 +87,7 @@ func newSweepWalk(users sweepUsers) *sweepWalk {
 		users:     users,
 		ours:      map[inodeKey]unix.Timespec{},
 		skip:      func(string, *unix.Stat_t) bool { return false },
-		protected: func(string, error) bool { return false },
+		protected: func(string, *unix.Stat_t, error) bool { return false },
 		tally:     map[uint32]*sweepTally{},
 	}
 }
@@ -118,8 +119,8 @@ func (w *sweepWalk) stuckAt(uid uint32, path string, err error) {
 	}
 }
 
-func (w *sweepWalk) couldNotLook(path string, err error) {
-	if w.protected(path, err) {
+func (w *sweepWalk) couldNotLook(path string, st *unix.Stat_t, err error) {
+	if w.protected(path, st, err) {
 		w.skipped = append(w.skipped, path)
 		return
 	}
@@ -143,13 +144,13 @@ func (w *sweepWalk) root(ctx context.Context, root string, done func(name string
 		return nil
 	}
 	if err != nil {
-		w.couldNotLook(root, err)
+		w.couldNotLook(root, nil, err)
 		return nil
 	}
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
 		unix.Close(fd)
-		w.couldNotLook(root, err)
+		w.couldNotLook(root, nil, err)
 		return nil
 	}
 	return w.dir(ctx, fd, root, &st, uint64(st.Dev), 0, done, finished)
@@ -180,7 +181,7 @@ func (w *sweepWalk) dir(ctx context.Context, fd int, path string, st *unix.Stat_
 			var es unix.Stat_t
 			if err := unix.Fstatat(fd, name, &es, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 				if !gone(err) {
-					w.couldNotLook(filepath.Join(path, name), err)
+					w.couldNotLook(filepath.Join(path, name), nil, err)
 				}
 				continue
 			}
@@ -213,7 +214,7 @@ func (w *sweepWalk) dir(ctx context.Context, fd int, path string, st *unix.Stat_
 			break
 		}
 		if readErr != nil {
-			w.couldNotLook(path, readErr)
+			w.couldNotLook(path, st, readErr)
 			break
 		}
 	}
@@ -239,7 +240,7 @@ func (w *sweepWalk) subdir(ctx context.Context, parent int, path, name string, e
 		return nil
 	}
 	if err != nil {
-		w.couldNotLook(path, err)
+		w.couldNotLook(path, es, err)
 		return nil
 	}
 	var st unix.Stat_t
