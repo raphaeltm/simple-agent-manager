@@ -41,3 +41,7 @@ Never use `[skip ci]`, `[ci skip]`, `[skip actions]`, `[no ci]`, `[actions skip]
 ## ⚠️ Anti-Compaction: State File
 
 Long `/do` runs lose context to compaction. You MUST maintain `.do-state.md` (local-only, snapshot-visible; never commit) as external memory. Re-read it before every phase. See `.claude/rules/14-do-workflow-persistence.md`.
+
+Keep the file untracked and not Git-ignored. `.tmp/` does not survive sleep; keep
+scripts and notes needed after a wake in `~/keep`, without credentials. Saves have
+size and retention limits and can fail; maintain the task and PR as durable records.

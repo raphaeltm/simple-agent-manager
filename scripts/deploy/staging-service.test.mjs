@@ -1,7 +1,7 @@
 // node --test scripts/deploy/staging-service.test.mjs (run in CI by
 // scripts/quality/staging-service-tooling.test.ts).
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { SECONDARY_INSTALLATIONS } from './staging-installations.mjs';
@@ -636,6 +636,7 @@ function smokeHarness({
   status = 200,
   body = '{"success":true}',
   prepared = '/pw/cli.js',
+  config = installations,
 } = {}) {
   const printed = [];
   const out = createOutput({ out: (s) => printed.push(s), err: (s) => printed.push(s) });
@@ -660,24 +661,47 @@ function smokeHarness({
     preparePlaywright: () => (prepares++, prepared),
     run: (args, childEnv) => (runs.push({ args, env: childEnv }), 0),
   };
+  deps.createRequest = () => fakeSmokeRequest(deps.fetch);
   return {
     requests,
     runs,
     prepares: () => prepares,
     text: () => printed.join(''),
-    smoke: (name, passThrough = []) =>
-      smoke(resolveInstallation(installations, name), passThrough, deps),
+    smoke: (name, passThrough = []) => smoke(resolveInstallation(config, name), passThrough, deps),
+  };
+}
+
+// Test adapter for Playwright's API; real serialization and cross-process reuse are covered
+// by smoke-shared-auth.test.ts against a local HTTP server and Chromium.
+function fakeSmokeRequest(fetch) {
+  return {
+    fetch: async (url, init) => {
+      assert.equal(init.maxRedirects, 0);
+      const response = await fetch(url, {
+        ...init,
+        redirect: 'error',
+        body: typeof init.data === 'string' ? init.data : JSON.stringify(init.data),
+      });
+      return {
+        ok: () => response.ok,
+        status: () => response.status,
+        headers: () => Object.fromEntries(response.headers),
+        json: () => response.json(),
+      };
+    },
+    storageState: async ({ path }) => writeFileSync(path, '{"cookies":[],"origins":[]}'),
+    dispose: async () => {},
   };
 }
 // A fake token, built at runtime so secret scanners do not read it as a real key.
 const SMOKE_TOKEN = `sam_test_${'smoke'.repeat(5)}`;
 
-test('smoke: runs tests/smoke against the chosen installation, token only in the child env', async () => {
+test('smoke: runs tests/smoke with native state and no source credentials in the child env', async () => {
   const h = smokeHarness({
     env: { SAM_PLAYWRIGHT_PRIMARY_USER: SMOKE_TOKEN, SAM_OIDC_TOKEN: TOKEN },
   });
-  assert.equal(await h.smoke('staging2', ['health.spec.ts', '--trace=on']), EXIT.OK);
-  assert.equal(h.requests[0].url, 'https://api.sammy2.party/api/auth/token-login');
+  assert.equal(await h.smoke('staging', ['health.spec.ts', '--trace=on']), EXIT.OK);
+  assert.equal(h.requests[0].url, 'https://api.sammy.party/api/auth/token-login');
   assert.equal(h.requests[0].init.redirect, 'error');
   assert.deepEqual(JSON.parse(h.requests[0].init.body), { token: SMOKE_TOKEN });
   const [{ args, env }] = h.runs;
@@ -690,11 +714,65 @@ test('smoke: runs tests/smoke against the chosen installation, token only in the
     '--trace=off',
   ]);
   assert.ok(!args.some((arg) => arg.includes(SMOKE_TOKEN)));
-  assert.equal(env.SMOKE_TEST_TOKEN, SMOKE_TOKEN);
-  assert.equal(env.SMOKE_TEST_URL, 'https://app.sammy2.party');
-  assert.equal(env.SMOKE_TEST_API_URL, 'https://api.sammy2.party');
+  assert.equal(env.SMOKE_TEST_TOKEN, undefined);
+  assert.equal(env.SAM_PLAYWRIGHT_PRIMARY_USER, undefined);
+  assert.equal(env.SMOKE_TEST_URL, 'https://app.sammy.party');
+  assert.equal(env.SMOKE_TEST_API_URL, 'https://api.sammy.party');
+  assert.equal(existsSync(env.SMOKE_AUTH_STATE), false, 'private state removed after child');
   assert.equal(env.SAM_OIDC_TOKEN, undefined, 'the workload token never reaches test code');
   assert.ok(!h.text().includes(SMOKE_TOKEN));
+});
+
+test('smoke: checked-in staging2 auth selects workload identity and never falls back to a stored token', async () => {
+  const h = smokeHarness({
+    env: { SAM_OIDC_TOKEN: TOKEN, SAM_PLAYWRIGHT_PRIMARY_USER: SMOKE_TOKEN },
+    config: readConfig(),
+  });
+  assert.equal(await h.smoke('staging2'), EXIT.OK);
+  assert.equal(h.requests[0].url, 'https://api.sammy2.party/api/auth/workload-identity-login');
+  assert.deepEqual(JSON.parse(h.requests[0].init.body), {
+    token: TOKEN,
+    target: readConfig().staging2.smokeAuth.target,
+  });
+  assert.equal(h.requests.filter((r) => r.url.endsWith('-login')).length, 1);
+  assert.equal(h.runs[0].env.SAM_OIDC_TOKEN, undefined);
+  const missing = smokeHarness({
+    env: { SAM_PLAYWRIGHT_PRIMARY_USER: SMOKE_TOKEN },
+    config: readConfig(),
+  });
+  assert.equal(await missing.smoke('staging2'), EXIT.USAGE);
+  assert.equal(missing.requests.length, 0);
+});
+
+test('smoke: cancellation during state serialization revokes the session and never starts the suite', async () => {
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    const calls = [];
+    let path;
+    const request = fakeSmokeRequest(async (url) => {
+      calls.push(url);
+      if (url.endsWith('token-login'))
+        return new Response('{"success":true}', {
+          headers: { 'set-cookie': 'better-auth.session_token=owned; Path=/' },
+        });
+      return new Response(url.includes('/get-session') ? 'null' : '{}');
+    });
+    const save = request.storageState;
+    request.storageState = async (options) => {
+      path = options.path;
+      await save(options);
+      process.emit(signal);
+    };
+    const result = await smoke(resolveInstallation(installations, 'staging'), [], {
+      env: { SMOKE_TEST_TOKEN: SMOKE_TOKEN },
+      out: createOutput({ out() {}, err() {} }),
+      createRequest: async () => request,
+      preparePlaywright: () => '/pw',
+      run: () => assert.fail('cancelled owner must not start more work'),
+    });
+    assert.equal(result, signal === 'SIGINT' ? 130 : 143);
+    assert.equal(calls.length, 3);
+    assert.equal(existsSync(path), false);
+  }
 });
 
 test('smoke: SMOKE_TEST_TOKEN wins; a refusal, a placeholder or no token runs nothing', async () => {
@@ -702,7 +780,8 @@ test('smoke: SMOKE_TEST_TOKEN wins; a refusal, a placeholder or no token runs no
     env: { SMOKE_TEST_TOKEN: SMOKE_TOKEN, SAM_PLAYWRIGHT_PRIMARY_USER: 'other-token-value' },
   });
   assert.equal(await preferred.smoke('staging'), EXIT.OK);
-  assert.equal(preferred.runs[0].env.SMOKE_TEST_TOKEN, SMOKE_TOKEN);
+  assert.equal(preferred.runs[0].env.SMOKE_TEST_TOKEN, undefined);
+  assert.equal(JSON.parse(preferred.requests[0].init.body).token, SMOKE_TOKEN);
   assert.equal(preferred.requests[0].url, 'https://api.sammy.party/api/auth/token-login');
 
   const refused = smokeHarness({
@@ -710,10 +789,10 @@ test('smoke: SMOKE_TEST_TOKEN wins; a refusal, a placeholder or no token runs no
     status: 401,
     body: `{"error":"UNAUTHORIZED","message":"Invalid token ${SMOKE_TOKEN}"}`,
   });
-  assert.equal(await refused.smoke('staging2'), EXIT.REFUSED);
-  assert.match(refused.text(), /refuses the smoke token \(HTTP 401\)/);
+  assert.equal(await refused.smoke('staging'), EXIT.REFUSED);
+  assert.match(refused.text(), /refuses smoke sign-in \(HTTP 401\)/);
   assert.ok(!refused.text().includes(SMOKE_TOKEN));
-  assert.equal(refused.runs.length + refused.prepares(), 0);
+  assert.equal(refused.runs.length, 0);
 
   const placeholder = smokeHarness({
     env: { SAM_PLAYWRIGHT_PRIMARY_USER: '__SAM_SECRET_PLACEHOLDER_x' },
@@ -731,7 +810,7 @@ test('smoke: SMOKE_TEST_TOKEN wins; a refusal, a placeholder or no token runs no
   assert.equal(noBrowser.runs.length, 0);
 });
 
-test('smoke preflight revokes only its own session before success, prepare failure, or suite failure', async () => {
+test('smoke owner revokes only its own session after the suite, failures and cancellation', async () => {
   for (const outcome of [
     'pass',
     'prepare-null',
@@ -751,7 +830,7 @@ test('smoke preflight revokes only its own session before success, prepare failu
         if (url.endsWith('token-login')) {
           active.add('owned');
           if (outcome === 'cancel') process.emit('SIGINT');
-          return new Response('body-with-cookie-and-identity-never-read', {
+          return new Response('{"success":true}', {
             headers: { 'set-cookie': 'better-auth.session_token=owned; Path=/' },
           });
         }
@@ -775,20 +854,21 @@ test('smoke preflight revokes only its own session before success, prepare failu
         return outcome === 'prepare-null' ? null : '/pw';
       },
       run: () => {
-        assert.deepEqual([...active], ['other-session']);
+        assert.deepEqual([...active], ['other-session', 'owned']);
         if (outcome === 'suite-throw') throw new Error('suite failed');
         return outcome === 'suite-fail' ? 17 : 0;
       },
     };
+    deps.createRequest = () => fakeSmokeRequest(deps.fetch);
     const invoke = () => smoke(resolveInstallation(installations, 'staging'), [], deps);
-    if (outcome.endsWith('throw')) await assert.rejects(invoke, /failed/);
+    if (outcome === 'prepare-throw') await assert.rejects(invoke, /failed/);
     else
       assert.equal(
         await invoke(),
-        { pass: 0, 'prepare-null': 1, 'suite-fail': 17, cancel: 130 }[outcome]
+        { pass: 0, 'prepare-null': 1, 'suite-throw': 1, 'suite-fail': 17, cancel: 130 }[outcome]
       );
     assert.deepEqual([...active], ['other-session']);
-    assert.equal(requests.length, 3);
+    assert.equal(requests.length, outcome.startsWith('prepare') ? 0 : 3);
   }
 });
 
@@ -804,12 +884,12 @@ test('smoke cleanup refuses non-2xx, network errors, and a live or unverifiable 
     const out = createOutput({ out: (s) => printed.push(s), err: (s) => printed.push(s) });
     let verified = false;
     let ran = false;
-    const result = await smoke(resolveInstallation(installations, 'staging'), [], {
+    const deps = {
       env: { SMOKE_TEST_TOKEN: SMOKE_TOKEN },
       out,
       fetch: async (url) => {
         if (url.endsWith('token-login'))
-          return new Response('never read', {
+          return new Response('{"success":true}', {
             headers: { 'set-cookie': 'better-auth.session_token=COOKIE_CANARY; Path=/' },
           });
         if (url.endsWith('sign-out')) {
@@ -829,15 +909,17 @@ test('smoke cleanup refuses non-2xx, network errors, and a live or unverifiable 
         );
       },
       preparePlaywright: () => {
-        ran = true;
+        return '/pw';
       },
       run: () => {
         ran = true;
       },
-    });
+    };
+    deps.createRequest = () => fakeSmokeRequest(deps.fetch);
+    const result = await smoke(resolveInstallation(installations, 'staging'), [], deps);
     assert.equal(result, EXIT.ERROR, failure);
     assert.equal(verified, true, 'verification runs even after signout refusal');
-    assert.equal(ran, false);
+    assert.equal(ran, true, 'cleanup happens after the child returns');
     assert.match(printed.join(''), /Smoke session cleanup failed/);
     assert.ok(!printed.join('').includes('COOKIE_CANARY'));
   }

@@ -21,7 +21,7 @@ func TestAgentSessionsSourceContract(t *testing.T) {
 		t.Fatalf("read %s: %v", path, err)
 	}
 	content := string(contentBytes)
-	for _, source := range []string{"agent_session_start.go", "agent_session_controls.go"} {
+	for _, source := range []string{"agent_session_start.go", "agent_session_start_helpers.go", "agent_session_controls.go"} {
 		additional, err := os.ReadFile(source)
 		if err != nil {
 			t.Fatal(err)
@@ -61,6 +61,11 @@ func TestStartAgentSessionSourceContract(t *testing.T) {
 		t.Fatalf("read %s: %v", path, err)
 	}
 	content := string(contentBytes)
+	additional, err := os.ReadFile("agent_session_start_helpers.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	content += string(additional)
 
 	// Verify the start endpoint handler exists and has the required structure
 	for _, needle := range []string{

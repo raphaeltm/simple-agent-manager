@@ -97,6 +97,25 @@ describe('Reliability C real SQLite storage', () => {
       const denied = await request(token);
       expect(denied.status).toBe(429);
       expect(Number(denied.headers.get('Retry-After'))).toBeGreaterThan(0);
+      expect(Number(denied.headers.get('Retry-After'))).toBeLessThanOrEqual(60);
+      // What an agent reads when refused: the wait is in the message itself, because a
+      // model usually sees the JSON-RPC message and not the response headers.
+      const retryAfter = Number(denied.headers.get('Retry-After'));
+      expect(await denied.json()).toEqual({
+        jsonrpc: '2.0',
+        id: null,
+        error: {
+          code: -32000,
+          message:
+            'Rate limit exceeded: at most 1 SAM tool calls per minute for this task. ' +
+            `Slow down and retry after ${retryAfter} seconds.`,
+          data: {
+            retryAfterSeconds: retryAfter,
+            limit: 1,
+            resetAt: Number(denied.headers.get('X-RateLimit-Reset')),
+          },
+        },
+      });
       expect(denied.headers.get('X-RateLimit-Reset')).toBe(
         allowed.headers.get('X-RateLimit-Reset')
       );

@@ -886,6 +886,31 @@ describe('installation engine', () => {
     expect(f.commands.some((entry) => entry.args.includes('deploy'))).toBe(false);
     expect(JSON.stringify({ events, checkpoint })).not.toContain('secret-');
   });
+  // sync-wrangler-config.ts refuses a SAM tools request window other than the 60 seconds that
+  // migration 0288 writes into the immutable activation record (generateApiWorkerEnv, tested in
+  // scripts/quality/sync-wrangler-config.test.ts) and exits 1. That refusal is only safe if it
+  // lands before the migrations: refused after them, the record is written and the running
+  // Worker's window no longer matches it.
+  it('generates the Worker config before the migrations, so a refused config migrates nothing', async () => {
+    const control = fixture();
+    await runInstallerEngine(config, { ...control, environment: privateEnv, emit() {}, save() {} });
+    const calls = control.commands.map((entry) => [entry.executable, ...entry.args].join(' '));
+    const first = (part: string) => calls.findIndex((line) => line.includes(part));
+    expect(first('d1-migration-safety.ts')).toBeGreaterThan(-1);
+    expect(first('sync-wrangler-config.ts')).toBeGreaterThan(-1);
+    expect(first('sync-wrangler-config.ts')).toBeLessThan(first('d1-migration-safety.ts'));
+
+    const refused = fixture('scripts/deploy/sync-wrangler-config.ts');
+    await expect(
+      runInstallerEngine(config, { ...refused, environment: privateEnv, emit() {}, save() {} })
+    ).rejects.toThrow('phase configure-services failed');
+    const ran = (part: string) =>
+      refused.commands.some((entry) => [entry.executable, ...entry.args].join(' ').includes(part));
+    expect(ran('sync-wrangler-config.ts')).toBe(true);
+    expect(ran('d1-migration-safety.ts')).toBe(false);
+    expect(refused.commands.some((entry) => entry.args.includes('deploy'))).toBe(false);
+  });
+
   it('never reports the failure tail on the public CI profile', async () => {
     const f = fixture('scripts/deploy/d1-migration-safety.ts');
     const events: Record<string, unknown>[] = [];

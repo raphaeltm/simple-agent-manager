@@ -233,6 +233,7 @@ jobs:
               - 'scripts/ci/test-machine-tool-update.sh'
               - 'scripts/deploy/prepare-codex-runtime-artifact.sh'
               - 'scripts/ci/verify-vm-agent-reproducible-build.sh'
+              - 'scripts/ci/vm-agent-race-shards.sh'
               - 'scripts/deploy/publish-vm-agent-artifacts.sh'
               - 'scripts/deploy/resolve-vm-agent-release.sh'
             cli:
@@ -1205,6 +1206,83 @@ jobs:
           name: workers-timings-${{ matrix.shard }}
           path: apps/api/test-results/workers-timing.json
 
+  # SonarCloud must be green on the exact PR head (staging reference, "All CI Checks Must
+  # Pass"). SonarCloud is a GitHub App check, not a job, so this job reads its check run
+  # for the head SHA through the API and decides; the merge gate depends on it.
+  # It runs after every other job except PR Evidence (the gate's `needs`, minus itself) and
+  # decides once, without waiting for SonarCloud on a runner: by then SonarCloud has
+  # normally finished, and re-running this one job (`gh run rerun <run> --job <id>`, which
+  # re-runs the gate too) is the retry. `!cancelled()` so a red test elsewhere still shows
+  # the SonarCloud verdict. Ready PRs only: drafts run quick checks, and main pushes are
+  # not gated because SonarCloud must never hold back a release or deploy (deploy.yml).
+  # Logic: scripts/quality/check-sonarcloud-head.ts, sonarcloud-head-gate.ts, and the
+  # agent-written exception comment in sonarcloud-exception.ts.
+
+  sonarcloud:
+    name: SonarCloud on PR head
+    needs:
+      - changes
+      - lint
+      - secret-scan
+      - typecheck
+      - test-api
+      - test-web
+      - test-packages
+      - test
+      - workspace-quality-surfaces
+      - playwright-visual
+      - deploy-scripts
+      - code-quality
+      - go-vulnerability-diff
+      - durable-object-worker-shards
+      - pulumi-infra
+      - vm-agent-test
+      - vm-agent-reproducible-build
+      - selfhost-email
+      - selfhost-dns
+      - selfhost-live
+      - cli-test
+      - vm-agent-integration
+      - devcontainer
+      - devcontainer-volume-mount
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: read
+      # This run's creation time (the clock when SonarCloud posted no suite) and job id.
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Require SonarCloud to pass on the head commit
+        run: pnpm quality:sonarcloud-head
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # The PR head, never the synthetic merge commit GITHUB_SHA points at.
+          SONARCLOUD_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SONARCLOUD_PR_NUMBER: ${{ github.event.pull_request.number }}
+          SONARCLOUD_PR_CREATED_AT: ${{ github.event.pull_request.created_at }}
+          # `block` fails the merge gate; `report` only warns. Report-only until the
+          # owner decides on the measured noise (project policy f9ae7f88; tracked in idea
+          # 01MB12PSTTZ6ZQ5RFVAN1V8SGY; numbers in scripts/quality/README.md).
+          SONARCLOUD_GATE_ON_FAILURE: report
+          SONARCLOUD_GATE_ON_MISSING: report
+
   # The merge gate. Ruleset "Main" requires exactly one check, named
   # "Durable Object Workers", and the agent token cannot edit the ruleset, so this job
   # keeps that name and now gates the whole suite instead of only the Workers shards.
@@ -1252,6 +1330,7 @@ jobs:
       - vm-agent-integration
       - devcontainer
       - devcontainer-volume-mount
+      - sonarcloud
     if: always() && (github.event_name == 'pull_request' || github.repository == 'raphaeltm/simple-agent-manager') && !github.event.pull_request.draft
     timeout-minutes: 5
     runs-on: ubuntu-latest
@@ -1316,7 +1395,8 @@ jobs:
     if: (github.event_name == 'push' || needs.changes.outputs.vm-agent == 'true' || needs.changes.outputs.ci-workflow == 'true') && !github.event.pull_request.draft
     # Observed: ~10m35s without reproducibility; slow checkout adds 3m36s.
     # The 2 GiB capture/restore proof adds ~2m25s plus a normal-build compile; 25m
-    # leaves headroom for that volume check and runner variance.
+    # leaves headroom for that volume check and runner variance. Sharding the internal/server
+    # race run stops it overlapping the other packages, which adds their run time to the job.
     timeout-minutes: 25
     runs-on: ubuntu-latest
     steps:
@@ -1335,9 +1415,20 @@ jobs:
       - name: Prepare Instant workspace mountpoint
         run: sudo install -d -o "$(id -u)" -g "$(id -g)" /workspaces
 
-      - name: Run VM Agent tests
-        working-directory: packages/vm-agent
-        run: go test -race ./...
+      # internal/server alone reached 585-600 s under -race (2026-12-29), at go test's default
+      # 10-minute limit for one package run. It runs in shards split by test name, each its own
+      # go test run; the check fails if a test would be in no shard or in both. Each step runs
+      # after an earlier failure too, so one CI round reports every failing package.
+      - name: Run VM Agent tests (all packages but internal/server)
+        run: scripts/ci/vm-agent-race-shards.sh others
+
+      - name: Check every internal/server test is in exactly one race shard
+        if: ${{ !cancelled() }}
+        run: scripts/ci/vm-agent-race-shards.sh check
+
+      - name: Run internal/server race tests in shards
+        if: ${{ !cancelled() }}
+        run: scripts/ci/vm-agent-race-shards.sh shards
 
       # Match the production codec's throughput at the 2 GiB input limit. Smaller writer,
       # cancellation and error interleavings remain in the race suite above.

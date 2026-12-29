@@ -38,7 +38,12 @@ Every command except smoke needs SAM_OIDC_TOKEN for audience = the service origi
   job     <installation> <jobId> [--wait]     A job's status, phase, failure and log tail
   release <installation>                      Give up the hold or your place
   smoke   <installation> [-- playwright args] Run tests/smoke against the installation with
-                                              SMOKE_TEST_TOKEN or SAM_PLAYWRIGHT_PRIMARY_USER
+                                              one shared Playwright storageState per run.
+                                              Token: SMOKE_TEST_TOKEN or SAM_PLAYWRIGHT_PRIMARY_USER.
+                                              Workload: smokeAuth in the registry, or SMOKE_AUTH_MODE=
+                                              workload-identity and SMOKE_AUTH_TARGET. Pass a fresh
+                                              SAM_OIDC_TOKEN for audience = https://api.<baseDomain>/
+                                              api/auth/workload-identity-login (not the service).
 
 Exit codes: 0 ok, 1 error, 2 usage, 3 Durable Object migration check refused, 4 wait (not your
 turn, a job running, rate limited), 5 job failed, 6 service refused, 75 job still running: run
