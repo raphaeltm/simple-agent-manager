@@ -9,8 +9,8 @@ once on a developer workspace and passed when run again. They passed in every CI
 - `TestAMacPortHeldByAnotherWorkspaceIsRecordedOnBothSides`
 - `TestWhatMacOSGuardsStopsNoCleanUp`
 
-The first two bind real ports on 127.0.0.1, so another test or program that takes the same port is the
-first thing to check. That is a guess: the failures were not analysed.
+The first two bind real ports with fixed numbers (127.0.0.1 and `::1`), so another test or program
+that takes the same port is the first thing to check. That is a guess: the failures were not analysed.
 
 ## Acceptance Criteria
 
