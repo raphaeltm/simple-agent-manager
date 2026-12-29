@@ -62,6 +62,22 @@ export function normalizeScheduledAction(
   eventLimits: ProjectEventLimits
 ): ProjectScheduledAction {
   if (!isPlainObject(value)) throw new ProjectEventValidationError('action must be an object');
+  if (value.kind === 'start_session') {
+    for (const field of [
+      'model',
+      'effort',
+      'agentConfigurationId',
+      'systemPromptAppend',
+      'permissionMode',
+      'maxTurns',
+      'timeoutMinutes',
+    ]) {
+      if (value[field] !== undefined)
+        throw new ProjectEventValidationError(
+          `action.${field} is not supported for scheduled starts in this prototype; choose a profile or skill. Durable per-run override validation is not implemented for schedules.`
+        );
+    }
+  }
   const fields =
     value.kind === 'message_session'
       ? ['kind', 'sessionId', 'prompt']

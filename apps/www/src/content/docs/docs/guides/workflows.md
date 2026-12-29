@@ -47,7 +47,7 @@ ones, then finished ones. Each row says what is happening now, such as "Working 
 and wording” · 2 of 5 done", and shows a bar with one segment per step. **Show older workflows**
 loads more.
 
-![The Workflows page: All, Running, Needs attention and Done filters; under "Needs your attention", two runs that say which step failed, each with a progress bar; under "Running", a run listening for CI and a run working on a review step.](/images/docs/workflows-list.png)
+![The Workflows page: All, Running, Needs attention and Done filters; under "Needs your attention", two runs that say which step failed, each with a progress bar; under "Running", a run listening for CI and the top of a second run.](/images/docs/workflows-list.png)
 
 Everyone in the project can see every run.
 

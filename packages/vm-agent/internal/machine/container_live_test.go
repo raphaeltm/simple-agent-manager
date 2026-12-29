@@ -111,7 +111,7 @@ func newContainerProof(t *testing.T) *containerProof {
 	assertLauncherSELinuxMode(t, l)
 
 	r := newRigAt(t, l, layout)
-	brokered := liveProofBroker(t, l, layout, r)
+	brokered := liveProofBroker(t, ctx, l, layout, r)
 	t.Cleanup(func() {
 		cleanup, cancelCleanup := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancelCleanup()
@@ -451,9 +451,9 @@ func assertLiveDockerClean(t *testing.T, ctx context.Context) {
 	}
 }
 
-func liveProofBroker(t *testing.T, l launcher, layout Layout, r *rig) chan string {
+func liveProofBroker(t *testing.T, ctx context.Context, l launcher, layout Layout, r *rig) chan string {
 	t.Helper()
-	listener, err := listenForLauncher(l, layout.BrokerSocket())
+	listener, err := listenForLauncher(ctx, l, layout)
 	if err != nil {
 		t.Fatal(err)
 	}

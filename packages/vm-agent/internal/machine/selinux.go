@@ -82,16 +82,16 @@ func validatedSlotLevel(answer string) (string, error) {
 // A broker's kernel socket label is separate from the filesystem socket label. Reuse the regular
 // container policy for this socket alone, at the shared level; slot processes retain their random
 // categories. The existing per-slot secret still authorizes every broker call.
-func listenForLauncher(l launcher, path string) (net.Listener, error) {
+func listenForLauncher(ctx context.Context, l launcher, layout Layout) (net.Listener, error) {
 	c, ok := l.(containerLauncher)
 	if !ok || !c.selinux {
-		return listenForSlots(path)
+		return listenForSlots(ctx, layout)
 	}
 	process, _, err := label.InitLabels([]string{"level:s0"})
 	if err != nil || process == "" {
 		return nil, errors.New("the Docker SELinux policy has no container socket context")
 	}
-	return listenForSlotsWith(path, func(network, address string) (net.Listener, error) {
+	return listenForSlotsWith(ctx, layout, func(network, address string) (net.Listener, error) {
 		return listenWithSocketLabel(process, network, address, socketLabelOps{selinux.SocketLabel, selinux.SetSocketLabel, net.Listen})
 	})
 }

@@ -278,9 +278,12 @@ func assertInnerSELinuxContext(t *testing.T, tc selinuxStartCase, log string, in
 }
 
 func TestBrokerPermissionFailureClosesTheListener(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "broker.sock")
+	layout := Layout{Root: t.TempDir()}
+	if err := os.MkdirAll(filepath.Dir(layout.BrokerSocket()), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	var created *observedListener
-	listener, err := listenForSlotsWith(path, func(network, address string) (net.Listener, error) {
+	listener, err := listenForSlotsWith(t.Context(), layout, func(network, address string) (net.Listener, error) {
 		l, err := net.Listen(network, address)
 		if err != nil {
 			return nil, err

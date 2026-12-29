@@ -355,9 +355,16 @@ func (d macDocker) prepareFolders(ctx context.Context) error {
 	if err := errors.Join(log.Chown(id, id), log.Close()); err != nil {
 		return err
 	}
-	// The same entry again would be a second one.
-	return errors.Join(os.MkdirAll(d.layout.Chats(), 0o711), command(ctx, "/bin/chmod", "-N", d.layout.Chats()),
-		command(ctx, "/bin/chmod", "+a", "user:"+accountName(dockerNumber)+" allow "+aclPass, d.layout.Chats()))
+	return d.enterChats(ctx)
+}
+
+// enterChats lets Docker's user see the chats' folder. The chats that run have entries there too.
+func (d macDocker) enterChats(ctx context.Context) error {
+	entries := accountLauncher{d.layout}.access()
+	return entries.locked(func() error {
+		return errors.Join(os.MkdirAll(d.layout.Chats(), 0o700),
+			entries.add(ctx, d.layout.Chats(), accountName(dockerNumber), aclPass))
+	})
 }
 
 // runDocker starts the virtual machine and stays for as long as it runs. Lima makes Docker's socket
@@ -489,7 +496,8 @@ func (d macDocker) clear(ctx context.Context) error {
 	if err := d.stop(ctx); err != nil {
 		return err
 	}
-	if err := errors.Join(os.RemoveAll(d.unfinished()), removeLocked(ctx, d.root())); err != nil {
+	if err := errors.Join(os.RemoveAll(d.unfinished()), removeLocked(ctx, d.root()),
+		accountLauncher{d.layout}.access().dismiss(ctx, dockerNumber)); err != nil {
 		return err
 	}
 	return os.Remove(d.removing())

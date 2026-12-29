@@ -3,6 +3,7 @@
 import {
   parseProviderLimitWait,
   PROVIDER_LIMIT_CONTINUATION,
+  PROVIDER_LIMIT_POLICY,
 } from '@simple-agent-manager/scheduler-core';
 import { env, runInDurableObject, SELF } from 'cloudflare:test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -275,6 +276,16 @@ describe('provider limit -> canonical sleep -> full restored continuation', () =
     { agentType: 'claude-code', restoreFailure: false, fixture: 0 },
     { agentType: 'openai-codex', restoreFailure: false, fixture: 2 },
     { agentType: 'claude-code', restoreFailure: true, fixture: 0 },
+    {
+      agentType: 'claude-code',
+      restoreFailure: false,
+      fixture: recorded.cases.findIndex((c) => c.name === 'Claude typed quota'),
+    },
+    {
+      agentType: 'claude-code',
+      restoreFailure: false,
+      fixture: recorded.cases.findIndex((c) => c.name === 'Claude typed quota detail'),
+    },
   ])(
     'restores $agentType safely through all steps (restore failure=$restoreFailure)',
     async ({ agentType, restoreFailure, fixture }) => {
@@ -309,6 +320,15 @@ describe('provider limit -> canonical sleep -> full restored continuation', () =
         .first<{ admission_state: string; provider_limit_wait_json: string }>();
       expect(waitRow?.admission_state).toBe('provider_limit_waiting');
       const wait = parseProviderLimitWait(waitRow!.provider_limit_wait_json)!;
+      expect(wait.resetsAt).toBe(callback.providerLimitResetsAt);
+      expect(wait.nextRetryAt).toBeGreaterThanOrEqual(
+        Number(callback.providerLimitResetsAt) + PROVIDER_LIMIT_POLICY.resetGraceMs
+      );
+      expect(wait.nextRetryAt).toBeLessThanOrEqual(
+        Number(callback.providerLimitResetsAt) +
+          PROVIDER_LIMIT_POLICY.resetGraceMs +
+          PROVIDER_LIMIT_POLICY.resetJitterMs
+      );
       expect(wait.scheduleId).toBeDefined();
       const sleep = await runSessionSleepSweep(testEnv);
       expect(sleep.slept).toBeGreaterThan(0);
@@ -329,6 +349,16 @@ describe('provider limit -> canonical sleep -> full restored continuation', () =
         mockReturnValue: (now: number) => vi.setSystemTime(now),
         mockRestore: () => vi.useRealTimers(),
       };
+      clock.mockReturnValue(Number(callback.providerLimitResetsAt) - 1);
+      await fireSchedule(f);
+      expect(
+        await sqlRows(
+          f.stub,
+          "SELECT id FROM session_inbox WHERE target_session_id=? AND source_kind='scheduled_action'",
+          f.chatSessionId
+        )
+      ).toHaveLength(0);
+      expect(calls.filter((c) => c.path.endsWith('/prompt'))).toHaveLength(0);
       clock.mockReturnValue(wait.nextRetryAt + 1);
       await readyReplacementNode(f);
       try {

@@ -82,3 +82,7 @@ The outside sentinel now checks both the directory and its child file labels, so
 ## Review refinements
 
 Security, Go, test, constitution and documentation source reviews passed. The test refactor preserves scenarios and checks the actual launcher retained the required SELinux mode. Live integration refuses registered machines, runs before enrollment, and uses a fresh bounded cleanup context even if the work context expires. Installed-policy and full acceptance reviews remain pending.
+
+## Integration with restricted Mac broker access
+
+Integrated main at `4537e8e78`, including the merged permission fix. Listener entry points now carry the context and layout required by `accountLauncher.openBroker`; Darwin uses that restricted ACL path and Linux keeps its existing mode and slot ownership. The SELinux launcher hook and setup-error listener cleanup are retained. The real-Docker fixture uses the same combined entry point. Go and security reviewers passed the resolution against both parents; focused tagged race tests passed (2.788s), Go vet passed, and the Darwin arm64 test build passed. Full package and enforcing-host validation remain separate gates.

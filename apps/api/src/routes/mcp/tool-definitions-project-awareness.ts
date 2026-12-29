@@ -38,7 +38,7 @@ export const PROJECT_AWARENESS_TOOLS = [
   {
     name: 'get_task_details',
     description:
-      'Get full details of a specific task in your project, including its description, output summary, output branch, PR URL, structured completion evidence, and the chat sessionId (for an Instant dispatch, the session becomes readable when background session creation completes).',
+      'Get full details of a specific task in your project, including description, output, branch, PR URL, evidence, resolved/started run settings and owner-only account names, and the chat sessionId (for an Instant dispatch, the session becomes readable when background session creation completes).',
     inputSchema: {
       type: 'object' as const,
       properties: {
