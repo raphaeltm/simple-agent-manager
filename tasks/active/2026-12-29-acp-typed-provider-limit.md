@@ -16,10 +16,10 @@ Typed Claude ACP quota errors currently fail a task instead of entering the exis
 
 ## Implementation checklist
 
-- [ ] Add synthetic typed quota fixtures (generic and detail messages) to the existing Go → Worker bridge.
-- [ ] Add controls for no-reset overload, auth, SAM budgets, unrelated codes, tool output and nested metadata.
-- [ ] Prove new host/callback cases fail on old classifier, then apply narrow code/evidence changes.
-- [ ] Exercise actual produced callbacks through Worker parking, canonical sleep and scheduled reset continuation.
+- [x] Add synthetic typed quota fixtures (generic and detail messages) to the existing Go → Worker bridge.
+- [x] Add controls for no-reset overload, auth, SAM budgets, unrelated codes, tool output and nested metadata.
+- [x] Prove new host/callback cases fail on old classifier, then apply narrow code/evidence changes.
+- [x] Exercise actual produced callbacks through Worker parking, canonical sleep and scheduled reset continuation.
 - [ ] Run lint/typecheck/test/build and specialist reviews; resolve findings.
 - [ ] Deploy through installation service; fresh VM, short-reset controlled adapter stand-in, notice and continuation, cleanup, annotated Library MP4. State simulation plainly in PR.
 - [ ] Open/subscribe PR, request CodeRabbit, finish CI/reviews, merge and monitor main CI.
@@ -36,4 +36,8 @@ Typed Claude ACP quota errors currently fail a task instead of entering the exis
 
 ## Validation
 
-Pending.
+Baseline lint (22 tasks), typecheck (36 tasks), build (18 tasks) passed. Two new typed positive host/callback cases fail on old code with agent_prompt_failed and no reset; pass with the fix. All 12 typed host controls pass. Existing Go→API bridge passes 64 lifecycle and 15 real workerd tests, including both new typed envelopes. Review requested stronger persisted-reset/pre-reset assertions; these are added and the bridge is rerunning.
+
+Initial broad pnpm test hit unrelated 5s installer timeouts under load; isolated rerun passed all 129 tests in four files. Full suite reruns with turbo concurrency 2. Initial Go race ACP timing test TestContainerSnapshotOuterLimit failed under load; targeted rerun pending after the server suite completes.
+
+PR: https://github.com/raphaeltm/simple-agent-manager/pull/3360 (draft). Local Go/test review PASS; Cloudflare/constitution and completion reviewers found only the reset assertion gap above. Staging2 is reserved; a durable wake for the queue turn is registered. No live staging, cleanup, MP4, merge or production-release success is claimed.
