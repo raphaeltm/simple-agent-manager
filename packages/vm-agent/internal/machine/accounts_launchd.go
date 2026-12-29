@@ -40,11 +40,12 @@ func countSetting(name, value string, fallback, least, most int) int {
 }
 
 // What `launchctl print-disabled user/<uid>` prints, on macOS 27.3: a first empty line, then either the
-// line for none, or a list with one line for each job, its label in quotes. The label is the chat's text:
-// a line that is not exactly one of these cannot be trusted, and the check cannot look.
+// line for none, or a list with one line for each job, its label in quotes. hostOutput hands it on
+// without the white space around it, so the heading comes without its tab. The label is the chat's
+// text: a line that is not exactly one of these cannot be trusted, and the check cannot look.
 const (
-	turnedOffNone = "\tdisabled services = (no disabled services)"
-	turnedOffOpen = "\tdisabled services = {"
+	turnedOffNone = "disabled services = (no disabled services)"
+	turnedOffOpen = "disabled services = {"
 	turnedOffEnd  = "\t}"
 )
 
@@ -65,15 +66,16 @@ func turnedOff(ctx context.Context, id string) ([]string, error) {
 }
 
 func parseTurnedOff(out string) ([]string, error) {
-	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-	if len(lines) == 2 && lines[0] == "" && lines[1] == turnedOffNone {
+	// Only the white space before the heading and after the end goes: each line between keeps its own.
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) == 1 && lines[0] == turnedOffNone {
 		return nil, nil
 	}
-	if len(lines) < 3 || lines[0] != "" || lines[1] != turnedOffOpen || lines[len(lines)-1] != turnedOffEnd {
+	if len(lines) < 2 || lines[0] != turnedOffOpen || lines[len(lines)-1] != turnedOffEnd {
 		return nil, fmt.Errorf("launchd's list of the turned-off jobs is not as SAM reads it: %q", truncate(out))
 	}
 	var off []string
-	for _, line := range lines[2 : len(lines)-1] {
+	for _, line := range lines[1 : len(lines)-1] {
 		job := turnedOffLine.FindStringSubmatch(line)
 		if job == nil {
 			return nil, fmt.Errorf("launchd's list of the turned-off jobs has a line SAM cannot read: %q", truncate(line))

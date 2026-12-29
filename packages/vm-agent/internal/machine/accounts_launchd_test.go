@@ -20,10 +20,10 @@ func TestLaunchdsListOfTurnedOffJobsIsReadExactly(t *testing.T) {
 		{"some", turnedOffList("com.example.a", "disabled", "com.example.b", "enabled"), []string{"com.example.a"}, false},
 		{"all turned on again", turnedOffList("com.example.a", "enabled"), nil, false},
 		// The label is the chat's text, quotes and arrows included: the state is what ends the line.
-		{"a label with an arrow in it", "\n" + turnedOffOpen + "\n\t\t\"a\" => disabled\" => enabled\n" + turnedOffEnd + "\n", nil, false},
+		{"a label with an arrow in it", "\n\tdisabled services = {\n\t\t\"a\" => disabled\" => enabled\n\t}\n", nil, false},
 		{"a state SAM does not know", turnedOffList("com.example.a", "maybe"), nil, true},
-		{"a label over two lines", "\n" + turnedOffOpen + "\n\t\t\"a\n\" => disabled\n" + turnedOffEnd + "\n", nil, true},
-		{"no end", "\n" + turnedOffOpen + "\n\t\t\"a\" => disabled\n", nil, true},
+		{"a label over two lines", "\n\tdisabled services = {\n\t\t\"a\n\" => disabled\n\t}\n", nil, true},
+		{"no end", "\n\tdisabled services = {\n\t\t\"a\" => disabled\n", nil, true},
 		{"another heading", "\n\tlogin items = {\n\t}\n", nil, true},
 		{"nothing", "", nil, true},
 	} {
@@ -31,6 +31,31 @@ func TestLaunchdsListOfTurnedOffJobsIsReadExactly(t *testing.T) {
 			off, err := parseTurnedOff(c.out)
 			if (err != nil) != c.unread || !slices.Equal(off, c.off) {
 				t.Errorf("read %q (%v), want %q, unreadable %v", off, err, c.off, c.unread)
+			}
+		})
+	}
+}
+
+// hostOutput hands on what a tool printed without the white space around it, so the parser reads
+// launchctl's list after that, not as launchctl printed it (on the Mac, every number was held
+// "unreadable" because the first empty line and the heading's tab were gone).
+func TestLaunchdsListIsReadAsHostOutputHandsItOn(t *testing.T) {
+	for _, c := range []struct {
+		name, printed string
+		off           []string
+	}{
+		{"none", noneTurnedOff, nil},
+		{"some", turnedOffList("com.example.a", "disabled", "com.example.b", "enabled"), []string{"com.example.a"}},
+		{"all turned on again", turnedOffList("com.d3t.none", "enabled"), nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			out, err := output(context.Background(), "/bin/sh", "-c", `printf '%s' "$1"`, "sh", c.printed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			off, err := parseTurnedOff(out)
+			if err != nil || !slices.Equal(off, c.off) {
+				t.Errorf("read %q (%v) from %q, want %q", off, err, out, c.off)
 			}
 		})
 	}

@@ -724,7 +724,7 @@ func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
 		{name: "jobs it turned off and turned on again", check: onTheCheck{pgrepErr: none, turnedOff: turnedOffList("com.example.a", "enabled", "com.example.b", "enabled")}},
 		{name: "launchd's record of jobs turned off kept, with none turned off", check: onTheCheck{pgrepErr: none}, plant: "disabled." + strconv.Itoa(firstUserID+2) + ".plist"},
 		{name: "a line of launchd's list SAM cannot read", check: onTheCheck{pgrepErr: none, turnedOff: turnedOffList("com.example.a", "enabled") + "\t\t\"b\" => maybe\n"}, blind: true},
-		{name: "a label over two lines", check: onTheCheck{pgrepErr: none, turnedOff: "\n" + turnedOffOpen + "\n\t\t\"a\n\" => disabled\n" + turnedOffEnd + "\n"}, blind: true},
+		{name: "a label over two lines", check: onTheCheck{pgrepErr: none, turnedOff: "\n\tdisabled services = {\n\t\t\"a\n\" => disabled\n\t}\n"}, blind: true},
 		{name: "more jobs turned off than SAM turns on again", check: onTheCheck{pgrepErr: none, turnedOff: manyTurnedOff(launchdEnableLimit + 1)}, found: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -758,17 +758,18 @@ func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
 	}
 }
 
-// noneTurnedOff is what launchctl print-disabled prints for a user who turned off no job.
-const noneTurnedOff = "\n" + turnedOffNone + "\n"
+// noneTurnedOff is what launchctl print-disabled prints for a user who turned off no job, byte for byte
+// as macOS 27.3 prints it (before hostOutput takes the white space around it away).
+const noneTurnedOff = "\n\tdisabled services = (no disabled services)\n"
 
 // turnedOffList is what launchctl print-disabled prints for the jobs given, each with its state.
 func turnedOffList(labelsAndStates ...string) string {
 	var out strings.Builder
-	out.WriteString("\n" + turnedOffOpen + "\n")
+	out.WriteString("\n\tdisabled services = {\n")
 	for i := 0; i+1 < len(labelsAndStates); i += 2 {
 		fmt.Fprintf(&out, "\t\t%q => %s\n", labelsAndStates[i], labelsAndStates[i+1])
 	}
-	out.WriteString(turnedOffEnd + "\n")
+	out.WriteString("\t}\n")
 	return out.String()
 }
 
