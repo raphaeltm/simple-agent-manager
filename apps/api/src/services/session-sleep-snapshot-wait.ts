@@ -70,8 +70,8 @@ export async function waitForFinalSessionSnapshot(
   );
   const requestDeadline = Date.now() + requestTimeoutMs;
   let baselineGeneration: string | null = null;
-  // The save after a turn may still run when sleep is asked for. It can finish between reading its
-  // state and the final capture being accepted, and is then new here, but not the final capture.
+  // The save after a turn may still run when sleep is asked for. It can finish or fail between
+  // reading its state and the final capture being accepted. Neither says anything about the final one.
   let earlierCaptureGeneration: string | null = null;
   let acceptedFinalCapture = false;
   let activeCaptureGeneration: string | null = null;
@@ -82,8 +82,11 @@ export async function waitForFinalSessionSnapshot(
 
   while (Date.now() < requestDeadline) {
     const current = await getSessionSnapshotCaptureState(db, input.chatSessionId);
-    activeCaptureGeneration = current?.captureGeneration ?? activeCaptureGeneration;
-    lastProgressToken = snapshotProgressToken(current);
+    const progressToken = snapshotProgressToken(current);
+    if (progressToken !== lastProgressToken) {
+      lastProgressToken = progressToken;
+      lastProgressAt = Date.now();
+    }
     if (input.runtime === 'cf-container') {
       await markVmAgentContainerActiveWorkStarted(env, input.nodeId, {
         workspaceId: input.workspaceId,
@@ -125,6 +128,12 @@ export async function waitForFinalSessionSnapshot(
       lastProgressAt = Date.now();
       break;
     }
+    if (Date.now() - lastProgressAt >= progressIdleTimeoutMs) {
+      throw new SessionSleepError(
+        'snapshot_pending',
+        `An earlier workspace snapshot made no progress for ${progressIdleTimeoutMs}ms`
+      );
+    }
     await sleep(pollIntervalMs);
   }
   if (!acceptedFinalCapture) {
@@ -142,14 +151,16 @@ export async function waitForFinalSessionSnapshot(
       lastProgressToken = progressToken;
       lastProgressAt = now;
     }
-    activeCaptureGeneration = current?.captureGeneration ?? activeCaptureGeneration;
-    if (current?.captureGeneration && current.captureError) {
+    const captureGeneration =
+      current?.captureGeneration !== earlierCaptureGeneration ? current?.captureGeneration : null;
+    activeCaptureGeneration = captureGeneration ?? activeCaptureGeneration;
+    if (captureGeneration && current?.captureError) {
       const outcome = await completeActiveSessionSnapshotAsDegraded(db, env, {
         workspaceId: input.workspaceId,
         chatSessionId: input.chatSessionId,
         agentSessionId: input.agentSessionId,
         runtime: input.runtime,
-        captureGeneration: current.captureGeneration,
+        captureGeneration,
         agentType: input.agentType,
         acpSessionId: input.acpSessionId,
         reason: current.captureError,
@@ -164,9 +175,9 @@ export async function waitForFinalSessionSnapshot(
         log.warn('session_sleep.snapshot_degraded_after_capture_failure', {
           workspaceId: input.workspaceId,
           chatSessionId: input.chatSessionId,
-          generation: current.captureGeneration,
+          generation: captureGeneration,
         });
-        return current.captureGeneration;
+        return captureGeneration;
       }
     }
     if (

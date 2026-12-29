@@ -63,9 +63,9 @@ import {
 
 export type { SleepWorkspaceSessionResult } from './session-sleep-teardown';
 
-/** Something newer, such as a message, took the sleep back. Nothing was stopped. */
+/** Something newer, a message or another save, took the sleep back. Nothing was stopped. */
 const SLEEP_CLAIM_CANCELLED =
-  'Sleep was cancelled because this chat was used while it was being saved. Try again when it is idle.';
+  'Sleep was cancelled because this chat was used or saved again in the meantime. Try again when it is idle.';
 
 async function verifyAndBeginSleepTeardown(
   env: Env,

@@ -288,6 +288,38 @@ describe('chat sleep designed outcomes through the combined app', () => {
     expect(errorLog).not.toHaveBeenCalled();
   });
 
+  it('does not take the failure of the save after a turn for its own', async () => {
+    const finalSave = mocks.hibernateAgentSessionOnNode.getMockImplementation()!;
+    const setSave = (set: string) =>
+      sqlite.prepare(`UPDATE session_snapshots SET ${set} WHERE chat_session_id = 'chat-1'`).run();
+    setSave(
+      "snapshot_generation = 'earlier', capture_generation = 'after-turn', capture_error = 'upload failed'"
+    );
+    mocks.hibernateAgentSessionOnNode.mockImplementationOnce(async (...args) => {
+      setTimeout(() => void finalSave(...args), 20);
+      return { status: 'pending', accepted: true };
+    });
+
+    const pending = post();
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect((await pending).status).toBe(200);
+    expect(sqlite.prepare('SELECT snapshot_generation FROM session_snapshots').get()).toEqual({
+      snapshot_generation: 'generation-final-chat-1',
+    });
+  });
+
+  it('gives up on an earlier save that no longer moves', async () => {
+    env.SESSION_SNAPSHOT_PROGRESS_IDLE_TIMEOUT_MS = '100';
+    mocks.hibernateAgentSessionOnNode.mockResolvedValue({ status: 'pending', accepted: false });
+
+    const pending = post();
+    await vi.advanceTimersByTimeAsync(300);
+
+    expect((await pending).status).toBe(409);
+    expect(mocks.stopWorkspaceOnNode).not.toHaveBeenCalled();
+  });
+
   it('reports a sleep cancelled by a new message as retryable', async () => {
     const head = mocks.r2Head.getMockImplementation()!;
     mocks.r2Head.mockImplementationOnce((key: string) => {
@@ -298,7 +330,7 @@ describe('chat sleep designed outcomes through the combined app', () => {
       return head(key);
     });
     await expectRefusal(
-      'Sleep was cancelled because this chat was used while it was being saved. Try again when it is idle.'
+      'Sleep was cancelled because this chat was used or saved again in the meantime. Try again when it is idle.'
     );
     expect(sqlite.prepare("SELECT status FROM workspaces WHERE id = 'workspace-1'").get()).toEqual({
       status: 'running',

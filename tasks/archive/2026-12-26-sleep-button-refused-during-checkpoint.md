@@ -22,17 +22,28 @@ After a turn the VM agent saves the workspace. That save holds the workspace lif
 
 ## Change
 
-- The handler tries the chat's snapshot lock first and answers `accepted: false` at once when a
-  capture holds it (`sessionSnapshotHandlerInput`, `session_snapshot.go`). An accepted request keeps
-  that lock for its capture, and a refused one gives it back.
-- The control plane remembers which save was running and does not accept it as the final one.
+- For a sleep, the handler tries the chat's snapshot lock first and answers `accepted: false` at once
+  when a capture holds it (`sessionSnapshotHandlerInput`, `session_snapshot.go`). An accepted request
+  keeps that lock for its capture, and a refused one gives it back. A save asked for after a turn
+  still waits as before: nobody would ask for it again.
+- The control plane remembers which save was running. Neither its end nor its failure counts as the
+  end or failure of the final one.
 - A cancelled sleep is a designed refusal: 409 with a message.
 
 ## Bounds
 
 A save after a turn took about 20 s on the test VM. SAM asks once a second, for at most
-`SESSION_SNAPSHOT_REQUEST_TIMEOUT_MS` (5 minutes), and then answers 409 as before. An agent that
-never answers still ends after 5 s.
+`SESSION_SNAPSHOT_REQUEST_TIMEOUT_MS` (5 minutes), and then answers 409 as before. It stops earlier,
+after `SESSION_SNAPSHOT_PROGRESS_IDLE_TIMEOUT_MS` (2 minutes), when the running save does not move:
+the automatic sleep takes chats one after another, so one stuck save would hold up the others. An
+agent that never answers still ends after 5 s.
+
+Two small windows remain:
+
+- A save that starts and ends completely between SAM reading its state and the final request being
+  accepted is still taken for the final one. The sleep is then refused with 409, not 500.
+- A save asked for after a turn can still be turned away in the moment between a running save giving
+  back the workspace lock and the chat's snapshot lock. This was so before.
 
 An older VM agent keeps today's behavior until its node gets the new agent.
 
@@ -42,6 +53,10 @@ An older VM agent keeps today's behavior until its node gets the new agent.
       `hibernate_during_capture_test.go`, `chat-sleep-designed-errors.test.ts`
 - [x] An agent that never answers still ends in the existing bounded failure (existing cases)
 - [x] A test holds a save open, requests sleep through the real handler, then releases it
+- [x] The failure of an earlier save does not fail the sleep, and one that no longer moves ends the
+      wait (`chat-sleep-designed-errors.test.ts`)
+- [x] A save asked for after a turn is not turned away by a running one, and a sleep during an
+      eviction is still refused with 409 (`hibernate_during_capture_test.go`)
 - [x] A sleep cancelled by newer use answers 409 and is not recorded as an error
 - [ ] Verified on staging, on a VM and in an Instant chat, by sleeping right after an answer
 
