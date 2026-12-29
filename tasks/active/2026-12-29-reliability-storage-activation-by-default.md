@@ -99,11 +99,18 @@ operation. After this change the record is always present, so a per-isolate cach
       CI's sharded suite on the ready PR is the record. Reliability files: 27/27 locally) with the record now present in every test file
 - [ ] Staging2 live proof: burst fails before deploy (KV), record read back after deploy (rule 70),
       burst passes after cutover
+- [x] Local self-hosted box (coordinator request, 14:32–14:42Z): pinned celld 0.6.3 and pinned
+      object store, `scripts/selfhost/deploy.ts`, real `tools/call` to `/mcp`. Upgrade box (main
+      `047d3fc` then this branch, 0288 applied before the Worker) and fresh box (this branch from an
+      empty database): after cutover 1, 45, 1 then 80 calls counted exactly, 429 from the 121st; main's
+      KV path counted 6 of 47. Not exercised: boot-log Durable Object on a box, real DNS/TLS. Counter
+      failure after cutover answers 500 (refused, not let through), from code reading
 
 ## Acceptance criteria
 
 - [ ] A new installation is activated by its first deploy's migrations (test: fresh-install case;
-      live: only by tests, no new installation may be created)
+      Cloudflare live: only by tests, no new installation may be created; self-host: shown on a
+      local box, fresh and upgraded)
 - [ ] An unactivated installation moves over at its next update (test: update case; live: staging2)
 - [ ] An activated installation's record is byte-identical (test; live: staging record unchanged is
       not exercised since staging is not deployed by this task; production read-only)

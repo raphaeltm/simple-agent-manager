@@ -51,7 +51,19 @@ them. An installation on any later release reads the record and needs no quiet w
 
 This is the first time a self-host box runs the two Durable Object paths, since the workflow only
 targeted `staging` and production. They use the same Durable Object classes and bindings as every
-other installation; no self-host-specific test covers them.
+other installation. On 2026-12-29 the SAM tools counter was run on a local self-host box (the pinned
+celld 0.6.3 and the pinned object store, deployed with `scripts/selfhost/deploy.ts` and real
+`tools/call` requests to `/mcp`; no Docker, key agent or Caddy). Both a box deployed fresh from this
+change and a box deployed from the previous `main` then updated counted every call exactly after the
+cutover and refused the 121st call in a window with 429. Before the cutover the old KV path counted 6
+of 47 parallel calls on that box: celld's KV loses concurrent updates instead of rejecting them, so a
+self-host box under-counts rather than failing calls. The boot-log Durable Object was not exercised
+on a box, and no box behind real DNS and TLS has run it.
+
+When a call cannot reach the counter after the cutover (the Durable Object throws, or the binding
+is missing), `checkMcpRateLimit` throws and the request answers 500: the call is refused, not let
+through uncounted. Before the cutover a KV failure is refused the same way. A record that cannot be
+read or parsed refuses every call too, since it is read on every call.
 
 Tests:
 
