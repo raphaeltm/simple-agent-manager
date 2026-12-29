@@ -23,10 +23,11 @@ func (s *Server) listDirectory(ctx context.Context, containerID, user, workDir, 
 }
 
 // findStartingPoint makes find read path as a path. find takes everything from the first
-// argument that starts with "-" as its expression and has no "--" for starting points, so a
-// relative path starting with "-" gets a "./" prefix. Absolute paths start with "/".
+// argument that starts with "-", or is exactly "!" or "(", as its expression, and has no "--"
+// for starting points, so such a relative path gets a "./" prefix, which names the same file.
+// Absolute paths start with "/".
 func findStartingPoint(path string) string {
-	if strings.HasPrefix(path, "-") {
+	if strings.HasPrefix(path, "-") || path == "!" || path == "(" {
 		return "./" + path
 	}
 	return path

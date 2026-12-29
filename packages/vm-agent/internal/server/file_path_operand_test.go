@@ -49,25 +49,54 @@ func TestFileListReadsALeadingDashDirectoryAsAPath(t *testing.T) {
 		}
 		// Control: an ordinary directory lists as before.
 		sub := f.get(t, "files/list", map[string]string{"path": "sub"})
-		if sub.Code != http.StatusOK || !strings.Contains(bodyOf(t, sub), `"ok.txt"`) {
-			t.Fatalf("list sub: %d %s", sub.Code, bodyOf(t, sub))
+		if subBody := bodyOf(t, sub); sub.Code != http.StatusOK || !strings.Contains(subBody, `"ok.txt"`) {
+			t.Fatalf("list sub: %d %s", sub.Code, subBody)
 		}
 		// A file whose name starts with "-" is still read as a path.
 		raw := f.get(t, "files/raw", map[string]string{"path": "-dir/-inner.txt"})
-		if raw.Code != http.StatusOK || !strings.Contains(bodyOf(t, raw), "dash file") {
-			t.Fatalf("raw -dir/-inner.txt: %d %s", raw.Code, bodyOf(t, raw))
+		if rawBody := bodyOf(t, raw); raw.Code != http.StatusOK || !strings.Contains(rawBody, "dash file") {
+			t.Fatalf("raw -dir/-inner.txt: %d %s", raw.Code, rawBody)
+		}
+		// The teammate's confined listing reads it the same way.
+		conf := f.get(t, "files/list", confined(map[string]string{"path": "-dir"}))
+		if confBody := bodyOf(t, conf); conf.Code != http.StatusOK || !strings.Contains(confBody, `"-inner.txt"`) {
+			t.Fatalf("confined list -dir: %d %s", conf.Code, confBody)
+		}
+	})
+}
+
+// find also starts its expression at a bare "!" or "(", with no dash.
+func TestFileListReadsBangAndParenDirectoriesAsPaths(t *testing.T) {
+	forEachConfinementRuntime(t, func(t *testing.T, f confinementFixture) {
+		for _, name := range []string{"!", "(", ")", ","} {
+			mustMkdir(t, filepath.Join(f.repo, name))
+			mustWrite(t, filepath.Join(f.repo, name, "inner.txt"), "x\n")
+			rec := f.get(t, "files/list", map[string]string{"path": name})
+			if body := bodyOf(t, rec); rec.Code != http.StatusOK || !strings.Contains(body, `"inner.txt"`) {
+				t.Fatalf("list %q: %d %s", name, rec.Code, body)
+			}
 		}
 	})
 }
 
 func TestFileListTreatsAnOptionShapedPathAsAName(t *testing.T) {
 	forEachConfinementRuntime(t, func(t *testing.T, f confinementFixture) {
-		for _, path := range []string{"-delete", "-fprint", "-newer"} {
+		// A directory with an option's name lists its contents.
+		mustMkdir(t, filepath.Join(f.repo, "-delete"))
+		mustWrite(t, filepath.Join(f.repo, "-delete", "kept.txt"), "kept\n")
+		rec := f.get(t, "files/list", map[string]string{"path": "-delete"})
+		if body := bodyOf(t, rec); rec.Code != http.StatusOK || !strings.Contains(body, `"kept.txt"`) {
+			t.Fatalf("list -delete: %d %s", rec.Code, body)
+		}
+		for _, path := range []string{"-fprint", "-newer"} {
 			rec := f.get(t, "files/list", map[string]string{"path": path})
-			// No such directory: nothing to list, and nothing else happens.
-			if rec.Code == http.StatusOK {
-				t.Fatalf("list %q answered 200 for a directory that does not exist: %s", path, bodyOf(t, rec))
+			// No such directory: find fails on the missing path, and nothing else happens.
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("list %q: %d %s, want 500 for a directory that does not exist", path, rec.Code, bodyOf(t, rec))
 			}
+		}
+		if _, err := os.Stat(filepath.Join(f.repo, "-delete", "kept.txt")); err != nil {
+			t.Fatalf("-delete/kept.txt is gone after listing it: %v", err)
 		}
 		for _, name := range []string{"README.md", "sub", "abs-link", ".git"} {
 			if _, err := os.Lstat(filepath.Join(f.repo, name)); err != nil {
@@ -78,9 +107,9 @@ func TestFileListTreatsAnOptionShapedPathAsAName(t *testing.T) {
 			t.Fatal("listing an option-shaped path wrote a file")
 		}
 		// Liveness: the listing itself still works in the same workspace.
-		rec := f.get(t, "files/list", map[string]string{"path": "."})
-		if rec.Code != http.StatusOK || !strings.Contains(bodyOf(t, rec), `"README.md"`) {
-			t.Fatalf("list .: %d %s", rec.Code, bodyOf(t, rec))
+		live := f.get(t, "files/list", map[string]string{"path": "."})
+		if body := bodyOf(t, live); live.Code != http.StatusOK || !strings.Contains(body, `"README.md"`) {
+			t.Fatalf("list .: %d %s", live.Code, body)
 		}
 	})
 }
@@ -117,6 +146,10 @@ func TestFindStartingPoint(t *testing.T) {
 	for path, want := range map[string]string{
 		"-dir":      "./-dir",
 		"-":         "./-",
+		"!":         "./!",
+		"(":         "./(",
+		"!x":        "!x",
+		")":         ")",
 		"sub":       "sub",
 		".":         ".",
 		"/abs/-dir": "/abs/-dir",
@@ -179,7 +212,8 @@ func TestFileUploadReadsALeadingDashDestinationAsAPath(t *testing.T) {
 }
 
 // The Mac branch lists through Go, not find, and is unchanged: a dash directory joins onto the
-// working directory as a path.
+// working directory as a path. This is a control for code this change does not touch; the
+// darwin-only branch of listDirectory cannot run on the Linux test runners.
 func TestLocalDirectoryListReadsALeadingDashDirectory(t *testing.T) {
 	dir := t.TempDir()
 	mustMkdir(t, filepath.Join(dir, "-dir"))
