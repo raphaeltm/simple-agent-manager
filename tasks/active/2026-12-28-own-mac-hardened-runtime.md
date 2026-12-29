@@ -34,6 +34,9 @@ sign its agent that way on every Mac, and refuse to run a chat's agent signed ot
       run is.
 - [x] Service start signs the installed binary when it is not signed so (`hardenInstalled`, a
       signed copy renamed over it); a failure is logged and chats then refuse.
+- [x] When the service signed the installed program at its own start, it ends so that the service
+      manager starts it again from the signed program (found live: after an update installed by an
+      older service, the service process itself ran without the runtime until its next start).
 - [x] `accountLauncher.Start` checks the program at every chat start, signs the installed program
       again when the check fails (`ensureHardened`), and checks once more just before handing it
       over; a program that still fails is refused with the reason.
