@@ -103,7 +103,11 @@ async function startAndDrop(start: () => Promise<unknown>, inFlight: () => boole
   void start().catch(() => undefined);
   await vi.advanceTimersByTimeAsync(0);
   await advanceUntil(inFlight);
+  // clearAllTimers resets Vitest's fake clock too. A disconnected celld request
+  // drops its timers without rewinding time spent reaching the in-flight read.
+  const droppedAt = Date.now();
   vi.clearAllTimers();
+  vi.setSystemTime(droppedAt);
 }
 
 /** The statements one legacy platform-config read runs. */

@@ -103,6 +103,13 @@ func (s *Server) startBackgroundSessionSnapshot(input *sessionSnapshotHandlerInp
 	if !lock.TryLock() {
 		return false
 	}
+	s.runBackgroundSessionSnapshot(input, lock)
+	return true
+}
+
+// runBackgroundSessionSnapshot takes over the chat's snapshot lock and releases it when the
+// capture ends.
+func (s *Server) runBackgroundSessionSnapshot(input *sessionSnapshotHandlerInput, lock sessionSnapshotLock) {
 	go func() {
 		defer lock.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), s.sessionSnapshotOperationTimeout())
@@ -140,7 +147,6 @@ func (s *Server) startBackgroundSessionSnapshot(input *sessionSnapshotHandlerInp
 		}
 		slog.Info("Background session snapshot completed", "chatSessionId", input.chatSessionID, "workspaceId", input.workspaceID, "result", result)
 	}()
-	return true
 }
 
 // isSnapshotTeardownRaceError reports whether a capture failed only because the workspace

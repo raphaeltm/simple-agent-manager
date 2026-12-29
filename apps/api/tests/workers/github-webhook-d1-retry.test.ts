@@ -7,6 +7,7 @@ import { d1ErrorCategory } from '../../src/lib/d1-error-code';
 import { handleAppError } from '../../src/middleware/app-error-handler';
 import { handleGitHubWebhook } from '../../src/routes/github-webhook';
 import { invalidateAdminSettings } from '../../src/services/admin-settings';
+import { resolvePlatformConfig } from '../../src/services/platform-config';
 import * as projectDataService from '../../src/services/project-data';
 import { seedInstallation, seedProject, seedUser } from './helpers/seed-d1';
 
@@ -30,9 +31,15 @@ function failingD1(
     afterCommit?: boolean;
     error?: () => Error;
     onFailure?: () => void;
+    stall?: boolean;
+    wait?: Promise<void>;
+    succeed?: boolean;
+    onComplete?: () => void;
   }
 ) {
   let failures = 0;
+  let roundTrips = 0;
+  let intakeRoundTrips = 0;
   const prepare = (sql: string): D1PreparedStatement => {
     const wrap = (statement: D1PreparedStatement): D1PreparedStatement =>
       new Proxy(statement, {
@@ -41,15 +48,22 @@ function failingD1(
           const value = Reflect.get(target, property);
           if (typeof value !== 'function') return value;
           return async (...args: unknown[]) => {
+            roundTrips++;
             const fail = sql.toLowerCase().includes(fault.sql.toLowerCase()) && fault.remaining > 0;
             if (fail) {
               fault.remaining--;
               failures++;
               fault.onFailure?.();
+              if (fault.wait) await fault.wait;
+              if (fault.stall) return new Promise(() => {});
             }
-            if (fail && !fault.afterCommit) throw (fault.error ?? nativeFailure)();
+            if (fail && !fault.afterCommit && !fault.succeed)
+              throw (fault.error ?? nativeFailure)();
             const result = await value.apply(target, args);
-            if (fail) throw (fault.error ?? nativeFailure)();
+            if (fail) fault.onComplete?.();
+            if (sql.includes('INSERT OR IGNORE INTO github_trigger_inbox'))
+              intakeRoundTrips = roundTrips;
+            if (fail && !fault.succeed) throw (fault.error ?? nativeFailure)();
             return result;
           };
         },
@@ -65,6 +79,8 @@ function failingD1(
       },
     }),
     failures: () => failures,
+    roundTrips: () => roundTrips,
+    intakeRoundTrips: () => intakeRoundTrips,
   };
 }
 
@@ -166,6 +182,257 @@ async function counts(projectId: string, deliveryId: string, testEnv: Env) {
 }
 
 describe('real GitHub webhook D1 recovery', () => {
+  it('recovers the auto-configured trigger path with disabled config caches', async () => {
+    const { testEnv, projectId, repository } = await fixture();
+    delete testEnv.GITHUB_TRIGGERS_ENABLED;
+    testEnv.PLATFORM_CONFIG_CACHE_MS = '0';
+    const binding = failingD1(env.DATABASE, {
+      sql: 'SELECT provider,credential_kind',
+      remaining: 1,
+      stall: true,
+    });
+    testEnv.DATABASE = binding.database;
+    const deliveryId = crypto.randomUUID();
+    expect((await deliver(testEnv, payload(repository), deliveryId)).response.status).toBe(200);
+    expect(binding.failures()).toBe(1);
+    expect(await counts(projectId, deliveryId, testEnv)).toEqual({ pr: 1, intake: 1, events: 1 });
+  }, 15000);
+
+  it('leaves a late committed intake pending for cron rather than starting processing after expiry', async () => {
+    const { testEnv, projectId, repository } = await fixture();
+    let release!: () => void;
+    let completed!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const committed = new Promise<void>((resolve) => {
+      completed = resolve;
+    });
+    const binding = failingD1(env.DATABASE, {
+      sql: 'INSERT OR IGNORE INTO github_trigger_inbox',
+      remaining: 1,
+      wait,
+      succeed: true,
+      onComplete: completed,
+    });
+    testEnv.DATABASE = binding.database;
+    const deliveryId = crypto.randomUUID();
+    try {
+      expect((await deliver(testEnv, payload(repository), deliveryId)).response.status).toBe(503);
+    } finally {
+      release();
+    }
+    await committed;
+    // Let continuations run: an absence assertion sampled immediately could miss processing.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(
+      await env.DATABASE.prepare('SELECT state FROM github_trigger_inbox WHERE id=?')
+        .bind(deliveryId)
+        .first('state')
+    ).toBe('pending');
+    expect(await counts(projectId, deliveryId, testEnv)).toEqual({ pr: 1, intake: 1, events: 1 });
+  }, 15000);
+
+  it("does not inherit another caller's thirty-second config flight", async () => {
+    const { testEnv, repository } = await fixture();
+    await env.DATABASE.prepare(
+      'INSERT OR REPLACE INTO platform_settings (key,value,updated_at) VALUES (?,?,?)'
+    )
+      .bind('performance.configReadTimeoutMs', '30000', new Date().toISOString())
+      .run();
+    invalidateAdminSettings(testEnv);
+    let release!: () => void;
+    let started!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const binding = failingD1(env.DATABASE, {
+      sql: 'SELECT id, encrypted_token',
+      remaining: 1,
+      wait,
+      onFailure: started,
+    });
+    testEnv.DATABASE = binding.database;
+    const longRead = resolvePlatformConfig(testEnv).catch(() => undefined);
+    await ready;
+    try {
+      const before = Date.now();
+      expect((await deliver(testEnv, payload(repository))).response.status).toBe(200);
+      expect(Date.now() - before).toBeLessThan(5000);
+    } finally {
+      release();
+      await longRead;
+      await env.DATABASE.prepare('DELETE FROM platform_settings WHERE key=?')
+        .bind('performance.configReadTimeoutMs')
+        .run();
+      invalidateAdminSettings(testEnv);
+    }
+  });
+
+  it('honors one configured attempt for a secret credential read', async () => {
+    const { testEnv, repository } = await fixture();
+    await env.DATABASE.prepare(
+      'INSERT OR REPLACE INTO platform_settings (key,value,updated_at) VALUES (?,?,?)'
+    )
+      .bind('operations.githubWebhookD1Attempts', '1', new Date().toISOString())
+      .run();
+    invalidateAdminSettings(testEnv);
+    const binding = failingD1(env.DATABASE, {
+      sql: 'SELECT provider,credential_kind',
+      remaining: 9,
+    });
+    testEnv.DATABASE = binding.database;
+    try {
+      expect((await deliver(testEnv, payload(repository))).response.status).toBe(503);
+      expect(binding.failures()).toBe(1);
+    } finally {
+      await env.DATABASE.prepare('DELETE FROM platform_settings WHERE key=?')
+        .bind('operations.githubWebhookD1Attempts')
+        .run();
+      invalidateAdminSettings(testEnv);
+    }
+  });
+
+  it.each([undefined, '0'])(
+    'counts foreground one-project PR round trips with config cache %s',
+    async (cacheMs) => {
+      const { testEnv, repository } = await fixture();
+      testEnv.PLATFORM_CONFIG_CACHE_MS = cacheMs;
+      const binding = failingD1(env.DATABASE, { sql: 'unused', remaining: 0 });
+      testEnv.DATABASE = binding.database;
+      let cold = 0;
+      let warm = 0;
+      expect(
+        (
+          await deliver(testEnv, payload(repository), undefined, undefined, true, async () => {
+            cold = binding.intakeRoundTrips();
+          })
+        ).response.status
+      ).toBe(200);
+      const beforeWarm = binding.roundTrips();
+      expect(
+        (
+          await deliver(testEnv, payload(repository), undefined, undefined, true, async () => {
+            warm = binding.intakeRoundTrips() - beforeWarm;
+          })
+        ).response.status
+      ).toBe(200);
+      // One additional ProjectData admission RPC in each case.
+      // PR persistence includes its previous-head read, head insert and checks update.
+      expect({ cold, warm }).toEqual(
+        cacheMs === '0' ? { cold: 15, warm: 14 } : { cold: 14, warm: 7 }
+      );
+    }
+  );
+
+  it.each([
+    ['network', () => new Error('D1_ERROR: Network connection lost.')],
+    ['overload', () => new Error('D1_ERROR: D1 DB is overloaded. Too many requests queued.')],
+    ['unavailable', () => new Error('PRIVATE_SETTINGS_CANARY raw invalid server value')],
+  ] as const)(
+    'persists only safe correlated diagnostics for persistent %s reads',
+    async (category, driver) => {
+      const { testEnv, projectId, repository } = await fixture();
+      const binding = failingD1(env.DATABASE, {
+        sql: 'FROM platform_settings',
+        remaining: 9,
+        error: () =>
+          new Error('Failed query: PRIVATE_SQL_CANARY\nparams: PRIVATE_PARAMETER_CANARY', {
+            cause: driver(),
+          }),
+      });
+      testEnv.DATABASE = binding.database;
+      const deliveryId = crypto.randomUUID();
+      const { response } = await deliver(testEnv, payload(repository), deliveryId);
+      expect(response.status).toBe(503);
+      const body = await response.json<{ requestId: string }>();
+      const stored = await env.OBSERVABILITY_DATABASE.prepare(
+        'SELECT message, stack, context FROM platform_errors WHERE context LIKE ?'
+      )
+        .bind(`%${body.requestId}%`)
+        .first<{ message: string; stack: string | null; context: string }>();
+      expect(stored).not.toBeNull();
+      expect(JSON.parse(stored!.context)).toMatchObject({
+        requestId: body.requestId,
+        status: 503,
+        configRead: { step: 'secret', category, operation: 'settings_read' },
+      });
+      expect(JSON.stringify({ body, stored })).not.toMatch(
+        /PRIVATE_|synthetic-webhook-test-secret|D1_ERROR|params:/
+      );
+      expect(binding.failures()).toBe(category === 'unavailable' ? 1 : 3);
+      expect(await counts(projectId, deliveryId, testEnv)).toEqual({ pr: 0, intake: 0, events: 0 });
+    }
+  );
+
+  it.each([
+    'FROM platform_settings',
+    'SELECT provider,credential_kind',
+    'SELECT id, encrypted_token',
+  ])(
+    'recovers one real read deadline at %s before accepting exactly once',
+    async (sql) => {
+      const { testEnv, projectId, repository } = await fixture();
+      const binding = failingD1(env.DATABASE, { sql, remaining: 1, stall: true });
+      testEnv.DATABASE = binding.database;
+      const deliveryId = crypto.randomUUID();
+      const startedAt = Date.now();
+      const { response } = await deliver(testEnv, payload(repository), deliveryId);
+      expect(response.status).toBe(200);
+      expect(Date.now() - startedAt).toBeLessThan(9500);
+      expect(binding.failures()).toBe(1);
+      expect(await counts(projectId, deliveryId, testEnv)).toEqual({ pr: 1, intake: 1, events: 1 });
+      expect((await deliver(testEnv, payload(repository), deliveryId)).response.status).toBe(200);
+      expect(await counts(projectId, deliveryId, testEnv)).toEqual({ pr: 1, intake: 1, events: 1 });
+    },
+    15000
+  );
+
+  it('returns a correlated safe 503 within the deadline when reads keep stalling', async () => {
+    const { testEnv, projectId, repository } = await fixture();
+    const binding = failingD1(env.DATABASE, {
+      sql: 'FROM platform_settings',
+      remaining: 9,
+      stall: true,
+    });
+    testEnv.DATABASE = binding.database;
+    const deliveryId = crypto.randomUUID();
+    const startedAt = Date.now();
+    const { response } = await deliver(testEnv, payload(repository), deliveryId);
+    expect(response.status).toBe(503);
+    expect(response.headers.get('Retry-After')).toBe('1');
+    expect(Date.now() - startedAt).toBeLessThan(9500);
+    expect(await response.json()).toMatchObject({
+      error: 'GITHUB_WEBHOOK_UNAVAILABLE',
+      requestId: expect.any(String),
+    });
+    expect(await counts(projectId, deliveryId, testEnv)).toEqual({ pr: 0, intake: 0, events: 0 });
+  }, 15000);
+
+  it('still rejects a bad signature after recovering a secret read deadline', async () => {
+    const { testEnv, projectId, repository } = await fixture();
+    const binding = failingD1(env.DATABASE, {
+      sql: 'FROM platform_settings',
+      remaining: 1,
+      stall: true,
+    });
+    testEnv.DATABASE = binding.database;
+    const deliveryId = crypto.randomUUID();
+    const { response } = await deliver(
+      testEnv,
+      payload(repository),
+      deliveryId,
+      'pull_request',
+      false
+    );
+    expect(response.status).toBe(401);
+    expect(binding.failures()).toBe(1);
+    expect(await counts(projectId, deliveryId, testEnv)).toEqual({ pr: 0, intake: 0, events: 0 });
+  }, 15000);
+
   it.each(
     [
       { sql: 'platform_settings', afterCommit: false, remaining: 1 },
@@ -214,8 +481,8 @@ describe('real GitHub webhook D1 recovery', () => {
       testEnv.DATABASE = binding.database;
       const deliveryId = crypto.randomUUID();
       const { response, caught } = await deliver(testEnv, payload(repository), deliveryId);
-      expect(response.status).toBe(500);
-      expect(d1ErrorCategory(caught)).toBe('d1_transient');
+      expect(response.status).toBe(503);
+      expect(caught).toMatchObject({ step: 'trigger_intake', category: 'network' });
       expect(binding.failures()).toBe(3);
       expect(await counts(projectId, deliveryId, testEnv)).toEqual({ pr: 1, intake: 1, events: 1 });
     }
@@ -339,7 +606,7 @@ describe('real GitHub webhook D1 recovery', () => {
     });
     testEnv.DATABASE = last.database;
     const deliveryId = crypto.randomUUID();
-    expect((await deliver(testEnv, payload(repository), deliveryId)).response.status).toBe(500);
+    expect((await deliver(testEnv, payload(repository), deliveryId)).response.status).toBe(503);
     expect(first.failures()).toBe(1);
     expect(last.failures()).toBe(2);
     expect(await counts(projectId, deliveryId, testEnv)).toEqual({ pr: 1, intake: 0, events: 1 });
@@ -398,7 +665,7 @@ describe('real GitHub webhook D1 recovery', () => {
     });
     testEnv.DATABASE = binding.database;
     try {
-      expect((await deliver(testEnv, payload(repository))).response.status).toBe(500);
+      expect((await deliver(testEnv, payload(repository))).response.status).toBe(503);
       // The persisted 5s override admits elapsed 3s; default 2s would stop early.
       // Stop at elapsed 5s before exhausting the configured five attempts.
       expect(binding.failures()).toBe(3);
@@ -425,7 +692,7 @@ describe('real GitHub webhook D1 recovery', () => {
     const binding = failingD1(env.DATABASE, { sql: 'from "projects"', remaining: 2 });
     testEnv.DATABASE = binding.database;
     try {
-      expect((await deliver(testEnv, payload(repository))).response.status).toBe(500);
+      expect((await deliver(testEnv, payload(repository))).response.status).toBe(503);
       expect(binding.failures()).toBe(1);
     } finally {
       await env.DATABASE.prepare('DELETE FROM platform_settings WHERE key = ?')

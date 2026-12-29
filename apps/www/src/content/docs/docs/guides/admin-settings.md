@@ -230,23 +230,33 @@ their existing pages; see [SAM Connector](/docs/reference/configuration/#sam-con
 
 Under **Operations**, these settings let a verified GitHub webhook recover from a brief database
 failure before SAM acknowledges it. Project events, pull-request state and trigger intake must
-finish saving before the response is successful. Invalid signatures, invalid payloads and
-non-transient database errors keep their existing responses.
+finish saving before the response is successful. Invalid signatures and invalid payloads
+keep their existing responses.
 
 | Setting                                   | Default | Range   | Purpose                                                                                                    |
 | ----------------------------------------- | ------- | ------- | ---------------------------------------------------------------------------------------------------------- |
 | `operations.githubWebhookD1Attempts`      | 3       | 1–5     | One initial attempt plus a shared allowance for retries across all intake steps. Set 1 to disable retries. |
 | `operations.githubWebhookD1RetryWindowMs` | 2,000   | 1–5,000 | Time after the first transient failure in which another retry may start.                                   |
 
-Healthy deliveries add no configuration reads. There is no sleep between attempts. By default,
+With normal caching, healthy deliveries add no database round trips: recovery settings share
+the secret bootstrap's settings snapshot. Disabling config caches requires a separate settings
+snapshot for recovery limits. There is no sleep between attempts. By default,
 a delivery can repeat failing steps at most twice; at the maximum setting, four times. Retry
 starts stop at the time window, but a database operation already running is allowed to finish.
-Recovery also resolves its settings once on the first failure, using the existing 5-second
-configuration-read timeout. Added latency is bounded by the larger of that lookup time and
-the retry-start window plus the last retry's execution time: `max(5s, 2s + T)` by default,
-`max(5s, 5s + T)` at maximum settings, where `T` is the last repeated step's duration.
-This is not a hard response timeout. An outage that outlasts the budget still fails visibly; GitHub does not
-redeliver failed webhooks automatically.
+Recovery resolves its settings alongside the initial secret read. Secret/settings read deadlines
+and native transient database failures share the same attempt budget with intake. A deadline
+never retries an intake write, whose commit may be unknown.
+
+`handleGitHubWebhook` enforces a nine-second response deadline, below
+[GitHub's ten-second limit](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks).
+Its legacy config reads use at most five seconds even if another caller has a longer setting.
+Unavailable configuration and exhausted transient recovery return **503** with `Retry-After: 1`
+and a request ID. Stored error context names the safe step and failure category, without values
+or raw exceptions. Signature verification remains required; failed reads never use expired secrets.
+Already-started storage calls may finish after the response, but no new intake step or trigger
+processing starts after expiry. Delivery IDs and existing persistence fences make redelivery safe.
+Use **Redeliver** in the GitHub App webhook log after recovery;
+[GitHub does not automatically redeliver failed deliveries](https://docs.github.com/en/webhooks/using-webhooks/handling-failed-webhook-deliveries).
 
 ## Collaboration
 

@@ -10,6 +10,8 @@ import (
 	"unicode/utf8"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/workspace/vm-agent/internal/statefiles"
 )
 
 const outboxDDL = `
@@ -76,6 +78,9 @@ func openOutbox(path string, busyTimeout time.Duration) (*sql.DB, error) {
 			return nil, fmt.Errorf("inspect outbox path: %w", statErr)
 		}
 		path = absPath
+		if err := statefiles.PrepareSQLite(path); err != nil {
+			return nil, fmt.Errorf("secure outbox: %w", err)
+		}
 		dsn = fmt.Sprintf("file:%s?cache=shared&mode=rwc&_journal_mode=WAL", path)
 	}
 	db, err := sql.Open("sqlite", dsn)

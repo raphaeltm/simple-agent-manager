@@ -27,9 +27,15 @@ interface InboxRow {
 /** Called only after signature verification. A successful ACK means intake is durable. */
 export async function persistGitHubTriggerIntake(
   env: Env,
-  input: HandleGitHubEventInput
+  input: HandleGitHubEventInput,
+  configuration?: { configured: boolean }
 ): Promise<boolean> {
-  if (!SUPPORTED_EVENTS.has(input.eventType) || !(await areGitHubTriggersConfigured(env)))
+  // The webhook route has just verified the resolved secret. Reuse that decision,
+  // including the explicit feature-off switch, instead of re-reading secrets here.
+  if (
+    !SUPPORTED_EVENTS.has(input.eventType) ||
+    !(configuration?.configured ?? (await areGitHubTriggersConfigured(env)))
+  )
     return false;
   const config = githubTriggerRecoveryConfig(env);
   const json = JSON.stringify(input.payload);

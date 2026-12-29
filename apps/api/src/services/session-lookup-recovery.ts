@@ -8,7 +8,7 @@ export interface SessionReadRecovery {
   attempts: () => Promise<number>;
   signal: AbortSignal;
   /** Shared across outer timeout attempts, so recovery layers cannot multiply. */
-  lookupBudget: { used: number };
+  lookupBudget: { used: number; exhausted?: boolean };
 }
 
 /**
@@ -44,7 +44,12 @@ export function withSessionLookupRecovery(
           }
           const attempts = await recovery.attempts();
           recovery.signal.throwIfAborted();
-          if (recovery.lookupBudget.used >= attempts) throw error;
+          if (recovery.lookupBudget.used >= attempts) {
+            // Only this read boundary can identify exhausted lookup recovery;
+            // native errors from BetterAuth refresh writes must stay untouched.
+            recovery.lookupBudget.exhausted = true;
+            throw error;
+          }
         }
       }
     },
