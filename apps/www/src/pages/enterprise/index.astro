@@ -16,12 +16,12 @@ const answers = [
   },
   {
     topic: 'Isolation',
-    answer: 'The VM is the boundary. A machine belongs to one user; devcontainers may be privileged so agents can run Docker.',
+    answer: 'On machines SAM rents, the VM is the boundary. A machine belongs to one user; devcontainers may be privileged so agents can run Docker.',
     href: '/enterprise/security/',
   },
   {
     topic: 'Network',
-    answer: 'The agent port admits only Cloudflare, or a tunnel removes it. SSH is dropped, and containers cannot reach the cloud metadata endpoint. Outbound traffic is open.',
+    answer: 'Rented machines connect through a Cloudflare Tunnel by default, with no public agent port. SSH is dropped, and containers cannot reach the cloud metadata endpoint. Outbound traffic is open.',
     href: '/enterprise/security/',
   },
   {
@@ -46,7 +46,7 @@ const answers = [
   },
   {
     topic: 'Source and updates',
-    answer: 'AGPL-3.0, one public repository. Self-hosted installations take new releases when you run the update workflow.',
+    answer: 'AGPL-3.0, one public repository. Self-hosted installations take a new release when the owner approves it in their installation service.',
     href: '/enterprise/open-source/',
   },
 ];
@@ -75,7 +75,7 @@ const notYet = [
         <span class="section-label animate-on-scroll">Enterprise</span>
         <h1 class="ent-hero-title animate-on-scroll">Run your team's coding agents on infrastructure you own</h1>
         <p class="ent-hero-subtitle animate-on-scroll">
-          SAM is open-source software you deploy to your own Cloudflare account. Agents run on cloud machines you
+          SAM is open-source software you deploy to your own Cloudflare account. Agents run on cloud machines or computers you
           connect, with the models and Git hosts you already use. There is no hosted service. This page is for the
           person doing the platform and security review.
         </p>
