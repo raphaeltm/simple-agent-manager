@@ -26,3 +26,27 @@ export function promptPreparationLeaseMs(
       files * (config.attachmentTransferTimeoutMs ?? ATTACHMENT_DEFAULTS.TRANSFER_TIMEOUT_MS)
   );
 }
+
+/** Renew only the current preparation claim, after R2 validation/read and before upload. */
+export function renewPromptAttachmentLease(
+  sql: SqlStorage,
+  deliveryId: string,
+  attemptId: string,
+  config: DurableExecutionConfig,
+  now = Date.now()
+): boolean {
+  const budget =
+    config.backgroundTimeoutMs +
+    (config.attachmentTransferTimeoutMs ?? ATTACHMENT_DEFAULTS.TRANSFER_TIMEOUT_MS);
+  return (
+    sql.exec(
+      `UPDATE session_inbox
+    SET next_attempt_at = MAX(COALESCE(next_attempt_at, 0), ?)
+    WHERE id = ? AND delivery_state = 'delivering'
+      AND attempt_id = ? AND prompt_delivery_phase = 'preparing'`,
+      now + budget,
+      deliveryId,
+      attemptId
+    ).rowsWritten > 0
+  );
+}

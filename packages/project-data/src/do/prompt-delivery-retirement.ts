@@ -13,29 +13,39 @@ export function expireDuePromptDeliveries(
   expiredWakeFailures: ExpiredWakeDelivery[];
 } {
   const expiredWakeFailures = listExpiringWakeDeliveries(sql, now);
+  // TTL cannot prove non-delivery after a possible send, including legacy unknown phases.
+  // A retry after an inconclusive receipt lookup must preserve that uncertainty too.
+  const possibleSend = `delivery_state IN ('delivering', 'retry_wait')
+    AND prompt_delivery_phase IS NOT 'preparing'`;
   const expired = sql
     .exec(
       `UPDATE session_inbox INDEXED BY idx_inbox_active_expiry
-     SET delivery_state = 'expired',
+     SET delivery_state = CASE WHEN ${possibleSend} THEN 'ambiguous' ELSE 'expired' END,
          terminal_reason = 'ttl_expired',
-         last_error = COALESCE(last_error, 'Prompt delivery TTL expired')
+         last_error = CASE WHEN ${possibleSend}
+           THEN 'Prompt receipt could not be confirmed before delivery TTL expired'
+           ELSE COALESCE(last_error, 'Prompt delivery TTL expired') END
      WHERE delivery_state IN ('queued', 'retry_wait', 'delivering')
        AND expires_at IS NOT NULL
-       AND expires_at <= ? RETURNING id`,
+       AND expires_at <= ? RETURNING id, delivery_state`,
       now
     )
     .toArray();
-  const failed = sql
+  const exhausted = sql
     .exec(
       `UPDATE session_inbox INDEXED BY idx_inbox_pending_attempts
-     SET delivery_state = 'failed',
+     SET delivery_state = CASE WHEN ${possibleSend} THEN 'ambiguous' ELSE 'failed' END,
          terminal_reason = 'max_attempts_exceeded',
-         last_error = COALESCE(last_error, 'Prompt delivery maximum attempts exceeded')
+         last_error = CASE WHEN ${possibleSend}
+           THEN 'Prompt receipt could not be confirmed after maximum attempts'
+           ELSE COALESCE(last_error, 'Prompt delivery maximum attempts exceeded') END
      WHERE delivery_state IN ('queued', 'retry_wait')
-       AND delivery_attempts >= ? RETURNING id`,
+       AND delivery_attempts >= ? RETURNING id, delivery_state`,
       config.maxAttempts
     )
     .toArray();
+  const failed = exhausted.filter((row) => row.delivery_state === 'failed');
+  const ambiguous = exhausted.filter((row) => row.delivery_state === 'ambiguous');
   // Only preparation proves no prompt could have started. A possible-send claim exhausts
   // as ambiguous: never claim failure or blindly replay a prompt whose receipt is unknown.
   const abandoned = sql
@@ -55,7 +65,7 @@ export function expireDuePromptDeliveries(
     )
     .toArray();
   failed.push(...abandoned.filter((row) => row.delivery_state === 'failed'));
-  const ambiguous = abandoned.filter((row) => row.delivery_state === 'ambiguous');
+  ambiguous.push(...abandoned.filter((row) => row.delivery_state === 'ambiguous'));
   if (expired.length + failed.length + ambiguous.length > 0) {
     sql.exec(`DELETE FROM prompt_delivery_target_backoff
       WHERE NOT EXISTS (SELECT 1 FROM session_inbox INDEXED BY idx_inbox_active_target_head
@@ -66,7 +76,14 @@ export function expireDuePromptDeliveries(
     labelPromptDeliveryStateOnTranscript(sql, String(row.id));
     onRetired?.(String(row.id));
   }
-  return { expired: expired.length, failed: failed.length, expiredWakeFailures };
+  const definitelyExpired = new Set(
+    expired.filter((row) => row.delivery_state === 'expired').map((row) => String(row.id))
+  );
+  return {
+    expired: expired.length,
+    failed: failed.length,
+    expiredWakeFailures: expiredWakeFailures.filter((row) => definitelyExpired.has(row.deliveryId)),
+  };
 }
 
 export interface ExpiredWakeDelivery {

@@ -27,8 +27,8 @@ import {
   errorMessage,
   getDeliveryCapabilities,
   httpStatus,
-  lookupDeliveryReceipt,
   isMissingActiveAgentSession,
+  lookupDeliveryReceipt,
   runSideEffectGuard,
 } from './vm-prompt-delivery-runtime-queries';
 import { mayWakeChat, refuseOutdatedSleepQuestion } from './vm-prompt-delivery-sleep-question';
@@ -174,6 +174,14 @@ export class DefaultVmPromptDeliveryAdapter implements VmPromptDeliveryAdapter {
       await transferPromptAttachments(this.env, input.claim, target, async () => {
         const denied = await runSideEffectGuard(input);
         if (denied) throw new PromptDeliveryGuardError(denied);
+        if (input.beforeAttachmentTransfer && !input.beforeAttachmentTransfer())
+          throw new PromptDeliveryGuardError({
+            kind: 'retry',
+            reason: 'not_ready',
+            error: 'Prompt delivery attempt changed during file preparation',
+            runtimeIdentity: target.runtimeIdentity,
+            capabilities,
+          });
       });
     } catch (error) {
       if (error instanceof PromptDeliveryGuardError) return error.result;

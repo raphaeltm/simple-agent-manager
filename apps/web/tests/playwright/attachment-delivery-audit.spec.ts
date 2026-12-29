@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { assertNoOverflow, seedTheme } from './audit-helpers';
+import { assertNoOverflow, screenshot, seedTheme } from './audit-helpers';
 import { setupLiveChat } from './live-chat-fixture';
 
 const projectId = 'attachment-audit-project';
@@ -33,7 +33,7 @@ function message(index: number, content: string, deliveryState = 'acked') {
 for (const theme of ['dark', 'light'] as const) {
   test(`attachment failure stays on its message live and after reload — ${theme}`, async ({
     page,
-  }, testInfo) => {
+  }) => {
     await seedTheme(page, theme);
     const messages = Array.from({ length: 30 }, (_, i) => message(i, `Synthetic control ${i}`));
     messages.push(message(30, longText, 'retry_wait'));
@@ -63,11 +63,7 @@ for (const theme of ['dark', 'light'] as const) {
     await page.waitForTimeout(600);
     await page.getByTestId('user-message-delivery').last().scrollIntoViewIfNeeded();
     await expect(page.getByTestId('user-message-delivery').last()).toBeInViewport({ ratio: 1 });
-    const viewport = testInfo.project.name.startsWith('Desktop') ? 'desktop' : 'mobile';
-    await page.screenshot({
-      path: join(homedir(), 'keep', `attachment-status-${theme}-${viewport}.png`),
-      fullPage: true,
-    });
+    await screenshot(page, `attachment-status-${theme}`, { scopeToProject: true });
     // Initial-prompt metadata is not a durable mailbox row, but has the same truthful label.
     messages[30]!.toolMetadata.kind = 'initial_prompt';
     messages[30]!.toolMetadata.deliveryState = 'expired';
@@ -96,5 +92,3 @@ for (const theme of ['dark', 'light'] as const) {
     await assertNoOverflow(page);
   });
 }
-import { homedir } from 'node:os';
-import { join } from 'node:path';

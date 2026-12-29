@@ -20,6 +20,7 @@ import {
   markPromptDeliverySubmitting,
   nudgePromptDeliveriesForTarget,
 } from '@simple-agent-manager/project-data/internal/do/prompt-delivery';
+import { renewPromptAttachmentLease } from '@simple-agent-manager/project-data/internal/do/prompt-delivery-lease';
 import { runPromptDeliveryClaim } from '@simple-agent-manager/project-data/internal/do/prompt-delivery-runner';
 import { labelInitialAttachmentDelivery } from '@simple-agent-manager/project-data/internal/do/prompt-delivery-transcript';
 import * as sessionState from '@simple-agent-manager/project-data/internal/do/session-state';
@@ -45,6 +46,7 @@ const preparationMocks = vi.hoisted(() => ({
 vi.mock('../../../src/services/jwt', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/services/jwt')>()),
   signNodeManagementToken: preparationMocks.sign,
+  signWorkspaceConnectionToken: async () => ({ token: 'synthetic-workspace-token' }),
 }));
 vi.mock('../../../src/services/session-recovery', () => ({
   ensureSessionRecovery: preparationMocks.recover,
@@ -52,6 +54,18 @@ vi.mock('../../../src/services/session-recovery', () => ({
 vi.mock('../../../src/services/node-agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/services/node-agent')>()),
   nodeAgentRequest: preparationMocks.capabilities,
+  // Network boundary only: multipart source and ownership/lease guards remain real.
+  fetchNodeAgent: async (
+    _node: string,
+    _env: unknown,
+    url: string,
+    options: RequestInit,
+    _timeout: number,
+    controls?: { beforeExternalMutation?: () => Promise<void> }
+  ) => {
+    await controls?.beforeExternalMutation?.();
+    return globalThis.fetch(url, options);
+  },
   sendPromptToAgentOnNode: preparationMocks.send,
   cancelAgentSessionOnNode: preparationMocks.cancel,
 }));
@@ -1087,6 +1101,124 @@ describe('ProjectData durable prompt delivery', () => {
     expect(message?.lastError).toBe(error);
   });
 
+  it.each([0, 25000])(
+    'keeps the real upload claim while R2 preparation adds %ims',
+    async (overhead) => {
+      const attachment = {
+        uploadId: 'lease-file',
+        filename: 'lease.bin',
+        size: 1,
+        contentType: 'application/octet-stream',
+      };
+      acceptPromptDelivery(
+        sql,
+        {},
+        {
+          deliveryId: 'delivery-1',
+          targetSessionId: 'chat-1',
+          displayContent: 'Read file',
+          senderType: 'human',
+          senderId: 'user-1',
+          sourceKind: 'user_followup',
+          ttlMs: 300000,
+          metadata: { attachments: [attachment] },
+        },
+        10000
+      );
+      const target = {
+        workspace_id: 'workspace-1',
+        user_id: 'user-1',
+        workspace_status: 'running',
+        node_id: 'node-1',
+        node_status: 'running',
+        node_health_status: 'healthy',
+        agent_version: 'v1',
+        node_runtime: 'vm',
+        agent_session_id: 'acp-1',
+        agent_session_status: 'running',
+      };
+      const source = {
+        size: 1,
+        httpMetadata: { contentType: attachment.contentType },
+        body: new ReadableStream({
+          start(c) {
+            c.enqueue(new Uint8Array([7]));
+            c.close();
+          },
+        }),
+      };
+      const runtimeEnv = {
+        BASE_DOMAIN: 'example.test',
+        VM_AGENT_PROTOCOL: 'http',
+        DATABASE: { prepare: () => ({ bind: () => ({ first: async () => target }) }) },
+        R2: {
+          head: async () => {
+            vi.setSystemTime(10000 + overhead);
+            return { size: 1 };
+          },
+          get: async () => source,
+        },
+      } as never;
+      preparationMocks.capabilities.mockResolvedValue(capabilities);
+      preparationMocks.send.mockImplementation(async (_n, _w, _a, _p, _e, _u, _m, options) => {
+        await options?.beforeExternalMutation?.();
+        return acceptedPromptResponse('acp-1', 'delivery-1', 'runtime-1', Date.now());
+      });
+      const leaseConfig = { ...config, attachmentTransferTimeoutMs: 60000 };
+      const claim = claimDuePromptDeliveries(sql, leaseConfig, 10000)[0]!;
+      const reclaimed: string[] = [];
+      const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const body = input instanceof Request ? input.body : init?.body;
+        await new Response(body as BodyInit).arrayBuffer();
+        vi.setSystemTime(overhead ? 75000 : 69000);
+        reclaimed.push(
+          ...claimDuePromptDeliveries(sql, leaseConfig, Date.now()).map((c) => c.attemptId)
+        );
+        vi.setSystemTime(69000 + overhead);
+        return Response.json({ files: [] });
+      });
+      try {
+        const result = await runPromptDeliveryClaim(
+          sql,
+          runtimeEnv,
+          leaseConfig,
+          claim,
+          new DefaultVmPromptDeliveryAdapter(runtimeEnv),
+          hooks
+        );
+        expect(reclaimed).toEqual([]);
+        expect(result, JSON.stringify(result)).toMatchObject({ kind: 'accepted' });
+        expect(mailbox.getMessage(sql, 'delivery-1')?.deliveryState).toBe('acked');
+        expect(preparationMocks.send).toHaveBeenCalledTimes(1);
+      } finally {
+        fetch.mockRestore();
+      }
+    }
+  );
+
+  it.each(['current', 'replaced', 'submitting', 'retired'] as const)(
+    'renews only the owned preparing claim (%s)',
+    (kind) => {
+      accept();
+      const claim = claimDuePromptDeliveries(sql, config, 10000)[0]!;
+      if (kind === 'replaced')
+        expect(claimDuePromptDeliveries(sql, config, 20000)[0]?.attemptId).not.toBe(
+          claim.attemptId
+        );
+      if (kind === 'submitting')
+        expect(markPromptDeliverySubmitting(sql, claim, capabilities)).toBe(true);
+      if (kind === 'retired')
+        sql.exec("UPDATE session_inbox SET delivery_state='expired' WHERE id=?", claim.message.id);
+      const before = mailbox.getMessage(sql, claim.message.id)!.nextAttemptAt;
+      expect(
+        renewPromptAttachmentLease(sql, claim.message.id, claim.attemptId, config, 25000)
+      ).toBe(kind === 'current');
+      expect(mailbox.getMessage(sql, claim.message.id)!.nextAttemptAt).toBe(
+        kind === 'current' ? 90000 : before
+      );
+    }
+  );
+
   it('raises a visible wake failure when a real claim applies wake_refused', async () => {
     sql.exec(
       "UPDATE chat_sessions SET status = 'sleeping', task_id = 'task-1' WHERE id = 'chat-1'"
@@ -1223,6 +1355,134 @@ describe('ProjectData durable prompt delivery', () => {
     expect(claimDuePromptDeliveries(sql, config, 10_100)).toHaveLength(0);
   });
 
+  it('keeps a prompt accepted during TTL expiry unconfirmed through the real runner and alarm', async () => {
+    const accepted = accept('delivery-1', 100);
+    const claim = claimDuePromptDeliveries(sql, config, 10_000)[0]!;
+    let started!: () => void;
+    const began = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let finish!: (value: Awaited<ReturnType<VmPromptDeliveryAdapter['submit']>>) => void;
+    const submit = vi.fn<VmPromptDeliveryAdapter['submit']>().mockImplementation(async (input) => {
+      expect(input.beforeSubmit(capabilities)).toBe(true);
+      started();
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    });
+    const adapter = { submit, reconcile: vi.fn() };
+    const pending = runPromptDeliveryClaim(sql, {}, config, claim, adapter, hooks);
+    await began;
+    vi.setSystemTime(10_100);
+    const waitUntil = vi.fn((promise: Promise<unknown>) => promise);
+    const broadcastEvent = vi.fn();
+    const alarmHooks = {
+      ...hooks,
+      getProjectId: () => 'project-1',
+      transactionSync: <T>(fn: () => T) => fn(),
+      waitUntil,
+      broadcastEvent,
+    };
+    processPromptDeliveryAlarm(sql, {}, alarmHooks);
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+    expect(broadcastEvent).toHaveBeenCalledExactlyOnceWith(
+      'mailbox.delivery_updated',
+      expect.objectContaining({
+        promptMessageId: accepted.transcriptMessageId,
+        deliveryState: 'ambiguous',
+      }),
+      'chat-1'
+    );
+    finish({
+      kind: 'accepted',
+      acpSessionId: 'acp-1',
+      promptEpoch: 1,
+      runtimeIdentity: 'runtime-1',
+      capabilities,
+      receipt: null,
+    });
+    await pending;
+    expect(mailbox.getMessage(sql, 'delivery-1')?.deliveryState).toBe('ambiguous');
+    expect(claimDuePromptDeliveries(sql, config)).toEqual([]);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(adapter.reconcile).not.toHaveBeenCalled();
+  });
+
+  it.each(['delivering', 'retry_wait'] as const)(
+    'expires %s possible sends as unconfirmed while preparation is definite',
+    (state) => {
+      for (const phase of ['preparing', 'submitting', null]) {
+        const id = `ttl-${state}-${phase}`;
+        const accepted = accept(id, 100);
+        const claim = claimDuePromptDeliveries(sql, config, 10_000)[0]!;
+        expect(claim.message.id).toBe(id);
+        sql.exec(
+          'UPDATE session_inbox SET delivery_state=?, prompt_delivery_phase=? WHERE id=?',
+          state,
+          phase,
+          id
+        );
+        if (phase === null)
+          sql.exec('UPDATE session_inbox SET attempt_started_at=NULL WHERE id=?', id);
+        const retired = vi.fn();
+        sql.exec("UPDATE chat_sessions SET status='sleeping' WHERE id='chat-1'");
+        const expired = expireDuePromptDeliveries(sql, config, 10_100, retired);
+        expect(expired.expiredWakeFailures).toHaveLength(phase === 'preparing' ? 1 : 0);
+        sql.exec("UPDATE chat_sessions SET status='active' WHERE id='chat-1'");
+        const expected = phase === 'preparing' ? 'expired' : 'ambiguous';
+        expect(mailbox.getMessage(sql, id)).toMatchObject({
+          deliveryState: expected,
+          terminalReason: 'ttl_expired',
+        });
+        expect(
+          sql
+            .exec(
+              'SELECT tool_metadata FROM chat_messages WHERE id=?',
+              accepted.transcriptMessageId
+            )
+            .toArray()[0]?.tool_metadata
+        ).toContain(`"deliveryState":"${expected}"`);
+        expect(retired).toHaveBeenCalledExactlyOnceWith(id);
+        expect(
+          applyPromptDeliveryResult(
+            sql,
+            claim,
+            {
+              kind: 'accepted',
+              runtimeIdentity: 'runtime-1',
+              capabilities,
+              receipt: null,
+              acpSessionId: 'acp-1',
+              promptEpoch: 1,
+            },
+            config,
+            10_101
+          )
+        ).toBe(false);
+        expect(claimDuePromptDeliveries(sql, config, 10_101)).toEqual([]);
+      }
+    }
+  );
+
+  it.each(['preparing', 'submitting', null])(
+    'keeps possible sends unconfirmed when the configured attempt cap shrinks (phase=%s)',
+    (phase) => {
+      accept();
+      const claim = claimDuePromptDeliveries(sql, config, 10_000)[0]!;
+      sql.exec(
+        "UPDATE session_inbox SET delivery_state='retry_wait',prompt_delivery_phase=?,delivery_attempts=? WHERE id=?",
+        phase,
+        config.maxAttempts + 1,
+        claim.message.id
+      );
+      expireDuePromptDeliveries(sql, config, 10_001);
+      expect(mailbox.getMessage(sql, claim.message.id)?.deliveryState).toBe(
+        phase === 'preparing' ? 'failed' : 'ambiguous'
+      );
+      expect(claimDuePromptDeliveries(sql, config, 10_001)).toEqual([]);
+    }
+  );
+
   it('gives a live attachment its transfer budget before reclaim, including a configured override', () => {
     acceptPromptDelivery(
       sql,
@@ -1260,15 +1520,13 @@ describe('ProjectData durable prompt delivery', () => {
 
   it('fails the last recorded attachment error without laundering its attempt budget', async () => {
     accept();
-    const submit = vi
-      .fn<VmPromptDeliveryAdapter['submit']>()
-      .mockResolvedValue({
-        kind: 'retry',
-        reason: 'attachment_transfer',
-        error: 'Synthetic transfer deadline',
-        runtimeIdentity: null,
-        capabilities: null,
-      });
+    const submit = vi.fn<VmPromptDeliveryAdapter['submit']>().mockResolvedValue({
+      kind: 'retry',
+      reason: 'attachment_transfer',
+      error: 'Synthetic transfer deadline',
+      runtimeIdentity: null,
+      capabilities: null,
+    });
     const adapter = { submit, reconcile: vi.fn() };
     for (let attempt = 1; attempt <= config.maxAttempts; attempt++) {
       const [claim] = claimDuePromptDeliveries(sql, config);

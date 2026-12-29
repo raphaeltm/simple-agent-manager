@@ -35,6 +35,7 @@ import {
   stopBusyTurnForUrgentDelivery,
   type UrgentBusyTurnStopOutcome,
 } from './prompt-delivery-interrupt';
+import { renewPromptAttachmentLease } from './prompt-delivery-lease';
 import {
   invalidParentWakeTargetResult,
   invalidProjectEventWakeSourceTaskResult,
@@ -254,6 +255,8 @@ export async function runPromptDeliveryClaim(
           )
           .toArray().length > 0,
       beforeSideEffect: validateDeliveryTarget,
+      beforeAttachmentTransfer: () =>
+        renewPromptAttachmentLease(sql, claim.message.id, claim.attemptId, config),
       beforeSubmit: (capabilities: VmPromptDeliveryCapabilities) =>
         markPromptDeliverySubmitting(
           sql,

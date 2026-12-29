@@ -137,6 +137,56 @@ deferrals remain pending and have a regression control; #3365/#3369 do not chang
 
 The standalone memory harness uses a newer compatibility date to load the full API graph directly in workerd; this substitution is documented in its proof README. Its timings are local and do not establish staging throughput. New completion telemetry records only file size and duration to check the unchanged 60-second timeout.
 
-Default one-file retry bounds (available target and functioning alarms): five 65-second preparation leases =325seconds plus scheduling latency for lost attempts; recorded transfer deadline failures add5/10/20/40-second backoffs =approximately400seconds plus latency. Positive readiness/busy holds retain the existing one-hour TTL. A possible-send without a receipt terminalizes Unconfirmed rather than risking a second agent start. Public docs describe initial startup failures separately from durable follow-up retries.
+Default one-file retry bounds (available target and functioning alarms): each preparation claim starts with a 65-second lease, renewed after R2 preparation and before upload. With negligible preparation, five interrupted leases take approximately325seconds plus alarm latency; five recorded60-second transfer failures plus5/10/20/40-second backoffs take approximately400seconds including target overhead. R2 preparation and renewal add time, so neither estimate is an absolute end-to-end ceiling. The existing one-hour TTL is the outer deadline, plus alarm scheduling latency, including positive readiness/busy holds. Definite preparation expiry shows Not delivered; a possible earlier send shows Unconfirmed. Public docs describe initial startup failures separately from durable follow-up retries.
 
 After the human-approved production release, check that no message delivery with files remains delivering without a recorded result. Agents never run Deploy Production.
+
+## Review follow-up: truthful expiry and changed retry limits
+
+GitHub review found that TTL can expire while the VM's acceptance response is pending.
+Expiry and a reduced configured attempt cap now retain `ambiguous` for a possible earlier
+submission, including unknown legacy phases; only definite preparation is labelled failed
+or expired. The existing wake-failure projection is restricted to definite expiries.
+The real runner/alarm regression holds acceptance across TTL and proves the broadcast,
+transcript, late-result fence and absence of replay. Phase/state and reduced-cap matrices
+failed on the previous implementation; three additional guard removals fail assertions.
+
+Before the SQL edit, the TTL-extended TLC safety model passed 44 distinct states; making
+expiry definite after submission violates FailureBeforeSend. Static cap and atomic-receipt
+assumptions remain explicit; real SQL tests cover cap changes and legacy shapes. Source,
+configs and results: [TTL proof supplement](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MB1TMJVG810VWH16JPVTPCCA).
+Independent delivery re-review approved this fix. Targeted Workers query-cost/preparation
+checks pass (11 tests); the full root suite is rerunning for this follow-up. Staging remains
+pending and is temporarily held by the coordinator to preserve live user-owned test nodes.
+
+## Review follow-up: preparation overhead and file permissions
+
+Renew the current preparing attempt after R2 validation/opening, immediately before upload.
+The compare-and-set checks delivery state, phase and attempt identity; failure prevents the
+HTTP mutation and prompt submission. A real runner/adapter test adds25seconds of R2 work
+before a59-second transfer and proves that a concurrent claim cannot steal the live upload.
+The unchanged60-second transfer timeout still requires staging throughput measurement.
+
+Atomic publication preserves existing ordinary file permissions, including symlink-reference
+permissions consistently across standalone and container receivers. Empty staging files
+capture the default umask mode, become0600 before plaintext is written, then restore the
+appropriate publication mode. Existing0600/0755 and symlink regressions failed before the
+fix; real-write tests observe private staging. Independent Go and delivery re-reviews have
+no remaining findings. Ten additional guard removals fail assertions and restore sources:
+[review guard proof](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MB1WKQQ3KS3KFS6H4EWFQD15).
+
+The model abstracts lease eligibility rather than elapsed wall time; controlled-clock SQL
+tests cover renewal. Screenshot tests use the shared artifact helper with unique project
+names; the fresh eight-case mobile/desktop audit passes. Final full root, Workers and Go
+race suites are rerunning after these changes and the main merge. No staging result is
+claimed while the coordinator hold remains in place.
+
+Staging coordination: Raphaël approved leaving the registered personal Mac in place,
+and its testing agents agreed after finishing their checks. This is an explicit exception
+to rule27's delete-all-nodes step. Verification uses the separate standard staging test
+account and one newly rented VM, proves the VM's release identity, preserves the Mac and
+its chats, and checks its heartbeat read-only after deployment. Cleanup removes only the
+synthetic workspace, VM and project before releasing the reservation. Required Darwin
+arm64 build and vet pass; vet also exposed two existing test portability errors, fixed by
+confining the Linux bind-mount test to a Linux file and using an untyped block-size fixture.
+The focused Linux fixture tests and independent Go review pass.

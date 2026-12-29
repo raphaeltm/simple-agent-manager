@@ -28,9 +28,8 @@ export {
   applyPromptDeliveryResult,
   type PromptDeliveryResult,
 } from './prompt-delivery-results';
-
-export { expireDuePromptDeliveries } from './prompt-delivery-retirement';
 export type { ExpiredWakeDelivery } from './prompt-delivery-retirement';
+export { expireDuePromptDeliveries } from './prompt-delivery-retirement';
 
 const log = createModuleLogger('project_data.prompt_delivery');
 export interface AcceptPromptDeliveryInput {

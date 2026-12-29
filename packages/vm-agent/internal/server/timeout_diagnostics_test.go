@@ -28,7 +28,7 @@ func stubCollector(loadAvg1, memPercent, diskPercent float64) *sysinfo.Collector
 		},
 		StatFSFunc: func(_ string) (*syscall.Statfs_t, error) {
 			totalBlocks := uint64(1000000)
-			bsize := int64(4096)
+			const bsize = 4096
 			usedBlocks := uint64(float64(totalBlocks) * diskPercent / 100)
 			freeBlocks := totalBlocks - usedBlocks
 			return &syscall.Statfs_t{

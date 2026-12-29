@@ -3,13 +3,17 @@ package server
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 )
 
 type fileUploadError struct {
@@ -122,6 +126,10 @@ func (s *Server) storeUploadedPart(ctx context.Context, workspaceID, containerID
 			slog.Warn("Failed to remove interrupted workspace upload", "path", temporary, "error", err)
 		}
 	}()
+	defaultMode, err := s.prepareUploadTemporary(ctx, containerID, user, workDir, temporary)
+	if err != nil {
+		return 0, &fileUploadError{http.StatusInternalServerError, "failed to protect upload staging", err}
+	}
 	write, err := s.workspaceExecCommand(ctx, containerID, user, workDir, "tee", "--", temporary)
 	if err != nil {
 		return 0, &fileUploadError{http.StatusInternalServerError, "failed to create upload write command", err}
@@ -129,6 +137,9 @@ func (s *Server) storeUploadedPart(ctx context.Context, workspaceID, containerID
 	write.Stdin, write.Stdout = file, io.Discard
 	if err := write.Run(); err != nil {
 		return 0, &fileUploadError{http.StatusInternalServerError, "failed to write uploaded file", err}
+	}
+	if err := s.preserveUploadPermissions(ctx, containerID, user, workDir, destination, temporary, defaultMode); err != nil {
+		return 0, &fileUploadError{http.StatusInternalServerError, "failed to preserve uploaded file permissions", err}
 	}
 	if err := ctx.Err(); err != nil {
 		return 0, &fileUploadError{http.StatusRequestTimeout, "upload deadline exceeded", err}
@@ -155,4 +166,89 @@ func (s *Server) storeUploadedPart(ctx context.Context, workspaceID, containerID
 	}
 	committed = true
 	return size, nil
+}
+
+// Replacement keeps ordinary permission bits, like the previous in-place write. New files
+// retain the process umask; special set-id bits are not carried onto new content.
+func (s *Server) prepareUploadTemporary(ctx context.Context, containerID, user, workDir, temporary string) (os.FileMode, error) {
+	if s.isStandaloneWorkspaceExec() {
+		file, err := os.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0666)
+		if err != nil {
+			return 0, err
+		}
+		defer file.Close()
+		info, err := file.Stat()
+		if err != nil {
+			return 0, err
+		}
+		return info.Mode().Perm(), file.Chmod(0600)
+	}
+	// Capture the container's default mode on an EMPTY file, then protect it before tee gets data.
+	empty, err := s.workspaceExecCommand(ctx, containerID, user, workDir, "tee", "--", temporary)
+	if err != nil {
+		return 0, err
+	}
+	empty.Stdout = io.Discard
+	if err := empty.Run(); err != nil {
+		return 0, err
+	}
+	mode, err := s.uploadFileMode(ctx, containerID, user, workDir, temporary)
+	if err != nil {
+		return 0, err
+	}
+	return mode, s.chmodUpload(ctx, containerID, user, workDir, temporary, 0600)
+}
+
+func (s *Server) uploadFileMode(ctx context.Context, containerID, user, workDir, path string) (os.FileMode, error) {
+	stat, err := s.workspaceExecCommand(ctx, containerID, user, workDir, "stat", "-L", "-c", "%a", "--", path)
+	if err != nil {
+		return 0, err
+	}
+	output, err := stat.Output()
+	if err != nil {
+		return 0, err
+	}
+	mode, err := strconv.ParseUint(strings.TrimSpace(string(output)), 8, 32)
+	return os.FileMode(mode & 0777), err
+}
+
+func (s *Server) chmodUpload(ctx context.Context, containerID, user, workDir, path string, mode os.FileMode) error {
+	if s.isStandaloneWorkspaceExec() {
+		return os.Chmod(path, mode.Perm())
+	}
+	chmod, err := s.workspaceExecCommand(ctx, containerID, user, workDir, "chmod", strconv.FormatUint(uint64(mode.Perm()), 8), "--", path)
+	if err != nil {
+		return err
+	}
+	return chmod.Run()
+}
+
+func (s *Server) preserveUploadPermissions(ctx context.Context, containerID, user, workDir, destination, temporary string, defaultMode os.FileMode) error {
+	mode := defaultMode
+	if s.isStandaloneWorkspaceExec() {
+		info, err := os.Stat(destination)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err == nil {
+			mode = info.Mode().Perm()
+		}
+	} else {
+		exists, err := s.workspaceExecCommand(ctx, containerID, user, workDir, "test", "-e", destination)
+		if err != nil {
+			return err
+		}
+		err = exists.Run()
+		var exit *exec.ExitError
+		if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1) {
+			return err
+		}
+		if err == nil {
+			mode, err = s.uploadFileMode(ctx, containerID, user, workDir, destination)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return s.chmodUpload(ctx, containerID, user, workDir, temporary, mode)
 }

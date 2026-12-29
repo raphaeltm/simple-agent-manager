@@ -271,6 +271,112 @@ func TestFileUploadStreamsAtLimitAndRepeatsWithoutDuplicates(t *testing.T) {
 	}
 }
 
+func TestFileUploadTemporaryIsPrivateBeforePlaintext(t *testing.T) {
+	for _, container := range []bool{false, true} {
+		t.Run(fmt.Sprintf("container=%t", container), func(t *testing.T) {
+			s, dir, _ := uploadTestServer(t, container, 1024, 1024)
+			control := filepath.Join(dir, "default-mode")
+			if err := os.WriteFile(control, nil, 0666); err != nil {
+				t.Fatal(err)
+			}
+			info, err := os.Stat(control)
+			if err != nil {
+				t.Fatal(err)
+			}
+			temporary := filepath.Join(dir, "unpublished")
+			mode, err := s.prepareUploadTemporary(context.Background(), "0123456789ab", "", dir, temporary)
+			if err != nil {
+				t.Fatal(err)
+			}
+			staged, err := os.Stat(temporary)
+			if err != nil || staged.Mode().Perm() != 0600 || staged.Size() != 0 {
+				t.Fatalf("unsafe empty staging: %v %v", staged, err)
+			}
+			if mode != info.Mode().Perm() {
+				t.Fatalf("lost process default: %o != %o", mode, info.Mode().Perm())
+			}
+		})
+	}
+}
+
+func TestFileUploadProtectsTemporaryDuringRealWrite(t *testing.T) {
+	s, _, cookie := uploadTestServer(t, true, 1024, 1024)
+	observed := filepath.Join(t.TempDir(), "mode")
+	t.Setenv("SAM_UPLOAD_TEST_MODE", observed)
+	script, err := os.ReadFile(dockerBinaryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := `if [ "$1" = tee ] && [ -f "$3" ]; then stat -c '%a' -- "$3" > "$SAM_UPLOAD_TEST_MODE"; fi
+`
+	script = []byte(strings.Replace(string(script), "exec \"$@\"", prefix+"exec \"$@\"", 1))
+	if err := os.WriteFile(dockerBinaryPath, script, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if rec := sendSyntheticUpload(t, s, cookie, 64); rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	mode, err := os.ReadFile(observed)
+	if err != nil || strings.TrimSpace(string(mode)) != "600" {
+		t.Fatalf("plaintext staging was exposed: %q %v", mode, err)
+	}
+}
+
+func TestFileUploadReplacesSymlinkWithRestrictivePermissions(t *testing.T) {
+	for _, container := range []bool{false, true} {
+		t.Run(fmt.Sprintf("container=%t", container), func(t *testing.T) {
+			s, dir, cookie := uploadTestServer(t, container, 1024, 1024)
+			target := filepath.Join(dir, "prior-private-file")
+			if err := os.WriteFile(target, []byte("prior private content"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			destination := filepath.Join(dir, "synthetic-0.bin")
+			if err := os.Symlink(target, destination); err != nil {
+				t.Fatal(err)
+			}
+			if rec := sendSyntheticUpload(t, s, cookie, 64); rec.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			info, err := os.Lstat(destination)
+			if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+				t.Fatalf("unsafe replacement mode: %v %v", info, err)
+			}
+			old, err := os.ReadFile(target)
+			if err != nil || string(old) != "prior private content" {
+				t.Fatalf("symlink target changed: %q %v", old, err)
+			}
+		})
+	}
+}
+
+func TestFileUploadReplacementPreservesPermissions(t *testing.T) {
+	for _, container := range []bool{false, true} {
+		for _, mode := range []os.FileMode{0600, 0755} {
+			t.Run(fmt.Sprintf("container=%t/mode=%o", container, mode), func(t *testing.T) {
+				s, dir, cookie := uploadTestServer(t, container, 1024, 1024)
+				destination := filepath.Join(dir, "synthetic-0.bin")
+				if err := os.WriteFile(destination, []byte("old complete file"), mode); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(destination, mode); err != nil {
+					t.Fatal(err)
+				}
+				rec := sendSyntheticUpload(t, s, cookie, 64)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+				}
+				info, err := os.Stat(destination)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if info.Mode().Perm() != mode {
+					t.Fatalf("permissions changed: got %o want %o", info.Mode().Perm(), mode)
+				}
+			})
+		}
+	}
+}
+
 func TestFileUploadFailedWritePreservesExistingFile(t *testing.T) {
 	s, dir, cookie := uploadTestServer(t, true, 1024, 2048)
 	path := filepath.Join(dir, "synthetic-0.bin")

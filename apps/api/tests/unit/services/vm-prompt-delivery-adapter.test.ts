@@ -10,6 +10,7 @@ import {
   type VmPromptDeliveryAdapterInput,
 } from '../../../src/services/vm-prompt-delivery-adapter';
 import { createSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
+import { acceptedPromptResponse } from '../../helpers/vm-prompt-delivery-fixtures';
 
 const mocks = vi.hoisted(() => ({
   nodeAgentRequest: vi.fn(),
@@ -1411,6 +1412,31 @@ describe('attachment delivery ordering', () => {
       mocks.sendPromptToAgentOnNode.mock.invocationCallOrder.at(-1)!
     );
   });
+  it.each([false, true])('honors the attachment lease fence (owned=%s)', async (owned) => {
+    vi.clearAllMocks();
+    const env = envWithTarget();
+    env.R2 = { head: vi.fn().mockResolvedValue({ size: 4 }) } as unknown as R2Bucket;
+    const request = input(false);
+    request.claim.message.metadata = { attachments: [attachment] };
+    request.beforeAttachmentTransfer = vi.fn(() => owned);
+    mocks.nodeAgentRequest.mockResolvedValue(promptProtocolCapabilities);
+    mocks.transferWorkspaceAttachments.mockImplementation(async (transfer) => {
+      await transfer.beforeTransfer?.();
+    });
+    mocks.sendPromptToAgentOnNode.mockResolvedValue(
+      acceptedPromptResponse(
+        'acp-1',
+        request.claim.message.id,
+        String(promptProtocolCapabilities.runtimeIdentity),
+        Date.now()
+      )
+    );
+    const result = await new DefaultVmPromptDeliveryAdapter(env).submit(request);
+    expect(request.beforeAttachmentTransfer).toHaveBeenCalledOnce();
+    expect(result.kind).toBe(owned ? 'accepted' : 'retry');
+    expect(mocks.sendPromptToAgentOnNode).toHaveBeenCalledTimes(owned ? 1 : 0);
+  });
+
   it.each([false, true])(
     'does not submit when file transfer fails (permanent=%s)',
     async (permanent) => {
