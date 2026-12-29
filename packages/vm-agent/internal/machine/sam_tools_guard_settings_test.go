@@ -58,7 +58,7 @@ func TestAMacRecordsItsCheckSettingsOnceAtTheFirstCheck(t *testing.T) {
 	if n := strings.Count(text, "SAM tools check settings"); n != 1 {
 		t.Fatalf("recorded %d times:\n%s", n, text)
 	}
-	for _, want := range []string{"interval=20ms", "ownerRetryWindow=3s", "ownerRetryPause=100ms", "outsiderTriesUnderLoad=3", "timeout=10s",
+	for _, want := range []string{"interval=20ms", "ownerRetryWindow=3s", "ownerRetryPause=100ms", "outsiderTriesUnderLoad=3", "timeout=" + samToolsGuardTimeout.String(),
 		"SAM tools check retry settings not used", "OWNER_RETRY_WINDOW"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the log lacks %q:\n%s", want, text)

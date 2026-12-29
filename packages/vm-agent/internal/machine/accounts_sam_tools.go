@@ -65,8 +65,10 @@ const (
 	// file a group it is not in, no group of the Mac may have this id (reloadSamToolsRulesLocked),
 	// and processes the service starts as an account have that account's group alone (as).
 	samToolsGroup = probeOutsider + 1
-	// samToolsGuardTimeout bounds one check of the rules, test connections included.
-	samToolsGuardTimeout = 10 * time.Second
+	// samToolsGuardTimeout bounds one check of the rules, test connections included. It leaves room
+	// for the owner's retries, its last try and every outsider try at their full timeout, since a
+	// connection the filter refuses on loopback waits out that timeout (samToolsRetryFits).
+	samToolsGuardTimeout = 12 * time.Second
 )
 
 // firstSamToolsPort starts the ports of the chats' SAM tools listeners: samToolsBlock per account,

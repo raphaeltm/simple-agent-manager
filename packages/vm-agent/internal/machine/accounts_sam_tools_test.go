@@ -358,16 +358,18 @@ func TestTheFilterCheckLoadsMissingRulesAgain(t *testing.T) {
 	}
 }
 
-// The shipped retry window tries the owner several times and, with one more owner try and the
-// outsider's (each up to nc's 2 s timeout and its 1 s wait), still fits inside one check. A service
-// that sets none of the overrides runs with these (read through samToolsRetrySettings at start).
+// The shipped retry window tries the owner several times and, with the owner's last try and every
+// outsider try under load at the test connection's full timeout (a refused connection on loopback
+// waits it out), still fits inside one check. A service that sets none of the overrides runs with
+// these (read through samToolsRetrySettings at start).
 func TestTheOwnerRetryDefaultsFitInsideOneCheck(t *testing.T) {
 	if samToolsOwnerRetryWindow < 10*samToolsOwnerRetryPause {
 		t.Errorf("window %s tries the owner fewer than 10 times at %s", samToolsOwnerRetryWindow, samToolsOwnerRetryPause)
 	}
-	const oneTry = 3 * time.Second
-	if samToolsOwnerRetryWindow+2*oneTry > samToolsGuardTimeout {
-		t.Errorf("window %s and two tries of %s do not fit in the check's %s", samToolsOwnerRetryWindow, oneTry, samToolsGuardTimeout)
+	worst := samToolsOwnerRetryWindow + time.Duration(1+samToolsOutsiderTriesUnderLoad)*samToolsTestConnectionTimeout
+	if worst >= samToolsGuardTimeout {
+		t.Errorf("window %s, the owner's last try and %d outsider tries of %s take up to %s, not inside the check's %s",
+			samToolsOwnerRetryWindow, samToolsOutsiderTriesUnderLoad, samToolsTestConnectionTimeout, worst, samToolsGuardTimeout)
 	}
 	if !samToolsRetryFits(defaultSamToolsOwnerRetryWindow, defaultSamToolsOwnerRetryPause, defaultSamToolsOutsiderTriesUnderLoad) {
 		t.Error("the defaults do not fit inside one check")
@@ -395,7 +397,7 @@ func TestTheOwnerRetrySettingsHaveDefaultsAndOverrides(t *testing.T) {
 		{"all set", "2s", "50ms", "2", settings{2 * time.Second, 50 * time.Millisecond, 2}},
 		{"window only", "2500ms", "", "", settings{2500 * time.Millisecond, defaultSamToolsOwnerRetryPause, defaultSamToolsOutsiderTriesUnderLoad}},
 		{"tries only", "", "", "1", settings{defaultSamToolsOwnerRetryWindow, defaultSamToolsOwnerRetryPause, 1}},
-		{"window too long for the check", "6s", "", "", defaults},
+		{"window too long for the check", "3100ms", "", "", defaults},
 		{"too many outsider tries for the check", "", "", "4", defaults},
 		{"pause as long as the window", "1s", "1s", "", defaults},
 		{"not a duration", "soon", "", "", defaults},

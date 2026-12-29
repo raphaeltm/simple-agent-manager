@@ -185,11 +185,11 @@ func logSamToolsCheckSettings(interval time.Duration) {
 }
 
 // samToolsRetryFits says whether the settings work inside one check (samToolsGuardTimeout): a pause
-// shorter than the window, and after the window the outsider's tries, each up to the test
-// connection's timeout, with a second to spare.
+// shorter than the window, and after the window the owner's last try and the outsider's tries, each
+// up to the test connection's timeout, with a second to spare.
 func samToolsRetryFits(window, pause time.Duration, outsiderTries int) bool {
 	return pause > 0 && pause < window &&
-		window+time.Duration(outsiderTries)*samToolsTestConnectionTimeout+time.Second <= samToolsGuardTimeout
+		window+time.Duration(1+outsiderTries)*samToolsTestConnectionTimeout+time.Second <= samToolsGuardTimeout
 }
 
 func durationOr(value string, fallback time.Duration) (time.Duration, error) {
