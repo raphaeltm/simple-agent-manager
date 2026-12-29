@@ -2619,6 +2619,7 @@ export async function reportAcpSessionActivity(
     runtimeWorkSource?: string;
     runtimeWorkProgressAt?: number | null;
     steeringSupported?: boolean;
+    agentRestartStartedAt?: number | null;
   }
 ): Promise<ActivityReportOutcome> {
   const stub = await getStub(env, projectId);

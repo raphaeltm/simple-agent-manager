@@ -208,7 +208,7 @@ func (s *Server) upsertWorkspaceRuntime(workspaceID, repository, branch, status,
 	var persistedProjectID, persistedChatSessionID, persistedEvictionGeneration string
 	var persistedBaseBranch, persistedDefaultBranch string
 	var persistedRepoProvider, persistedCloneURL, persistedRepositoryHost, persistedRepositoryPath, persistedInternalGitURL string
-	var persistedLightweight, metadataUnavailable bool
+	var persistedLightweight, metadataUnavailable, previousAgents bool
 	var persistedDevcontainerConfigName string
 
 	if s.store != nil {
@@ -217,6 +217,7 @@ func (s *Server) upsertWorkspaceRuntime(workspaceID, repository, branch, status,
 			slog.Warn("Failed to read persisted workspace metadata", "workspace", workspaceID, "error", err)
 			metadataUnavailable = true
 			status = "error"
+			previousAgents = s.config.ContainerMode // nothing says this workspace is new
 		} else if meta != nil {
 			slog.Info("Hydrated workspace metadata from SQLite",
 				"workspace", workspaceID, "repository", meta.Repository,
@@ -245,6 +246,7 @@ func (s *Server) upsertWorkspaceRuntime(workspaceID, repository, branch, status,
 			if meta.Evicted {
 				status = "evicted"
 			}
+			previousAgents = s.config.ContainerMode
 			persistedLightweight = meta.Lightweight
 			persistedDevcontainerConfigName = meta.DevcontainerConfigName
 		}
@@ -289,6 +291,7 @@ func (s *Server) upsertWorkspaceRuntime(workspaceID, repository, branch, status,
 		ChatSessionID:          firstNonEmpty(opt.ChatSessionID, persistedChatSessionID),
 		EvictionGeneration:     firstNonEmpty(persistedEvictionGeneration, opt.EvictionGeneration),
 		MetadataUnavailable:    metadataUnavailable,
+		PreviousAgents:         previousAgents,
 		TaskID:                 opt.TaskID,
 		GitUserName:            opt.GitUserName,
 		GitUserEmail:           opt.GitUserEmail,
@@ -343,6 +346,7 @@ func (s *Server) removeWorkspaceRuntime(workspaceID string) {
 	}
 	delete(s.workspaceEvents, workspaceID)
 	s.agentSessions.RemoveWorkspace(workspaceID)
+	s.forgetRememberedSessions(workspaceID)
 
 	if s.store != nil {
 		if err := s.store.DeleteWorkspaceMetadata(workspaceID); err != nil {

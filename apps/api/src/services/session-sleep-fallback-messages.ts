@@ -162,6 +162,20 @@ export const SESSION_RECOVERY_CONTINUE_TASK_PROMPT = [
 ].join('\n');
 
 /**
+ * Sent to a chat whose turn was cut off by a restart of the VM agent on its machine
+ * (`services/agent-restart-report.ts`). Unlike after a wake, the workspace is the same one.
+ */
+export const AGENT_RESTART_CONTINUE_PROMPT = [
+  'The SAM agent on this machine restarted and cut off your last turn. The workspace and its files are as you left them. Whatever you were running has been ended, and its result did not reach you.',
+  '',
+  'Continue from where you were cut off. If this conversation does not show your earlier work, read it first with sessions_read method messages for this chat session. Check the files and anything you had started before you repeat a step. Follow any newer human directions before continuing.',
+  '',
+  'If the work had already finished or control had returned to the human with nothing still in flight, do not invent new work; wait for their next message.',
+  '',
+  `${NO_EXTERNAL_REPLAY}.`,
+].join('\n');
+
+/**
  * What the woken agent does once it has caught up: answer the queued message that
  * caused the wake, or continue the assigned task whose runtime was lost.
  */
