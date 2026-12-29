@@ -465,6 +465,122 @@ requires a configured callback credential file. Reachable transport and usable
 JWKS remain prerequisites; this action cannot repair an expired origin TLS
 certificate or an unreachable host.
 
+## Chats after an agent restart
+
+A workspace outlives its VM agent: after a restart (Operations, a crash that systemd restarts, a
+killed process) its container, its files and the coding agent's own conversation history are all
+still there. Only what the agent kept in memory is gone. On a rented VM and on a person's own
+machine the agent therefore keeps one file per chat and brings each chat back when it starts
+again (`internal/server/session_restart_memory.go`, `session_restart_resume.go`). Instant
+containers do not keep these files.
+
+**What is kept, and where.** `<dir of PERSISTENCE_DB_PATH>/sessions/<sessionId>.json` (on a rented
+VM `/var/lib/vm-agent/sessions/`), directory `0700`, files `0600`, owned by the user the agent runs
+as. Each start also makes the folder and every file in it owner-only, in case an earlier run left
+them looser (`secureStateFolder`). On a rented VM that is root, outside every container, so a coding
+agent working inside its container cannot open the file; one that escapes a privileged devcontainer
+reaches the host and could read it, like any other file there.
+On a person's own machine the workspace's agent runs as the same user as the coding agent, so the
+file is not out of the coding agent's reach there. Each file holds ids (workspace, chat, project,
+task), the chat's settings (agent type, model, permission mode, effort, interaction deadlines, the
+worktree if not the main checkout), its last requested status, the coding agent's conversation id,
+and, on a rented VM, when the current turn began and when restarts cut off the last 21 turns (one more than the highest
+continuation limit, so a limit of 20 can still stop a chat; `maxCutOffTurns`). It holds no credential: the agent fetches the chat's keys from SAM
+when it starts the coding agent, as it does for any start. A chat whose model endpoint address
+carries a user name, password or query is not kept at all, on a rented VM or an own machine, and
+ends with the agent (`urlCarriesCredential`; an own machine used to keep and resume it); the node page shows an `agent_session.not_kept` event for it. On a rented VM a file is deleted when its chat is stopped, also when it
+cannot be read (`saveRememberedSession`, `rememberSessionStatus`), and when its workspace is deleted
+(`forgetRememberedSessions`); at start, files whose workspace was evicted, put to sleep or deleted
+are removed (`recallSession`), and so are writes the previous agent left unfinished
+(`removeUnfinishedWrites`). An own machine keeps a stopped chat's file so the chat can be resumed
+there. A file that cannot be parsed or does not name its chat is recorded as the node event
+`agent_session.settings_unreadable` and removed.
+
+**At start.** The agent registers every remembered chat (on a rented VM before it serves HTTP; an own
+machine's slot agent, which runs as `standalone`, right after, in `runStandaloneMode`), brings its workspace
+back with status `running` and lists the chat as `starting`, so SAM's check for a dead agent host
+(`probeTaskAgentHost`) reads it as alive (`ResumeRememberedSessions`). Each chat is then opened by
+itself, in the background, after host setup has finished (setup restarts Docker, which would cut off
+an agent started earlier). A chat its owner stopped or suspended stays so; a status changed while
+the agent was coming back is read again before the agent is started.
+
+**One coding agent per worktree.** Ending a `docker exec` client does not end its process in the
+container, so after a killed VM agent the old coding agent may still be working. Before the first
+coding agent starts in a workspace after a restart, the agent ends every coding agent an earlier
+run left in that container, identified by `SAM_ACP_PROCESS_OWNER`
+(`internal/acp/process_container_previous.go`, `endLeftoverAgentsAtStart`). It does so for every
+workspace that has a remembered chat, after host setup, also when none of its chats is started again.
+
+**Attempts and how long they take.** Each chat gets 10 attempts of at most 3 minutes, 10 seconds
+apart, after host setup. With the default settings that is at most about 48 minutes: host setup up to
+15 minutes (`SYSTEM_PROVISIONING_TIMEOUT`), 10 × 3 minutes of attempts, 9 × 10 s between them, and
+before each attempt a report to SAM of up to 10 s (`ACP_ACTIVITY_REPORT_TIMEOUT`). A longer host
+setup makes it longer. The first
+nine reopen the conversation (`LoadSession`); the last starts the coding agent in a new conversation
+on the same workspace, because a chat that answers without its history is better than one that is
+gone. If that fails too, the chat is given up: it is no longer listed with a host. For a chat with
+an open task that is how any stopped agent looks, and SAM ends the task (`task_agent_host_stopped`);
+the chat says so. Otherwise the next message sent to it starts its agent again (`resumeForPrompt`),
+and every such try names the same return, so the chat is told once that it could not be started. Each attempt is recorded as the node
+event `agent_session.resumed_after_restart` or `agent_session.resume_failed`.
+
+**What SAM is told.** Each attempt travels with the chat's activity report as `agentRestart`
+(`attempt`, `elapsedMs`, `restored`, `error`, and the start of any turn the restart cut off); the
+shape is pinned for both sides by `packages/shared/tests/fixtures/agent-restart-report-contract.json`.
+While attempts remain the activity is `recovering`, and the chat shows **Agent restarting.
+Messages will wait.** The final report is `idle`, whether the chat came back or was given up,
+because SAM ends a chat whose agent reports an error, and this one can still be started. A chat
+whose owner stopped it or put it to sleep during its return ends with a plain `idle` and no
+`agentRestart` (`noteReturnEnded`), which only ends the capsule: neither "back" nor "could not be
+started" is said. That `idle` is repeated like the final report, with the same bound, until SAM
+answers; a repeat stops once the chat has an agent again, which then reports for itself, and the
+node event `agent_session.return_end_unreported` records a report that never arrived. A chat that is back can take messages while that report is repeated, so each repeat says what its agent
+is doing at that moment: `prompting`, with the turn's start, while it works on one
+(`restartReportActivity`). SAM settles the return on a report that says `restored`, or on `idle`
+(`handleAgentRestartReport`), so a late report never marks a working chat idle. The agent
+repeats the final report, 10 times over about 7 minutes (`restartReportTries`); if SAM never accepts
+it, the node event `agent_session.restart_unreported` records that, and a cut-off turn stays to be
+reported after the next restart, unless a later turn finishes first. A repeat sent after a turn
+finished, or after the chat was stopped, names no cut-off turn (`confirmRestart`). SAM redacts the reported reason
+again before it shows and stores it. SAM keeps each report it acts on as an `agent.restart`
+activity event (`apps/api/src/services/agent-restart-report.ts`), so a stuck restore can be found
+from data. A try or give-up that arrives after a later report already settled the return changes
+nothing and is not recorded (`handleAcpActivityCallback`).
+
+**A turn that was cut off.** If the restart cut off a turn, SAM sends the chat one continuation
+message through the same durable delivery as after an eviction (`queueRestoredSessionPrompt`), with
+a line in the chat saying the agent restarted. The message that was being answered is never sent
+again. A chat that came back in another checkout than the one it worked in (its worktree was
+removed meanwhile) is not continued: the turn is given up for good, so no later restart reports it
+either (`restoredReport`). SAM stops continuing by itself after `chat.restartContinuationLimit` cut-off turns (3) within
+`chat.restartContinuationWindowMinutes` (60), and says so in the chat: the work itself may be what
+brings the agent down. The window counts when each restart cut the work off, not when the turn began,
+so a long turn cut off twice in a minute counts twice (`rememberCutOff`, `continueCutOffTurn`). The count starts over only when a turn finishes normally. A chat that has no
+running task gets a line in the chat instead of a continuation.
+
+**Messages sent meanwhile.** A message that finds no agent gets `404`, and SAM sends it again, at
+most 5 minutes apart, for 60 minutes (`DEFAULT_PROMPT_DELIVERY_TTL_MS`). With the default settings
+that is longer than the restart's attempts above take, so the message usually reaches a chat that
+comes back. A longer host setup or a shorter `PROMPT_DELIVERY_TTL_MS` can let it expire first. Then
+the chat says **Your last message did not reach the agent in time** with the reason, or, if the
+message was being handed to the agent when it expired, that SAM could not confirm it arrived
+(`showUndeliveredMessage`).
+
+**Own machines.** On a person's own machine, Linux or Mac (`RESUME_SESSIONS_ON_START`), chats come
+back as before: each attempt reopens the conversation, and nothing more. There is no fresh start as
+the last resort (a chat whose coding agent never opened a conversation is not brought back), SAM
+gets no restart report and is not told of a cut-off turn (a failed attempt is reported as an error,
+as before), and a chat that was given up is not started again by its next message
+(`fullRestartRecovery` in `internal/server/session_restart_platform.go`), until the restore is
+proven on own machines (`tasks/backlog/2026-12-28-own-machine-restart-restore.md`). What the
+sections above say about the kept files and listing a returning chat as `starting` applies there
+too. Leftover coding agents are not ended on an own machine: its workspace agent does not run in
+container mode, so it records no earlier agents to end.
+
+**Older nodes.** Rented VMs are replaced, not updated in place. A node created before this change
+keeps no files and brings nothing back: its chats end on a restart as before. An older agent sends
+no `agentRestart` field, so SAM treats its reports as before; an older SAM ignores the field.
+
 ## Configuration
 
 The agent reads the following environment variables. Cloud-init supplies node identity and callback configuration; monitoring values use these defaults unless overridden in the agent service environment:

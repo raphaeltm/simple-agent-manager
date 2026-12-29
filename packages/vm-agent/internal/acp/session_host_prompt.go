@@ -132,6 +132,9 @@ func (p *AcceptedPrompt) Run() {
 	// timeout during the probe must never be overwritten by a later status write.
 	promptDone := h.startPromptWatchdog(p.attempt, p.ctx, p.viewerID, p.reqID, p.timeout)
 	defer close(promptDone)
+	// This persists the turn before ACP work. It may do synchronous file I/O;
+	// keep its status publication before it and the cancellation guard after it.
+	p.attempt.noteTurnStarted(h)
 	var resp acpsdk.PromptResponse
 	var err error
 	if stateErr := p.request.stateCheck.check(p.ctx, "prompt"); stateErr != nil {

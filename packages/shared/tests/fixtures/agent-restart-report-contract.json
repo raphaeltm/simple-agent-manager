@@ -1,0 +1,47 @@
+{
+  "description": "Activity reports a VM agent sends about a chat it brings back after its own restart. Go builds them (packages/vm-agent/internal/server/session_restart_report.go), the API accepts them (apps/api/src/schemas/acp-sessions.ts).",
+  "tryFailed": {
+    "activity": "recovering",
+    "nodeId": "node-1",
+    "agentType": "claude-code",
+    "agentRestart": {
+      "startedAt": 1798000000000,
+      "attempt": 2,
+      "elapsedMs": 41000,
+      "restored": false,
+      "error": "the workspace container is not running"
+    }
+  },
+  "back": {
+    "activity": "idle",
+    "nodeId": "node-1",
+    "agentType": "claude-code",
+    "agentRestart": {
+      "startedAt": 1798000000000,
+      "attempt": 3,
+      "elapsedMs": 62000,
+      "restored": true,
+      "cutOffTurn": 1797999990000,
+      "cutOffTurns": [1797999000000, 1797999990000]
+    }
+  },
+  "backDuringTurn": {
+    "activity": "prompting",
+    "promptStartedAt": 1798000050000,
+    "nodeId": "node-1",
+    "agentType": "claude-code",
+    "agentRestart": {
+      "startedAt": 1798000000000,
+      "attempt": 1,
+      "elapsedMs": 4000,
+      "restored": true,
+      "cutOffTurn": 1797999990000,
+      "cutOffTurns": [1797999990000]
+    }
+  },
+  "returnEnded": {
+    "activity": "idle",
+    "nodeId": "node-1",
+    "agentType": "claude-code"
+  }
+}

@@ -21,3 +21,7 @@ hears "idle", and `onVerifiedStale` shows the notice.
 - [ ] Text that arrives after the "idle" report of the same turn does not bring the notice up
 - [ ] A test plays that order (idle, then the last text, then the check) and fails without the fix
 - [ ] A turn that really stalls (working, then silence, server says idle, no "idle" report) still shows it
+
+## Duplicate
+
+Same defect as `2026-12-28-chat-working-indicator-late-agent-message.md`; fix both together and close both.

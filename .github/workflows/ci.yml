@@ -1724,6 +1724,10 @@ jobs:
         working-directory: packages/vm-agent
         run: go test -race -v -tags integration -timeout 2m -run '^TestIntegration_SnapshotStateWriteAfterRestore$' ./internal/server/
 
+      - name: Restart a killed VM agent on real Docker
+        working-directory: packages/vm-agent
+        run: go test -race -v -tags integration -timeout 5m -run '^TestAKilledAgentLeavesNoSecondCodingAgent$' ./internal/server/
+
       # Root, as the service on a person's own machine is.
       - name: Run workspaces of an own machine on real Docker
         working-directory: packages/vm-agent

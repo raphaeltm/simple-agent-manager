@@ -398,7 +398,7 @@ describe('ProjectData Durable Object', () => {
         {
           deliveryState: 'failed',
           terminalReason: 'wake_refused',
-          lastError: expect.stringContaining('sleeping_snapshot_missing'),
+          lastError: expect.stringContaining('never_slept'),
         }
       );
     });
