@@ -19,7 +19,7 @@ Finished, but not in a release when this was written.
   **Project network** tab lists the hosts your agents contacted, and **New · 24h** shows the ones that
   appeared in the last day.
   → [Network activity](/docs/guides/session-resources/#network-activity)
-- **On your own Mac: Docker, and faster Xcode builds.** You can switch Docker on with one command. A new
+- **On your own Mac: Docker, and faster Xcode builds.** You can turn Docker on from the Mac's page. A new
   chat's first Xcode build starts from what earlier chats on the project compiled. The machine's page also
   says which macOS and Xcode updates Apple offers and how to install them.
   → [Docker on a Mac](/docs/guides/own-machines/#docker-on-a-mac),

@@ -13,7 +13,7 @@
 import { expect, type Page, test } from '@playwright/test';
 
 import { assertNoOverflow, makeMockUser, seedTheme } from './audit-helpers';
-import { docsShot } from './docs-shot';
+import { docsShot, opaqueBackdrop } from './docs-shot';
 import { machine, ownNode, setup } from './own-machines-fixtures';
 
 const USER = makeMockUser({
@@ -24,6 +24,14 @@ const USER = makeMockUser({
 });
 
 const MAC_TOOLS = [
+  {
+    id: 'docker',
+    version: 'unknown',
+    latest: null,
+    old: false,
+    canUpdate: false,
+    switch: 'off',
+  },
   {
     id: 'macos',
     version: '26.7.4',
@@ -95,4 +103,13 @@ test('docs: what a Mac reports under Your tools', async ({ page }) => {
   await expect(tools.getByText(/Apple publishes Xcode 27.3/)).toBeVisible();
   await assertNoOverflow(page);
   await docsShot(page, 'own-machine-tools-mac', tools);
+
+  await tools.getByRole('button', { name: 'Turn on Docker' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText(/less separate from each other/)).toBeVisible();
+  await opaqueBackdrop(page, 'dark');
+  // The dialog itself fills the window; the panel is what a person sees.
+  const panel = dialog.locator('div.max-w-md');
+  await assertNoOverflow(page);
+  await docsShot(page, 'own-machine-docker-mac', panel);
 });

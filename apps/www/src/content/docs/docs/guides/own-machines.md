@@ -183,6 +183,8 @@ it says whether Docker is on. Choose **Turn on Docker**, read what changes, and 
 [second factor](/docs/guides/two-factor-authentication/), as for an [update](#docker-updates-from-sam). The Mac
 starts with it within about two minutes. Agents cannot turn it on.
 
+![The dialog that opens: "Turn on Docker on Mac mini?" It says that your chats on this Mac are then less separate from each other, how much memory and disk Docker uses, and that you confirm with your passkey or authenticator app. The buttons are Cancel and Turn on.](/images/docs/own-machine-docker-mac.png)
+
 You can also do it on the Mac itself, which needs its administrator password and not SAM:
 
 ```bash
@@ -287,11 +289,11 @@ it, and it goes on. If the power is cut, a file that was written in the last hal
 ## Update your tools
 
 Under **Your tools**, the machine's page shows which version it has of the programs of yours that chats
-depend on: Docker on Linux, macOS and Xcode on a Mac. **Old** means that its makers no longer fix problems
+depend on: Docker on Linux, macOS and Xcode on a Mac. For a Mac it also says whether Docker is on. **Old** means that its makers no longer fix problems
 in that version. Docker that came with your system is never marked, because the system repairs it. It is only
 a warning, and chats still run there.
 
-![The Your tools section of a Mac. macOS 26.7.4 has an update to 26.7.5 that needs a restart, and FileVault is off. Xcode 27.2 is installed and Apple publishes 27.3. Under each is a How to update line to expand.](/images/docs/own-machine-tools-mac.png)
+![The Your tools section of a Mac. Docker is off, with a Turn on Docker button. macOS 26.7.4 has an update to 26.7.5 that needs a restart, and FileVault is off. Xcode 27.2 is installed and Apple publishes 27.3. Under each of those two is a How to update line to expand.](/images/docs/own-machine-tools-mac.png)
 
 SAM can update **Docker on Ubuntu, Debian** and other systems that use `apt`, if you installed it from
 Docker's own packages or from the system's. Choose **Update Docker** on the machine's page. On a Mac, the page has
