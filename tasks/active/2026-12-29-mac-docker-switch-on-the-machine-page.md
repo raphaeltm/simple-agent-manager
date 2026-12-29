@@ -34,28 +34,36 @@ obvious and easy for them to change while keeping things as safe as possible by 
 The existing atomic operations are reused unchanged (one open request per machine, one request per
 confirmation, taken once), so no new model. What is new:
 
-| Docker is | asked for | result |
-| --- | --- | --- |
-| off | on | on, or off again if it does not start (`switchOn`) |
-| on | on (stale page, or Terminal was first) | nothing happens, `current`; the owner's sizes stay |
-| on | off | off, everything in it deleted |
-| off | off | nothing happens, `current` |
-| changing in the Terminal | either | waits for `docker.lock`, then as above |
-| service restarts meanwhile | | the process goes on; the next service finds it by its file lock |
-| Mac restarts meanwhile | | `interrupted`; Docker is off, because its settings file is written last |
+| Docker is                  | asked for                              | result                                                                  |
+| -------------------------- | -------------------------------------- | ----------------------------------------------------------------------- |
+| off                        | on                                     | on, or off again if it does not start (`switchOn`)                      |
+| on                         | on (stale page, or Terminal was first) | nothing happens, `current`; the owner's sizes stay                      |
+| on                         | off                                    | off, everything in it deleted                                           |
+| off                        | off                                    | nothing happens, `current`                                              |
+| changing in the Terminal   | either                                 | waits for `docker.lock`, then as above                                  |
+| service restarts meanwhile |                                        | the process goes on; the next service finds it by its file lock         |
+| Mac restarts meanwhile     |                                        | `interrupted`; Docker is off, because its settings file is written last |
 
 ## Implementation checklist
 
-- [ ] Shared types: action names, `MachineTool.switch`
-- [ ] vm-agent: report whether Docker is on; `docker-on` and `docker-off`; run them apart from the
+- [x] Shared types: action names, `MachineTool.switch`
+- [x] vm-agent: report whether Docker is on; `docker-on` and `docker-off`; run them apart from the
       service on a Mac; do not hold new chats; lock works on a Mac
-- [ ] vm-agent: `switchOn` leaves the SAM tools rules to the service (closes the backlog task)
-- [ ] API: accept the two names only when the machine says Docker is off or on; email texts; setting text
-- [ ] Web: row with state, button, clear dialogs, results; fallback to the command where the page cannot
-- [ ] Docs: `guides/own-machines.md`, `architecture/security.md`, `guides/admin-settings.md`, API reference
-- [ ] Playwright audit, phone and desktop, both themes
+- [x] vm-agent: `switchOn` leaves the SAM tools rules to the service (closes the backlog task)
+- [x] API: accept the two names only when the machine says Docker is off or on; email texts; setting text
+- [x] Web: row with state, button, clear dialogs, results; fallback to the command where the page cannot
+- [x] Docs: `guides/own-machines.md`, `architecture/security.md`, `guides/admin-settings.md`, API reference
+- [x] Playwright audit, phone and desktop, both themes
 - [ ] Staging with the real Mac: on and off from the page, two chats, with and without a lock; also the
       open test of PR #3339 with real chats
+
+## Found on the way
+
+- Docker answered some seconds before Colima was done. In that time containers could not look up names, and
+  Colima then started Docker once more. `await` now waits for Colima as well. Seen on the rented Mac: 20 checks of
+  `TestDockerOnARealMac` failed before, none after.
+- The live tests on a Mac did not compile since PR #3341 (`answered` declared twice), and would have used the unit
+  tests' stand-in for the packet filter. Both are fixed.
 
 ## Acceptance criteria
 
