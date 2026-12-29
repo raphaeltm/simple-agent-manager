@@ -337,7 +337,16 @@ Still to do:
   agent) kept by design. LOW2 deferred to
   `tasks/backlog/2026-12-29-leftover-agent-cleanup-without-privileged-exec.md`.
 - [x] Validator on the final diff: no CRITICAL or HIGH.
-- [ ] 14:41Z staging turn on the final head: a Claude chat on a fresh node, VM agent killed, capsule shown
+- [ ] Follow-up, not for this PR: `TestStoppingAChatOnItsWayBackHoldsUpNoOther` takes about 15 s under
+  `-race` because it sets the hanging conversation load's `LoadSessionTimeoutMs` and `InitTimeoutMs` to
+  4000 and waits them out. Shorter timeouts (for example 1500) may prove the same thing (a stop during
+  one chat's return holds up no other chat), provided the test still stops the chat while its load
+  hangs. Measure under `-race` before changing.
+- [ ] Race time: internal/server under `-race` takes about 69 s longer than on main (local, back to back:
+  688.6 s against 619.6 s), which would push CI past go test's 600 s per-package limit. The final head
+  waits for #3377 (internal/server race shards ^Test[A-M] / ^Test[N-Z]); this branch adds 26 tests,
+  46.2 s to A–M and 10 tests, 23.7 s to N–Z.
+- [ ] Staging turn on the final head (after #3377 is on main and merged in): a Claude chat on a fresh node, VM agent killed, capsule shown
   and cleared, a follow-up answered; #3366's "Agent state file modes" log line owner-only before and after
   the restart. Record, new MP4 for the final head, clean up, release staging.
 - [ ] PR body refresh, mark ready, CodeRabbit, report to the coordinator before merging.
