@@ -50,7 +50,8 @@ export async function handleNodeAgentReady(
   // POST /api/nodes/:id/ready on startup and POST /api/nodes/:id/heartbeat
   // periodically, which update healthStatus and lastHeartbeatAt in D1.
   const node = await rc.env.DATABASE.prepare(
-    `SELECT health_status, last_heartbeat_at, agent_ready_at, agent_version, status, error_message FROM nodes WHERE id = ?`
+    `SELECT health_status, last_heartbeat_at, agent_ready_at, agent_version, status, error_message,
+       docker_mode, docker_mode_applied, docker_mode_problem FROM nodes WHERE id = ?`
   )
     .bind(state.stepResults.nodeId)
     .first<{
@@ -58,6 +59,9 @@ export async function handleNodeAgentReady(
       last_heartbeat_at: string | null;
       agent_ready_at: string | null;
       agent_version: string | null;
+      docker_mode: string | null;
+      docker_mode_applied: string | null;
+      docker_mode_problem: string | null;
       status: string;
       error_message: string | null;
     }>();
@@ -107,7 +111,10 @@ export async function handleNodeAgentReady(
     node?.status === 'destroying'
   ) {
     reason = `node_${node.status}`;
-  } else if (readinessFailure === 'agent_version_mismatch') {
+  } else if (
+    readinessFailure === 'agent_version_mismatch' ||
+    readinessFailure === 'docker_mode_refused'
+  ) {
     reason = readinessFailure;
   } else if (!node?.last_heartbeat_at && elapsed > firstHeartbeatTimeout) {
     reason = 'first_heartbeat_timeout';
@@ -122,6 +129,9 @@ export async function handleNodeAgentReady(
       elapsedMs: elapsed,
       agentVersion: node?.agent_version,
       requiredVersion: rc.env.VM_AGENT_REQUIRED_VERSION,
+      dockerMode: node?.docker_mode ?? null,
+      dockerModeApplied: node?.docker_mode_applied ?? null,
+      dockerModeProblem: node?.docker_mode_problem ?? null,
     });
     await recoverNodeBoot(state, rc, reason);
     return;

@@ -84,13 +84,16 @@ let testConversationTaskRow: { id: string; taskMode: string } | null = {
 };
 let insertedAgentSession: Record<string, unknown> | null = null;
 
-const nodeRow = {
+const nodeRow: Record<string, unknown> = {
   id: 'node-123',
   userId: 'user-123',
   status: 'running',
   healthStatus: 'healthy',
   runtime: 'vm',
   agentVersion: 'current-agent',
+  dockerMode: null,
+  dockerModeApplied: null,
+  dockerModeProblem: null,
 };
 
 const agentSessionRow = {
@@ -247,6 +250,9 @@ describe('Amp project-chat MCP wiring', () => {
     testConversationTaskRow = { id: 'task-123', taskMode: 'conversation' };
     insertedAgentSession = null;
     nodeRow.agentVersion = 'current-agent';
+    nodeRow.dockerMode = null;
+    nodeRow.dockerModeApplied = null;
+    nodeRow.dockerModeProblem = null;
     nodeRow.runtime = 'vm';
     testWorkspaceRow = {
       id: 'workspace-123',
@@ -756,5 +762,64 @@ describe('Amp project-chat MCP wiring', () => {
     );
     expect(storeMcpTokenMock).not.toHaveBeenCalled();
     expect(createAgentSessionOnNodeMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('manual agent session on a node that has not confirmed its Docker mode', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    testProfileRows = [];
+    testConversationTaskRow = { id: 'task-123', taskMode: 'conversation' };
+    insertedAgentSession = null;
+    nodeRow.agentVersion = 'current-agent';
+    nodeRow.dockerMode = 'rootless';
+    nodeRow.dockerModeApplied = null;
+    nodeRow.dockerModeProblem = null;
+    testWorkspaceRow = {
+      id: 'workspace-123',
+      userId: 'user-123',
+      nodeId: 'node-123',
+      projectId: 'project-123',
+      chatSessionId: 'chat-123',
+      status: 'running',
+    };
+  });
+
+  async function createSession(): Promise<Response> {
+    const app = await createTestApp();
+    return app.request(
+      '/api/workspaces/workspace-123/agent-sessions',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ label: 'Amp', agentType: 'amp' }),
+      },
+      { DATABASE: {}, KV: {}, BASE_DOMAIN: 'example.com' }
+    );
+  }
+
+  it.each([
+    { name: 'no report yet', applied: null, problem: null },
+    { name: 'a reported problem', applied: 'rootless', problem: 'metadata rule missing' },
+    { name: 'the root daemon reported', applied: 'root', problem: null },
+  ])('refuses with 409 before any side effect: $name', async ({ applied, problem }) => {
+    nodeRow.dockerModeApplied = applied;
+    nodeRow.dockerModeProblem = problem;
+
+    const res = await createSession();
+
+    expect(res.status).toBe(409);
+    expect(insertedAgentSession).toBeNull();
+    expect(storeMcpTokenMock).not.toHaveBeenCalled();
+    expect(createAgentSessionOnNodeMock).not.toHaveBeenCalled();
+  });
+
+  it('creates the session once the node reports the mode it was created for', async () => {
+    nodeRow.dockerModeApplied = 'rootless';
+
+    const res = await createSession();
+
+    expect(res.status).toBe(201);
+    expect(createAgentSessionOnNodeMock).toHaveBeenCalledTimes(1);
   });
 });

@@ -19,6 +19,7 @@ import (
 	"github.com/workspace/vm-agent/internal/acp"
 	"github.com/workspace/vm-agent/internal/auth"
 	"github.com/workspace/vm-agent/internal/config"
+	"github.com/workspace/vm-agent/internal/netns"
 	"github.com/workspace/vm-agent/internal/persistence"
 	"github.com/workspace/vm-agent/internal/samtools"
 )
@@ -312,7 +313,27 @@ func TestNewServerWiresTheSamToolsProxyIntoSessionHosts(t *testing.T) {
 	if own, err := samtools.NamespaceID("/proc/self/ns/net"); err == nil && got.HostNamespaceID != own {
 		t.Fatalf("HostNamespaceID = %q, want this process's %q", got.HostNamespaceID, own)
 	}
+	// The shared namespace follows the workspace network main sets after New: none on root's
+	// daemon, the daemon's namespace on a node on the Docker user's daemon, re-read on every start.
+	if got.SharedNamespaceID == nil {
+		t.Fatal("session hosts get no SharedNamespaceID")
+	}
+	if id, err := got.SharedNamespaceID(); err != nil || id != "" {
+		t.Fatalf("root's daemon: SharedNamespaceID() = %q, %v; want none", id, err)
+	}
+	srv.SetWorkspaceNetwork(fixedNetwork{netns.Target{Path: "/proc/4242/ns/net", ID: "4:4026532777"}})
+	if id, err := got.SharedNamespaceID(); err != nil || id != "4:4026532777" {
+		t.Fatalf("Docker user's daemon: SharedNamespaceID() = %q, %v", id, err)
+	}
+	srv.SetWorkspaceNetwork(&unresolvableNetwork{})
+	if _, err := got.SharedNamespaceID(); err == nil {
+		t.Fatal("an unreadable daemon namespace must be an error, not none")
+	}
 }
+
+type fixedNetwork struct{ target netns.Target }
+
+func (n fixedNetwork) NetworkNamespace() (netns.Target, error) { return n.target, nil }
 
 // A renewal installed by the server reaches the chat's listener: the next call carries the new
 // token, and the agent keeps running (it holds no token, so nothing in it needs replacing).
