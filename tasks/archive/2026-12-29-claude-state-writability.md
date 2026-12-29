@@ -17,13 +17,14 @@ Claude can fail during compaction when its state directory cannot be written. SA
 
 Level 2 transition table; reuse process/restore ownership, no new concurrent protocol or authority.
 
-| State/event       | Actor/precondition                                  | Result/invariant                                                                      |
-| ----------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Fresh injection   | Bootstrap, configured user HOME                     | User owns new home folders; system files retain system writer                         |
-| Startup           | SessionHost, effective user/env                     | Writable Claude projects passes; known denied folder fails safely before agent starts |
-| Prompt            | Accepted prompt with captured process configuration | Recheck writability; safely classify a mid-prompt denial without raw stderr           |
-| Sleep/wake        | Existing capture and exact restore                  | Saved modes/content survive; non-root user can write afterwards                       |
-| Probe unavailable | Missing executable/transport                        | Unknown is distinct from proven permission denial                                     |
+| State/event                     | Actor/precondition                                           | Result/invariant                                                                      |
+| ------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| Fresh injection                 | Bootstrap, configured user HOME                              | User owns new home folders; system files retain system writer                         |
+| Startup                         | SessionHost, effective user/env                              | Writable Claude projects passes; known denied folder fails safely before agent starts |
+| Prompt                          | Accepted prompt with captured process configuration          | Recheck writability; safely classify a mid-prompt denial without raw stderr           |
+| Sleep/wake                      | Existing capture and exact restore                           | Saved modes/content survive; non-root user can write afterwards                       |
+| Probe unavailable               | Missing executable/transport                                 | Unknown is distinct from proven permission denial                                     |
+| Probe refuses or is interrupted | Pending startup/machine note; cancel or timeout during check | No ACP invocation or lost note; timeout cannot restore prompting status               |
 
 ## Checklist
 
@@ -70,7 +71,8 @@ Implementation and local review are complete. Archived at the /do pre-staging ch
 - Sonar reported two new unqualified host Docker commands. Both now use the existing trusted absolute `container.DockerCLIPath()` helper; the candidate rescan passed its quality gate. The two new test helpers were split into focused setup and assertion helpers; focused native, Docker and race checks pass. Existing touched-function findings are recorded separately.
 - Draft PR: https://github.com/raphaeltm/simple-agent-manager/pull/3378. Initial task-file-only direct-main push was rejected by the required status check; the record is in the PR branch instead.
 - CodeRabbit was requested manually at readiness through trusted workflow run 52543843797, which succeeded. Its review-limit response ended the wait under rule 25; no findings were returned. The automatic Codex review completed with no findings. Full CI is progressing; the annotated-video gate is intentionally still pending live verification.
-- Staging reserved on 2026-12-29; current estimated turn 15:06 UTC, durable wake registered. No test VM has been provisioned yet.
+- Candidate `92b8adfa4` passed a fresh-VM staging run: manual compact native boundaries 0→1, snapshot sleep/wake, retained original state marker and a new state write, then compact 1→2. Both workspaces and the node were deleted with absence confirmed; staging was released immediately. Reviewed annotated Library MP4 and run details are linked in the PR. Final current-head verification remains tracked there.
+- Main then landed #3374's startup-note handling. Conflict resolution retains its extracted startup helper and moves the typed state failure into that helper. Interaction review found notes could be consumed before a state refusal; the first probe now precedes note consumption. Cancellation/deadline guards retain pending notes and terminal timeout status. Actual Node filesystem tests failed before these fixes for both note kinds and for barrier-controlled cancellation/deadline; repaired-state prompts deliver each note once. The same denied/repair note control runs on real Docker. Final candidate staging and CI remain pending after this integration.
 
 ## Acceptance and release follow-up
 

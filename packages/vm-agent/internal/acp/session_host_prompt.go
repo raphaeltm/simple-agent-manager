@@ -83,7 +83,6 @@ func (h *SessionHost) AcceptPrompt(
 	// mirrored as if the agent had consumed it.
 	h.persistLastPrompt(promptReq.firstTextContent)
 	h.injectUserMessageNotifications(promptReq.sessionID, promptReq.blocks, promptReq.messageID)
-	promptReq.blocks = h.withNextPromptNote(promptReq.blocks, promptReq.firstTextContent)
 	h.cancelAutoSuspendTimer()
 
 	return &AcceptedPrompt{
@@ -117,19 +116,43 @@ func (p *AcceptedPrompt) Abort(err error) {
 // recovery takes ownership of the terminal outcome.
 func (p *AcceptedPrompt) Run() {
 	h := p.host
-	promptDone := h.startPromptWatchdog(p.attempt, p.ctx, p.viewerID, p.reqID, p.timeout)
-	defer close(promptDone)
 	defer p.cancel()
 	defer close(p.attempt.rpcDone)
-
 	// Capture recovery prerequisites (session ID, agent type, LoadSession
 	// capability, process) BEFORE dispatching the prompt. If the agent process
 	// exits mid-prompt, a concurrent monitorProcessExit can clear these live
 	// fields before the blocked Prompt returns "peer disconnected"; the captured
 	// snapshot lets finishPromptWithError still begin LoadSession recovery.
 	recovery := h.captureCrashRecoveryPrerequisites()
+	if !h.isPromptActive(p.attempt.id) {
+		return
+	}
 	h.markPromptStarted(p.attempt, p.request.sessionID, len(p.request.blocks), p.viewerID)
-	resp, err := h.promptWithTransientRetry(p.ctx, p.request, p.attempt.startedAt, credentialAttribution{CredentialReference: p.attempt.credentialReference, CredentialGeneration: p.attempt.credentialGeneration})
+	// Publish prompting before arming its watchdog or doing filesystem I/O. A
+	// timeout during the probe must never be overwritten by a later status write.
+	promptDone := h.startPromptWatchdog(p.attempt, p.ctx, p.viewerID, p.reqID, p.timeout)
+	defer close(promptDone)
+	var resp acpsdk.PromptResponse
+	var err error
+	if stateErr := p.request.stateCheck.check(p.ctx, "prompt"); stateErr != nil {
+		err = stateErr
+	}
+	if !h.isPromptActive(p.attempt.id) {
+		return
+	}
+	if p.ctx.Err() != nil {
+		if errors.Is(p.ctx.Err(), context.DeadlineExceeded) {
+			h.finishPromptTimeout(p.attempt, p.viewerID, p.reqID, fmt.Sprintf("Prompt timed out after %s", p.timeout))
+		} else {
+			h.finishPromptCancelled(p.attempt, p.reqID, promptStartInfo{startedAt: p.attempt.startedAt})
+		}
+		return
+	}
+	if err == nil {
+		// A filesystem refusal never invokes ACP, so keep its restore warning pending.
+		p.attachPendingPromptNote()
+		resp, err = h.promptWithTransientRetry(p.ctx, p.request, p.attempt.startedAt, credentialAttribution{CredentialReference: p.attempt.credentialReference, CredentialGeneration: p.attempt.credentialGeneration})
+	}
 
 	if !h.isPromptActive(p.attempt.id) {
 		return
@@ -177,8 +200,11 @@ func (h *SessionHost) promptWithTransientRetry(
 	var resp acpsdk.PromptResponse
 	var err error
 	for attempt := 1; attempt <= totalAttempts; attempt++ {
-		if stateErr := promptReq.stateCheck.check(promptCtx, "prompt"); stateErr != nil {
-			return resp, stateErr
+		// Run checked the first attempt before consuming any pending startup note.
+		if attempt > 1 {
+			if stateErr := promptReq.stateCheck.check(promptCtx, "prompt"); stateErr != nil {
+				return resp, stateErr
+			}
 		}
 		resp, err = promptReq.acpConn.Prompt(promptCtx, acpsdk.PromptRequest{
 			SessionId: promptReq.sessionID,
