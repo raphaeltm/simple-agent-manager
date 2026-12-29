@@ -165,6 +165,27 @@ func TestAFailedStepKeepsTheNumberFromANewChat(t *testing.T) {
 	}
 }
 
+// A number retired while its chat slept does not hold the chat when it is deleted later.
+func TestAChatOnARetiredNumberIsRemovedAtOnce(t *testing.T) {
+	j := withJanitor(t)
+	layout, a := chatsLayout(t)
+	first := newChat(t, a, "A")
+	j.stuck[first] = true
+	j.plant(first, "a job for cron")
+	if err := layout.retire(first, errors.New("found while the chat slept"), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Remove(t.Context(), "A"); err != nil {
+		t.Fatalf("a chat on a retired number is held: %v", err)
+	}
+	if exists(layout.clearing(first)) {
+		t.Error("a retired number has a waiting note")
+	}
+	if !layout.isRetired(first) {
+		t.Error("the number is no longer retired")
+	}
+}
+
 func TestANumberThatCannotBeClearedGoesToNoOtherChat(t *testing.T) {
 	j := withJanitor(t)
 	layout, a := chatsLayout(t)

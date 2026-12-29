@@ -144,7 +144,10 @@ func (l Layout) settle(number int, failed error, now time.Time) error {
 		return nil
 	}
 	if l.isRetired(number) {
-		return failed // retired already: no more waiting
+		// Retired already, such as while the chat slept: the number goes to no other chat, so this one
+		// may go, as when it was retired.
+		slog.Warn("machine: a retired workspace account is not clear, and the workspace goes", "user", accountName(number), "error", failed)
+		return nil
 	}
 	note, ok := readNote(pending)
 	if !ok {
