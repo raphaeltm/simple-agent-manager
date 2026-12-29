@@ -97,8 +97,14 @@ The shared default batch is 250 per five-minute tick: 50 candidates/minute total
 assuming successful D1/R2 and no new arrivals. An isolated 176-row safe backlog drains in one tick
 (at most five minutes from an arbitrary arrival); with saturated sleeping work it takes two
 ticks (at most ten minutes). Object cleanup has its own same-sized batch and normally drains
-in the same ticks; after an interruption it resumes at the existing claim lease. A failed row waits the existing ten-minute claim lease, which
-lets other candidates progress on the next tick. Permanently failing storage has no finite
+in the same ticks. Cleanup retries use `max(claim lease, min(intent age, cap))`, with the
+existing ten-minute lease as a floor and the Admin Settings control
+`sessionSnapshots.objectCleanupMaxRetryDelayMs` as the cap (one day by default). New entries
+start at ten minutes; persistent failures back off roughly doubling to once daily. Unreadable
+age uses the cap. Malformed entries defer by SQLite rowid even with empty/BLOB application
+IDs, so a one-row batch reaches its valid control on the next five-minute tick. Safe parser
+warnings name the field without printing object keys. Long-failing cleanup visibility is
+tracked in idea `01MB22ACQR8AYF5KWJ67JHGKGB`. Permanently failing storage has no finite
 completion promise. Per finished candidate: claim, one-row metadata read, then a two-statement
 atomic ownership transfer. Cleanup uses a claim, at most one kept lookup and one R2 call for
 up to three immutable completed-generation keys, followed by an acknowledgement.
@@ -133,7 +139,7 @@ verify the eligible expired awake-save backlog reaches zero, the 94 held excepti
 protected until reconciled, and no chat wake fails with a missing save. Record in the PR;
 never run Deploy Production.
 
-Local validation: 568 scheduled tests passed across 38 files (79 focused SQL regressions);
+Local validation: 577 scheduled tests passed across 38 files, plus a real SQLite admin-setting resolution regression (89 focused SQL tests);
 root lint, API typecheck and build passed. Seven original guard mutations and two added
 terminal-admission/deadline mutations failed their targeted assertions. Three model negative controls failed as intended: final safety, atomic ownership,
 and fairness. Independent Cloudflare, test, docs and constitution reviews passed; completion

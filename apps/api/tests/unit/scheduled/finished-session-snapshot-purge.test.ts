@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
+import { log } from '../../../src/lib/logger';
 import {
   purgeFinishedSnapshotCandidates,
   selectFinishedSnapshotCandidates,
@@ -50,7 +51,10 @@ describe('expired saves of finished chats (real SQLite)', () => {
       R2: { delete: deleted },
     } as unknown as Env;
   });
-  afterEach(() => sqlite.close());
+  afterEach(() => {
+    sqlite.close();
+    vi.restoreAllMocks();
+  });
 
   function seed(id: string, runtime = 'vm') {
     sqlite
@@ -557,6 +561,161 @@ describe('expired saves of finished chats (real SQLite)', () => {
     expect(
       await purgeSnapshotObjectIntents(env, new Date(now.getTime() + 600_000), 250, 600_000)
     ).toEqual({ deletedObjects: 0, errors: 1 });
+  });
+
+  it.each(['empty', 'blob'])(
+    'defers a malformed cleanup row with an %s ID by rowid so a one-row batch reaches its control',
+    async (kind) => {
+      const warn = vi.spyOn(log, 'warn');
+      const privateKey = 'DO_NOT_LOG_STORAGE_KEY';
+      const bad = sqlite
+        .prepare(
+          `INSERT INTO session_snapshot_purge_objects
+        (id,chat_session_id,home_r2_key,created_at,retry_at) VALUES (?, 'bad-chat', ?, ?, ?)`
+        )
+        .run(
+          kind === 'empty' ? '' : Buffer.from('invalid-id'),
+          Buffer.from(privateKey),
+          now.toISOString(),
+          '2026-12-29T11:59:00.000Z'
+        );
+      const badRowId = Number(bad.lastInsertRowid);
+      sqlite
+        .prepare(
+          `INSERT INTO session_snapshot_purge_objects
+        (id,chat_session_id,home_r2_key,created_at,retry_at)
+        VALUES ('valid', 'valid-chat', 'valid/home', ?, ?)`
+        )
+        .run(now.toISOString(), now.toISOString());
+
+      expect(await purgeSnapshotObjectIntents(env, now, 1, 600_000)).toEqual({
+        deletedObjects: 0,
+        errors: 1,
+      });
+      expect(deleted).not.toHaveBeenCalled();
+      expect(
+        sqlite
+          .prepare('SELECT retry_at FROM session_snapshot_purge_objects WHERE rowid = ?')
+          .get(badRowId)
+      ).toEqual({ retry_at: '2026-12-29T12:10:00.000Z' });
+      const warning = warn.mock.calls.find(
+        ([event]) => event === 'session_snapshot_object_purge.invalid_row'
+      )?.[1];
+      expect(warning).toMatchObject({
+        cleanupRowId: badRowId,
+        issues: expect.arrayContaining([
+          { field: 'home_r2_key', message: 'Expected a string or null' },
+        ]),
+      });
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(privateKey);
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('"type":"Buffer"');
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('"data":[');
+
+      expect(
+        await purgeSnapshotObjectIntents(env, new Date(now.getTime() + 300_000), 1, 600_000)
+      ).toEqual({ deletedObjects: 1, errors: 0 });
+      expect(deleted).toHaveBeenCalledExactlyOnceWith(['valid/home']);
+      expect(
+        sqlite.prepare('SELECT count(*) AS n FROM session_snapshot_purge_objects').get()
+      ).toEqual({ n: 1 });
+    }
+  );
+
+  const cleanupRetryCases = [
+    { name: 'new', createdAt: '2026-12-29T12:00:00.000Z', delay: 600_000 },
+    { name: 'eight hours old', createdAt: '2026-12-29T04:00:00.000Z', delay: 28_800_000 },
+    { name: 'unreadable age', createdAt: 'unreadable', delay: 86_400_000 },
+    { name: 'future timestamp', createdAt: '2026-12-29T13:00:00.000Z', delay: 600_000 },
+    {
+      name: 'configured one-hour cap',
+      createdAt: '2026-12-29T04:00:00.000Z',
+      cap: 3_600_000,
+      delay: 3_600_000,
+    },
+    {
+      name: 'lease floor above configured cap',
+      createdAt: '2026-12-29T04:00:00.000Z',
+      cap: 600_000,
+      leaseMs: 1_200_000,
+      delay: 1_200_000,
+    },
+  ];
+  it.each(cleanupRetryCases)(
+    'bounds failed cleanup retries for $name',
+    async ({ createdAt, cap, delay, leaseMs }) => {
+      sqlite
+        .prepare(
+          `INSERT INTO session_snapshot_purge_objects
+        (id,chat_session_id,home_r2_key,created_at,retry_at) VALUES ('failed','failed-chat','failed/home',?,?)`
+        )
+        .run(createdAt, now.toISOString());
+      deleted.mockRejectedValueOnce(new Error('Object store unavailable'));
+      expect(await purgeSnapshotObjectIntents(env, now, 1, leaseMs ?? 600_000, cap)).toEqual({
+        deletedObjects: 0,
+        errors: 1,
+      });
+      expect(deleted).toHaveBeenCalledExactlyOnceWith(['failed/home']);
+      expect(
+        sqlite
+          .prepare("SELECT retry_at FROM session_snapshot_purge_objects WHERE id='failed'")
+          .get()
+      ).toEqual({ retry_at: new Date(now.getTime() + delay).toISOString() });
+    }
+  );
+
+  it('uses the stored admin retry cap through the production setting resolver', async () => {
+    createSchemaTables(sqlite, [schema.platformSettings]);
+    sqlite
+      .prepare('INSERT INTO platform_settings(key,value,updated_at) VALUES (?,?,?)')
+      .run('sessionSnapshots.objectCleanupMaxRetryDelayMs', '3600000', now.toISOString());
+    sqlite
+      .prepare(
+        `INSERT INTO session_snapshot_purge_objects
+      (id,chat_session_id,home_r2_key,created_at,retry_at)
+      VALUES ('old','old-chat','old/home','2026-12-29T04:00:00.000Z',?)`
+      )
+      .run(now.toISOString());
+    deleted.mockRejectedValueOnce(new Error('Object store unavailable'));
+
+    expect(await purgeSnapshotObjectIntents(env, now, 1, 600_000)).toEqual({
+      deletedObjects: 0,
+      errors: 1,
+    });
+    expect(deleted).toHaveBeenCalledExactlyOnceWith(['old/home']);
+    expect(
+      sqlite.prepare("SELECT retry_at FROM session_snapshot_purge_objects WHERE id='old'").get()
+    ).toEqual({ retry_at: '2026-12-29T13:00:00.000Z' });
+  });
+
+  it('lets a new cleanup control drain on the tick after an old failed row backs off', async () => {
+    sqlite
+      .prepare(
+        `INSERT INTO session_snapshot_purge_objects
+      (id,chat_session_id,home_r2_key,created_at,retry_at)
+      VALUES ('old','old-chat','old/home','2026-12-29T04:00:00.000Z','2026-12-29T11:59:00.000Z')`
+      )
+      .run();
+    sqlite
+      .prepare(
+        `INSERT INTO session_snapshot_purge_objects
+      (id,chat_session_id,home_r2_key,created_at,retry_at) VALUES ('new','new-chat','new/home',?,?)`
+      )
+      .run(now.toISOString(), now.toISOString());
+    deleted.mockRejectedValueOnce(new Error('Object store unavailable'));
+    expect(await purgeSnapshotObjectIntents(env, now, 1, 600_000)).toEqual({
+      deletedObjects: 0,
+      errors: 1,
+    });
+    expect(
+      sqlite.prepare("SELECT retry_at FROM session_snapshot_purge_objects WHERE id='old'").get()
+    ).toEqual({ retry_at: '2026-12-29T20:00:00.000Z' });
+    expect(
+      await purgeSnapshotObjectIntents(env, new Date(now.getTime() + 300_000), 1, 600_000)
+    ).toEqual({ deletedObjects: 1, errors: 0 });
+    expect(deleted.mock.calls).toEqual([[['old/home']], [['new/home']]]);
+    expect(sqlite.prepare('SELECT id FROM session_snapshot_purge_objects').all()).toEqual([
+      { id: 'old' },
+    ]);
   });
 
   it('alternates a single slot between saturated classes on consecutive cron ticks', async () => {

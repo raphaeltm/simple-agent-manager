@@ -3,17 +3,37 @@ import * as v from 'valibot';
 
 import type { Env } from '../env';
 import { log } from '../lib/logger';
+import { resolveAdminSetting } from '../services/admin-settings-resolution';
+import { DEFAULT_SNAPSHOT_OBJECT_MAX_RETRY_DELAY_MS } from '../services/admin-settings-session-snapshot-definitions';
 import { isSaveKept } from '../services/session-kept-saves';
 import { mutationChanges } from './retention-helpers';
 
-const CleanupRow = v.object({
-  id: v.string(),
-  chat_session_id: v.string(),
-  snapshot_generation: v.nullable(v.string()),
-  home_r2_key: v.nullable(v.string()),
-  wip_r2_key: v.nullable(v.string()),
-  manifest_r2_key: v.nullable(v.string()),
-});
+const SafeString = v.string('Expected a string');
+const NullableString = v.nullable(v.string('Expected a string or null'));
+const CleanupRow = v.object(
+  {
+    id: v.pipe(SafeString, v.nonEmpty('Expected a nonempty string')),
+    chat_session_id: SafeString,
+    snapshot_generation: NullableString,
+    home_r2_key: NullableString,
+    wip_r2_key: NullableString,
+    manifest_r2_key: NullableString,
+  },
+  'Expected a cleanup record'
+);
+
+/** Retain ownership indefinitely; old failures yield their slots at a bounded retry rate. */
+function retryDeadline(candidate: unknown, now: Date, leaseMs: number, capMs: number): string {
+  const created =
+    typeof candidate === 'object' &&
+    candidate !== null &&
+    'created_at' in candidate &&
+    typeof candidate.created_at === 'string'
+      ? Date.parse(candidate.created_at)
+      : NaN;
+  const age = Number.isFinite(created) ? Math.max(0, now.getTime() - created) : capMs;
+  return new Date(now.getTime() + Math.max(leaseMs, Math.min(age, capMs))).toISOString();
+}
 
 /** Same atomic batch as the final guarded snapshot DELETE; never call by itself. */
 export function snapshotObjectCleanupIntent(
@@ -50,18 +70,24 @@ export async function purgeSnapshotObjectIntents(
   env: Env,
   now: Date,
   batchSize: number,
-  leaseMs: number
+  leaseMs: number,
+  maxRetryDelayMs?: number
 ): Promise<{ deletedObjects: number; errors: number }> {
+  const capMs =
+    maxRetryDelayMs ??
+    Number(await resolveAdminSetting(env, 'sessionSnapshots.objectCleanupMaxRetryDelayMs'));
+  const safeCapMs =
+    Number.isSafeInteger(capMs) && capMs > 0 ? capMs : DEFAULT_SNAPSHOT_OBJECT_MAX_RETRY_DELAY_MS;
   const result = await env.DATABASE.prepare(
-    `SELECT id, chat_session_id, snapshot_generation,
+    `SELECT rowid AS cleanup_row_id, created_at, id, chat_session_id, snapshot_generation,
     home_r2_key, wip_r2_key, manifest_r2_key
     FROM session_snapshot_purge_objects WHERE retry_at <= ? ORDER BY retry_at, id LIMIT ?`
   )
     .bind(now.toISOString(), batchSize)
     .all<unknown>();
   const stats = { deletedObjects: 0, errors: 0 };
-  const retryAt = new Date(now.getTime() + leaseMs).toISOString();
   for (const candidate of result.results ?? []) {
+    const retryAt = retryDeadline(candidate, now, leaseMs, safeCapMs);
     const parsed = v.safeParse(CleanupRow, candidate);
     if (!parsed.success) {
       stats.errors++;
@@ -72,17 +98,35 @@ export async function purgeSnapshotObjectIntents(
         typeof candidate.id === 'string'
           ? candidate.id
           : null;
+      const cleanupRowId =
+        typeof candidate === 'object' &&
+        candidate !== null &&
+        'cleanup_row_id' in candidate &&
+        typeof candidate.cleanup_row_id === 'number'
+          ? candidate.cleanup_row_id
+          : null;
       try {
-        if (id)
+        if (cleanupRowId !== null)
           await env.DATABASE.prepare(
-            'UPDATE session_snapshot_purge_objects SET retry_at = ? WHERE id = ? AND retry_at <= ?'
+            'UPDATE session_snapshot_purge_objects SET retry_at = ? WHERE rowid = ? AND retry_at <= ?'
           )
-            .bind(retryAt, id, now.toISOString())
+            .bind(retryAt, cleanupRowId, now.toISOString())
             .run();
       } catch {
-        log.warn('session_snapshot_object_purge.invalid_row_backoff_failed', { cleanupId: id });
+        log.warn('session_snapshot_object_purge.invalid_row_backoff_failed', {
+          cleanupId: id,
+          cleanupRowId,
+        });
       }
-      log.warn('session_snapshot_object_purge.invalid_row', { cleanupId: id });
+      log.warn('session_snapshot_object_purge.invalid_row', {
+        cleanupId: id,
+        cleanupRowId,
+        // Every schema message is static: Valibot defaults can interpolate object keys.
+        issues: parsed.issues.map((issue) => ({
+          field: issue.path?.map((part) => String(part.key)).join('.') ?? '',
+          message: issue.message,
+        })),
+      });
       continue;
     }
     const row = parsed.output;

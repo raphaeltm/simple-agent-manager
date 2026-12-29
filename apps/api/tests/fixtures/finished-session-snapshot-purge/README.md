@@ -22,7 +22,7 @@ Use the repository's pinned TLC download procedure in
 `.agent-instructions/reference/workspace-admission.md`, then from the repository root:
 
 ```sh
-timeout -k 5s 60s java -Xmx512m -XX:+UseParallelGC -cp .tmp/tla2tools.jar tlc2.TLC -workers 1 -metadir .tmp/finished-save-model -config apps/api/tests/fixtures/finished-session-snapshot-purge/FinishedSave.cfg apps/api/tests/fixtures/finished-session-snapshot-purge/FinishedSave.tla
+timeout -k 5s 60s java -Xmx512m -XX:+UseParallelGC -cp .tmp/tla2tools-1.8.0.jar tlc2.TLC -workers 1 -metadir .tmp/finished-save-model -config apps/api/tests/fixtures/finished-session-snapshot-purge/FinishedSave.cfg apps/api/tests/fixtures/finished-session-snapshot-purge/FinishedSave.tla
 ```
 
 Observed completed run on JRE 17.0.21.1: **150 generated, 64 distinct, depth 9, zero queued**;

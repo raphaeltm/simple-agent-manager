@@ -35,8 +35,15 @@ to `session_snapshot_purge_objects` while deleting the snapshot. `purgeSnapshotO
 (`scheduled/session-snapshot-purge-objects.ts`) claims bounded cleanup work, checks `isSaveKept()`
 for the generation, and retains the intent across interruption or object-store failure.
 It removes the intent only after successful object deletion or confirmed kept-save ownership;
-no successor capture can overwrite that cleanup record. Failed cleanup retries after the
-existing sleep claim lease.
+no successor capture can overwrite that cleanup record. `purgeSnapshotObjectIntents()` sets
+the retry delay to `max(lease, min(intent age, cap))`, where the lease is
+`SESSION_SLEEP_CLAIM_LEASE_MS` and the cap is the Admin → Settings control
+`sessionSnapshots.objectCleanupMaxRetryDelayMs` (default `86400000` milliseconds, one day;
+range `600000`–`604800000`).
+New intents retry after the default ten-minute lease. As a persistent failure ages, its
+delay grows roughly doubling until it reaches one day at the default cap. Missing or unreadable age uses the
+cap, and the lease remains the floor even when configured above that cap. The keys remain
+durably queued for automatic retry; permanent D1/R2 failures have no finite completion guarantee.
 `runSessionSnapshotPurge()` shares its batch between sleeping and finished chats, reserves half
 for each when both have work, and lends unused capacity to the other. The operational cron
 records the new class in `sessionSnapshotFinishedPurgeDeleted` (`scheduled/handler.ts`). It also records unfinished-capture holds in `sessionSnapshotPurgeHeldCaptures` and nonterminal, unknown or contradictory lifecycle holds in `sessionSnapshotPurgeHeldState`.

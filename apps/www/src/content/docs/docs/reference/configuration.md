@@ -221,6 +221,15 @@ The variables below tune the **Instant** (Cloudflare Container) runtime — how 
 
 ### Persistent session snapshots and sleep
 
+Object-cleanup retries use the Admin → Settings control
+`sessionSnapshots.objectCleanupMaxRetryDelayMs` (default `86400000` milliseconds, range
+`600000`–`604800000`). `purgeSnapshotObjectIntents()` sets the delay to
+`max(sleep claim lease, min(intent age, cap))`: new intents use the default ten-minute lease,
+and persistent failures back off roughly doubling to once a day at the default cap.
+Missing or unreadable age uses the cap; the lease remains the floor even when it exceeds
+the cap. Keys remain queued for automatic retry, with no finite completion guarantee during
+permanent failures. See [Sleep snapshots](/docs/guides/admin-settings/#sleep-snapshots).
+
 Sleeping and reclaimed Instant and VM sessions are restored from a snapshot of the agent's session state, the repository work in progress, files attached to the chat, and as much of the home directory as fits. An ordinary sleep requires a complete snapshot before SAM tears down VM compute; optional home files and new repository files that did not fit do not make it incomplete, and SAM asks the agent about the important ones first (admin setting `sessionSnapshots.askAgentMinutes`). The admin setting `sessionSnapshots.uncompressedMaxMb` ([Admin settings](/docs/guides/admin-settings/#sleep-snapshots)) limits how much is read before compression. When snapshots keep failing, a bounded fallback terminates the idle runtime while keeping its transcript and successful backups. If exact recovery cannot be verified, continuation uses a fresh workspace and the transcript ([SAM could not save a complete snapshot](/docs/guides/session-troubleshooting/#sam-could-not-save-a-complete-snapshot)). None of these limits are surfaced in the UI, so operators should set expectations deliberately — see [What gets restored](/docs/guides/instant-sessions/#what-gets-restored).
 
 | Variable                                             | Default                  | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
