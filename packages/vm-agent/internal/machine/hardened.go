@@ -160,8 +160,8 @@ func syncFile(path string) error {
 // hardening serializes hardenInstalled: the service's start and chat starts share its copy's path.
 var hardening sync.Mutex
 
-// signInstalled is how a chat start signs the installed program again; tests replace it, since
-// signing is a no-op off a Mac.
+// signInstalled is how the service's start and a chat start sign the installed program; tests
+// replace it, since signing is a no-op off a Mac.
 var signInstalled = hardenInstalled
 
 // ensureHardened checks the program a chat's agent is about to start from. When it is not signed so,
@@ -211,7 +211,7 @@ func hardenInstalled(ctx context.Context, layout Layout) error {
 
 // signedRestartPause is how often at most the service starts again from the program it signed at its
 // start. Something outside SAM that puts an unsigned program back before every start must not keep
-// the service, and every chat on the Mac with it, restarting.
+// the service restarting, which leaves every chat on the Mac unreachable for a moment each time.
 const signedRestartPause = time.Hour
 
 // signedRestart records when the service last started again from the program it signed at its start.
@@ -241,7 +241,11 @@ func (l Layout) signAtStart(ctx context.Context, now time.Time) bool {
 		return false
 	}
 	var last signedRestart
-	if err := readJSON(l.signedRestartFile(), &last); err == nil && !last.At.After(now) && now.Sub(last.At) < signedRestartPause {
+	err := readJSON(l.signedRestartFile(), &last)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Warn("machine: the record of the last start from the signed program could not be read; it is written again", "error", err)
+	}
+	if err == nil && !last.At.After(now) && now.Sub(last.At) < signedRestartPause {
 		slog.Warn("machine: not starting again from the signed program: it did so lately, so something put an unsigned program back", "last", last.At)
 		return false
 	}

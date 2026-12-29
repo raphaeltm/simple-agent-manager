@@ -133,3 +133,50 @@ func TestTheServiceLeavesASignedProgramAlone(t *testing.T) {
 		t.Fatalf("signed program: restart or %d signings", *signs)
 	}
 }
+
+// A record that cannot be written would leave nothing to bound the next restart with, so the service
+// runs on instead of starting again.
+func TestTheServiceRunsOnWhenItCannotRecordTheRestart(t *testing.T) {
+	layout := newStateLayout(t)
+	installProgram(t, layout, 0x2)
+	signWith(t, func(l Layout) error { installProgram(t, l, 0x10002); return nil })
+	if err := os.Mkdir(layout.signedRestartFile(), 0o700); err != nil { // fails even as root
+		t.Fatal(err)
+	}
+	if layout.signAtStart(t.Context(), time.Now()) {
+		t.Fatal("the service starts again although the restart could not be recorded")
+	}
+	if err := checkHardenedFile(layout.Binary()); err != nil {
+		t.Fatalf("the program is not left signed: %v", err)
+	}
+}
+
+// A garbled record, or one dated after now (the clock went back), allows one start from the signed
+// program; the record written then bounds the next one again.
+func TestAnUnusableRestartRecordAllowsOneRestartThenBoundsAgain(t *testing.T) {
+	now := time.Date(2026, 12, 29, 3, 0, 0, 0, time.UTC)
+	for name, content := range map[string]string{
+		"garbled":       "{not json",
+		"in the future": `{"at":"2026-12-29T05:00:00Z"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			layout := newStateLayout(t)
+			signWith(t, func(l Layout) error { installProgram(t, l, 0x10002); return nil })
+			if err := os.WriteFile(layout.signedRestartFile(), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			installProgram(t, layout, 0x2)
+			if !layout.signAtStart(t.Context(), now) {
+				t.Fatal("the service does not start again from the program it signed")
+			}
+			var last signedRestart
+			if err := readJSON(layout.signedRestartFile(), &last); err != nil || !last.At.Equal(now) {
+				t.Fatalf("record after the restart: %+v, %v", last, err)
+			}
+			installProgram(t, layout, 0x2)
+			if layout.signAtStart(t.Context(), now.Add(time.Minute)) {
+				t.Fatal("the service starts again a minute after the last time")
+			}
+		})
+	}
+}

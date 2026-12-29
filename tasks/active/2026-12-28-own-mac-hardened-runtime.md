@@ -43,6 +43,9 @@ sign its agent that way on every Mac, and refuse to run a chat's agent signed ot
       start leaves the service running; chats are still checked and refused at their start.
       Tests drive 20 starts with the file reverted each time (one restart) and both failures (no
       restart, chat refused); each guard proven discriminating by removing it.
+- [x] Review round on bab51edb3: tests for a record that cannot be written (no restart) and for a
+      garbled or future-dated record (one restart, then bounded again), both proven discriminating;
+      a record read error is logged; comments corrected; the rollback limit restored in the docs.
 - [x] `accountLauncher.Start` checks the program at every chat start, signs the installed program
       again when the check fails (`ensureHardened`), and checks once more just before handing it
       over; a program that still fails is refused with the reason.
@@ -99,7 +102,8 @@ sign its agent that way on every Mac, and refuse to run a chat's agent signed ot
   fresh install, an update from an older service, and an undone update to a release that has this
   change. Verified live: the update from an older service, and every chat start (which signs the
   installed program again when needed). A fresh install and an undone update are to be run live
-  before merge.
+  before merge. (An update undone to a release from before this change does not sign the
+  program, so the Mac runs without it until it updates again.)
 - The service's start-up signing never puts it in a restart loop.
 - The agent runs with a core file limit of zero.
 - A binary signed otherwise does not start as a chat's agent, and the reason is recorded.
