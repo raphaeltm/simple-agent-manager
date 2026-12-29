@@ -166,6 +166,7 @@ jobs:
               - 'tests/fixtures/devcontainer-cache-contract-v1.json'
               - 'tests/fixtures/durable-execution-protocol-v1.json'
               - 'tests/fixtures/own-machine-heartbeat-v1.json'
+              - 'tests/fixtures/sam-tools-internal-address-v1.json'
               - 'tests/fixtures/session-snapshot-agent-contract-v1.json'
               - 'tests/fixtures/session-snapshot-restore-transcript-only-v1.json'
             web:
@@ -222,7 +223,9 @@ jobs:
               - 'packages/vm-agent/**'
               # Shared with the Worker tests; a fixture-only edit must run the Go half too.
               - 'tests/fixtures/devcontainer-cache-contract-v1.json'
+              - 'tests/fixtures/durable-execution-protocol-v1.json'
               - 'tests/fixtures/own-machine-heartbeat-v1.json'
+              - 'tests/fixtures/sam-tools-internal-address-v1.json'
               - 'tests/fixtures/session-snapshot-agent-contract-v1.json'
               - 'tests/fixtures/session-snapshot-restore-transcript-only-v1.json'
               - 'apps/api/Dockerfile.vm-agent-container'

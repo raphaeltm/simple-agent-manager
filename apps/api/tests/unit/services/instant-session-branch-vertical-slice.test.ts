@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
     createAgentSessionOnNode: vi.fn(),
     createWorkspaceOnNode: vi.fn(),
     getCfContainerCreateWorkspaceTimeoutMs: vi.fn(),
+    nodeAgentRequest: vi.fn(async () => ({ samToolsLocalAddress: true })),
     startAgentSessionOnNode: vi.fn(),
     waitForNodeAgentReady: vi.fn(),
   },
@@ -37,6 +38,7 @@ const mocks = vi.hoisted(() => ({
   },
   container: {
     destroyVmAgentContainer: vi.fn(),
+    getVmAgentContainer: vi.fn(() => ({ recordSamToolsAuth: vi.fn() })),
     getVmAgentContainerConfig: vi.fn(),
     launchVmAgentContainer: vi.fn(),
     requireVmAgentContainer: vi.fn(),
