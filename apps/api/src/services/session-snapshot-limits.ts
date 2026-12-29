@@ -6,9 +6,10 @@
  * value: the admin setting once an admin has saved it, then the older Worker variable, then the
  * default.
  *
- * When a setting cannot be read, the value this Worker read last is used. With none, the size
- * falls back to the variable or the default, and the retention to the longest an admin can set:
- * a save kept too long costs storage, a save stamped too short is deleted for good.
+ * When the size cannot be read, the value this Worker read last is used, then the variable or
+ * the default. When the retention cannot be read, a save is stamped with the longest time it may
+ * be kept, never with a remembered value that an admin may have raised since: a save kept too
+ * long costs storage, a save stamped too short is deleted for good.
  */
 import type * as schema from '../db/schema';
 import type { Env } from '../env';
@@ -34,6 +35,11 @@ const BYTES_PER_MB = 1024 * 1024;
 export interface SessionSnapshotLimits {
   /** Days a sleeping chat stays wakeable; stamped into `expires_at` when the save is written. */
   ttlDays: number;
+  /**
+   * False when the retention could not be read. `ttlDays` is then the longest a save may be
+   * kept: right for a stamp, wrong to quote to anyone as how long their save lasts.
+   */
+  ttlDaysKnown: boolean;
   /** Most bytes the HOME archive and the WIP bundle may take together, after compression. */
   totalBudgetBytes: number;
   /** Most bytes one saved file may take. Follows the save limit unless the variable sets it. */
@@ -45,20 +51,8 @@ export type SessionSnapshotConfig = SessionSnapshotTransferConfig & SessionSnaps
 /** What an admin saved for one setting, or that nothing is saved, or that it could not be read. */
 type SavedSetting = { read: true; value: number | undefined } | { read: false };
 
-/** The last answer this Worker read for each setting, per database. */
-const lastRead = new WeakMap<object, Partial<Record<SessionSnapshotSettingName, SavedSetting>>>();
-
-/** One record per database, changed in place: the two settings are read side by side. */
-function lastReadFor(env: Env): Partial<Record<SessionSnapshotSettingName, SavedSetting>> {
-  const database = resolveD1BindingIdentity(env.DATABASE);
-  if (!database) return {};
-  let known = lastRead.get(database);
-  if (!known) {
-    known = {};
-    lastRead.set(database, known);
-  }
-  return known;
-}
+/** The save size this Worker read last, per database. Kept for the size only. */
+const lastSaveMax = new WeakMap<object, SavedSetting>();
 
 /**
  * Only what an admin saved: a value that came from the variable or the default counts as none.
@@ -66,34 +60,43 @@ function lastReadFor(env: Env): Partial<Record<SessionSnapshotSettingName, Saved
  * share the settings cache, so this costs at most one database read a minute.
  */
 async function savedSetting(env: Env, name: SessionSnapshotSettingName): Promise<SavedSetting> {
-  const known = lastReadFor(env);
   try {
     const setting = await resolveAdminSettingDetails(env, name);
-    const saved: SavedSetting = {
+    return {
       read: true,
       value:
         setting.source === 'database' && typeof setting.value === 'number'
           ? setting.value
           : undefined,
     };
-    known[name] = saved;
-    return saved;
   } catch (error) {
-    const earlier = known[name];
     log.warn('session_snapshot.limits_unavailable', {
       setting: name,
-      fallback: earlier ? 'last_read' : 'safe_default',
       error: error instanceof Error ? error.message : String(error),
     });
-    return earlier ?? { read: false };
+    return { read: false };
   }
+}
+
+/** The saved size, or the one read last when it cannot be read now. */
+async function savedSaveMax(env: Env): Promise<SavedSetting> {
+  const database = resolveD1BindingIdentity(env.DATABASE);
+  const saved = await savedSetting(env, 'sessionSnapshots.saveMaxMb');
+  if (!database) return saved;
+  if (!saved.read) return lastSaveMax.get(database) ?? saved;
+  lastSaveMax.set(database, saved);
+  return saved;
 }
 
 export async function resolveSessionSnapshotLimits(env: Env): Promise<SessionSnapshotLimits> {
   const [saveMax, keepDays] = await Promise.all([
-    savedSetting(env, 'sessionSnapshots.saveMaxMb'),
+    savedSaveMax(env),
     savedSetting(env, 'sessionSnapshots.keepDays'),
   ]);
+  const variableTtlDays = parsePositiveInt(
+    env.SESSION_SNAPSHOT_TTL_DAYS,
+    DEFAULT_SESSION_SNAPSHOT_TTL_DAYS
+  );
   const configuredBudgetBytes =
     saveMax.read && saveMax.value !== undefined
       ? saveMax.value * BYTES_PER_MB
@@ -109,9 +112,9 @@ export async function resolveSessionSnapshotLimits(env: Env): Promise<SessionSna
   );
   return {
     ttlDays: keepDays.read
-      ? (keepDays.value ??
-        parsePositiveInt(env.SESSION_SNAPSHOT_TTL_DAYS, DEFAULT_SESSION_SNAPSHOT_TTL_DAYS))
-      : MAX_SESSION_SNAPSHOT_TTL_DAYS,
+      ? (keepDays.value ?? variableTtlDays)
+      : Math.max(MAX_SESSION_SNAPSHOT_TTL_DAYS, variableTtlDays),
+    ttlDaysKnown: keepDays.read,
     totalBudgetBytes,
     entryThresholdBytes: parsePositiveInt(
       env.SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES,

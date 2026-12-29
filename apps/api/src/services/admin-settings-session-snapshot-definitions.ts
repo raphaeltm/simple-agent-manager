@@ -23,8 +23,9 @@ const MAX_SESSION_SNAPSHOT_SAVE_MB = 2048;
 /** Days a sleeping chat's save is kept (`session-snapshot-limits.ts`). */
 export const DEFAULT_SESSION_SNAPSHOT_TTL_DAYS = 7;
 /**
- * A year, so a forgotten chat's save does not cost storage for ever. Also what a save gets when
- * the setting cannot be read: kept too long costs storage, deleted too early cannot be undone.
+ * A year, so a forgotten chat's save does not cost storage for ever. A save written while the
+ * setting cannot be read gets at least this: kept too long costs storage, deleted too early
+ * cannot be undone.
  */
 export const MAX_SESSION_SNAPSHOT_TTL_DAYS = 365;
 

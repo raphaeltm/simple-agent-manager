@@ -51,6 +51,7 @@ describe('sleep save limits', () => {
   it('defaults to a 1 GiB save, a per-file limit that follows it, and 7 days', async () => {
     expect(await resolveSessionSnapshotLimits(env)).toEqual({
       ttlDays: 7,
+      ttlDaysKnown: true,
       totalBudgetBytes: GB,
       entryThresholdBytes: GB,
     });
@@ -64,6 +65,7 @@ describe('sleep save limits', () => {
     });
     expect(await resolveSessionSnapshotLimits(env)).toEqual({
       ttlDays: 3,
+      ttlDaysKnown: true,
       totalBudgetBytes: 300 * MB,
       entryThresholdBytes: 50 * MB,
     });
@@ -75,6 +77,7 @@ describe('sleep save limits', () => {
     freshEnv({ SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: '1234', SESSION_SNAPSHOT_TTL_DAYS: '400' });
     expect(await resolveSessionSnapshotLimits(env)).toEqual({
       ttlDays: 400,
+      ttlDaysKnown: true,
       totalBudgetBytes: 1234,
       entryThresholdBytes: 1234,
     });
@@ -91,6 +94,7 @@ describe('sleep save limits', () => {
     ]);
     expect(await resolveSessionSnapshotLimits(env)).toEqual({
       ttlDays: 30,
+      ttlDaysKnown: true,
       totalBudgetBytes: 2 * GB,
       entryThresholdBytes: 2 * GB,
     });
@@ -144,12 +148,12 @@ describe('sleep save limits', () => {
       warn.mockRestore();
     });
 
-    /** The warnings this resolver logged, one object per unreadable setting. */
-    function warnings(): Array<{ setting: string; fallback: string }> {
+    /** The settings this resolver logged as unreadable, in order. */
+    function unreadable(): string[] {
       return warn.mock.calls
         .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
         .filter((entry) => entry.event === 'session_snapshot.limits_unavailable')
-        .map((entry) => ({ setting: String(entry.setting), fallback: String(entry.fallback) }));
+        .map((entry) => String(entry.setting));
     }
 
     /** Makes every later settings read fail, as an unreachable database does. */
@@ -160,7 +164,7 @@ describe('sleep save limits', () => {
       });
     }
 
-    it('keeps saves for the longest allowed time when it never read the retention', async () => {
+    it('keeps saves for the longest allowed time when the retention cannot be read', async () => {
       freshEnv({
         SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: String(300 * MB),
         SESSION_SNAPSHOT_TTL_DAYS: '3',
@@ -170,16 +174,14 @@ describe('sleep save limits', () => {
       // delete it early, so the unknown case keeps it for the longest an admin can set.
       expect(await resolveSessionSnapshotLimits(env)).toEqual({
         ttlDays: 365,
+        ttlDaysKnown: false,
         totalBudgetBytes: 300 * MB,
         entryThresholdBytes: 300 * MB,
       });
-      expect(warnings()).toEqual([
-        { setting: 'sessionSnapshots.saveMaxMb', fallback: 'safe_default' },
-        { setting: 'sessionSnapshots.keepDays', fallback: 'safe_default' },
-      ]);
+      expect(unreadable()).toEqual(['sessionSnapshots.saveMaxMb', 'sessionSnapshots.keepDays']);
     });
 
-    it('keeps the values it read last', async () => {
+    it('keeps the size it read last, and never a remembered retention', async () => {
       freshEnv({
         SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: String(300 * MB),
         SESSION_SNAPSHOT_TTL_DAYS: '3',
@@ -188,26 +190,61 @@ describe('sleep save limits', () => {
         { name: 'sessionSnapshots.saveMaxMb', value: 2048 },
         { name: 'sessionSnapshots.keepDays', value: 30 },
       ]);
-      const saved = { ttlDays: 30, totalBudgetBytes: 2 * GB, entryThresholdBytes: 2 * GB };
-      expect(await resolveSessionSnapshotLimits(env)).toEqual(saved);
-      expect(warnings()).toEqual([]);
+      expect(await resolveSessionSnapshotLimits(env)).toEqual({
+        ttlDays: 30,
+        ttlDaysKnown: true,
+        totalBudgetBytes: 2 * GB,
+        entryThresholdBytes: 2 * GB,
+      });
+      expect(unreadable()).toEqual([]);
 
       breakSettingsReads();
-      expect(await resolveSessionSnapshotLimits(env)).toEqual(saved);
-      expect(warnings()).toEqual([
-        { setting: 'sessionSnapshots.saveMaxMb', fallback: 'last_read' },
-        { setting: 'sessionSnapshots.keepDays', fallback: 'last_read' },
-      ]);
+      // The 30 days read a minute ago may be 365 by now: an admin can raise it on another
+      // Worker. A remembered number would then delete saves early, so none is used.
+      expect(await resolveSessionSnapshotLimits(env)).toEqual({
+        ttlDays: 365,
+        ttlDaysKnown: false,
+        totalBudgetBytes: 2 * GB,
+        entryThresholdBytes: 2 * GB,
+      });
+      expect(unreadable()).toEqual(['sessionSnapshots.saveMaxMb', 'sessionSnapshots.keepDays']);
     });
 
-    it('remembers that nothing was saved, so the variable still applies', async () => {
-      freshEnv({ SESSION_SNAPSHOT_TTL_DAYS: '3' });
-      expect(await resolveSessionSnapshotLimits(env)).toMatchObject({ ttlDays: 3 });
+    it('remembers that no size was saved, so the variable still applies', async () => {
+      freshEnv({ SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: String(300 * MB) });
+      expect(await resolveSessionSnapshotLimits(env)).toMatchObject({
+        totalBudgetBytes: 300 * MB,
+      });
       breakSettingsReads();
-      expect(await resolveSessionSnapshotLimits(env)).toEqual({
-        ttlDays: 3,
-        totalBudgetBytes: GB,
-        entryThresholdBytes: GB,
+      expect(await resolveSessionSnapshotLimits(env)).toMatchObject({
+        totalBudgetBytes: 300 * MB,
+        ttlDaysKnown: false,
+      });
+    });
+
+    it('keeps a variable above the longest setting', async () => {
+      freshEnv({ SESSION_SNAPSHOT_TTL_DAYS: '400' });
+      breakSettingsReads();
+      expect(await resolveSessionSnapshotLimits(env)).toMatchObject({
+        ttlDays: 400,
+        ttlDaysKnown: false,
+      });
+    });
+
+    it('reads the retention again as soon as it can', async () => {
+      await save([{ name: 'sessionSnapshots.keepDays', value: 30 }]);
+      const prepare = vi.spyOn(env.DATABASE, 'prepare');
+      __resetAdminSettingsCacheForTest();
+      prepare.mockImplementationOnce(() => {
+        throw new Error('D1 is unreachable');
+      });
+      expect(await resolveSessionSnapshotLimits(env)).toMatchObject({
+        ttlDays: 365,
+        ttlDaysKnown: false,
+      });
+      expect(await resolveSessionSnapshotLimits(env)).toMatchObject({
+        ttlDays: 30,
+        ttlDaysKnown: true,
       });
     });
 
@@ -226,12 +263,21 @@ describe('sleep save limits', () => {
       __resetAdminSettingsCacheForTest();
       expect(await resolveSessionSnapshotLimits(env)).toEqual({
         ttlDays: 30,
+        ttlDaysKnown: true,
         totalBudgetBytes: 300 * MB,
         entryThresholdBytes: 300 * MB,
       });
-      expect(warnings()).toEqual([
-        { setting: 'sessionSnapshots.saveMaxMb', fallback: 'safe_default' },
-      ]);
+      expect(unreadable()).toEqual(['sessionSnapshots.saveMaxMb']);
+    });
+
+    it('tells an agent no number of days it cannot stand behind', async () => {
+      await save([{ name: 'sessionSnapshots.keepDays', value: 30 }]);
+      expect(await buildSleepInstruction(env)).toContain('kept for 30 days');
+      breakSettingsReads();
+      const text = await buildSleepInstruction(env);
+      expect(text).toContain('A save is not kept for ever');
+      expect(text).not.toMatch(/kept for \d+ days/);
+      expect(text).not.toContain('365');
     });
   });
 
@@ -251,6 +297,7 @@ describe('sleep save limits', () => {
     freshEnv({ SESSION_SNAPSHOT_R2_PREFIX: 'saves' });
     expect(await resolveSessionSnapshotConfig(env)).toEqual({
       ttlDays: 7,
+      ttlDaysKnown: true,
       totalBudgetBytes: GB,
       entryThresholdBytes: GB,
       transferIdleTimeoutMs: 30_000,

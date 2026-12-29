@@ -215,7 +215,8 @@ export async function handleGetInstructions(
     resolveOperationsPlaybook(env, tokenData.projectId),
     // Only a hint: without it the agent works as before.
     buildMacInstructions(env, tokenData.projectId, tokenData.workspaceId),
-    // The save size and retention it quotes are admin settings; a failed read uses the defaults.
+    // The save size and retention it quotes are admin settings. When they cannot be read it
+    // quotes the default size and no number of days.
     tokenData.workspaceId ? buildSleepInstruction(env) : null,
   ]);
   const operationsPlaybook = playbookResult.status === 'fulfilled' ? playbookResult.value : null;

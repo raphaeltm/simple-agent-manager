@@ -503,7 +503,7 @@ describe('human owner retained snapshot export across route/DO/D1/R2', () => {
 
   it('exports a bundle whose check takes longer than one idle window while bytes keep arriving', async () => {
     const f = await fixture();
-    const pauseMs = 40;
+    const pauseMs = 60;
     const parts = 8;
     let slowed = false;
     const bucket = new Proxy(env.R2, {
@@ -534,7 +534,8 @@ describe('human owner retained snapshot export across route/DO/D1/R2', () => {
         return typeof value === 'function' ? value.bind(target) : value;
       },
     });
-    const idleMs = 150;
+    // Several times one pause, so a slow test machine does not turn a pause into a stall.
+    const idleMs = 400;
     // The whole check outlasts the idle window, and no single wait does.
     expect(pauseMs * (parts + 1)).toBeGreaterThan(idleMs);
     const response = await app().request(

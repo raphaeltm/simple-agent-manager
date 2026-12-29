@@ -66,10 +66,25 @@ func (a *snapshotHomeArchiver) captureRequired(ctx context.Context) error {
 		return err
 	}
 	a.roots = roots
+	inventories, order, conversation, err := a.requiredInventories(ctx, roots)
+	if err != nil {
+		return err
+	}
+	for _, index := range order {
+		if err := a.saveRequiredRoot(ctx, roots[index], inventories[index], conversation); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// requiredInventories lists the agent state of every root and the order to save the roots in.
+// The roots that hold the conversation come first, the others after them in their own order: an
+// agent folder kept outside HOME must not use the room the conversation needs. The conversation
+// is nil when no root holds a file of it.
+func (a *snapshotHomeArchiver) requiredInventories(ctx context.Context, roots []snapshotArchiveRoot) ([][]snapshotInventoryEntry, []int, *snapshotConversation, error) {
 	inventories := make([][]snapshotInventoryEntry, len(roots))
 	var conversation *snapshotConversation
-	// The roots that hold the conversation are saved first, the others after them in their own
-	// order: an agent folder kept outside HOME must not use the room the conversation needs.
 	var first, later []int
 	for index, root := range roots {
 		if root.logicalName == snapshotRootAttachments {
@@ -77,11 +92,11 @@ func (a *snapshotHomeArchiver) captureRequired(ctx context.Context) error {
 		}
 		entries, truncated, err := a.source.inventory(ctx, root, snapshotScopeHarness)
 		if err != nil {
-			return err
+			return nil, nil, nil, err
 		}
 		// A list that was cut short hides conversation files, so nothing would name them as lost.
 		if truncated || len(entries) > a.writer.maxEntries {
-			return fmt.Errorf("snapshot HOME archive exceeds entry limit")
+			return nil, nil, nil, fmt.Errorf("snapshot HOME archive exceeds entry limit")
 		}
 		inventories[index] = entries
 		if slices.ContainsFunc(entries, func(entry snapshotInventoryEntry) bool {
@@ -93,27 +108,25 @@ func (a *snapshotHomeArchiver) captureRequired(ctx context.Context) error {
 			later = append(later, index)
 		}
 	}
-	for _, index := range append(first, later...) {
-		root := roots[index]
-		plan := planRequiredSnapshotGroups(root, inventories[index], a.limits.fileBytes, conversation)
-		a.skipped = append(a.skipped, plan.skipped...)
-		a.leftOut = append(a.leftOut, plan.leftOut...)
-		a.others[root.logicalName] = plan.others
-		a.requiredTooBig = a.requiredTooBig || plan.tooBig
-		err = a.saveGroups(ctx, root, plan.groups, false, func(group *snapshotHomeGroup, _ string) {
-			a.requiredTooBig = true
-			// Name every lost file: the group is only a chunk of the listing, not a folder.
-			for _, entry := range group.entries {
-				if entry.kind == "f" {
-					a.skipped = append(a.skipped, snapshotSkippedEntry{Path: snapshotDisplayPath(root.logicalName, entry.rel), Reason: "snapshot budget exhausted", SizeBytes: entry.size})
-				}
+	return inventories, append(first, later...), conversation, nil
+}
+
+// saveRequiredRoot saves one root's agent state and records what did not fit.
+func (a *snapshotHomeArchiver) saveRequiredRoot(ctx context.Context, root snapshotArchiveRoot, entries []snapshotInventoryEntry, conversation *snapshotConversation) error {
+	plan := planRequiredSnapshotGroups(root, entries, a.limits.fileBytes, conversation)
+	a.skipped = append(a.skipped, plan.skipped...)
+	a.leftOut = append(a.leftOut, plan.leftOut...)
+	a.others[root.logicalName] = plan.others
+	a.requiredTooBig = a.requiredTooBig || plan.tooBig
+	return a.saveGroups(ctx, root, plan.groups, false, func(group *snapshotHomeGroup, _ string) {
+		a.requiredTooBig = true
+		// Name every lost file: the group is only a chunk of the listing, not a folder.
+		for _, entry := range group.entries {
+			if entry.kind == "f" {
+				a.skipped = append(a.skipped, snapshotSkippedEntry{Path: snapshotDisplayPath(root.logicalName, entry.rel), Reason: "snapshot budget exhausted", SizeBytes: entry.size})
 			}
-		})
-		if err != nil {
-			return err
 		}
-	}
-	return nil
+	})
 }
 
 // captureOptional adds ~/keep, attached files, large harness files that are not the conversation

@@ -163,7 +163,7 @@ describe('sleep save size and retention settings', () => {
     expectDaysFromNow(await storedExpiry(chat.chatSessionId), 7);
   });
 
-  it('applies settings an admin saves to the next save, at every place the expiry is stamped', async () => {
+  it('applies settings an admin saves when the next save is prepared, completed and put to sleep', async () => {
     const testEnv = bindings();
     const chat = await seedSleepingChat();
     await saveSettings(testEnv, chat.userId, [

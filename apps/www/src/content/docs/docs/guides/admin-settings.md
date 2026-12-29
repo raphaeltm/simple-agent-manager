@@ -547,7 +547,8 @@ the date it got. Until an admin saves a value, the older variables `SESSION_SNAP
 and `SESSION_SNAPSHOT_TTL_DAYS` still apply where they are set
 (`resolveSessionSnapshotLimits` in `apps/api/src/services/session-snapshot-limits.ts`). Until you
 save a value, the `saveMaxMb` card shows 1,024 (**Source: default**), even if the variable sets
-another size.
+another size. A `SESSION_SNAPSHOT_TTL_DAYS` above 365 also still applies, although the `keepDays`
+card then shows 7.
 
 `sessionSnapshots.uncompressedMaxMb` limits how many megabytes of those files one save can hold
 before compression, which is also the most a wake writes back to disk. The default is 2,048; admins can set a whole number from
@@ -1317,7 +1318,10 @@ were. Sign-in and security checks refuse rather than fall back, and so does anyt
 linked-work, Account Map, GitHub trigger queue or workload identity limits. The SAM assistant
 switches off, and shadow memory predictions stop. The collaboration, chat, workflow, email and Connector read limits, and the AI-model
 settings, fall back to their code defaults; that includes the AI-model monthly limits, even ones you
-lowered. A single saved value that SAM can't read stops the whole page from loading.
+lowered. A sleep save keeps the size limit SAM read last, or else the variable or 1 GiB. A chat that
+goes to sleep meanwhile is kept for 365 days (longer if `SESSION_SNAPSHOT_TTL_DAYS` says so), so no
+save is deleted early, and agents are told no number of days (`resolveSessionSnapshotLimits`). A
+single saved value that SAM can't read stops the whole page from loading.
 
 ## Updating and rolling back
 

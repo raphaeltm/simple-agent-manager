@@ -208,7 +208,7 @@ The files of a sleeping chat are deleted:
 - when you archive or delete the chat;
 - after seven days asleep by default (`machines.keepFilesDays`), or sooner if the backup expires first
   (`sessionSnapshots.keepDays`), so commit and push what you want to keep. An admin
-  can [make that shorter](/docs/guides/admin-settings/#peoples-own-machines);
+  can [change both](/docs/guides/admin-settings/#peoples-own-machines);
 - when the disk gets nearly full, by default 80%. SAM then deletes download caches of sleeping chats first, on
   a Mac also simulators and what Xcode built, and after that the files of the chats that slept longest, until
   there is room again. Those chats go on from their backup;

@@ -95,10 +95,11 @@ Control plane (`apps/api`):
       environment variable, then the default. The per-file limit follows the save limit unless
       `SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES` is set. The limit is capped at what the upload path
       accepts on a keyless self-hosted box. Each setting is read alone. When one cannot be read
-      (D1 failure or an unusable stored value) the resolver uses the value this isolate read
-      last; with none, the size falls back to the environment and the default, and the retention
-      to the longest allowed time (365 days), so a save is never deleted early. Each case is
-      logged (`session_snapshot.limits_unavailable`).
+      (D1 failure or an unusable stored value): the size uses the value this isolate read last,
+      else the environment and the default. The retention never uses a remembered value, which
+      an admin may have raised since: the save is kept 365 days, or the variable's days if that
+      is more, so it is never deleted early, and agents are told no number of days
+      (`ttlDaysKnown`). Each case is logged (`session_snapshot.limits_unavailable`).
 - [x] A3. Every consumer in finding 7 reads the resolver; `getSessionSnapshotConfig` keeps only
       the values that stay environment-only.
 - [x] A4. The restore response sends a budget of at least the stored artifact sizes.
@@ -142,6 +143,13 @@ Tests:
       completion at the exact boundary and one byte over, limits in the prepare response); a
       setting that cannot be read (never read, read before, nothing saved, one unusable value).
 
+- [x] T10. Review round 2: the three size checks (upload link, relayed upload, completion) with
+      a saved 2048 MB and a saved 256 MB, each on an installation with a readable settings table,
+      and each check swapped once for the fixed default to see the tests fail; the wake applies
+      the limit it was sent, driven through the restore request
+      (`TestAWakeAppliesTheSaveLimitItWasSent`, red when the wake ignores the limit); retention
+      and agent instructions when the setting cannot be read.
+
 - [x] A6. Found while checking rule 81: the owner export hashed the whole stored bundle inside one
       idle window (30 s in all), which a 1 GiB bundle needs 34 MiB/s to pass. The hash check now
       stops only when no bytes arrive for one idle window (`streamMatchesHash`), with a
@@ -153,9 +161,11 @@ Tests:
 
 Staging (real machines, final head; findings 3 and 13 and the restore measurement above):
 
-- [ ] S1. VM chat: a save larger than 256 MiB completes with no setting saved, and the chat wakes
-      with the same files (checksum). Capture and wake times recorded against the 15 min bound.
+- [ ] S1. VM chat: a save close to 1 GiB after compression completes with no setting saved, and
+      the chat wakes with the same files (checksum). Capture and wake times recorded against the
+      15 min bound.
 - [ ] S2. Instant chat: the same, with the wake timed against the 120 s launch plus restore bound.
+      2,048 MB is the highest setting and is not measured here unless said so in the PR.
 - [ ] S3. Admin → Settings at phone width: change the save size and the retention; the next save
       uses both (limit sent to the agent, `expires_at`) without a deploy. Settings reset after.
 - [ ] S4. VM heartbeat and workspace access on the freshly provisioned node; test nodes and
@@ -200,6 +210,14 @@ and rule 78 if its text names the fixed budget.
 - Until a value is saved, the `saveMaxMb` card shows 1,024 (default) even when the byte variable
   sets another size, because the variable is in bytes and the setting in MB. Documented in the
   admin settings guide.
+
+- Review round 2 decisions. A valid large save is refused while the size setting cannot be read
+  and this isolate never read it: the limit is then unknown, and the agent retries the save. The
+  `markSessionSnapshotSleeping` variant without an environment stamps the default 7 days; only
+  tests call it. Both are left as they are.
+- Review round 2 found that the retention fallback also fired in two test fixtures that had no
+  settings table, which showed the fallback read "cannot be read" where production reads "nothing
+  saved". The fixtures now have the table.
 
 ## References
 
