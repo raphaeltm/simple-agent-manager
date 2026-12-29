@@ -47,7 +47,7 @@ function ResourceLine({ profile }: Readonly<{ profile: AgentProfile }>) {
   return (
     <span className={base} title={resources.kind === 'request' ? resources.detail : undefined}>
       <Cpu size={11} aria-hidden="true" className="shrink-0" />
-      <span className="whitespace-nowrap tabular-nums text-fg-primary">{resources.text}</span>
+      <span className="tabular-nums text-fg-primary">{resources.text}</span>
       {resources.kind === 'request' && resources.exclusiveNode && (
         <span className="inline-flex items-center gap-0.5 whitespace-nowrap text-warning-fg">
           <Lock size={10} aria-hidden="true" />

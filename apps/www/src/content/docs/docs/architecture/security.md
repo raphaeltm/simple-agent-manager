@@ -710,6 +710,17 @@ A node keeps built devcontainer images in the installation's R2 bucket through p
   branch. It cannot reach another person's images. If you open a branch you do not trust, open it in a
   project of its own on its own machine.
 
+### Coding agents kept on a rented VM
+
+After a rented VM first installs Claude Code or Codex from the network, it prepares its own copy in the background. Later workspace containers on that VM that can use it get the agent without downloading it (`AgentCopies` in `packages/vm-agent/internal/acp/agent_copy.go`).
+
+- The copy is made in a throwaway container from SAM's default image, with the same pinned versions and checks as the ordinary install. The image is run by the digest its registry reports at that moment, because a workspace that builds images on the VM can give its own image the default one's name (`pullImageByDigest`). The container gets no mounts and no Linux capabilities, and nothing is read from a workspace container (`agentCopyRunArgs`).
+- Each workspace container receives its own files, never a shared mount: a privileged container could make a read-only mount writable. A change to the agent in one container therefore stays there.
+- The stored file is readable only by root on the VM. Its name contains its SHA-256, which is compared with the bytes sent before the agent is put into place. A damaged file is deleted.
+- When there is no copy, or the container cannot use it, the agent is installed from the network as before.
+
+As with everything on the VM, code that [escapes its container](#one-node-belongs-to-one-user) can reach the stored files. That includes a devcontainer that mounts the VM's Docker socket or folders. A file changed that way reaches later containers on the VM, also after the workspace that changed it is gone, until the VM is deleted. The VM belongs to one user.
+
 ### Where security review should focus
 
 - **Control-plane authorization.** Node and workspace callback tokens are each scoped to one node or one workspace, and the Worker checks them (see Callback Tokens above).

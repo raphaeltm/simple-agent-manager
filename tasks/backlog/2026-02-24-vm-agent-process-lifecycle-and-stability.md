@@ -6,8 +6,8 @@
 >
 > Still open:
 >
-> - `TimeoutStopSec`, `KillMode` and `SuccessExitStatus`
->   (`packages/cloud-init/src/template.ts:188-189`).
+> - `TimeoutStopSec` and `SuccessExitStatus` (`packages/cloud-init/src/template.ts`, the
+>   `vm-agent.service` unit).
 > - A retry for the first JWKS fetch (`internal/auth/jwt.go:67-91`).
 > - Releasing a SessionHost after its last restart
 >   (`internal/acp/session_host_process.go:354-372`).

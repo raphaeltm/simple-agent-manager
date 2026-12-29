@@ -5,18 +5,13 @@
  * Handles workspace_creation; workspace_dispatch, workspace_ready and attachment_transfer live in
  * sibling modules and are re-exported here so the DO's step table keeps one import site.
  */
-import { isResolvedResourceReservation } from '@simple-agent-manager/scheduler-core';
-import {
-  type CredentialSource,
-  DEFAULT_WORKSPACE_PROFILE,
-  type ResolvedResourceReservation,
-  resolveResourceReservation,
-} from '@simple-agent-manager/shared';
+import { type CredentialSource, DEFAULT_WORKSPACE_PROFILE } from '@simple-agent-manager/shared';
 
 import { log } from '../../lib/logger';
 import { resolvePlacementAdmissionPolicy } from '../../services/node-lifetime-admission';
 import { markVmAdmissionPlaced } from '../../services/vm-admission-control';
 import { reserveWorkspacePlacement } from '../../services/workspace-placement';
+import { getTaskReservation } from './node-selection-shared';
 import { persistPlacementDiagnostics, updatePlacementDiagnostics } from './placement-diagnostics';
 import { settleAll } from './settle-all';
 import { ensureSessionLinked } from './state-machine';
@@ -182,7 +177,7 @@ async function createAndProvisionWorkspace(
   // workspace-row allocation (.claude/rules/49): a parent that terminalized
   // while we resolved the unique display name must not allocate compute.
   await rc.assertRecoveryAuthority(state);
-  const resolvedReservation = getWorkspaceReservationForState(state);
+  const resolvedReservation = getTaskReservation(state);
   if (state.config.resolvedReservation !== resolvedReservation) {
     state.config.resolvedReservation = resolvedReservation;
     await rc.ctx.storage.put('state', state);
@@ -280,21 +275,6 @@ async function createAndProvisionWorkspace(
   ]);
   await rc.ctx.storage.put('state', state);
   return true;
-}
-
-function getWorkspaceReservationForState(state: TaskRunnerState): ResolvedResourceReservation {
-  if (isResolvedResourceReservation(state.config.resolvedReservation)) {
-    return state.config.resolvedReservation;
-  }
-
-  return resolveResourceReservation(
-    { task: state.config.resourceRequirements ?? undefined },
-    {
-      taskId: state.taskId,
-      projectId: state.projectId,
-      userId: state.userId,
-    }
-  );
 }
 
 async function finalizeVmAdmissionPlacement(

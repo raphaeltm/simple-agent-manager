@@ -11,7 +11,6 @@
  * 4. Async: selects/creates node, creates workspace, runs agent, creates PR, cleans up
  */
 import {
-  collectStoredResourceRequirementLayers,
   createPersistedTaskResourcePlanJson,
   firstResourceRequirementLayer,
   mergeResourceRequirementLayers,
@@ -49,6 +48,10 @@ import * as projectDataService from '../../services/project-data';
 import { cleanupRequestedTaskRun } from '../../services/requested-task-run-cleanup';
 import { markTaskFailedIfNonTerminal } from '../../services/task-failure';
 import { isTaskBlocked } from '../../services/task-graph';
+import {
+  resolveUnplannedTaskProfile,
+  taskResourceLayers,
+} from '../../services/task-resource-layers';
 import { startTaskRunnerDO } from '../../services/task-runner-do';
 import { requireRepositoryUserAccess } from '../projects/_helpers';
 import { requireProjectTaskById } from './_helpers';
@@ -149,25 +152,15 @@ runRoutes.post('/:taskId/run', requireAuth(), requireApproved(), async (c) => {
     'resourceRequirements'
   );
   const {
+    profile,
     resourceRequirementLayers,
     persistedResourceRequirementsJson,
     taskRunnerResourceRequirements,
     resolvedReservationOverride,
     requestedVmSize,
     requestedVmSizeSource,
-  } = (() => {
+  } = await (async () => {
     try {
-      let nextTaskResourceRequirements = undefined as
-        | ReturnType<typeof normalizeResourceRequirementsInput>
-        | null
-        | undefined;
-      if (resourceRequirementsProvided) {
-        nextTaskResourceRequirements =
-          body.resourceRequirements === null
-            ? null
-            : normalizeResourceRequirementsInput(body.resourceRequirements);
-      }
-
       const storedPlan = readPersistedTaskResourcePlan(
         {
           taskId: task.id,
@@ -185,21 +178,26 @@ runRoutes.post('/:taskId/run', requireAuth(), requireApproved(), async (c) => {
         },
         { ignoreLegacyResourceRequirementsJson: resourceRequirementsProvided }
       );
-      const currentProjectLayers = collectStoredResourceRequirementLayers({
-        project: project.resourceRequirementsJson,
-      });
+      const profile = await resolveUnplannedTaskProfile(
+        db,
+        c.env,
+        { projectId, userId, agentProfileHint: task.agentProfileHint, skillId: task.skillId },
+        storedPlan
+      );
       const layers =
+        profile ||
         resourceRequirementsProvided ||
         storedPlan.source === 'legacy-source-json' ||
         storedPlan.source === 'empty'
-          ? mergeResourceRequirementLayers(currentProjectLayers, storedPlan.layers)
+          ? mergeResourceRequirementLayers(taskResourceLayers(project, profile), storedPlan.layers)
           : { ...storedPlan.layers };
-      if (resourceRequirementsProvided) {
-        if (nextTaskResourceRequirements === null) {
-          delete layers.task;
-        } else {
-          layers.task = nextTaskResourceRequirements;
-        }
+      let persistedResourceRequirementsJson = task.resourceRequirementsJson;
+      if (resourceRequirementsProvided && body.resourceRequirements === null) {
+        delete layers.task;
+        persistedResourceRequirementsJson = null;
+      } else if (resourceRequirementsProvided) {
+        layers.task = normalizeResourceRequirementsInput(body.resourceRequirements);
+        persistedResourceRequirementsJson = JSON.stringify(layers.task);
       }
       const storedRequestedVmSize =
         storedPlan.requestedVmSize ?? parseLegacyVmSize(task.requestedVmSize);
@@ -209,12 +207,9 @@ runRoutes.post('/:taskId/run', requireAuth(), requireApproved(), async (c) => {
       const requestedVmSize = body.vmSize ?? storedRequestedVmSize;
       const requestedVmSizeSource = body.vmSize ? 'task' : storedRequestedVmSizeSource;
       return {
+        profile,
         resourceRequirementLayers: layers,
-        persistedResourceRequirementsJson: resourceRequirementsProvided
-          ? nextTaskResourceRequirements === null
-            ? null
-            : JSON.stringify(nextTaskResourceRequirements)
-          : task.resourceRequirementsJson,
+        persistedResourceRequirementsJson,
         taskRunnerResourceRequirements: firstResourceRequirementLayer(layers),
         resolvedReservationOverride:
           resourceRequirementsProvided || body.vmSize ? null : storedPlan.resolvedReservation,
@@ -248,6 +243,8 @@ runRoutes.post('/:taskId/run', requireAuth(), requireApproved(), async (c) => {
         projectId,
         userId,
         project,
+        // Keep this VM-only path's execution defaults. The IDs identify resource provenance.
+        profile: profile && { profileId: profile.profileId, skillId: profile.skillId },
         explicit: {
           vmSize: requestedVmSize,
           vmSizeSource: requestedVmSizeSource ?? 'task',

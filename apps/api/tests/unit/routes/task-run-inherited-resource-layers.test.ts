@@ -152,6 +152,78 @@ describe('task run preserves inherited resource layers across an explicit task o
     mocks.startTaskRunnerDO.mockResolvedValue(undefined);
   });
 
+  it('keeps the original profile OS and provenance on a rerun after profile deletion', async () => {
+    const { sqlite, env } = await seedLegacyTask({
+      resourceRequirementsJson: null,
+      resourceRequirementsSource: null,
+    });
+    try {
+      sqlite.exec(`
+        UPDATE projects SET resource_requirements_json = '{"requiredOs":"macos"}' WHERE id = 'project-1';
+        INSERT INTO agent_profiles (id, project_id, user_id, name, agent_type, runtime,
+          task_mode, is_builtin, resource_requirements_json, created_at, updated_at)
+        VALUES ('linux-builder', 'project-1', 'user-1', 'Builder', 'claude-code',
+          'vm', 'task', 0, '{"requiredOs":"linux"}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+        UPDATE tasks SET agent_profile_hint = 'Builder' WHERE id = 'task-1';
+      `);
+      expect((await run(env, '{}')).status).toBe(202);
+      const { reservation } = readPlan(sqlite);
+      expect(reservation).toMatchObject({
+        requiredOs: 'linux',
+        fieldProvenance: {
+          requiredOs: { source: 'agent-profile', sourceId: 'linux-builder', value: 'linux' },
+        },
+      });
+
+      sqlite.exec(`
+        DELETE FROM agent_profiles WHERE id = 'linux-builder';
+        UPDATE tasks SET status = 'ready' WHERE id = 'task-1';
+      `);
+      expect((await run(env, '{}')).status).toBe(202);
+      expect(mocks.startTaskRunnerDO).toHaveBeenLastCalledWith(
+        env,
+        expect.objectContaining({ resolvedReservation: reservation })
+      );
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it('applies a draft profile OS above the project until explicitly overridden at run time', async () => {
+    const { sqlite, env } = await seedLegacyTask({
+      resourceRequirementsJson: null,
+      resourceRequirementsSource: null,
+    });
+    try {
+      sqlite.exec(`
+        UPDATE projects SET resource_requirements_json = '{"requiredOs":"linux"}' WHERE id = 'project-1';
+        INSERT INTO agent_profiles (id, project_id, user_id, name, agent_type, runtime,
+          task_mode, is_builtin, resource_requirements_json, created_at, updated_at)
+        VALUES ('mac', 'project-1', 'user-1', 'Builder', 'claude-code',
+          'vm', 'task', 0, '{"requiredOs":"macos"}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+        UPDATE tasks SET agent_profile_hint = 'mac' WHERE id = 'task-1';
+      `);
+
+      // Only a cloud pool is available. The project default must not leak through.
+      const blocked = await run(env, JSON.stringify({ resourceRequirements: { minVcpu: 2 } }));
+      expect(blocked.status).toBe(400);
+      expect(await blocked.text()).toContain('macOS');
+      expect(mocks.startTaskRunnerDO).not.toHaveBeenCalled();
+
+      const allowed = await run(
+        env,
+        JSON.stringify({ resourceRequirements: { requiredOs: 'any' } })
+      );
+      expect(allowed.status).toBe(202);
+      const { intent, reservation } = readPlan(sqlite);
+      expect(intent.agentProfile).toEqual({ requiredOs: 'macos' });
+      expect(reservation).toMatchObject({ requiredOs: 'any' });
+      expect(mocks.startTaskRunnerDO).toHaveBeenCalledOnce();
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it('keeps the inherited skill layer when the task override is explicit null', async () => {
     const { sqlite, env } = await seedLegacyTask({
       resourceRequirementsJson: JSON.stringify({ minVcpu: 4, minMemoryGb: 12 }),
