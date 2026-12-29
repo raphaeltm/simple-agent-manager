@@ -8,19 +8,7 @@
 
 import { errors } from './errors';
 
-/**
- * Parse a query parameter as a positive integer, returning a fallback on failure.
- */
-export function parsePositiveInt(value: string | undefined, fallback: number): number {
-  if (!value) {
-    return fallback;
-  }
-  const parsed = Number.parseInt(value, 10);
-  if (!Number.isFinite(parsed) || parsed <= 0) {
-    return fallback;
-  }
-  return parsed;
-}
+export { parsePositiveInt } from './positive-int';
 
 /**
  * Require a route parameter to be present, throwing 400 if missing.

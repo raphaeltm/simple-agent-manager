@@ -24,20 +24,23 @@ test.describe('Navigation', () => {
     expect(body).toContain('Settings');
   });
 
-  test('unauthenticated access redirects to login', async ({ page }) => {
-    // Without token auth, visiting a protected page should redirect
-    await page.goto(`${APP_URL}/dashboard`);
-    await page.waitForLoadState('networkidle');
+  test.describe('without a session', () => {
+    test.use({ storageState: { cookies: [], origins: [] } });
+    test('unauthenticated access redirects to login', async ({ page }) => {
+      // Without token auth, visiting a protected page should redirect
+      await page.goto(`${APP_URL}/dashboard`);
+      await page.waitForLoadState('networkidle');
 
-    // Should either show a login page or redirect to one
-    const url = page.url();
-    const body = await page.textContent('body');
-    // Either we're on a login page or we see a sign-in prompt
-    const isLoginPage = url.includes('sign-in') || url.includes('login');
-    // An installation without GitHub OAuth (for example the second staging) offers only the
-    // email code sign-in, so accept any sign-in affordance.
-    const hasSignIn =
-      body?.includes('Sign in') || body?.includes('GitHub') || /sign-in code/i.test(body ?? '');
-    expect(isLoginPage || hasSignIn).toBe(true);
+      // Should either show a login page or redirect to one
+      const url = page.url();
+      const body = await page.textContent('body');
+      // Either we're on a login page or we see a sign-in prompt
+      const isLoginPage = url.includes('sign-in') || url.includes('login');
+      // An installation without GitHub OAuth (for example the second staging) offers only the
+      // email code sign-in, so accept any sign-in affordance.
+      const hasSignIn =
+        body?.includes('Sign in') || body?.includes('GitHub') || /sign-in code/i.test(body ?? '');
+      expect(isLoginPage || hasSignIn).toBe(true);
+    });
   });
 });

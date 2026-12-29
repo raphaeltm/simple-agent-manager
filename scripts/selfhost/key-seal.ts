@@ -18,6 +18,10 @@ import type { KeyProvider } from '../../deploy/selfhost/key-agent/provider.ts';
 import { createKeyProvider } from '../../deploy/selfhost/key-agent/providers.ts';
 import { SIGNING_KEY_NAME } from '../../deploy/selfhost/key-agent/server.ts';
 import {
+  assertMcpRateWindowMatchesActivation,
+  MCP_RATE_LIMIT_WINDOW_VAR,
+} from '../deploy/mcp-rate-window-guard.js';
+import {
   assertSecretsMatchHead,
   commitHead,
   keptBundleIds,
@@ -260,6 +264,16 @@ export async function resolveSealedSecrets(input: ResolveSecretsInput): Promise<
     } else {
       log(`${name} is not in the sealed secrets; nothing to remove`);
     }
+  }
+  // What the Worker will run with, checked before anything is sealed: a window an older
+  // bundle still holds survives deleting its secrets.env line (migration 0288 fixes it at 60).
+  try {
+    assertMcpRateWindowMatchesActivation(secrets);
+  } catch (error) {
+    throw new Error(
+      `${(error as Error).message} On a sealed box, remove it from the sealed secrets too: ` +
+        `pnpm selfhost:deploy --unset ${MCP_RATE_LIMIT_WINDOW_VAR}`
+    );
   }
   // The agent signs every answer with this key (server.ts); the Worker holds the public half.
   if (!secrets[SIGNING_KEY_NAME]) {
