@@ -31,6 +31,20 @@ process (pid 96655) started before the flips and was still running at 14:50Z, so
 restarts did not end the chat. Its SAM tools listeners were closed and reopened at each
 restart (14:43:05Z and 14:43:11Z).
 
+### It happened again on the next deploy
+
+The next staging2 deploy of the same branch (head `28177c3e7`, release `d3c92f7c`, deploy
+completed 15:12:22Z) showed the same pattern. This time the old build ran for two minutes
+between the flips:
+
+| Time (UTC) | Log line |
+| --- | --- |
+| 15:09:39 | `machine: updated` from `75589b6c` to `d3c92f7c` |
+| 15:09:41 | `machine: updated` from `d3c92f7c` to `75589b6c` |
+| 15:11:49 | `machine: updated` from `75589b6c` to `d3c92f7c` |
+
+So this is not a one-off, and it happens on every deploy observed so far.
+
 ## Suspected cause (guess, not verified)
 
 - Two Worker versions answering during the deploy, each naming its own release as the one
