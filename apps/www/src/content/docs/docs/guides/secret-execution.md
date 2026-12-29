@@ -17,7 +17,8 @@ a Secret variable holds a placeholder instead of its value, for example:
 __SAM_SECRET_REQUIRES_EXEC_WITH_SECRETS__STRIPE_KEY__
 ```
 
-That's what the agent sees in its shell. A command that reads the variable directly gets the placeholder and fails to authenticate.
+That's what the agent sees in its shell. A
+command that reads the variable directly gets the placeholder and fails to authenticate.
 
 Nothing else changed: variables without **Secret** ticked keep their real values, and runtime files
 (including secret file content), agent sign-ins, Git access, and the
