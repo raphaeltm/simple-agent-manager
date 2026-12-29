@@ -11,6 +11,7 @@ package machine
 // other chat runs next. So with Docker on, chats are no longer kept apart from each other.
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -424,7 +425,12 @@ func (d macDocker) renew(ctx context.Context) error {
 	return renewDefinition(d.service(), d.definition(settings))
 }
 
-// await is over once Docker answers and its socket is open to the chats.
+// colimaDone is what Colima logs when it has nothing left to do. Docker answers some seconds earlier,
+// while it cannot look up names yet, and Colima then starts it once more.
+const colimaDone = "keeping Colima in the foreground"
+
+// await is over once Docker is ready to use: Colima is done with it, it answers, and its socket is open
+// to the chats. The log is of this start (prepareFolders).
 func (d macDocker) await(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, dockerStartTimeout)
 	defer cancel()
@@ -435,7 +441,9 @@ func (d macDocker) await(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return errors.Join(ctx.Err(), err)
 		}
-		if socket, unready := os.Stat(d.socket()); err == nil && unready == nil && socket.Mode().Perm()&0o060 == 0o060 {
+		log, _ := os.ReadFile(d.log())
+		done := bytes.Contains(log, []byte(colimaDone))
+		if socket, unready := os.Stat(d.socket()); done && err == nil && unready == nil && socket.Mode().Perm()&0o060 == 0o060 {
 			return nil
 		}
 		pause(ctx, dockerPollInterval)

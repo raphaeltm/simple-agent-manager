@@ -257,7 +257,7 @@ func TestDockerOnARealMac(t *testing.T) {
 		// Colima starts the service in the virtual machine once more before it says that it is done.
 		log, _ := os.ReadFile(d.log())
 		got, err := in("LATE", "docker info >/dev/null 2>&1 && echo ok")
-		return err == nil && got == "ok" && strings.Count(string(log), "keeping Colima in the foreground") == 2
+		return err == nil && got == "ok" && strings.Count(string(log), colimaDone) == 2
 	})
 	t.Logf("Docker is back after %s", time.Since(began).Round(time.Second))
 	// The Mac restarts: nothing of Docker runs, and launchd does not start it by itself. SAM's service does.
@@ -269,7 +269,7 @@ func TestDockerOnARealMac(t *testing.T) {
 	}
 	within(t, 3*time.Minute, "Docker is back after a restart", func() bool {
 		log, _ := os.ReadFile(d.log())
-		return strings.Count(string(log), "keeping Colima in the foreground") == 3
+		return strings.Count(string(log), colimaDone) == 3
 	})
 	check("LATE", "a container writes in the project again", run+`-v "$PWD":/w alpine sh -c 'echo again > /w/again' && cat again`, "again")
 

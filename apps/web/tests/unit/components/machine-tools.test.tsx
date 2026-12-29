@@ -41,6 +41,7 @@ vi.mock('../../../src/lib/poll-intervals', async (importOriginal) => ({
 }));
 
 import { MachineTools } from '../../../src/components/machine/MachineTools';
+import { ToastProvider } from '../../../src/hooks/useToast';
 import { ApiClientError } from '../../../src/lib/api/client';
 
 const docker: MachineTool = {
@@ -125,7 +126,9 @@ beforeEach(() => {
 const show = (openChats = 0) =>
   renderWithQuery(
     <MemoryRouter>
-      <MachineTools node={node} openChats={openChats} />
+      <ToastProvider>
+        <MachineTools node={node} openChats={openChats} />
+      </ToastProvider>
     </MemoryRouter>
   );
 const updateButton = () => screen.findByRole('button', { name: 'Update Docker' });
@@ -308,6 +311,132 @@ describe('what the page says about tools', () => {
     [{ status: 'failed', problem: 'a_word_from_a_newer_machine' }, /failed on the machine/],
   ] as [Partial<MachineToolUpdate>, RegExp][])('explains %j', async (update, text) => {
     machine = { ...machine, toolUpdate: lastUpdate(update) };
+    show();
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+});
+
+describe('the Docker of a Mac', () => {
+  const macDocker = (state: 'on' | 'off'): MachineTool => ({
+    id: 'docker',
+    version: 'unknown',
+    latest: null,
+    old: false,
+    canUpdate: false,
+    switch: state,
+  });
+  beforeEach(() => {
+    machine = { ...machine, os: 'darwin', tools: [macDocker('off')] };
+    mocks.requestMachineToolUpdate.mockImplementation(async (_node, { tool }) => {
+      if (!proved) {
+        throw new ApiClientError('SECOND_FACTOR_STEP_UP_REQUIRED', 'Verify again', 403);
+      }
+      proved = false;
+      machine = {
+        ...machine,
+        toolUpdate: lastUpdate({
+          id: `u-${tool}`,
+          tool,
+          status: 'running',
+          fromVersion: null,
+          toVersion: null,
+          finishedAt: null,
+        }),
+      };
+    });
+  });
+
+  it('is turned on and off again, each time explained and confirmed', async () => {
+    const user = userEvent.setup();
+    show(1);
+    await user.click(await screen.findByRole('button', { name: 'Turn on Docker' }));
+    let dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('Turn on Docker on Attic?');
+    expect(dialog).toHaveTextContent('one chat can change the project files of another');
+    expect(dialog).toHaveTextContent('get at the accounts that chat is signed in to');
+    await user.click(within(dialog).getByRole('button', { name: 'Turn on' }));
+    const code = await screen.findByLabelText(/code/i);
+    expect(mocks.requestMachineToolUpdate).not.toHaveBeenCalled();
+    await prove(user, code);
+    expect(await screen.findByText(/downloading and starting Docker/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Turning on…' })).toBeDisabled();
+    machine = {
+      ...machine,
+      tools: [macDocker('on')],
+      toolUpdate: lastUpdate({ id: 'u-docker-on', tool: 'docker-on' }),
+    };
+    expect(await screen.findByText(/^Docker is on\./)).toBeInTheDocument();
+    expect(screen.getByText('On')).toBeInTheDocument();
+
+    await user.click(await screen.findByRole('button', { name: 'Turn off Docker' }));
+    dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('deletes all containers, images and volumes');
+    await user.click(within(dialog).getByRole('button', { name: 'Turn off and delete' }));
+    await prove(user);
+    expect(await screen.findByRole('button', { name: 'Turning off…' })).toBeDisabled();
+    expect(mocks.requestMachineToolUpdate.mock.calls).toEqual([
+      ['node-1', { tool: 'docker-on' }],
+      ['node-1', { tool: 'docker-off' }],
+    ]);
+  });
+
+  it('is not turned on by a person who closes the explanation', async () => {
+    const user = userEvent.setup();
+    show();
+    await user.click(await screen.findByRole('button', { name: 'Turn on Docker' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(mocks.requestMachineToolUpdate).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Turn on Docker' })).toBeEnabled();
+  });
+
+  it.each([
+    [{ secondFactor: false }, /need two-factor authentication/],
+    [{ waitUntil: '2026-12-29T10:00:00.000Z' }, /changed a short time ago/],
+    [{ enabled: false }, /only on the Mac itself/],
+  ])('gives the command when the page may not switch it: %j', async (change, why) => {
+    terms = { ...terms, ...change };
+    show();
+    expect(await screen.findByText(why)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Turn on Docker/ })).not.toBeInTheDocument();
+    expect(screen.getByText('sudo /opt/sam/bin/vm-agent machine docker on')).toBeInTheDocument();
+  });
+
+  it('offers the lock, and has it say what it covers', async () => {
+    machine = { ...machine, lock: { state: 'off', passkeys: [], nonce: null } };
+    show();
+    expect(await screen.findByText('Machine lock')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add a passkey' })).toBeEnabled();
+  });
+
+  it('forgets a result that the command on the Mac has undone', async () => {
+    machine = {
+      ...machine,
+      tools: [macDocker('on')],
+      toolUpdate: lastUpdate({ tool: 'docker-on' }),
+    };
+    show();
+    expect(await screen.findByText(/^Docker is on\./)).toBeInTheDocument();
+    machine = { ...machine, tools: [macDocker('off')] };
+    expect(await screen.findByText('Off')).toBeInTheDocument();
+    expect(screen.queryByText(/^Docker is on\./)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [{ status: 'expired' }, /did not pick up the request/],
+    [{ status: 'lost' }, /never said how that ended/],
+    [{ status: 'failed', problem: 'not_downloaded' }, /could not download Docker, so it stays off/],
+    [{ status: 'failed', problem: 'not_started' }, /did not start.*machine\.log/],
+    [{ status: 'failed', problem: 'interrupted' }, /Turning Docker on was cut off/],
+    [{ status: 'failed', problem: 'locked' }, /lock on the machine did not accept/],
+    [{ status: 'failed', problem: 'unknown_tool' }, /version of SAM on the Mac/],
+    [{ status: 'failed', problem: 'a_word_from_a_newer_machine' }, /on failed on the Mac/],
+    [
+      { tool: 'docker-off', status: 'failed', problem: 'not_removed' },
+      /could not remove Docker completely.*machine docker off/,
+    ],
+  ] as [Partial<MachineToolUpdate>, RegExp][])('explains %j', async (update, text) => {
+    machine = { ...machine, toolUpdate: lastUpdate({ tool: 'docker-on', ...update }) };
     show();
     expect(await screen.findByText(text)).toBeInTheDocument();
   });

@@ -668,10 +668,63 @@ for (const viewport of [
     });
 
     for (const theme of ['dark', 'light'] as const) {
+      test(`the Docker of a Mac: off, explained, on, refused (${theme})`, async ({ page }) => {
+        await seedTheme(page, theme);
+        const docker = (state: string) => [
+          {
+            id: 'docker',
+            version: 'unknown',
+            latest: null,
+            old: false,
+            canUpdate: false,
+            switch: state,
+          },
+        ];
+        const mac = (tools: unknown[], more: Record<string, unknown> = {}) =>
+          machine({ os: 'darwin', name: LONG_NAME, ...unlocked, tools, ...more });
+        const server = await setup(page, {
+          nodes: [ownNode({ name: LONG_NAME, os: 'darwin' })],
+          machines: [mac(docker('off'))],
+        });
+        await page.goto('/nodes/node-own');
+        const turnOn = page.getByRole('button', { name: 'Turn on Docker' });
+        await expect(turnOn).toBeVisible();
+        await expectTheme(page, theme);
+        await check(page, `docker-off-${theme}`);
+        await turnOn.click();
+        await expect(page.getByText(/less separate from each other/)).toBeVisible();
+        await check(page, `docker-explained-${theme}`);
+        await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+
+        const began = toolUpdate({ tool: 'docker-on', status: 'running', fromVersion: null });
+        server.machines = [mac(docker('off'), { toolUpdate: began })];
+        await page.reload();
+        await expect(page.getByRole('button', { name: 'Turning on…' })).toBeDisabled();
+        await check(page, `docker-turning-on-${theme}`);
+        server.machines = [mac(docker('on'), { toolUpdate: { ...began, status: 'succeeded' } })];
+        await expect(page.getByText(/^Docker is on\./)).toBeVisible({ timeout: 10_000 });
+        await page.getByText(/Change its size/).click();
+        await expect(page.getByText(/--memory 6 --cpus 4/)).toBeVisible();
+        await check(page, `docker-on-${theme}`);
+        await page.getByRole('button', { name: 'Turn off Docker' }).click();
+        await expect(page.getByRole('dialog').getByText(/deletes all containers/)).toBeVisible();
+        await check(page, `docker-off-explained-${theme}`);
+        await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+
+        const refused = { ...began, status: 'failed', problem: 'not_started' };
+        server.machines = [mac(docker('off'), { toolUpdate: refused })];
+        server.toolUpdates = { enabled: true, secondFactor: false, waitHours: 24, waitUntil: null };
+        await page.reload();
+        await expect(page.getByText(/Docker did not start on the Mac/)).toBeVisible();
+        await expect(page.getByRole('link', { name: 'Set it up' })).toBeVisible();
+        await check(page, `docker-refused-${theme}`);
+      });
+
       test(`Mac updates: versions, owner steps and unknown states (${theme})`, async ({ page }) => {
         const logStreams: string[] = [];
         page.on('websocket', (socket) => {
-          if (new URL(socket.url()).pathname.endsWith('/logs/stream')) logStreams.push(socket.url());
+          if (new URL(socket.url()).pathname.endsWith('/logs/stream'))
+            logStreams.push(socket.url());
         });
         await seedTheme(page, theme);
         const server = await setup(page, {

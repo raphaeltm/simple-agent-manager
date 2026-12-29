@@ -1,10 +1,13 @@
 /** How the app names the tools on a person's own machine, and says how an update of one went. */
 import {
   type MachineTool,
+  type MachineToolAction,
   type MachineToolUpdate,
   UPDATABLE_MACHINE_TOOLS,
   type UpdatableMachineTool,
 } from '@simple-agent-manager/shared';
+
+import { machineDockerCommand } from './own-machine';
 
 const TOOL_NAMES: Record<string, string> = { docker: 'Docker', macos: 'macOS', xcode: 'Xcode' };
 
@@ -13,6 +16,16 @@ export const toolName = (id: string): string => TOOL_NAMES[id] ?? id;
 export function isUpdatable(id: string): id is UpdatableMachineTool {
   return (UPDATABLE_MACHINE_TOOLS as readonly string[]).includes(id);
 }
+
+/** What the switch of a tool does next, or null for a tool without one. */
+export function switchAction(tool: MachineTool): MachineToolAction | null {
+  if (tool.id !== 'docker' || !tool.switch) return null;
+  return tool.switch === 'on' ? 'docker-off' : 'docker-on';
+}
+
+/** What an action switches Docker to, or null for an update. */
+const switchesTo = (action: string): 'on' | 'off' | null =>
+  action === 'docker-on' ? 'on' : action === 'docker-off' ? 'off' : null;
 
 export const updateIsOpen = (update: MachineToolUpdate | null | undefined): boolean =>
   update?.status === 'requested' || update?.status === 'running';
@@ -34,6 +47,19 @@ export function howToUpdate(
   return { text: 'Update it on the machine itself.' };
 }
 
+/** The button's text while the machine works on it. */
+export function updateProgress({ tool }: MachineToolUpdate): string {
+  const to = switchesTo(tool);
+  return to ? `Turning ${to}…` : 'Updating…';
+}
+
+/** Docker was switched again since then, by the command on the Mac. So this is no news any more. */
+export function isContradicted({ tool, status }: MachineToolUpdate, tools: MachineTool[]): boolean {
+  const to = switchesTo(tool);
+  const now = tools.find(({ id }) => id === 'docker')?.switch;
+  return to !== null && now !== to && (status === 'succeeded' || status === 'current');
+}
+
 export interface UpdateNews {
   tone: 'info' | 'success' | 'warning' | 'error';
   text: string;
@@ -41,6 +67,8 @@ export interface UpdateNews {
 
 /** What the page says about the last update. */
 export function updateNews(update: MachineToolUpdate, online = true): UpdateNews {
+  const to = switchesTo(update.tool);
+  if (to && update.status !== 'requested') return switchNews(update, to, online);
   const tool = toolName(update.tool);
   switch (update.status) {
     case 'requested':
@@ -79,6 +107,70 @@ export function updateNews(update: MachineToolUpdate, online = true): UpdateNews
       };
     case 'failed':
       return { tone: 'error', text: failure(update, tool) };
+  }
+}
+
+function switchNews(
+  { status, problem }: MachineToolUpdate,
+  to: 'on' | 'off',
+  online: boolean
+): UpdateNews {
+  switch (status) {
+    case 'requested':
+    case 'running':
+      if (!online) {
+        return {
+          tone: 'info',
+          text: `The Mac went offline while it was turning Docker ${to}. When it is back, it says how that ended.`,
+        };
+      }
+      return {
+        tone: 'info',
+        text:
+          to === 'on'
+            ? 'The Mac is downloading and starting Docker. That can take a few minutes. Chats go on meanwhile.'
+            : 'The Mac is turning Docker off and deleting what is in it.',
+      };
+    case 'succeeded':
+    case 'current':
+      return {
+        tone: 'success',
+        text:
+          to === 'on'
+            ? 'Docker is on. New chats can use it now, and open ones after they have slept.'
+            : 'Docker is off, and everything that was in it is deleted.',
+      };
+    case 'expired':
+      return {
+        tone: 'warning',
+        text: 'The Mac did not pick up the request in time, so nothing was changed. Check that it is online, then try again.',
+      };
+    case 'lost':
+      return {
+        tone: 'warning',
+        text: `The Mac began to turn Docker ${to} and never said how that ended. Look at the Mac itself.`,
+      };
+    case 'failed':
+      return { tone: 'error', text: switchFailure(problem, to) };
+  }
+}
+
+function switchFailure(problem: string | null, to: 'on' | 'off'): string {
+  switch (problem) {
+    case 'not_downloaded':
+      return 'The Mac could not download Docker, so it stays off. Check the Mac’s internet connection and its free disk space, then try again.';
+    case 'not_started':
+      return 'Docker did not start on the Mac, so it stays off. The log there says why: "sudo tail -n 60 /opt/sam/state/machine.log".';
+    case 'not_removed':
+      return `The Mac could not remove Docker completely. Try again, or run "${machineDockerCommand('off')}" there to see why.`;
+    case 'locked':
+      return 'The lock on the machine did not accept this, so nothing was changed. Reload this page, then try again.';
+    case 'interrupted':
+      return `Turning Docker ${to} was cut off, for example by a restart of the Mac. Try again.`;
+    case 'unknown_tool':
+      return 'The version of SAM on the Mac cannot do this from here. Nothing was changed.';
+    default:
+      return `Turning Docker ${to} failed on the Mac.`;
   }
 }
 
