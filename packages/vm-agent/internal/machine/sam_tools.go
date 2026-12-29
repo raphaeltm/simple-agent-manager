@@ -9,7 +9,8 @@ package machine
 // listener adds the real token to every request (internal/samtools).
 //
 // The stand-in is no credential: SAM refuses it, and the listener replaces whatever a client sends.
-// It only lets the broker recognise the session when the slot's agent renews the token
+// On a Mac, whose loopback every account shares, the listener first refuses a caller that does not
+// present the chat's own stand-in (sam_tools_caller.go). Otherwise it only lets the broker recognise the session when the slot's agent renews the token
 // (renewSamToolsToken): the broker swaps it for the real token and keeps the renewed one. After a
 // restart or rebuild this service rotates the real tokens itself (rotateSamTools). Token handling is
 // in sam_tools_tokens.go.
@@ -24,8 +25,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/workspace/vm-agent/internal/acp"
@@ -43,11 +46,6 @@ const (
 	// samToolsQueryTimeout bounds finding a slot's network namespace.
 	samToolsQueryTimeout = 10 * time.Second
 )
-
-// errNoSlotNetwork: the launcher's slots share the machine's network (an own Mac), where a listener
-// on the loopback address would be reachable by every user. Their chats keep the direct
-// configuration until they get a transport of their own.
-var errNoSlotNetwork = errors.New("slots of this machine share its network")
 
 // SlotSamTools is one chat's SAM tools as this service keeps them. The address (Port) and the
 // stand-in stay the chat's for as long as it is recorded, whatever SAM delivers: the slot's agent then
@@ -80,8 +78,24 @@ func activeSamTools(chats map[string]SlotSamTools) map[string]SlotSamTools {
 
 // samToolsListeners are the open listeners of the slots, by workspace and chat.
 type samToolsListeners struct {
-	mu        sync.Mutex
-	slots     map[string]*slotListeners
+	mu    sync.Mutex
+	slots map[string]*slotListeners
+	// blocks are the ports root holds for slots that share the machine's network (sam_tools_ports.go).
+	blocks map[string]*portBlock
+	// unguarded: what keeps listeners to their slot was not in force at the last check
+	// (sam_tools_guard.go). No listener adds a token meanwhile.
+	unguarded atomic.Bool
+	// guardEvery is how often watchSamTools runs (samToolsGuardInterval).
+	guardEvery time.Duration
+	// watchOnce starts watchSamTools once per manager; watchDone closes when it has ended.
+	watchOnce sync.Once
+	watchDone chan struct{}
+	// guardMu lets one check run at a time, so an older result cannot replace a newer one.
+	guardMu sync.Mutex
+	// probes are the guard's own ports (launcher.SamToolsProbes) that root holds.
+	probes    map[int]*heldPort
+	reportMu  sync.Mutex
+	reported  map[string]bool
 	config    samtools.Config
 	rotator   mcptoken.Rotator
 	newSecret func() (string, error)
@@ -96,7 +110,10 @@ type slotListeners struct {
 
 func newSamToolsListeners(controlPlaneURL string) *samToolsListeners {
 	return &samToolsListeners{
-		slots: map[string]*slotListeners{},
+		slots:      map[string]*slotListeners{},
+		blocks:     map[string]*portBlock{},
+		reported:   map[string]bool{},
+		guardEvery: samToolsGuardInterval(os.Getenv),
 		config: samtools.Config{
 			Transport:         config.NewSamToolsProxyTransport(config.DefaultSamToolsProxyResponseHeaderTimeout, config.DefaultSamToolsProxyMaxIdleConnsPerHost),
 			ReadHeaderTimeout: config.DefaultSamToolsProxyReadHeaderTimeout,
@@ -132,6 +149,9 @@ func newStandIn() (string, error) {
 // or rotated token is used from the next request on.
 func (m *slotManager) samToolsUpstream(workspaceID, sessionID string) samtools.Upstream {
 	return func() (string, string, bool) {
+		if m.samTools.unguarded.Load() {
+			return "", "", false
+		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		slot := m.slots[workspaceID]
@@ -152,6 +172,9 @@ func (m *slotManager) openSamTools(workspaceID string, ns samtools.ContainerName
 	l := m.samTools
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.unguarded.Load() {
+		return // the next check that passes opens them
+	}
 	open := l.slots[workspaceID]
 	if open != nil && open.namespace != ns.ID {
 		l.closeLocked(workspaceID)
@@ -175,7 +198,7 @@ func (m *slotManager) openSamTools(workspaceID string, ns samtools.ContainerName
 		if open.proxies[sessionID] != nil {
 			continue
 		}
-		proxy, err := l.open(l.config, ns, chat.Port, m.samToolsUpstream(workspaceID, sessionID))
+		proxy, err := l.openAt(workspaceID, ns, chat.Port, m.samToolsChat(workspaceID, sessionID))
 		if err != nil {
 			slog.Error("machine: SAM tools listener did not open; the chat has no SAM tools until it does",
 				"workspaceId", workspaceID, "sessionId", sessionID, "port", chat.Port, "error", err)
@@ -192,6 +215,10 @@ func (m *slotManager) ensureSamTools(ctx context.Context, workspaceID string) er
 	if slot == nil {
 		return nil
 	}
+	// The block is root's whether or not a chat uses it now: the next chat must find it free.
+	if err := m.holdSamToolsPorts(workspaceID); err != nil {
+		return fmt.Errorf("SAM tools ports not held: %w", err)
+	}
 	chats := activeSamTools(slot.SamTools)
 	if len(chats) == 0 {
 		m.closeSamTools(workspaceID)
@@ -200,9 +227,6 @@ func (m *slotManager) ensureSamTools(ctx context.Context, workspaceID string) er
 	ctx, cancel := context.WithTimeout(ctx, samToolsQueryTimeout)
 	defer cancel()
 	ns, err := m.launcher.Namespace(ctx, workspaceID)
-	if errors.Is(err, errNoSlotNetwork) {
-		return nil
-	}
 	if err != nil {
 		return fmt.Errorf("SAM tools listeners not checked: %w", err)
 	}
@@ -215,6 +239,9 @@ func (m *slotManager) ensureSamTools(ctx context.Context, workspaceID string) er
 	}
 	l.mu.Unlock()
 	if !current {
+		if err := m.guardSamTools(ctx); err != nil {
+			return nil // recorded; the listeners stay closed until the check passes
+		}
 		slog.Info("machine: opening the SAM tools listeners of a running slot", "workspaceId", workspaceID)
 		m.openSamTools(workspaceID, ns, chats)
 		// The container may have started again meanwhile; its listeners would then sit in a
@@ -268,18 +295,20 @@ func (m *slotManager) proxySessionTools(ctx context.Context, workspaceID, sessio
 	defer m.lock(workspaceID)()
 	if slot := m.get(workspaceID); slot == nil || !slot.LocalSamTools {
 		return body, nil // the slot's agent predates SAM tools at a local address (Slot.LocalSamTools)
+	} else if m.launcher.SamToolsNeedsStandIn() && !slot.CallerCheckReady {
+		// An agent from before the Mac's caller check marks LocalSamTools but drops the stand-in that
+		// check needs: its chats keep the direct configuration until the slot's next start.
+		return body, nil
 	}
 	url, standIn, err := m.openSessionTools(ctx, workspaceID, sessionID, entries[index])
 	switch {
-	case errors.Is(err, errNoSlotNetwork):
-		return body, nil
 	case errors.Is(err, errRecordNotWritten):
 		return nil, err
 	case err != nil:
 		// Code in the slot can cause each of these (stop its container, take the port), so the chat
 		// goes without SAM tools rather than with the token.
-		slog.Error("machine: SAM tools withheld from a chat: its listener could not be opened safely",
-			"workspaceId", workspaceID, "sessionId", sessionID, "error", err)
+		m.reportSamTools(workspaceID, "sam_tools_withheld:"+sessionID,
+			"a chat started without SAM tools: its local address could not be opened safely: "+err.Error())
 		raw = append(raw[:index:index], raw[index+1:]...)
 	default:
 		var entry map[string]json.RawMessage
@@ -313,6 +342,17 @@ func (m *slotManager) openSessionTools(ctx context.Context, workspaceID, session
 	if err != nil {
 		return "", "", err
 	}
+	allowed, err := m.launcher.SamToolsPorts(workspaceID)
+	if err != nil {
+		return "", "", err
+	}
+	if err := m.holdSamToolsPorts(workspaceID); err != nil {
+		return "", "", err
+	}
+	// Before the listener opens: on a Mac only the packet filter keeps it to this chat.
+	if err := m.guardSamTools(ctx); err != nil {
+		return "", "", err
+	}
 	// The stand-in and port stay; the token is settled when the entry is written, since a renewal or
 	// rotation may store a newer one while the listener opens.
 	recorded := slot.SamTools[sessionID]
@@ -322,7 +362,7 @@ func (m *slotManager) openSessionTools(ctx context.Context, workspaceID, session
 			return "", "", err
 		}
 	}
-	proxy, err := m.sessionListener(workspaceID, sessionID, ns, recorded.Port, otherChatPorts(slot.SamTools, sessionID))
+	proxy, err := m.sessionListener(workspaceID, sessionID, ns, recorded.Port, otherChatPorts(slot.SamTools, sessionID), allowed)
 	if err != nil {
 		return "", "", err
 	}
@@ -393,11 +433,15 @@ const samToolsPortTries = 16
 
 // sessionListener returns the chat's listener in ns, opening it at port, or at a free port when that
 // one is taken or none was recorded. A free port must not be one recorded for another chat (taken):
-// that chat's agent would reach this chat's listener with its own address.
-func (m *slotManager) sessionListener(workspaceID, sessionID string, ns samtools.ContainerNamespace, port int, taken map[int]bool) (*samtools.Proxy, error) {
+// that chat's agent would reach this chat's listener with its own address. allowed, when not nil, are
+// the only ports the slot may use (its held block on a Mac); none free means no listener.
+func (m *slotManager) sessionListener(workspaceID, sessionID string, ns samtools.ContainerNamespace, port int, taken map[int]bool, allowed []int) (*samtools.Proxy, error) {
 	l := m.samTools
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.unguarded.Load() {
+		return nil, errFilterMissing // a newer check failed after this chat's passed
+	}
 	open := l.slots[workspaceID]
 	if open != nil && open.namespace != ns.ID {
 		l.closeLocked(workspaceID)
@@ -410,9 +454,12 @@ func (m *slotManager) sessionListener(workspaceID, sessionID string, ns samtools
 	if proxy := open.proxies[sessionID]; proxy != nil {
 		return proxy, nil
 	}
-	upstream := m.samToolsUpstream(workspaceID, sessionID)
+	chat := m.samToolsChat(workspaceID, sessionID)
+	if allowed != nil {
+		return l.openAmong(workspaceID, sessionID, ns, port, taken, allowed, chat)
+	}
 	if port != 0 && !taken[port] {
-		if proxy, err := l.open(l.config, ns, port, upstream); err == nil {
+		if proxy, err := l.openChat(l.config, ns, port, chat); err == nil {
 			open.proxies[sessionID] = proxy
 			return proxy, nil
 		}
@@ -425,7 +472,7 @@ func (m *slotManager) sessionListener(workspaceID, sessionID string, ns samtools
 		}
 	}()
 	for range samToolsPortTries {
-		proxy, err := l.open(l.config, ns, 0, upstream)
+		proxy, err := l.openChat(l.config, ns, 0, chat)
 		if err != nil {
 			return nil, err
 		}

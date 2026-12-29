@@ -114,6 +114,12 @@ container. Agents can:
 Because of the shared ports, a chat on a Mac can also reach the servers of other chats, and whatever you run at
 `localhost` yourself. Give a database there a password. On Linux each chat has ports of its own.
 
+Each workspace on a Mac has 8 ports between 40000 and 47999 for its chats' SAM tools, and SAM keeps ports 48000
+to 48007. Only SAM can use those ports while the workspace exists; the other ports in that range stay yours. A
+workspace is given ports that one of your programs already listens on only when no others are free. SAM checks its packet filter with user ids 6202
+and 6203 and gives its listeners group id 6204, so do not give an account on the Mac either of those
+user ids, or a group that group id.
+
 Chats get the full speed of the Mac's processor and disk, so while a chat builds an app, your own programs can
 become slower. With older versions of SAM, a chat's build fell far behind when anything else was busy on the Mac,
 such as a simulator. If you added your Mac with a version before `v2026.12.29`, restart the Mac once after SAM's

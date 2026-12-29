@@ -522,6 +522,11 @@ func TestSamToolsProxy_AddressVariableOnlyWhenProxied(t *testing.T) {
 		if got, n := envValue(f.lastStartup(t).envVars); n != 1 || got != url {
 			t.Fatalf("%s = %q (%d entries), want the local address %q", SamToolsURLEnvVar, got, n, url)
 		}
+		for _, e := range f.lastStartup(t).envVars {
+			if strings.HasPrefix(e, SamToolsLocalTokenEnvVar+"=") {
+				t.Fatalf("this process's own listener asks for nothing, yet %s is set", SamToolsLocalTokenEnvVar)
+			}
+		}
 	})
 	t.Run("direct", func(t *testing.T) {
 		f := newSamToolsFixture(t, func(c *SamToolsConfig) { c.Enabled = false })
@@ -673,8 +678,8 @@ func TestSamToolsProxy_RestartThatFallsBackIsNotReportedAsProxied(t *testing.T) 
 
 // On a person's own Linux machine the machine service holds the token and the listener, and
 // delivers SAM's entry as a local address with a stand-in. The slot's agent opens nothing, but the
-// coding agent is proxied as on a rented VM: the address with no token, SAM_MCP_URL, and a renewal
-// that restarts nothing. A loopback control plane with a real token (local development) stays
+// coding agent is proxied as on a rented VM: the address, SAM_MCP_URL, and a renewal that restarts
+// nothing. It presents the chat's stand-in, which the listener on a Mac checks; SAM refuses it. A loopback control plane with a real token (local development) stays
 // direct: see the "disabled" case of TestSamToolsProxy_DisabledOrNoSamEntryOpensNothing.
 func TestSamToolsProxy_AnEntryAlreadyProxiedOutsideThisAgentIsUsedAsItIs(t *testing.T) {
 	f := newSamToolsFixture(t, func(c *SamToolsConfig) { c.Enabled = false })
@@ -685,7 +690,7 @@ func TestSamToolsProxy_AnEntryAlreadyProxiedOutsideThisAgentIsUsedAsItIs(t *test
 	})
 	f.start(t, "")
 	entry := serverNamed(t, f.agent.last(t), SamMcpServerName)
-	if raw, _ := json.Marshal(entry); entry["url"] != local || strings.Contains(string(raw), SamToolsStandInPrefix) {
+	if raw, _ := json.Marshal(entry); entry["url"] != local || !strings.Contains(string(raw), "Bearer "+SamToolsStandInPrefix+"abc") {
 		t.Fatalf("SAM entry the agent got: %s", raw)
 	}
 	if raw, _ := json.Marshal(serverNamed(t, f.agent.last(t), "custom-tools")); !strings.Contains(string(raw), "Bearer third-party") {
@@ -696,5 +701,9 @@ func TestSamToolsProxy_AnEntryAlreadyProxiedOutsideThisAgentIsUsedAsItIs(t *test
 	}
 	if !slices.Contains(f.lastStartup(t).envVars, SamToolsURLEnvVar+"="+local) {
 		t.Fatalf("%s not set to the local address", SamToolsURLEnvVar)
+	}
+	// Shell commands (a webhook claim) present the stand-in to that listener too.
+	if !slices.Contains(f.lastStartup(t).envVars, SamToolsLocalTokenEnvVar+"="+SamToolsStandInPrefix+"abc") {
+		t.Fatalf("%s not set to the stand-in", SamToolsLocalTokenEnvVar)
 	}
 }
