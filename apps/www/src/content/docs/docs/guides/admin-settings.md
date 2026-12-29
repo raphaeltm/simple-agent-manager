@@ -434,6 +434,10 @@ workspaces on. It is off by default. [What it changes, and what it does not yet 
   user from the cloud metadata service, or whose Docker daemon misses three checks in a row (`SAM_ROOTLESS_DAEMON_CHECK_FAILURES`), reports that and
   takes no new workspaces.
 - **Existing machines are not converted.** Remove them, or let them retire, to move a pool over.
+- **Not yet checked across a machine reboot.** Whether a switch-on machine comes back from a reboot
+  with its Docker user's daemon, its metadata block and its workspaces has not been shown. Passing
+  that check is a condition for turning the setting on by default
+  (`tasks/backlog/2026-12-29-rootless-docker-default-on-preconditions.md`).
 
 ## Task runner placement
 
