@@ -550,7 +550,22 @@ describe('real dispatch run overrides and SQL persistence', () => {
       ).toBeUndefined();
       const child = children()[0]!;
       sqlite.prepare(`UPDATE tasks SET status='failed' WHERE id=?`).run(child.id);
+      // Editing the profile must not change an ordinary retry's saved agent.
+      sqlite.exec(
+        `UPDATE agent_profiles SET agent_type='openai-codex', model='gpt-6.2-astra', effort='medium' WHERE id='profile'`
+      );
       mocks.start.mockClear();
+      // Explicitly selecting that edited profile does opt into its new agent,
+      // so the retained Claude account must still be rejected.
+      const incompatible =
+        surface === 'mcp'
+          ? await handleRetrySubtask(1, { taskId: child.id, agentProfileId: 'profile' }, token, env)
+          : await samRetry(
+              { taskId: child.id, agentProfileId: 'profile' },
+              { env: env as unknown as Record<string, unknown>, userId: 'owner' }
+            );
+      expect(JSON.stringify(incompatible)).toContain('but this chat runs openai-codex');
+      expect(mocks.start).not.toHaveBeenCalled();
       const result =
         surface === 'mcp'
           ? await handleRetrySubtask(1, { taskId: child.id }, token, env)
@@ -561,7 +576,11 @@ describe('real dispatch run overrides and SQL persistence', () => {
       expect((result as { error?: unknown }).error).toBeUndefined();
       expect(mocks.start).toHaveBeenCalledWith(
         env,
-        expect.objectContaining({ model: 'claude-opus-5', effort: 'high' })
+        expect.objectContaining({
+          agentType: 'claude-code',
+          model: 'claude-opus-5',
+          effort: 'high',
+        })
       );
       const startedId = mocks.start.mock.calls[0]![1].taskId;
       expect(

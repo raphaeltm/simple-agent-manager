@@ -88,7 +88,9 @@ export async function resolveRetriedTaskRun(
     userId: input.userId,
     projectId: input.projectId,
     agentType: launchAgent,
-    profileAgentType: profile?.agentType,
+    // A retained run keeps its saved agent even if the profile was edited.
+    // Explicit profile selection still validates the newly selected profile.
+    profileAgentType: keepPrior ? launchAgent : profile?.agentType,
     encryptionKey: env.ENCRYPTION_KEY,
     configurationId: requested.agentConfigurationId ?? input.task.agentConfigurationId,
   });
