@@ -150,6 +150,8 @@ func TestDockerOnARealMac(t *testing.T) {
 		t.Errorf("the rules for SAM tools were %q, and now are %q", before, now)
 	}
 	t.Logf("Docker is on after %s", time.Since(began).Round(time.Second))
+	check("EARLY", "a running chat still gets to its folder and to SAM", "/bin/test -x "+early.Dir+"/work && /usr/bin/curl -s -m 2 -o /dev/null --unix-socket "+
+		layout.BrokerSocket()+" http://sam/; [ $? = 7 ] && echo refused || echo connected", "connected")
 	late := start("LATE")
 	if err := r.slots.start(ctx, r.slots.get("EARLY")); err != nil { // as after a restart of the Mac
 		t.Fatal(err)

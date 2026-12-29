@@ -17,6 +17,8 @@ closed folder of each chat still protect them, so this is a missing layer, not a
 - `chmod +a` replaces the whole list, and the Docker switch is a process of its own: changes need a lock
   between processes.
 - The service makes a new socket at every start, without entries.
+- Found in review: each chat's agent also passes connections from `127.0.0.1` on to the socket
+  (`slot_ports.go`), so the closed socket alone kept nobody out. The packet filter now keeps that port to its chat.
 - `prepareFolders` removed all entries of the folder (`chmod -N`), which would now lock the chats out.
 
 ## Checklist
@@ -24,7 +26,8 @@ closed folder of each chat still protect them, so this is a missing layer, not a
 - [x] `accounts_access.go`: entries added before a chat's first process, removed after its last one
 - [x] A chat whose entry cannot be removed is not over: its number is not given out again
 - [x] Service start: running chats keep access, others lose theirs, an older Mac is tightened
-- [x] Docker's own entry survives, and switching Docker on leaves the chats' entries alone
+- [x] The port of a chat that leads to the socket answers only that chat
+- [x] Docker's own entry survives while Docker is on, and switching Docker on leaves the chats' entries alone
 - [x] At 128 entries a new chat is refused with a readable reason, and nobody loses an entry
 - [x] Security page
 - Recorded in the PR: the run on the rented Mac, staging, video, reviews
@@ -35,6 +38,9 @@ closed folder of each chat still protect them, so this is a missing layer, not a
 - [x] Older Mac and running chats: `TestAnUpdatedMacIsClosedAndItsRunningChatsGoOn`
 - [x] A leftover entry goes at the service's start: `TestARestartedServiceForgetsChatsThatEnded`
 - [x] The limit: `TestAChatThatMacOSHasNoRoomForDoesNotStart`
-- [x] An entry that stays: `TestAChatWhoseEntryStaysIsNotOver`
+- [x] An entry that stays: `TestAChatWhoseEntryStaysIsNotOver`, `TestANumberWhoseEntryStaysGoesToNoOtherChat`
+- [x] The launcher uses them at the start and end of a chat: `TestAMacChatGetsInWhenItStartsAndIsOutWhenItEnds`
+- [x] Docker's switch: `TestSwitchingDockerLeavesTheChatsTheirAccess`, `TestDockerOnARealMac`
+- [x] The port: `TestThePacketFilterRulesKeepEachBlockToItsUser`
 - [x] Starts at the same time: `TestChatsThatStartTogetherAllGetIn`
 - The same on macOS itself, with strangers refused: `TestAccountsOnARealMac` (`onlyRunningChatsGetIn`), run by hand

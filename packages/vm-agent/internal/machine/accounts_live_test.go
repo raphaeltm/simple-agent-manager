@@ -323,10 +323,12 @@ func onlyRunningChatsGetIn(t *testing.T, l accountLauncher, in func(id, script s
 	connect := "/usr/bin/curl -s -m 2 -o /dev/null --unix-socket " + socket + " http://sam/; [ $? = 7 ] && echo refused || echo connected"
 	enter := "/bin/test -x " + filepath.Join(chats, strconv.Itoa(number)) + " && echo entered || echo refused"
 	see := "/usr/bin/stat " + filepath.Join(chats, strconv.Itoa(number)) + " >/dev/null 2>&1 && echo seen || echo refused"
+	// Every chat has a port for its own calls to SAM, which leads to the same socket. This is LIVE1's.
+	call := "/usr/bin/curl -s -m 2 -o /dev/null http://127.0.0.1:" + strconv.Itoa(portsOf(number).Broker) + "/; [ $? = 7 ] && echo refused || echo connected"
 	strangers := func(when, want string) {
 		t.Helper()
 		for _, user := range []string{"nobody", os.Getenv("SUDO_USER")} {
-			for _, script := range []string{connect, see} {
+			for _, script := range []string{connect, see, call} {
 				got, err := output(ctx, "/usr/bin/sudo", "-u", user, "/bin/sh", "-c", script)
 				if err != nil || (got == "refused") != (want == "refused") {
 					t.Errorf("%s, %s: %q (%v), want %s: %s", when, user, got, err, want, script)
@@ -336,6 +338,11 @@ func onlyRunningChatsGetIn(t *testing.T, l accountLauncher, in func(id, script s
 	}
 	running := func(when string) {
 		t.Helper()
+		for id, want := range map[string]string{"LIVE1": "connected", "LIVE2": "refused"} {
+			if got, err := in(id, call); err != nil || got != want {
+				t.Errorf("%s, %s and the port of LIVE1: %q (%v), want %s", when, id, got, err, want)
+			}
+		}
 		for _, id := range []string{"LIVE1", "LIVE2"} {
 			if got, err := in(id, connect); err != nil || got != "connected" {
 				t.Errorf("%s, %s and the socket: %q (%v)", when, id, got, err)
@@ -350,7 +357,8 @@ func onlyRunningChatsGetIn(t *testing.T, l accountLauncher, in func(id, script s
 
 	// As an earlier version left it. The entry is of a chat that ended while the service was away.
 	if err := errors.Join(command(ctx, "/bin/chmod", "-N", chats, socket), os.Chmod(chats, 0o711), os.Chmod(socket, 0o666),
-		l.createAccount(ctx, 9, noHome), macEntries{}.Add(ctx, chats, accountName(9), aclEnter)); err != nil {
+		l.createAccount(ctx, 9, noHome), macEntries{}.Add(ctx, chats, accountName(9), aclEnter),
+		command(ctx, "/sbin/pfctl", "-a", samToolsAnchor(), "-F", "rules")); err != nil {
 		t.Fatal(err)
 	}
 	strangers("before the update", "in")

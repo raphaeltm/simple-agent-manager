@@ -50,7 +50,7 @@ func (l *listedEntries) Add(_ context.Context, path, user, _ string) error {
 	return nil
 }
 
-func (l *listedEntries) Remove(_ context.Context, path, user, _ string) error {
+func (l *listedEntries) Remove(_ context.Context, path, user string) error {
 	if !l.stuck {
 		l.change(path, func(users []string) []string {
 			return slices.DeleteFunc(users, func(one string) bool { return one == user })
@@ -230,10 +230,118 @@ func TestWhoMacOSLetsIn(t *testing.T) {
  2: group:staff allow search
  3: user:_samws4 deny search
  10: user:_samws12 allow search`
-	if got := fmt.Sprint(allowedUsers(listing)); got != "[_samws3 _samws1001 _samws12]" {
+	if got := fmt.Sprint(allowedUsers(listing)); got != "[{0 _samws3} {1 _samws1001} {10 _samws12}]" {
 		t.Error(got)
 	}
-	if got := fmt.Sprint(runningNumbers(map[int]bool{0: true, 2: true, 12: true}, "    0\n 5200\n 5212\n 5207\n 52020\n")); got != "[0 12]" {
+	if got := fmt.Sprint(runningNumbers("    0\n 5212\n 5200\n 5212\n 6200\n 6201\n 52020\n  501\n")); got != "[0 12]" {
 		t.Error(got)
+	}
+}
+
+// onAMac has the launcher of a Mac use lists that a test can see, and make no users.
+func onAMac(t *testing.T) (accountLauncher, accessRig) {
+	t.Helper()
+	r := newAccessRig(t)
+	lists, change := accessLists, dscl
+	t.Cleanup(func() { accessLists, dscl = lists, change })
+	accessLists, dscl = r.lists, func(context.Context, ...string) error { return nil }
+	l := accountLauncher{r.layout}
+	if err := l.closeChats(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	r.socket(t)
+	if err := l.openBroker(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return l, r
+}
+
+func TestAMacChatGetsInWhenItStartsAndIsOutWhenItEnds(t *testing.T) {
+	l, r := onAMac(t)
+	start := func() {
+		t.Helper()
+		// It cannot get far on this computer. It is let in before anything runs as its user.
+		if _, err := l.Start(t.Context(), launchSpec{WorkspaceID: "WS1", EnvFile: "/nowhere"}); err == nil {
+			t.Fatal("a chat started without its settings")
+		}
+		r.want(t, "when a chat starts", []string{"_samws0"}, []string{"_samws0"})
+	}
+	start()
+	if err := l.Stop(t.Context(), "WS1"); err != nil {
+		t.Fatal(err)
+	}
+	r.want(t, "when it stopped", nil, nil)
+	start()
+	if err := l.Remove(t.Context(), "WS1"); err != nil {
+		t.Fatal(err)
+	}
+	r.want(t, "when it was removed", nil, nil)
+}
+
+func TestANumberWhoseEntryStaysGoesToNoOtherChat(t *testing.T) {
+	l, r := onAMac(t)
+	slots := newRigAt(t, l, l.layout).slots
+	if _, err := l.Start(t.Context(), launchSpec{WorkspaceID: "WS1", EnvFile: "/nowhere"}); err == nil {
+		t.Fatal("a chat started without its settings")
+	}
+	r.lists.stuck = true
+	if err := slots.remove(t.Context(), "WS1"); err == nil {
+		t.Error("the chat counts as deleted")
+	}
+	if number, err := l.claim(l.layout.SlotDir("WS2")); err != nil || number != 1 {
+		t.Errorf("the next chat got number %d (%v)", number, err)
+	}
+	r.lists.stuck = false
+	if err := slots.remove(t.Context(), "WS1"); err != nil {
+		t.Fatal(err)
+	}
+	if number, err := l.claim(l.layout.SlotDir("WS3")); err != nil || number != 0 {
+		t.Errorf("after that, the next chat got number %d (%v)", number, err)
+	}
+}
+
+func TestSwitchingDockerLeavesTheChatsTheirAccess(t *testing.T) {
+	l, r := onAMac(t)
+	docker, number := macDocker{l.layout}, 4
+	if err := r.admit(t.Context(), number); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := docker.enterChats(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.want(t, "with Docker on", []string{accountName(dockerNumber), "_samws4"}, []string{"_samws4"})
+	if err := r.dismiss(t.Context(), dockerNumber); err != nil {
+		t.Fatal(err)
+	}
+	r.want(t, "with Docker off", []string{"_samws4"}, []string{"_samws4"})
+}
+
+func TestARunningChatThatWasMissedGetsInWithTheSocket(t *testing.T) {
+	r, ctx := newAccessRig(t), t.Context()
+	r.lists.broken["_samws5"] = true
+	if err := r.close(ctx, []int{5}); err != nil {
+		t.Fatal(err)
+	}
+	r.lists.broken["_samws5"] = false
+	r.socket(t)
+	if err := r.openSocket(ctx, []int{5}); err != nil {
+		t.Fatal(err)
+	}
+	r.want(t, "after the second try", []string{"_samws5"}, []string{"_samws5"})
+}
+
+// A removal that stopped halfway can leave the folder of SAM without the one for its state.
+func TestAMacWithoutItsStateFolderCanBeAddedAgain(t *testing.T) {
+	r := newAccessRig(t)
+	if err := os.RemoveAll(r.layout.State()); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.close(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := mode(t, r.layout.State()); got != 0o700 {
+		t.Errorf("the state folder is open: %o", got)
 	}
 }

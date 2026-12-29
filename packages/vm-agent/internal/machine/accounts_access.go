@@ -35,18 +35,25 @@ type access struct {
 	entries aclEntries
 }
 
-func (a accountLauncher) access() access { return access{a.layout, macEntries{}} }
+func (a accountLauncher) access() access { return access{a.layout, accessLists} }
+
+// accessLists are the lists of this Mac; tests replace them.
+var accessLists aclEntries = macEntries{}
 
 // aclEntries reads and changes who has an entry on a file or folder.
 type aclEntries interface {
 	List(ctx context.Context, path string) (users []string, err error)
 	Add(ctx context.Context, path, user, rights string) error
-	Remove(ctx context.Context, path, user, rights string) error
+	Remove(ctx context.Context, path, user string) error
 }
 
 // locked keeps the service and the owner's commands from changing the entries at the same time: macOS
 // replaces the whole list, so one of two changes would be lost.
 func (a access) locked(work func() error) error {
+	// An installation that was removed halfway can be without it.
+	if err := os.MkdirAll(a.layout.State(), 0o700); err != nil {
+		return err
+	}
 	lock, err := os.OpenFile(filepath.Join(a.layout.State(), "access.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
@@ -71,12 +78,12 @@ func (a access) add(ctx context.Context, path, user, rights string) error {
 }
 
 // remove is for the holder of the lock, and proves that the entry is gone.
-func (a access) remove(ctx context.Context, path, user, rights string) error {
+func (a access) remove(ctx context.Context, path, user string) error {
 	users, err := a.entries.List(ctx, path)
 	if err != nil || !slices.Contains(users, user) {
 		return unlessAbsent(err)
 	}
-	if err := a.entries.Remove(ctx, path, user, rights); err != nil {
+	if err := a.entries.Remove(ctx, path, user); err != nil {
 		return unlessAbsent(err)
 	}
 	if users, err = a.entries.List(ctx, path); err == nil && slices.Contains(users, user) {
@@ -97,11 +104,11 @@ func (a access) admit(ctx context.Context, number int) error {
 	})
 }
 
-// dismiss takes the entries of a chat that no longer runs.
+// dismiss takes the entries of a user that no longer runs anything.
 func (a access) dismiss(ctx context.Context, number int) error {
 	return a.locked(func() error {
-		return errors.Join(a.remove(ctx, a.layout.BrokerSocket(), accountName(number), aclConnect),
-			a.remove(ctx, a.layout.Chats(), accountName(number), aclEnter))
+		return errors.Join(a.remove(ctx, a.layout.BrokerSocket(), accountName(number)),
+			a.remove(ctx, a.layout.Chats(), accountName(number)))
 	})
 }
 
@@ -114,7 +121,7 @@ func (a access) close(ctx context.Context, running []int) error {
 		}
 		for _, number := range running {
 			if err := a.add(ctx, a.layout.Chats(), accountName(number), aclEnter); err != nil {
-				slog.Error("machine: a running workspace is locked out until it starts again", "user", accountName(number), "error", err)
+				slog.Error("machine: a running workspace is locked out of its folder for now", "user", accountName(number), "error", err)
 			}
 		}
 		return os.Chmod(a.layout.Chats(), 0o700)
@@ -134,14 +141,16 @@ func (a access) openSocket(ctx context.Context, running []int) error {
 		}
 		for _, user := range users {
 			if number, ok := chatNumber(user); ok && !slices.Contains(running, number) {
-				if err := a.remove(ctx, a.layout.Chats(), user, aclEnter); err != nil {
+				if err := a.remove(ctx, a.layout.Chats(), user); err != nil {
 					slog.Error("machine: a workspace that ended can still enter the workspaces' folder", "user", user, "error", err)
 				}
 			}
 		}
 		for _, number := range running {
-			if err := a.add(ctx, a.layout.BrokerSocket(), accountName(number), aclConnect); err != nil {
-				slog.Error("machine: a running workspace cannot reach SAM until it starts again", "user", accountName(number), "error", err)
+			// The folder once more, in case that failed before (close).
+			if err := errors.Join(a.add(ctx, a.layout.Chats(), accountName(number), aclEnter),
+				a.add(ctx, a.layout.BrokerSocket(), accountName(number), aclConnect)); err != nil {
+				slog.Error("machine: a running workspace cannot reach its folder or SAM until this service or the workspace starts again", "user", accountName(number), "error", err)
 			}
 		}
 		return nil
@@ -167,37 +176,49 @@ func (a accountLauncher) openBroker(ctx context.Context) error {
 	return a.access().openSocket(ctx, running)
 }
 
-// running are the numbers of the chats that have a process.
-func (a accountLauncher) running(ctx context.Context) ([]int, error) {
-	numbering.Lock()
-	taken, err := a.taken()
-	numbering.Unlock()
-	if err != nil || len(taken) == 0 {
-		return nil, unlessAbsent(err)
+// closeChats closes the folder of the chats, except to those that run.
+func (a accountLauncher) closeChats(ctx context.Context) error {
+	running, err := a.running(ctx)
+	if err != nil {
+		return err
 	}
+	return a.access().close(ctx, running)
+}
+
+// running are the numbers of the chats that have a process. It does not ask which chats there are, so
+// a slot that cannot be read keeps no other chat out.
+func (a accountLauncher) running(ctx context.Context) ([]int, error) {
 	processes, err := output(ctx, "/bin/ps", "-axo", "uid=")
 	if err != nil {
 		return nil, err
 	}
-	return runningNumbers(taken, processes), nil
+	return slices.DeleteFunc(runningNumbers(processes), foreign), nil
 }
 
-func runningNumbers(taken map[int]bool, processes string) []int {
-	users := strings.Fields(processes)
+func runningNumbers(processes string) []int {
 	var running []int
-	for number := range taken {
-		if slices.Contains(users, strconv.Itoa(firstUserID+number)) {
-			running = append(running, number)
+	for _, id := range strings.Fields(processes) {
+		if user, err := strconv.Atoi(id); err == nil && user >= firstUserID && user < firstUserID+accountLimit {
+			running = append(running, user-firstUserID)
 		}
 	}
 	slices.Sort(running)
-	return running
+	return slices.Compact(running)
 }
 
 // macEntries are the access control lists of macOS.
 type macEntries struct{}
 
-func (macEntries) List(ctx context.Context, path string) ([]string, error) {
+func (m macEntries) List(ctx context.Context, path string) ([]string, error) {
+	entries, err := m.read(ctx, path)
+	var users []string
+	for _, entry := range entries {
+		users = append(users, entry.user)
+	}
+	return users, err
+}
+
+func (macEntries) read(ctx context.Context, path string) ([]aclEntry, error) {
 	if _, err := os.Lstat(path); err != nil {
 		return nil, err // ls would not say that it is only absent
 	}
@@ -209,15 +230,28 @@ func (macEntries) List(ctx context.Context, path string) ([]string, error) {
 }
 
 func (macEntries) Add(ctx context.Context, path, user, rights string) error {
-	return changeEntry(ctx, "+a", path, user, rights)
+	return changeEntry(ctx, path, "+a", "user:"+user+" allow "+rights)
 }
 
-func (macEntries) Remove(ctx context.Context, path, user, rights string) error {
-	return changeEntry(ctx, "-a", path, user, rights)
+// Remove goes by the place in the list, so that it also finds an entry with the rights of another
+// version of SAM. From the end, because the places after it change.
+func (m macEntries) Remove(ctx context.Context, path, user string) error {
+	entries, err := m.read(ctx, path)
+	if err != nil {
+		return err
+	}
+	for _, entry := range slices.Backward(entries) {
+		if entry.user == user {
+			if err := changeEntry(ctx, path, "-a#", entry.place); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
-func changeEntry(ctx context.Context, change, path, user, rights string) error {
-	if err := command(ctx, "/bin/chmod", change, "user:"+user+" allow "+rights, path); err != nil {
+func changeEntry(ctx context.Context, path string, change ...string) error {
+	if err := command(ctx, "/bin/chmod", append(change, path)...); err != nil {
 		if _, gone := os.Lstat(path); errors.Is(gone, fs.ErrNotExist) {
 			return gone
 		}
@@ -226,13 +260,15 @@ func changeEntry(ctx context.Context, change, path, user, rights string) error {
 	return nil
 }
 
-// allowedEntry is a line of `ls -e`, such as " 0: user:_samws3 allow search".
-var allowedEntry = regexp.MustCompile(`(?m)^ *\d+: user:(\S+) (?:inherited )?allow `)
+type aclEntry struct{ place, user string }
 
-func allowedUsers(listing string) []string {
-	var users []string
+// allowedEntry is a line of `ls -e`, such as " 0: user:_samws3 allow search".
+var allowedEntry = regexp.MustCompile(`(?m)^ *(\d+): user:(\S+) (?:inherited )?allow `)
+
+func allowedUsers(listing string) []aclEntry {
+	var entries []aclEntry
 	for _, match := range allowedEntry.FindAllStringSubmatch(listing, -1) {
-		users = append(users, match[1])
+		entries = append(entries, aclEntry{place: match[1], user: match[2]})
 	}
-	return users
+	return entries
 }
