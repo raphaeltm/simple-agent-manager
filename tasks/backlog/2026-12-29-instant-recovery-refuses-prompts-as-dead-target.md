@@ -62,7 +62,13 @@ started again by a request already on its way, and the chat was then stopped and
   left no such call open.
 - staging2 allows 3 containers at once, so one such chat takes a third of the room for new Instant chats.
 
-The cause is not known. The cost was not measured.
+In plain words: one such chat blocks a container slot for about 16 minutes after it is stopped, so a new
+Instant chat can be refused with "Maximum number of running container instances exceeded" although nobody
+is using that container.
 
-- [ ] Find which call and which alarm stay open after a recovered chat is stopped, and why.
+Open questions:
+
+- [ ] Cause: which call and which alarm stay open after a recovered chat is stopped, and why?
+- [ ] Cost: are those 15 minutes of open call and alarm billed Durable Object time? Answer it from the
+      billed duration metric (`.claude/rules/76`), not from the wall times above.
 - [ ] A chat that went to recovery and is then stopped frees its slot as fast as any other stopped chat.
