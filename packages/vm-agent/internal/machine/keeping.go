@@ -212,13 +212,10 @@ func (m *slotManager) giveBack(slot *Slot) error {
 // workspaces SAM ended while this machine was off. It never touches a chat that is in use, or
 // anything the owner put on this machine.
 func (m *slotManager) tidy(ctx context.Context, rules keptRules) {
-	if !m.tidying.TryLock() {
+	if rules.Days <= 0 || !m.tidying.TryLock() {
 		return
 	}
 	defer m.tidying.Unlock()
-	if rules.Days <= 0 {
-		return
-	}
 	for _, slot := range m.list() {
 		if ctx.Err() != nil || slot.Deleting || !slices.Contains(rules.Forget, slot.WorkspaceID) {
 			continue
