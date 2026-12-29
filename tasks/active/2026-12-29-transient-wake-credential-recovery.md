@@ -63,7 +63,7 @@ planned. No raw production logs or identifiers belong in this public record.
       exhaustion behavior remains; coordinated owner will follow up after #3369 and this
       PR (`tasks/backlog/2026-12-29-instant-temporary-credential-wake.md`).
 - [x] Document retry schedule and worst-case latency; update behavior docs.
-- [ ] Complete lint/typecheck/test/build and specialist/task-completion review.
+- [x] Complete lint/typecheck/test/build and local specialist/task-completion review.
 - [ ] Verify normal and controlled-failure rented-VM wakes on staging2 through installer;
       clean resources immediately; upload annotated MP4.
 - [ ] Finish PR/CI/CodeRabbit gates, merge and watch main CI. Never release production.
@@ -97,3 +97,12 @@ a final capabilities/restore pair at five minutes each), excluding control-plane
 I/O and asynchronous bootstrap/finalization. No unconditional wall-clock wake
 bound exists if D1/DO calls or alarm delivery are unavailable. Explicit cached
 credential exhaustion stops that attempt immediately and invokes safe re-sleep.
+
+Final local validation: 39/39 workspace test tasks pass (serial full run), lint22/22,
+typecheck36/36, build18/18. Full isolated VM server passes in801.168s; full ACP passes
+in167.092s. Combined startup/wake/restart race checks pass. The combined real-SQL
+wake suite passes44 cases, and189 affected SQL/sleep cases pass. All28 ownership,
+classification, deadline and atomicity mutations fail intended behavioral assertions.
+The gateway file split preserves69/69 tokenized declarations and function bodies.
+Local reviews are complete with no unresolved findings. Staging2, evidence, CI,
+CodeRabbit, prerequisite merge and final workflow reconciliation remain pending.
