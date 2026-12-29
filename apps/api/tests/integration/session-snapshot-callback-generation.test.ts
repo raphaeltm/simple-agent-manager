@@ -215,6 +215,8 @@ describe.each(Object.keys(ROUTES) as Array<keyof typeof ROUTES>)('%s', (route) =
 
     it('records nothing when the runtime is replaced while the request is read', async () => {
       let replaced: ReturnType<typeof recorded> | undefined;
+      const write = vi.fn(async () => {});
+      beforeWrite = write;
 
       const response = await send(route, async () => {
         await replaceRuntime();
@@ -224,6 +226,7 @@ describe.each(Object.keys(ROUTES) as Array<keyof typeof ROUTES>)('%s', (route) =
       expect(replaced?.snapshots).toHaveLength(1);
       expect(recorded()).toEqual(replaced);
       expect(response.status).toBe(410);
+      expect(write).not.toHaveBeenCalled();
       expect(await response.text()).not.toContain('uploadUrl');
     });
   });
