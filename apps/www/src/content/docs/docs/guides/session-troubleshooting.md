@@ -627,7 +627,7 @@ don't have to explain it again. See
   <source media="(max-width: 40em)" srcset="/images/docs/chat-expired-mobile.png 2x" />
   <img
     src="/images/docs/chat-expired.png"
-    alt="A chat titled &quot;Add a CSV export to the orders page&quot; whose header reads &quot;Expired&quot;. The transcript is still there: the user asked for a CSV export button, and the agent replied that it added the button and an export route but had not pushed yet. Where the message box would be, a caption reads &quot;The saved workspace has expired. Your transcript is still available. Fork into a new chat with retained history. The archived chat stays unchanged. Prior workspace files are not restored.&quot;, above a message box reading &quot;Write a prompt to fork this archived chat...&quot; with a Fork button."
+    alt="A chat titled &quot;Add a CSV export to the orders page&quot; whose header reads &quot;Expired&quot;, with a Download saved work row above it. The transcript is still there: the user asked for a CSV export button, and the agent replied that it added the button and an export route but had not pushed yet. Where the message box would be, a caption reads &quot;The saved workspace has expired. Your transcript is still available. Fork into a new chat with retained history. The archived chat stays unchanged. Prior workspace files are not restored.&quot;, above a message box reading &quot;Write a prompt to fork this archived chat...&quot; with a Fork button."
   />
 </picture>
 
@@ -717,8 +717,8 @@ If a reason isn't in this list, or a fixable one keeps coming back after you fix
 ## When a task fails
 
 If an agent cannot start in a newly created Instant workspace, SAM schedules snapshot and
-sleep before releasing its container. Terminal edits can exist even though the agent never
-started, so SAM tries to preserve the filesystem too. With a verified saved workspace,
+sleep before releasing its container. Files can have changed even though the agent never
+started, for example files you uploaded, so SAM tries to preserve the filesystem too. With a verified saved workspace,
 fix the profile's credential and reply to the sleeping chat to restore its files with a fresh
 agent. If the startup checkpoint cannot safely complete within its retry budget, SAM retains
 the workspace and alerts the operator; it does not use the transcript-only fallback described

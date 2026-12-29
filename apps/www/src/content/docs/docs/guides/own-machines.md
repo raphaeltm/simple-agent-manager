@@ -47,8 +47,12 @@ before you add one that holds something private.
 1. Open **Infrastructure** in the main menu and choose **Add a machine**.
 2. Give it a name, and choose which chats may use it: all your chats, or only your chats in one
    project. You can choose a project when you are its owner or an admin.
+   ![The Add a machine of your own form: Name filled in with Mac mini, Use it for set to All your chats, a note that chats in a project with its own compute pool use that pool instead, and the buttons Cancel and Get the command.](/images/docs/own-machine-add.png)
+
 3. Choose **Get the command**, copy it, and run it in a terminal on the machine. If your terminal uses the
    fish shell, start `bash` first.
+
+   ![The next step, titled Add Mac mini: "Run this in a terminal on the machine. If you are on another device, send it there.", the command with a copy button, a note that it works once and until when, and "Waiting for your machine…".](/images/docs/own-machine-command.png)
 
 The command has to run on the machine itself. If you opened SAM on another device, such as your phone,
 send the command to the machine.
@@ -75,6 +79,9 @@ add a cloud account to the same pool and choose at least one of its machines the
 
 For a single build, open **Chat options** above the new chat box and set **Required OS** to
 **macOS**. Writing “use a Mac” in the message alone does not affect where SAM starts the chat.
+
+![The Chat options panel with Required OS set to macOS and "Requires an available Mac in your compute pool." under it. vCPU, memory and disk are on Auto.](/images/docs/chat-options-required-os.png)
+
 For every build that uses a particular skill, set **Required OS** on that skill instead. You can
 also [set it on a profile, trigger or project](/docs/guides/compute-pools/#where-you-can-set-them).
 
@@ -114,15 +121,9 @@ container. Agents can:
 Because of the shared ports, a chat on a Mac can also reach the servers of other chats, and whatever you run at
 `localhost` yourself. Give a database there a password. On Linux each chat has ports of its own.
 
-Each workspace on a Mac has 8 ports between 40000 and 47999 for its chats' SAM tools, and SAM keeps ports 48000
-to 48007. Only SAM can use those ports while the workspace exists; the other ports in that range stay yours. A
-workspace is given ports that one of your programs already listens on only when no others are free. SAM checks its packet filter with user ids 6202
-and 6203 and gives its listeners group id 6204, so do not give an account on the Mac either of those
-user ids, or a group that group id.
-
 Chats get the full speed of the Mac's processor and disk, so while a chat builds an app, your own programs can
 become slower. With older versions of SAM, a chat's build fell far behind when anything else was busy on the Mac,
-such as a simulator. If you added your Mac with a version before `v2026.12.29`, restart the Mac once after SAM's
+such as a simulator. If you added your Mac with a version before `v2026.12.28`, restart the Mac once after SAM's
 next update has reached it.
 
 A simulator that starts for the first time keeps the processor busy for a minute or more, and a build at that
@@ -138,6 +139,15 @@ A chat has no desktop, so an app for the Mac itself can be built and its code te
 Signing an app for a real iPhone or for the App Store has not been tried yet.
 Files that a chat makes on a Mac can only be read by that chat. If an agent packs a Mac app for other
 people, ask it to run `umask 022` before it builds, so that they can read the app's files.
+
+### Ports and ids that SAM keeps for itself on a Mac
+
+You only need this if a program of yours cannot get a port, or if you manage the Mac's accounts yourself.
+
+- **Ports 48000 to 48007**, and 8 ports between 40000 and 47999 for each workspace, for its chats' SAM tools.
+  The other ports in that range stay yours. SAM avoids ports that your programs already listen on as long as
+  others are free.
+- **User ids 6202 and 6203, and group id 6204.** Do not give them to an account or a group on the Mac.
 
 ### Faster Xcode builds
 
@@ -266,6 +276,8 @@ depend on: Docker on Linux, macOS and Xcode on a Mac. **Old** means that its mak
 in that version. Docker that came with your system is never marked, because the system repairs it. It is only
 a warning, and chats still run there.
 
+![The Your tools section of a Mac. macOS 26.7.4 has an update to 26.7.5 that needs a restart, and FileVault is off. Xcode 27.2 is installed and Apple publishes 27.3. Under each is a How to update line to expand.](/images/docs/own-machine-tools-mac.png)
+
 SAM can update **Docker on Ubuntu, Debian** and other systems that use `apt`, if you installed it from
 Docker's own packages or from the system's. Choose **Update Docker** on the machine's page. Everything else
 you update on the machine itself, and the page says how.
@@ -276,7 +288,7 @@ The Mac reports the macOS versions Apple offers to it, including minor updates a
 and whether Apple says each needs a restart. An unknown check stays unknown. The Xcode target is the
 stable release in Apple's US App Store, with its minimum macOS requirement; availability for your
 Mac and account may differ. Command Line Tools are not full Xcode. Full Xcode includes Apple's iOS SDK
-and is needed for iOS apps; Docker is not required on a Mac.
+and is needed for iOS apps.
 
 Expand **How to update macOS** or **How to update Xcode** beside the tool for the steps and Apple links.
 SAM has no download or install button for either. It never asks for, stores or uses your Mac or Apple
@@ -299,8 +311,7 @@ every six hours, apart from SAM's connection refresh. Removing the Mac from SAM 
 when its service learns that registration was revoked. A temporary connection failure does not stop
 already accepted checks. After a service restart, checks wait for SAM to accept the registration again.
 They do not change automatic update preferences, FileVault or any installed software. Your existing
-automatic updates remain Apple's responsibility and can still prompt you. The implementation is
-\`host_tools_mac.go: watchMacTools/macReport\`; the page uses \`MacToolGuidance.tsx\`.
+automatic updates remain Apple's responsibility and can still prompt you.
 
 ### Docker updates from SAM
 
