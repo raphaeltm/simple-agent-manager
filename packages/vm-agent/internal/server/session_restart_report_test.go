@@ -23,14 +23,15 @@ func TestRestartReportsHaveTheAgreedShape(t *testing.T) {
 	}
 	promptStartedAt := int64(1798000050000)
 	for name, body := range map[string]restartReportBody{
-		"tryFailed": {Activity: "recovering", NodeID: "node-1", AgentType: "claude-code", AgentRestart: agentRestartReport{
+		"tryFailed": {Activity: "recovering", NodeID: "node-1", AgentType: "claude-code", AgentRestart: &agentRestartReport{
 			StartedAt: 1798000000000, Attempt: 2, ElapsedMs: 41000, Error: "the workspace container is not running",
 		}},
-		"back": {Activity: "idle", NodeID: "node-1", AgentType: "claude-code", AgentRestart: agentRestartReport{
+		"back": {Activity: "idle", NodeID: "node-1", AgentType: "claude-code", AgentRestart: &agentRestartReport{
 			StartedAt: 1798000000000, Attempt: 3, ElapsedMs: 62000, Restored: true,
 			CutOffTurn: 1797999990000, CutOffTurns: []int64{1797999000000, 1797999990000},
 		}},
-		"backDuringTurn": {Activity: "prompting", PromptStartedAt: &promptStartedAt, NodeID: "node-1", AgentType: "claude-code", AgentRestart: agentRestartReport{
+		"returnEnded": {Activity: "idle", NodeID: "node-1", AgentType: "claude-code"},
+		"backDuringTurn": {Activity: "prompting", PromptStartedAt: &promptStartedAt, NodeID: "node-1", AgentType: "claude-code", AgentRestart: &agentRestartReport{
 			StartedAt: 1798000000000, Attempt: 1, ElapsedMs: 4000, Restored: true,
 			CutOffTurn: 1797999990000, CutOffTurns: []int64{1797999990000},
 		}},

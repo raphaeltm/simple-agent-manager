@@ -137,7 +137,7 @@ async function seedChat(taskStatus: string | null) {
 }
 
 describe('reports after a restart of the VM agent', () => {
-  it.each(['tryFailed', 'back', 'backDuringTurn'] as const)(
+  it.each(['tryFailed', 'back', 'backDuringTurn', 'returnEnded'] as const)(
     'reads all of what the agent sends: %s',
     (name) => {
       expect(v.parse(AcpSessionActivityReportSchema, contract[name])).toEqual(contract[name]);
@@ -174,6 +174,20 @@ describe('reports after a restart of the VM agent', () => {
     expect(await chat.events()).toEqual([]);
     expect(await chat.messages()).toEqual([]);
     expect(await chat.session()).toMatchObject({ status: 'active' });
+  });
+
+  // The owner stops a chat or puts it to sleep while it is on its way back: the agent then sends a
+  // plain "idle" (`noteReturnEnded`). "Agent restarting" ends, and the chat is not told that its
+  // agent could not be started.
+  it('ends the restart of a chat that is no longer coming back, announcing nothing', async () => {
+    const chat = await seedChat('in_progress');
+    await chat.report('recovering', { attempt: 0, elapsedMs: 0 });
+    expect((await chat.state()).agentRestartStartedAt).not.toBeNull();
+    const eventsBefore = await chat.events();
+    await chat.plain('idle');
+    expect(await chat.state()).toMatchObject({ activity: 'idle', agentRestartStartedAt: null });
+    expect(await chat.events()).toEqual(eventsBefore);
+    expect(await chat.messages()).toEqual([]);
   });
 
   it('continues a cut-off turn once, however often the report is repeated', async () => {

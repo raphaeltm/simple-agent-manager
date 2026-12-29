@@ -46,13 +46,14 @@ type agentRestartReport struct {
 }
 
 // restartReportBody is pinned for both sides by
-// packages/shared/tests/fixtures/agent-restart-report-contract.json.
+// packages/shared/tests/fixtures/agent-restart-report-contract.json. Without AgentRestart it is the
+// plain activity report every agent sends.
 type restartReportBody struct {
-	Activity        string             `json:"activity"`
-	PromptStartedAt *int64             `json:"promptStartedAt,omitempty"`
-	NodeID          string             `json:"nodeId"`
-	AgentType       string             `json:"agentType"`
-	AgentRestart    agentRestartReport `json:"agentRestart"`
+	Activity        string              `json:"activity"`
+	PromptStartedAt *int64              `json:"promptStartedAt,omitempty"`
+	NodeID          string              `json:"nodeId"`
+	AgentType       string              `json:"agentType"`
+	AgentRestart    *agentRestartReport `json:"agentRestart,omitempty"`
 }
 
 // restartActivity is the activity a restart report travels with, and when the turn in progress
@@ -63,6 +64,12 @@ type restartActivity struct {
 }
 
 func (s *Server) sendRestartReport(m rememberedSession, activity restartActivity, report agentRestartReport) (int, error) {
+	return s.sendChatActivity(m, activity, &report)
+}
+
+// sendChatActivity reports what a chat's agent is doing, with how the chat is coming back if report
+// is set.
+func (s *Server) sendChatActivity(m rememberedSession, activity restartActivity, report *agentRestartReport) (int, error) {
 	if m.ProjectID == "" || s.acpConfig.ControlPlaneURL == "" {
 		return http.StatusNoContent, nil // nobody to tell
 	}
@@ -99,6 +106,19 @@ func (s *Server) noteRestart(m rememberedSession, report agentRestartReport) {
 	}
 	if status, err := s.sendRestartReport(m, restartActivity{activity: "recovering"}, report); err != nil || status >= 300 {
 		slog.Warn("SAM not told about a chat after a restart", "sessionId", m.SessionID, "attempt", report.Attempt, "status", status, "error", err)
+	}
+}
+
+// noteReturnEnded tells SAM that a chat announced as coming back will not: its owner stopped it or put
+// it to sleep meanwhile. No agent host exists yet, so nothing else ends the "recovering" SAM was
+// told. It is a plain "idle", without a restart report: one with Restored false would tell the chat
+// that its agent could not be started.
+func (s *Server) noteReturnEnded(m rememberedSession) {
+	if !s.fullRestartRecovery() {
+		return
+	}
+	if status, err := s.sendChatActivity(m, restartActivity{activity: "idle"}, nil); err != nil || status >= 300 {
+		slog.Warn("SAM not told that a chat is no longer coming back", "sessionId", m.SessionID, "status", status, "error", err)
 	}
 }
 

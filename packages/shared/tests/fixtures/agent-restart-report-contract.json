@@ -38,5 +38,10 @@
       "cutOffTurn": 1797999990000,
       "cutOffTurns": [1797999990000]
     }
+  },
+  "returnEnded": {
+    "activity": "idle",
+    "nodeId": "node-1",
+    "agentType": "claude-code"
   }
 }

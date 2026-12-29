@@ -264,8 +264,10 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession, cutO
 		}
 		return r
 	}
+	announced := false // SAM was told that the chat is coming back
 	if session, ok := s.agentSessions.Get(remembered.WorkspaceID, remembered.SessionID); ok && session.Status == agentsessions.StatusRunning {
 		s.noteRestart(remembered, report(0, nil))
+		announced = true
 	}
 	err := s.waitForSystemProvisioning(context.Background())
 	if err != nil {
@@ -285,10 +287,16 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession, cutO
 		if errors.Is(err, errChatNotWanted) {
 			slog.Info("Chat not resumed after a restart", "sessionId", remembered.SessionID, "reason", err)
 			s.endRetryingFailedStart(remembered)
+			if announced {
+				s.noteReturnEnded(remembered)
+			}
 			return
 		}
 		if remembered, gone = s.recallAgain(name, remembered); gone {
 			s.endRetryingFailedStart(remembered)
+			if announced {
+				s.noteReturnEnded(remembered)
+			}
 			return // the chat ended meanwhile
 		}
 		s.recordResume(remembered, attempt, time.Since(started), err)
@@ -305,6 +313,7 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession, cutO
 			break
 		}
 		s.noteRestart(remembered, report(attempt, err))
+		announced = true
 		select {
 		case <-s.done:
 			return

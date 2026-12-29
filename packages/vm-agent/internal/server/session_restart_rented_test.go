@@ -582,6 +582,7 @@ func TestAChatStoppedDuringItsReturnStaysStopped(t *testing.T) {
 			before := vm.startAgent("success")
 			vm.startChat(before, "session")
 			waitUntil(t, func() bool { return vm.listed(before, "session") == "ready" }, "the chat")
+			vm.told()
 
 			after := vm.startAgent("success")
 			ready := after.BeginSystemProvisioning()
@@ -601,6 +602,18 @@ func TestAChatStoppedDuringItsReturnStaysStopped(t *testing.T) {
 			}
 			if c.want == agentsessions.StatusSuspended && vm.record(after, "session").Status != c.want {
 				t.Errorf("on record as %q", vm.record(after, "session").Status)
+			}
+			// SAM was told the chat is coming back; it hears that it is not, and not that its agent
+			// could not be started.
+			waitForResumes(t, after)
+			told := strings.Fields(vm.told())
+			if len(told) < 2 || told[0] != "recovering" || told[len(told)-1] != "idle" {
+				t.Errorf("SAM was told: %v", told)
+			}
+			vm.mu.Lock()
+			defer vm.mu.Unlock()
+			if len(vm.settled) != 0 {
+				t.Errorf("SAM settled the return: %+v", vm.settled)
 			}
 		})
 	}
