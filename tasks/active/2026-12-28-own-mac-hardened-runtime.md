@@ -30,11 +30,17 @@ that way on every Mac, and refuse to run a chat's agent signed otherwise. Follow
 - [x] `hardenBinary`: `codesign --force --sign - --options runtime`, `codesign --verify --strict`,
       then the file check. Mac only.
 - [x] `installSelf` signs the copy before putting it in place.
-- [x] `update` signs `vm-agent.next` before the lock check and `replaceBinary`; a failure counts as
-      a failed trial.
+- [x] `update` signs `vm-agent.next` before its version check, so the file tried is the file
+      installed; a failure counts as a failed trial unless the update was cancelled.
 - [x] Service start signs the installed binary when it is not signed so (`hardenInstalled`, a
       signed copy renamed over it); a failure is logged and chats then refuse.
-- [x] `accountLauncher.Start` refuses a binary that fails `checkHardenedFile`, with the reason.
+- [x] `accountLauncher.Start` checks the program at every chat start, signs the installed program
+      again when the check fails (`ensureHardened`), and checks once more just before handing it
+      over; a program that still fails is refused with the reason.
+- [x] The agent's own refusal at start is the chat's start error (`agentRefusal` in the slot start).
+- [x] The agent sets its core file limit to zero and confirms it (`HardenProcess`).
+- [x] Review fixes: the signed file is flushed to disk, a short signature read is an error, one
+      signing at a time.
 - [x] `childenv.HardenProcess` on darwin reads the process's own status; on a Mac the agent does
       not start without it (`HardeningRequired`).
 - [x] Unit tests: accepted, refused (as built, ad hoc only, unsigned, entitlements, not Mach-O,
@@ -50,12 +56,25 @@ that way on every Mac, and refuse to run a chat's agent signed otherwise. Follow
       the agent.
 - [x] Live: sleep and wake (new agent process, SAM tools answered), service restart (SAM tools
       answered after it)
-- [ ] Live: the signed service installs a newer release and signs it (next staging deploy)
+- [x] Live: the signed service installs a newer release and signs it (staging, release `3fe04ab5` to
+      `f5492dfb`: the installed program is `adhoc,runtime` with no entitlements, the new service runs
+      with the hardened runtime)
+- [x] Live (release `f5492dfb`, Developer mode on only for each check and off again, confirmed): the
+      chat's agent logs that it runs hardened and writes no core file; the chat's own account sent its
+      agent SIGABRT and then SIGSEGV: no core file, no crash report anywhere, a new agent started and
+      the chat answered through SAM tools; `heap` and `leaks` as the account report the agent is not
+      debuggable and show only its read-only memory, `vmmap` shows only its memory layout.
+- [x] Live: a program that cannot be signed again (signature without the runtime, file made
+      immutable) refuses the chat, with the reason on the task; once it can, the next chat start signs
+      it and the chat answers.
+- [x] Live inventory of what runs under the chat accounts and as SAM's service, with code signing flags.
 - [x] Docs: own-machine page and security architecture.
 
 ## Acceptance criteria
 
 - Every per-chat agent on a Mac runs signed with the hardened runtime and no entitlements, after a
-  fresh install, an update from an older service, and an undone update.
+  fresh install, an update from an older service, and an undone update to a release that has this
+  change. (Moving back to a release from before it leaves the agent unprotected.)
+- The agent runs with a core file limit of zero.
 - A binary signed otherwise does not start as a chat's agent, and the reason is recorded.
 - No change on Linux.
