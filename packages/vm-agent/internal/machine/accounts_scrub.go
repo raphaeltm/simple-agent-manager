@@ -36,6 +36,19 @@ var (
 // janitor clears and checks what a user can leave outside its folder; tests replace it.
 var janitor accountJanitor = macJanitor{}
 
+// hostOutput runs the Mac's tools for the check (ipcs, mount, pgrep), and findShared its find; tests
+// replace them.
+var (
+	hostOutput = output
+	findShared = func(ctx context.Context, args []string) (string, string, error) {
+		var complaints strings.Builder
+		find := exec.CommandContext(ctx, "/usr/bin/find", args...)
+		find.Stderr = &complaints
+		left, err := find.Output()
+		return string(left), complaints.String(), err
+	}
+)
+
 type accountJanitor interface {
 	clear(ctx context.Context, a accountLauncher, number int) error
 	leftovers(ctx context.Context, a accountLauncher, number int) error
@@ -247,7 +260,7 @@ func (macJanitor) clear(ctx context.Context, a accountLauncher, number int) erro
 			failed = errors.Join(failed, err)
 		}
 	}
-	if listing, err := output(ctx, "/usr/bin/ipcs", "-a"); err != nil {
+	if listing, err := hostOutput(ctx, "/usr/bin/ipcs", "-a"); err != nil {
 		failed = errors.Join(failed, err)
 	} else {
 		made, given := ipcObjects(listing, number)
@@ -255,7 +268,7 @@ func (macJanitor) clear(ctx context.Context, a accountLauncher, number int) erro
 			failed = errors.Join(failed, command(ctx, "/usr/bin/ipcrm", "-"+object.kind, object.id))
 		}
 	}
-	if listing, err := output(ctx, "/sbin/mount"); err != nil {
+	if listing, err := hostOutput(ctx, "/sbin/mount"); err != nil {
 		failed = errors.Join(failed, err)
 	} else {
 		for _, point := range mountsBy(listing, name) {
@@ -281,7 +294,7 @@ func isLeftover(err error) bool {
 // with any of it goes to no new chat.
 func (macJanitor) leftovers(ctx context.Context, a accountLauncher, number int) error {
 	name, id := accountName(number), firstUserID+number
-	running, err := output(ctx, "/usr/bin/pgrep", "-U", strconv.Itoa(id))
+	running, err := hostOutput(ctx, "/usr/bin/pgrep", "-U", strconv.Itoa(id))
 	var ended *exec.ExitError
 	switch {
 	case err == nil:
@@ -296,14 +309,14 @@ func (macJanitor) leftovers(ctx context.Context, a accountLauncher, number int) 
 	if found = append(found, launchdLeft(name, id)...); len(found) > 0 {
 		return leftover{fmt.Sprintf("jobs of %s are still there, such as %s", name, found[0])}
 	}
-	listing, err := output(ctx, "/usr/bin/ipcs", "-a")
+	listing, err := hostOutput(ctx, "/usr/bin/ipcs", "-a")
 	if err != nil {
 		return err
 	}
 	if made, _ := ipcObjects(listing, number); len(made) > 0 {
 		return leftover{fmt.Sprintf("%s still has shared memory, a message queue or semaphores (%s %s)", name, made[0].kind, made[0].id)}
 	}
-	if listing, err = output(ctx, "/sbin/mount"); err != nil {
+	if listing, err = hostOutput(ctx, "/sbin/mount"); err != nil {
 		return err
 	}
 	if points := mountsBy(listing, name); len(points) > 0 {
@@ -324,11 +337,7 @@ func (macJanitor) leftovers(ctx context.Context, a accountLauncher, number int) 
 // sharedLeft says whether the user still has a file in the places open to every user. The user's own
 // folder in /var/folders is the one macOS keeps.
 func sharedLeft(ctx context.Context, id string) error {
-	var complaints strings.Builder
-	find := exec.CommandContext(ctx, "/usr/bin/find", sharedLeftArgs(id)...)
-	find.Stderr = &complaints
-	left, err := find.Output()
-	return foundShared(string(left), complaints.String(), err)
+	return foundShared(findShared(ctx, sharedLeftArgs(id)))
 }
 
 func sharedLeftArgs(id string) []string {

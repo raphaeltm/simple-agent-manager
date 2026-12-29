@@ -575,3 +575,61 @@ func TestTheCheckLooksRightInsideTheSharedFolders(t *testing.T) {
 		t.Errorf("find runs with %q", args)
 	}
 }
+
+// onTheCheck gives the real check fake answers from the Mac's tools.
+type onTheCheck struct {
+	processes, ipcs, mounts, files string
+	pgrepErr                       error
+}
+
+func (c *onTheCheck) use(t *testing.T) {
+	t.Helper()
+	was, wasFind := hostOutput, findShared
+	t.Cleanup(func() { hostOutput, findShared = was, wasFind })
+	hostOutput = func(_ context.Context, name string, _ ...string) (string, error) {
+		switch name {
+		case "/usr/bin/pgrep":
+			return c.processes, c.pgrepErr
+		case "/usr/bin/ipcs":
+			return c.ipcs, nil
+		case "/sbin/mount":
+			return c.mounts, nil
+		}
+		return "", fmt.Errorf("unexpected %s", name)
+	}
+	findShared = func(context.Context, []string) (string, string, error) { return c.files, "", nil }
+}
+
+func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
+	none := exec.Command("/bin/sh", "-c", "exit 1").Run() // pgrep: no process
+	broken := exec.Command("/bin/sh", "-c", "exit 3").Run()
+	ipcsHeader := "IPC status from <running system>\nT     ID     KEY        MODE       OWNER    GROUP  CREATOR   CGROUP\nSemaphores:\n"
+	for _, c := range []struct {
+		name  string
+		check onTheCheck
+		entry bool
+		found bool
+		blind bool
+	}{
+		{name: "clear", check: onTheCheck{pgrepErr: none}},
+		{name: "a process", check: onTheCheck{processes: "4242", pgrepErr: nil}, found: true},
+		{name: "pgrep broke", check: onTheCheck{pgrepErr: broken}, blind: true},
+		{name: "a semaphore it made", check: onTheCheck{pgrepErr: none, ipcs: ipcsHeader + "s  65539 0x1 --ra-------  owner staff _samws2 staff 1 no-entry 10:01:05\n"}, found: true},
+		{name: "a semaphore another chat gave it", check: onTheCheck{pgrepErr: none, ipcs: ipcsHeader + "s  65539 0x1 --ra-------  _samws2 staff _samws5 staff 1 no-entry 10:01:05\n"}},
+		{name: "a disk image it mounted", check: onTheCheck{pgrepErr: none, mounts: "/dev/disk5s1 on /private/tmp/m (hfs, local, nodev, nosuid, noowners, nobrowse, mounted by _samws2)\n"}, found: true},
+		{name: "an entry on SAM's folder", check: onTheCheck{pgrepErr: none}, entry: true, found: true},
+		{name: "a file in a shared folder", check: onTheCheck{pgrepErr: none, files: "/private/tmp/x\n"}, found: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l, r := onAMac(t)
+			c.check.use(t)
+			if c.entry {
+				r.lists.lists[l.layout.Chats()] = append(r.lists.lists[l.layout.Chats()], accountName(2))
+			}
+			err := macJanitor{}.leftovers(t.Context(), l, 2)
+			if isLeftover(err) != c.found || (err != nil && !c.found) != c.blind {
+				t.Errorf("the check says %v (leftover %v)", err, isLeftover(err))
+			}
+		})
+	}
+}
