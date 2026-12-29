@@ -996,6 +996,23 @@ describe('catalog blockers preserve the accepted VM wake', () => {
   });
 });
 
+/** Fail only the handoff transport; other queries use the real migrated engine. */
+async function failHandoffWrites(f: DeliveryFixture, database: D1Database, delayMs: number) {
+  await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
+    (instance as unknown as { env: Env }).env.DATABASE = new Proxy(database, {
+      get(target, property) {
+        if (property === 'batch')
+          return async () => {
+            await new Promise((resolve) => setTimeout(resolve, delayMs));
+            throw new Error('D1_ERROR: database is overloaded');
+          };
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+  });
+}
+
 describe('VM wake handoff with its own queued event delivery', () => {
   it.each(['event', 'human'] as const)(
     're-sleeps an exhausted credential wake and retains its original %s',
@@ -1050,19 +1067,7 @@ describe('VM wake handoff with its own queued event delivery', () => {
         const { alarm, vm } = await wakeToHeldRestore(f, attempt > 1, {
           workspaceId: `budget-${attempt}-${f.b.taskId}`,
         });
-        await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
-          (instance as unknown as { env: Env }).env.DATABASE = new Proxy(realDatabase, {
-            get(target, property) {
-              if (property === 'batch')
-                return async () => {
-                  await new Promise((resolve) => setTimeout(resolve, 1_100));
-                  throw new Error('D1_ERROR: database is overloaded');
-                };
-              const value = Reflect.get(target, property, target) as unknown;
-              return typeof value === 'function' ? value.bind(target) : value;
-            },
-          });
-        });
+        await failHandoffWrites(f, realDatabase, 1_100);
         try {
           vm.releaseRestore();
           await alarm;
@@ -1112,23 +1117,7 @@ describe('VM wake handoff with its own queued event delivery', () => {
         });
       });
       const { alarm, vm } = await wakeToHeldRestore(f);
-      await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
-        const runtimeEnv = (instance as unknown as { env: Env }).env;
-        const database = runtimeEnv.DATABASE;
-        runtimeEnv.DATABASE = new Proxy(database, {
-          get(target, property) {
-            if (property === 'batch')
-              return async () => {
-                // Only the external D1 transport is replaced. Reads/writes before and after
-                // this unavailable handoff write execute on Miniflare's real migrated D1.
-                await new Promise((resolve) => setTimeout(resolve, 4_000));
-                throw new Error('D1_ERROR: database is overloaded');
-              };
-            const value = Reflect.get(target, property, target) as unknown;
-            return typeof value === 'function' ? value.bind(target) : value;
-          },
-        });
-      });
+      await failHandoffWrites(f, realDatabase, 4_000);
       try {
         vm.releaseRestore();
         await alarm;
