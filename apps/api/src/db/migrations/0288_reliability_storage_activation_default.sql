@@ -11,8 +11,9 @@
 --   delete or replace. Running this again is a no-op.
 -- * A future cutover on a window boundary. Every Worker version since migration 0197 reads this
 --   record on every call (readStorageActivation, apps/api/src/services/reliability-storage.ts) and
---   pins its rate window before reading, so the window in progress at publication stays with KV
---   and every later window belongs to the Durable Object. Old and new versions running side by
+--   pins its rate window before reading, so every window starting before the cutover (the one in
+--   progress at publication and the next one) stays with KV and every window from the cutover on
+--   belongs to the Durable Object. Old and new versions running side by
 --   side during the deploy that applies this migration agree on the owner of each window.
 --   The cutover is the second window boundary after now: 61 to 120 seconds ahead.
 -- * windowSeconds is 60, the code default (DEFAULT_MCP_RATE_LIMIT_WINDOW_SECONDS in

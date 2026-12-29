@@ -186,7 +186,7 @@ Before a deploy applies D1 migrations, SAM records per-table counts and a time-t
 | `MCP_RATE_COUNTER`              | Per agent     | Atomic SAM tools request counting (from the activation cutover; see below)                                 |
 | `WORKSPACE_BOOT_LOG`            | Per workspace | Workspace boot progress log (from the activation cutover)                                                  |
 
-The two counters switch from KV at the cutover in the reliability storage activation record, which D1 migration `0288_reliability_storage_activation_default.sql` publishes on every installation (`readStorageActivation`, `apps/api/src/services/reliability-storage.ts`; runbook `docs/architecture/reliability-c-storage-rollout.md` in the repository).
+The SAM tools counter and the boot log switch from KV at the cutover in the reliability storage activation record, which D1 migration `0288_reliability_storage_activation_default.sql` publishes on every installation (`readStorageActivation`, `apps/api/src/services/reliability-storage.ts`; runbook `docs/architecture/reliability-c-storage-rollout.md` in the repository).
 
 The retired anonymous-trial classes (`TrialCounter`, `TrialEventBus`, `TrialOrchestrator`) are still exported as unbound tombstones (`apps/api/src/durable-objects/retired-trial.ts`), because Cloudflare refuses a deploy that drops a class an existing namespace depends on unless a storage-deleting `deleted_classes` migration is added.
 

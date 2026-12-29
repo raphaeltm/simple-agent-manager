@@ -30,13 +30,14 @@ stays in KV mode, and is not done here.
 - Why the protocol is timed, window-aligned and insert-once (runbook
   `docs/architecture/reliability-c-storage-rollout.md`): every corrected bridge version reads the
   one record per call, so old and new Worker versions agree on the owner of each window; a future
-  aligned cutover keeps the window in progress at publication wholly in KV; absence is never
+  aligned cutover keeps every window starting before it (the one in progress at publication and
+  the next) wholly in KV; absence is never
   cached so a version cannot keep using KV after publication; immutability means no version sees
   a moved cutover. The production quiet window guarded against pre-0197 ("prebridge") Workers that
   write KV without reading the record.
 - Deploy paths all apply D1 migrations before the new Worker goes live: installer engine
-  `migrations` phase (`scripts/deploy/installer-engine.ts`, also the legacy CI profile used by
-  `deploy-reusable.yml`), and self-host `celld d1 migrations apply`
+  `migrations` phase (`scripts/deploy/installer-engine.ts`), the `deploy-reusable.yml` migration
+  step (after config sync, before the Worker deploy), and self-host `celld d1 migrations apply`
   (`scripts/selfhost/deploy-steps.ts`, same `src/db/migrations` dir).
 - `MCP_RATE_LIMIT_WINDOW_SECONDS` is not in any deploy var list and Wrangler replaces vars on
   deploy (`sync-wrangler-config.ts`, no `keep_vars`), so every hosted installation runs the 60 s
@@ -91,7 +92,8 @@ operation. After this change the record is always present, so a per-isolate cach
       overview DO table; runbook (ordering exception, failed deploy, binding audit); workflow
       inputs verify-only after 0288
 - [x] Follow-up Ideas filed: KV bridge removal `01MB10RMKJDGXQ7GPKT4BWYPRR`, per-isolate cache of a
-      present record `01MB10RR45BTB6JCKK6V9BDR32`
+      present record `01MB10RR45BTB6JCKK6V9BDR32`, first self-host (celld) run of both Durable
+      Objects, unverified here, `01MB11E3X55RY21SE1FNF8Y7W9`
 - [ ] Full Worker suite green with the record now present in every test file
 - [ ] Staging2 live proof: burst fails before deploy (KV), record read back after deploy (rule 70),
       burst passes after cutover
@@ -104,7 +106,9 @@ operation. After this change the record is always present, so a per-isolate cach
 - [ ] An activated installation's record is byte-identical (test; live: staging record unchanged is
       not exercised since staging is not deployed by this task; production read-only)
 - [x] KV path removal proposed as a follow-up (Idea `01MB10RMKJDGXQ7GPKT4BWYPRR`)
-- [x] A window other than 60 is refused at deploy before migrations, on every deploy path
+- [x] A window other than 60 is refused at deploy before migrations, in every value a deploy writes
+      (generated Worker vars, celld config, `secrets.env`, sealed bundle). Not covered: a Worker
+      secret set by hand (none exists on staging, staging2 or production, read 13:45Z)
 
 ## Follow-up (proposed, not done)
 
