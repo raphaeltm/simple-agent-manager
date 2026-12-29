@@ -13,6 +13,7 @@ import { createWorkspaceOnNode } from '../../services/node-agent';
 import { nodeStatusTerminatesCallbacks } from '../../services/node-callback-auth';
 import {
   sameWorkspaceCallbackIdentity,
+  sameWorkspaceCallbackIdentityWhileStarting,
   WORKSPACE_CALLBACK_ACTIVE_STATUSES,
   type WorkspaceCallbackIdentitySnapshot,
 } from '../../services/workspace-callback-identity';
@@ -202,7 +203,12 @@ export async function assertWorkspaceCallbackIdentityCurrent(
     callback,
     allowedStatuses
   );
-  if (!sameWorkspaceCallbackIdentity(active, expected)) {
+  // The clone at start asks for Git credentials while the node reports ready.
+  const sameRuntime =
+    callback === 'git_token'
+      ? sameWorkspaceCallbackIdentityWhileStarting
+      : sameWorkspaceCallbackIdentity;
+  if (!sameRuntime(active, expected)) {
     log.info('workspace_callback.incarnation_changed', {
       workspaceId: expected.workspaceId,
       expectedUserId: expected.userId,

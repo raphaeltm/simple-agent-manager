@@ -88,7 +88,7 @@ against the merged commit `d769b9665`.
   the first start-up step.
 - `tasks/backlog/2026-12-27-own-machine-mac-agent-start-up-protection.md`: give the agent on a
   person's own Mac the start-up protection it has on Linux (the docs were corrected in PR #3316).
-- `tasks/backlog/2026-12-27-instant-git-token-node-status-race.md`: staging finding during this PR.
+- `tasks/archive/2026-12-27-instant-git-token-node-status-race.md`: staging finding during this PR.
 - `tasks/backlog/2026-12-27-snapshot-tests-depend-on-codex-home.md`: test environment finding.
 - Further notes in idea `01MATRZ4F0CXJC1EDZR7DK17CX`.
 
