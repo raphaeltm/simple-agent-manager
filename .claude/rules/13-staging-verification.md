@@ -12,3 +12,4 @@ Full procedure in `.agent-instructions/reference/rules/13-staging-verification-f
 - For VM/cloud-init/DNS/TLS infrastructure, provision a real VM, verify heartbeat and access, then clean it up.
 - Before repeated, concurrent, or long-running staging tests that may materially increase the Cloudflare or VM bill, estimate the incremental cost or a conservative upper bound and check with Raphaël before starting. Keep routine verification bounded and promptly clean up test resources.
 - If staging fails, inspect Cloudflare state/logs before changing code and do not merge with a known staging failure.
+- For a millisecond collision agents cannot arrange live, see [rule 30](./30-never-ship-broken-features.md#a-millisecond-collision-that-cannot-be-arranged-live). Keep the live run and video.
