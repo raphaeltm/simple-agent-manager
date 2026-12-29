@@ -228,7 +228,10 @@ all of them, also with what a backup leaves out, such as installed packages and 
 containers the agent started, the data inside them, and files outside the repository and the home
 folder, such as in `/tmp`.
 
-A Mac keeps the chat's user account as well, with its simulators.
+A Mac keeps the chat's user account as well, with its simulators. Nothing runs in the account while
+the chat sleeps: going to sleep ends every process of the account, and if macOS or anything else starts
+one there later, the machine service ends it within about a minute and writes what it was to its log
+(`/opt/sam/state/machine.log`).
 
 SAM also keeps a small backup of a sleeping chat. On a Mac the backup has nothing from the account's
 `Library` folder, where Xcode keeps simulators, build output and signing keys. If the machine is off or

@@ -210,12 +210,17 @@ func (m *slotManager) giveBack(slot *Slot) error {
 
 // tidy deletes kept files that SAM no longer wants, that are too old, or that the disk needs, and
 // workspaces SAM ended while this machine was off. It never touches a chat that is in use, or
-// anything the owner put on this machine.
+// anything the owner put on this machine. First it ends what runs in the accounts of sleeping chats
+// (quiet), whatever SAM says of kept files.
 func (m *slotManager) tidy(ctx context.Context, rules keptRules) {
-	if rules.Days <= 0 || !m.tidying.TryLock() {
+	if !m.tidying.TryLock() {
 		return
 	}
 	defer m.tidying.Unlock()
+	m.quiet(ctx)
+	if rules.Days <= 0 {
+		return
+	}
 	for _, slot := range m.list() {
 		if ctx.Err() != nil || slot.Deleting || !slices.Contains(rules.Forget, slot.WorkspaceID) {
 			continue
