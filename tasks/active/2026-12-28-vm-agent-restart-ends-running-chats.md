@@ -278,6 +278,10 @@ is kept in `~/keep/t4tp5r-do-state.md` as well. Staging was reserved at 03:21Z (
    restart the slot agent. Show: the chat recovers as on main (the conversation reopens, nothing is
    continued, SAM hears no restart report), and the chat's record has only main's fields (no turn
    fields). If the Mac task's hold leaves no room for it before the report, tell the coordinator.
+5b. Rootless Docker (#3338, coordinator): whichever of #3338 and #3351 merges second owes one staging restart
+   check with the rootless switch on (the workspace container runs on the Docker user's own daemon). Before the
+   morning deploy, check whether #3338 is on main; if it is, rebase and add a switch-on restart round (one coding
+   agent after a kill, the chat comes back).
 6. Record, render a new MP4 from the Claude and Codex rounds, upload, verify. Clean up, release staging.
 7. Report to the coordinator before merging; then mark the PR ready, request CodeRabbit, wait, merge.
 
