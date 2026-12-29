@@ -16,9 +16,12 @@ import (
 // own user (every file a test makes is), and every other number to a user no file has.
 func useSweep(t *testing.T, number int, roots ...string) *fileSweeper {
 	t.Helper()
-	wasFiles, wasRoots, wasUser, wasWalked := files, sweepRoots, sweepUserOf, sweepWalked
-	t.Cleanup(func() { files, sweepRoots, sweepUserOf, sweepWalked = wasFiles, wasRoots, wasUser, wasWalked })
+	wasFiles, wasRoots, wasUser, wasWalked, wasVolume := files, sweepRoots, sweepUserOf, sweepWalked, inventoryRoot
+	t.Cleanup(func() {
+		files, sweepRoots, sweepUserOf, sweepWalked, inventoryRoot = wasFiles, wasRoots, wasUser, wasWalked, wasVolume
+	})
 	files = newFileSweeper()
+	inventoryRoot = t.TempDir() // an empty volume
 	sweepRoots = func(accountLauncher) []string { return roots }
 	me := uint32(os.Getuid())
 	sweepUserOf = func(n int) uint32 {
@@ -176,7 +179,7 @@ func TestAFileMovedPastTheWalkIsFoundByTheCheck(t *testing.T) {
 	}}
 	sweepWalked = log.hook
 
-	if err := sweeper.try(t.Context(), a, 7); err != nil {
+	if err := sweeper.try(t.Context(), a, 7, time.Time{}); err != nil {
 		t.Fatalf("the walk did not end clear: %v", err)
 	}
 	if !absent(to) || !absent(from) {
@@ -209,7 +212,7 @@ func TestAWalkThatRunsOutOfTimeGoesOnWhereItStopped(t *testing.T) {
 	}
 	sweepWalked = log.hook
 
-	err := sweeper.try(ctx, a, 3)
+	err := sweeper.try(ctx, a, 3, time.Time{})
 	var pending sweepPending
 	if !errors.As(err, &pending) || !pending.progress {
 		t.Fatalf("a try that got further said %v", err)
@@ -221,7 +224,7 @@ func TestAWalkThatRunsOutOfTimeGoesOnWhereItStopped(t *testing.T) {
 	if walked != 1 {
 		t.Fatalf("the first try walked %d folders, want it to stop after one", walked)
 	}
-	if err := sweeper.try(t.Context(), a, 3); err != nil {
+	if err := sweeper.try(t.Context(), a, 3, time.Time{}); err != nil {
 		t.Fatalf("the next try did not end clear: %v", err)
 	}
 	// Each folder is walked once and checked once: the one the first try walked is not walked again.
@@ -241,11 +244,11 @@ func TestOneWalkServesEveryWaitingRelease(t *testing.T) {
 	sweeper.wanting[2] = time.Now()
 	log := &walkedLog{}
 	sweepWalked = log.hook
-	if err := sweeper.try(t.Context(), a, 1); err != nil {
+	if err := sweeper.try(t.Context(), a, 1, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	walks := log.count(root)
-	if err := sweeper.try(t.Context(), a, 2); err != nil {
+	if err := sweeper.try(t.Context(), a, 2, time.Time{}); err != nil {
 		t.Fatalf("the number covered by the walk is not clear: %v", err)
 	}
 	if log.count(root) != walks {
@@ -326,5 +329,83 @@ func TestATryThatGotFurtherIsFollowedSoon(t *testing.T) {
 	}
 	if slices.Contains([]string{stateFound}, note.State) {
 		t.Error("a walk under way counts as something found")
+	}
+}
+
+// A folder open to everybody anywhere on the Mac's disk is walked like the places every Mac has, and
+// a folder closed to others is not.
+func TestAFolderOpenToEverybodyElsewhereIsWalkedToo(t *testing.T) {
+	_, a := chatsLayout(t)
+	shared := t.TempDir()
+	sweeper := useSweep(t, 7, shared)
+	volume := t.TempDir()
+	inventoryRoot = volume
+	open, closed := filepath.Join(volume, "srv", "drop"), filepath.Join(volume, "srv", "own")
+	writeLeft(t, filepath.Join(open, "deep", "left"), 0o644)
+	writeLeft(t, filepath.Join(closed, "kept"), 0o644)
+	if err := os.Chmod(open, 0o777); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := sweeper.try(t.Context(), a, 7, time.Now()); err != nil {
+		t.Fatalf("the walk did not end clear: %v", err)
+	}
+	if !absent(filepath.Join(open, "deep")) {
+		t.Error("what the chat left in a folder open to everybody is still there")
+	}
+	if absent(filepath.Join(closed, "kept")) {
+		t.Error("a folder closed to others was walked as if open to everybody")
+	}
+}
+
+// The folders open to everybody are listed again when the last list began before the chat started,
+// and a list newer than every waiting chat serves them all.
+func TestTheOpenFoldersAreListedAfterTheChatStarted(t *testing.T) {
+	_, a := chatsLayout(t)
+	sweeper := useSweep(t, 7, t.TempDir())
+	volume := t.TempDir()
+	inventoryRoot = volume
+	if err := sweeper.try(t.Context(), a, 7, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	first := sweeper.inventory.began
+
+	late := filepath.Join(volume, "late")
+	writeLeft(t, filepath.Join(late, "left"), 0o644)
+	if err := os.Chmod(late, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	sweepUserOf = func(int) uint32 { return uint32(os.Getuid()) }
+	if err := sweeper.try(t.Context(), a, 8, first.Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if !sweeper.inventory.began.Equal(first) || absent(filepath.Join(late, "left")) {
+		t.Error("a chat that started before the last list began had the folders listed again")
+	}
+	if err := sweeper.try(t.Context(), a, 9, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if !sweeper.inventory.began.After(first) || !absent(filepath.Join(late, "left")) {
+		t.Error("a chat that started after the last list began was walked on the old list")
+	}
+}
+
+// A list that could not be made clears no number, and the next is not begun at once.
+func TestAListThatFailedClearsNothingAndWaitsToTryAgain(t *testing.T) {
+	_, a := chatsLayout(t)
+	sweeper := useSweep(t, 7, t.TempDir())
+	inventoryRoot = filepath.Join(t.TempDir(), "missing")
+	err := sweeper.try(t.Context(), a, 7, time.Now())
+	if err == nil || !strings.Contains(err.Error(), "could not list") {
+		t.Fatalf("a missing volume was taken as listed: %v", err)
+	}
+	if _, cleared := sweeper.cleared[7]; cleared {
+		t.Error("the number was cleared without a list")
+	}
+	failedAt := sweeper.inventory.failAt
+	inventoryRoot = t.TempDir()
+	err = sweeper.try(t.Context(), a, 7, time.Now())
+	if err == nil || !strings.Contains(err.Error(), "tries again after") || !sweeper.inventory.failAt.Equal(failedAt) {
+		t.Errorf("a list began again at once: %v", err)
 	}
 }

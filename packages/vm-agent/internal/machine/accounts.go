@@ -465,7 +465,7 @@ func (a accountLauncher) release(ctx context.Context, workspaceID string, number
 	steps := janitor.clear(ctx, a, number)
 	macDocker{a.layout}.endContainers(ctx, number, workspaceID)
 	a.leaveBuilds(ctx, workspaceID, number)
-	steps = errors.Join(steps, a.clearAccount(ctx, number), files.try(ctx, a, number))
+	steps = errors.Join(steps, a.clearAccount(ctx, number), files.try(ctx, a, number, chatStartedAt(a.layout.SlotDir(workspaceID))))
 	// What a chat locked, even root cannot delete, and not all of it stays while the chat sleeps. find
 	// complains about folders of the user's settings, which macOS lets no service open.
 	dir := filepath.Dir(filepath.Dir(a.socket(number)))

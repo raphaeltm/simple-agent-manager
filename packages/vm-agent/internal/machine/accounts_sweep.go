@@ -71,6 +71,8 @@ type sweepWalk struct {
 
 	// walked, when set, hears of each folder whose entries were gone through; tests use it.
 	walked func(path string)
+	// collect, when set, hears of each folder before the walk goes in, and keeps it out by saying so.
+	collect func(path string, st *unix.Stat_t) bool
 
 	tally   map[uint32]*sweepTally
 	blind   []string // folders it could not look into
@@ -191,6 +193,9 @@ func (w *sweepWalk) dir(ctx context.Context, fd int, path string, st *unix.Stat_
 			}
 			if uint64(es.Dev) != dev || w.skip(child) || (depth == 0 && done != nil && done(name)) {
 				continue // another file system, a folder left out, or walked by an earlier try
+			}
+			if w.collect != nil && w.collect(child, &es) {
+				continue
 			}
 			if err := w.subdir(ctx, fd, child, name, &es, dev, depth+1); err != nil {
 				return err

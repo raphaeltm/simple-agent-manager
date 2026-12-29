@@ -23,7 +23,8 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	scheduleRoot, launchdRecords, mailRoot = filepath.Join(root, "at"), filepath.Join(root, "launchd"), filepath.Join(root, "mail")
-	for _, dir := range []string{filepath.Join(scheduleRoot, "tabs"), filepath.Join(scheduleRoot, "jobs"), filepath.Join(scheduleRoot, "spool"), launchdRecords, mailRoot} {
+	inventoryRoot = filepath.Join(root, "volume") // an empty disk to list the folders open to everybody on
+	for _, dir := range []string{filepath.Join(scheduleRoot, "tabs"), filepath.Join(scheduleRoot, "jobs"), filepath.Join(scheduleRoot, "spool"), launchdRecords, mailRoot, inventoryRoot} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			panic(err)
 		}
@@ -76,13 +77,13 @@ func (j *plantedJanitor) leftovers(_ context.Context, _ accountLauncher, number 
 	return nil
 }
 
-// withJanitor gives one test a janitor of its own.
+// withJanitor gives one test a janitor and a walk for files of its own.
 func withJanitor(t *testing.T) *plantedJanitor {
 	t.Helper()
-	was := janitor
+	was, wasFiles, wasVolume := janitor, files, inventoryRoot
 	j := &plantedJanitor{stuck: map[int]bool{}, blind: map[int]bool{}, failing: map[int]error{}}
-	janitor = j
-	t.Cleanup(func() { janitor = was })
+	janitor, files, inventoryRoot = j, newFileSweeper(), t.TempDir() // an empty volume
+	t.Cleanup(func() { janitor, files, inventoryRoot = was, wasFiles, wasVolume })
 	return j
 }
 

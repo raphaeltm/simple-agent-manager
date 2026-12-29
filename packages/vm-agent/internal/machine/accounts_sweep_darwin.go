@@ -4,6 +4,7 @@ package machine
 
 import (
 	"runtime"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -69,4 +70,14 @@ func throttleThisThread() error {
 func threadInBackground() (bool, error) {
 	prio, err := unix.Getpriority(unix.PRIO_DARWIN_THREAD, 0)
 	return prio != 0, err
+}
+
+// chatStartedAt is when a chat got its number: the link of its slot was made then, and keeps the time
+// when the chat wakes in another slot. One that cannot be read counts as now.
+func chatStartedAt(slotDir string) time.Time {
+	var st unix.Stat_t
+	if err := unix.Lstat(slotDir, &st); err != nil {
+		return time.Now()
+	}
+	return time.Unix(st.Btim.Unix())
 }

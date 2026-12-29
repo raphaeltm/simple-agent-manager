@@ -71,8 +71,12 @@ var (
 
 type fileSweeper struct {
 	mu sync.Mutex
-	// wanting holds each number whose release asks for the walk, from when it first asked.
+	// wanting holds each number whose release asks for the walk, from when it first asked, and started
+	// when its chat started.
 	wanting map[int]time.Time
+	started map[int]time.Time
+	// inventory lists the folders open to everybody elsewhere on the Mac.
+	inventory sweepInventory
 	// cleared holds when the walk began that last found nothing of a number left, and stuck what the
 	// last walk could not remove of it.
 	cleared map[int]time.Time
@@ -84,7 +88,7 @@ type fileSweeper struct {
 }
 
 func newFileSweeper() *fileSweeper {
-	return &fileSweeper{wanting: map[int]time.Time{}, cleared: map[int]time.Time{}, stuck: map[int]string{}}
+	return &fileSweeper{wanting: map[int]time.Time{}, started: map[int]time.Time{}, cleared: map[int]time.Time{}, stuck: map[int]string{}}
 }
 
 // sweepPending is why a release waits for the walk. progress says the walk got further in this try.
@@ -118,8 +122,8 @@ type sweepPass struct {
 	finished            bool
 }
 
-func (s *fileSweeper) newPass(a accountLauncher, now time.Time) *sweepPass {
-	p := &sweepPass{users: sweepUsers{}, roots: sweepRoots(a), started: now, roundStarted: now, since: now,
+func (s *fileSweeper) newPass(a accountLauncher, now time.Time, open []string) *sweepPass {
+	p := &sweepPass{users: sweepUsers{}, roots: slices.Concat(sweepRoots(a), open), started: now, roundStarted: now, since: now,
 		doneRoots: map[string]bool{}, doneTop: map[string]bool{}, ours: map[inodeKey]unix.Timespec{}, tally: map[uint32]*sweepTally{},
 		skipped: map[string]bool{}, layout: a.layout}
 	for number, asked := range s.wanting {
@@ -138,13 +142,13 @@ func (s *fileSweeper) newPass(a accountLauncher, now time.Time) *sweepPass {
 // can go to the next chat. The caller has ended the user, so nothing of it adds files while it walks.
 // A try of a number that the walk under way does not cover takes that walk further first, so no
 // release waits on the tries of another.
-func (s *fileSweeper) try(ctx context.Context, a accountLauncher, number int) error {
+func (s *fileSweeper) try(ctx context.Context, a accountLauncher, number int, chatStarted time.Time) error {
 	if !s.mu.TryLock() {
 		return sweepPending{what: "another release is looking for files, and this one goes next", progress: true}
 	}
 	defer s.mu.Unlock()
 	if _, ok := s.wanting[number]; !ok {
-		s.wanting[number] = time.Now()
+		s.wanting[number], s.started[number] = time.Now(), chatStarted
 	}
 	ctx, cancel := context.WithTimeout(ctx, sweepTryTimeout)
 	defer cancel()
@@ -155,7 +159,11 @@ func (s *fileSweeper) try(ctx context.Context, a accountLauncher, number int) er
 				return err
 			}
 			if s.pass == nil {
-				s.pass = s.newPass(a, time.Now())
+				open, err := s.inventory.newerThan(ctx, s.latestStart(), sweepRoots(a))
+				if err != nil {
+					return err
+				}
+				s.pass = s.newPass(a, time.Now(), open)
 			}
 		}
 		if s.pass.run(ctx) {
@@ -246,9 +254,22 @@ func (s *fileSweeper) result(number int) (error, bool) {
 	return nil, false
 }
 
+// latestStart is when the last of the chats whose releases wait started: the list of folders open to
+// everybody must have begun after that.
+func (s *fileSweeper) latestStart() time.Time {
+	var latest time.Time
+	for _, at := range s.started {
+		if at.After(latest) {
+			latest = at
+		}
+	}
+	return latest
+}
+
 // forget takes a number out of every later walk; its release no longer waits for one.
 func (s *fileSweeper) forget(number int) {
 	delete(s.wanting, number)
+	delete(s.started, number)
 	delete(s.cleared, number)
 	delete(s.stuck, number)
 }
