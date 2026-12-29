@@ -183,6 +183,9 @@ it says whether Docker is on. Choose **Turn on Docker**, read what changes, and 
 [second factor](/docs/guides/two-factor-authentication/), as for an [update](#docker-updates-from-sam). The Mac
 starts with it within about two minutes. Agents cannot turn it on.
 
+**You do not see the button?** It is only there if your account has a second factor, and by default from 24 hours
+after you set that up or changed it. An administrator can also turn it off. The command below works without waiting.
+
 ![The dialog that opens: "Turn on Docker on Mac mini?" It says that your chats on this Mac are then less separate from each other, how much memory and disk Docker uses, and that you confirm with your passkey or authenticator app. The buttons are Cancel and Turn on.](/images/docs/own-machine-docker-mac.png)
 
 You can also do it on the Mac itself, which needs its administrator password and not SAM:
@@ -333,7 +336,8 @@ automatic updates remain Apple's responsibility and can still prompt you.
 
 ### Docker updates from SAM
 
-What happens when you choose **Update Docker**:
+What happens when you choose **Update Docker** for a Linux machine. When you turn Docker on or off on a Mac, only
+steps 1 and 2 and the email in step 5 apply: open chats go on, and new ones can start meanwhile.
 
 1. You confirm with your [second factor](/docs/guides/two-factor-authentication/), once for every update. If
    your account has none, set it up first. By default, SAM allows updates 24 hours after you set it up, and
