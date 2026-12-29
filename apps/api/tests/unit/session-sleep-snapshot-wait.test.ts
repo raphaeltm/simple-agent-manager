@@ -15,6 +15,14 @@ vi.mock('../../src/services/node-agent', () => ({
   hibernateAgentSessionOnNode: mocks.hibernateAgentSessionOnNode,
 }));
 
+/** The agent registers a capture only once it accepted the request; this one then fails. */
+const failsAfterAcceptance = (sqlite: Database.Database, reason: string) => async () => {
+  sqlite
+    .prepare("UPDATE session_snapshots SET capture_generation = 'capture-1', capture_error = ?")
+    .run(reason);
+  return { status: 'pending', accepted: true };
+};
+
 describe('waitForFinalSessionSnapshot', () => {
   it('degrades with the recorded VM capture failure instead of the generic idle reason', async () => {
     const sqlite = new Database(':memory:');
@@ -28,7 +36,7 @@ describe('waitForFinalSessionSnapshot', () => {
               expires_at, updated_at)
            VALUES ('snapshot-1', 'workspace-1', 'user-1', 'chat-1', 'agent-1', 'vm',
               'available', 'none', 'snapshots/chat-1/previous/manifest.json', 'previous',
-              'capture-1', 'snapshot control plane returned HTTP 400: checksum mismatch',
+              NULL, NULL,
               '2026-08-20T00:00:00.000Z', '2026-08-15T00:00:00.000Z')`
         )
         .run();
@@ -42,10 +50,9 @@ describe('waitForFinalSessionSnapshot', () => {
         SESSION_SNAPSHOT_POLL_INTERVAL_MS: '1',
       } as unknown as Env;
       const db = drizzle(testEnv.DATABASE, { schema });
-      mocks.hibernateAgentSessionOnNode.mockResolvedValueOnce({
-        status: 'pending',
-        accepted: true,
-      });
+      mocks.hibernateAgentSessionOnNode.mockImplementationOnce(
+        failsAfterAcceptance(sqlite, 'snapshot control plane returned HTTP 400: checksum mismatch')
+      );
 
       await waitForFinalSessionSnapshot(db, testEnv, {
         nodeId: 'node-1',
@@ -96,7 +103,7 @@ describe('waitForFinalSessionSnapshot', () => {
               expires_at, updated_at)
            VALUES ('snapshot-1', 'workspace-1', 'user-1', 'chat-1', 'agent-1', 'vm',
               'available', 'none', 'snapshots/chat-1/previous/manifest.json', 'previous',
-              'capture-1', 'capture failed', '2026-08-20T00:00:00.000Z', '2026-08-15T00:00:00.000Z')`
+              NULL, NULL, '2026-08-20T00:00:00.000Z', '2026-08-15T00:00:00.000Z')`
         )
         .run();
       const testEnv = {
@@ -111,7 +118,7 @@ describe('waitForFinalSessionSnapshot', () => {
       mocks.hibernateAgentSessionOnNode
         .mockResolvedValueOnce({ status: 'pending', accepted: false })
         .mockResolvedValueOnce({ status: 'pending', accepted: false })
-        .mockResolvedValueOnce({ status: 'pending', accepted: true });
+        .mockImplementationOnce(failsAfterAcceptance(sqlite, 'capture failed'));
 
       await waitForFinalSessionSnapshot(drizzle(testEnv.DATABASE, { schema }), testEnv, {
         nodeId: 'node-1',
