@@ -32,6 +32,7 @@ import {
 import type { PlacementAttemptDiagnostic } from '@simple-agent-manager/shared';
 
 import { log } from '../../lib/logger';
+import { NodeTunnelSetupRetryableError } from '../../services/node-tunnel-provisioning-failure';
 import {
   describeProviderAccountLimit,
   getVmAdmissionConfig,
@@ -129,7 +130,9 @@ export async function handleProvisioningAttemptFailure(
   // Name the provider's own cause. A fixed string here is what made the originating
   // incident's `placement_explanation_json` say only "Provider allocation failed" — true,
   // and useless for working out that Hetzner could not place a cx53 in fsn1.
-  const providerDetail = providerError ? `: ${providerError.message}` : '';
+  const providerDetail = providerError
+    ? `: ${providerError.message}`
+    : err instanceof NodeTunnelSetupRetryableError ? `: ${err.message}` : '';
   diagnosticAttempt.reason =
     rejection && providerError && sameTierNextIndex !== null
       ? quotaDescentReason(rejection, providerError.message)
@@ -144,6 +147,24 @@ export async function handleProvisioningAttemptFailure(
     attempts: diagnosticAttempts,
     selectedNodeId: null,
   });
+
+  // Tunnel setup failed before any provider POST. provisionNode persisted discard recovery
+  // before deleting the row; finish that idempotently and give the admission domain back.
+  // Throw unchanged so the runner's existing per-step retry cap/backoff owns this episode.
+  if (err instanceof NodeTunnelSetupRetryableError) {
+    await discardProviderRejectedNode(state, rc, createdNode.id);
+    await releaseVmProvisioningLease(
+      rc.env,
+      state.admissionScopeKey,
+      state.taskId,
+      state.admissionLeaseToken,
+      'tunnel_setup_retry'
+    );
+    state.admissionScopeKey = null;
+    state.admissionLeaseToken = null;
+    await rc.ctx.storage.put('state', state);
+    throw err;
+  }
 
   // 1. An offering the quota does not rule out remains in this tier (a smaller Hetzner type
   //    under a core quota; for GCP a smaller type, another family or another region): descend

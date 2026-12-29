@@ -12,6 +12,7 @@ import {
 import { NodeAllocationUncertainError } from '../services/node-allocation-recovery';
 import { provisionNode } from '../services/node-provisioning';
 import { releaseDurableTunnelBeforeVm } from '../services/node-provisioning-predicates';
+import { NodeTunnelSetupRetryableError } from '../services/node-tunnel-provisioning-failure';
 import { unassignedDeletionDiagnostic } from '../services/unassigned-workspace-deletion';
 import type { WorkspaceDeletionIdentity } from '../services/workspace-deletion';
 import { attemptDeadlineMs, logAttemptFailure } from './node-lifecycle-provisioning-attempt';
@@ -24,6 +25,7 @@ import {
   DIRECT_PROVISIONING_KEY,
   type DirectProvisioningIntent,
 } from './node-lifecycle-provisioning-types';
+import { cleanupExhaustedTunnelSetup } from './node-lifecycle-tunnel-failure';
 import {
   NodeLifecycleUnassignedDeletion,
   recalculateDirectProvisioningAlarm,
@@ -281,13 +283,17 @@ export class NodeLifecycleProvisioning {
       }
       if (!input.workspace) {
         const currentNode = await this.env.DATABASE.prepare(
-          'SELECT status FROM nodes WHERE id=? AND user_id=? AND runtime_incarnation_id=?'
+          'SELECT status,error_message FROM nodes WHERE id=? AND user_id=? AND runtime_incarnation_id IN (?,?)'
         )
-          .bind(input.nodeId, input.userId, intent.incarnationId)
-          .first<{ status: string }>();
+          .bind(input.nodeId, input.userId, intent.incarnationId, intent.initialIncarnationId)
+          .first<{ status: string; error_message: string | null }>();
         if (currentNode?.status === 'creating') return;
         if (currentNode?.status !== 'running') {
-          await this.finish(intent, 'failed', 'Node provisioning did not complete');
+          await this.finish(
+            intent,
+            'failed',
+            currentNode?.error_message || 'Node provisioning did not complete'
+          );
           return;
         }
       }
@@ -316,6 +322,7 @@ export class NodeLifecycleProvisioning {
         if (!current || current.attempts !== intent.attempts || current.status !== 'pending')
           return;
         current.lastError = error instanceof Error ? error.message : String(error);
+        current.tunnelFailureBeforeVm = error instanceof NodeTunnelSetupRetryableError;
         await this.ctx.storage.put(DIRECT_PROVISIONING_KEY, current);
       });
     } finally {
@@ -366,6 +373,7 @@ export class NodeLifecycleProvisioning {
   private async publishExhaustion(intent: DirectProvisioningIntent): Promise<void> {
     try {
       await reportProvisioningExhausted(this.env, intent);
+      await cleanupExhaustedTunnelSetup(this.env, intent);
       await this.withLock(async () => {
         const current =
           await this.ctx.storage.get<DirectProvisioningIntent>(DIRECT_PROVISIONING_KEY);
@@ -389,5 +397,4 @@ export class NodeLifecycleProvisioning {
       });
     }
   }
-
 }
