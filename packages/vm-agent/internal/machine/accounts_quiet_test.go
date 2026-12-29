@@ -74,6 +74,8 @@ func (r *rig) userOf(t *testing.T, workspace string) int {
 	return firstUserID + number
 }
 
+// The service looks at sleeping accounts on its own, every quietInterval, from its start: SAM need
+// not answer, and need not keep any files.
 func TestWhatRunsAsASleepingAccountIsEnded(t *testing.T) {
 	r := newMacRig(t)
 	r.asleep(t, "WS1")
@@ -81,19 +83,34 @@ func TestWhatRunsAsASleepingAccountIsEnded(t *testing.T) {
 	uid := r.userOf(t, "WS1")
 	procs.start(uid, process{pid: 4242, started: 1, command: "distnoted"})
 	procs.start(uid, process{pid: 4243, started: 2, command: "cfprefsd"})
+	was := quietInterval
+	quietInterval = 10 * time.Millisecond
+	t.Cleanup(func() { quietInterval = was })
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); r.slots.keep(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
 
-	// SAM keeping no files does not stop it: the account runs nothing either way.
-	r.slots.tidy(t.Context(), keptRules{})
-	ended, stops := procs.endedAndStops()
+	var ended, stops []int
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if ended, stops = procs.endedAndStops(); len(ended) == 2 {
+			break
+		}
+	}
 	if !slices.Contains(ended, 4242) || !slices.Contains(ended, 4243) || !slices.Contains(stops, uid) {
 		t.Fatalf("ended %v, launchd stopped %v, want 4242 and 4243 ended and user %d stopped", ended, stops, uid)
+	}
+	select {
+	case <-r.slots.answered:
+		t.Fatal("SAM answered in this test, so it does not show the check runs without SAM")
+	default:
 	}
 	if !r.has("WS1", "work/node_modules/big") || r.slots.sleeping("WS1") == nil {
 		t.Error("the sleeping chat's files or record went")
 	}
 
 	// With nothing running, a pass only reads the list: launchd is not asked again.
-	r.slots.tidy(t.Context(), keptRules{Days: 7})
+	time.Sleep(20 * quietInterval)
 	if _, again := procs.endedAndStops(); len(again) != len(stops) {
 		t.Errorf("launchd was asked again with nothing running: %v", again)
 	}
@@ -112,7 +129,7 @@ func TestARunningChatIsNotEndedWithTheSleepingOnes(t *testing.T) {
 	procs.start(running, process{pid: 100, started: 1, command: "claude"})
 	procs.start(asleep, process{pid: 200, started: 1, command: "trustd"})
 
-	r.slots.tidy(t.Context(), keptRules{Days: 7})
+	r.slots.quiet(t.Context())
 	ended, stops := procs.endedAndStops()
 	if slices.Contains(ended, 100) || slices.Contains(stops, running) {
 		t.Errorf("the running chat was ended: ended %v, launchd stopped %v", ended, stops)
@@ -133,16 +150,18 @@ func TestAWakeDuringTheCheckWaitsAndItsChatRunsOn(t *testing.T) {
 	procs.start(uid, process{pid: 300, started: 1, command: "lsd"})
 
 	listed, release := make(chan struct{}), make(chan struct{})
-	var once sync.Once
+	var listOnce, releaseOnce sync.Once
+	letGo := func() { releaseOnce.Do(func() { close(release) }) }
+	defer letGo() // a failure below must not leave the check, and WS1's lock, held
 	procs.listing = func(id int) {
 		if id == uid {
-			once.Do(func() { close(listed); <-release })
+			listOnce.Do(func() { close(listed); <-release })
 		}
 	}
 	checked := make(chan struct{})
 	go func() {
 		defer close(checked)
-		r.slots.tidy(context.Background(), keptRules{Days: 7})
+		r.slots.quiet(context.Background())
 	}()
 	<-listed // the check holds WS1's lock and is about to end its account
 
@@ -155,7 +174,7 @@ func TestAWakeDuringTheCheckWaitsAndItsChatRunsOn(t *testing.T) {
 	if !r.has("WS1", "work/node_modules/big") || r.has("WS2", "work/node_modules/big") {
 		t.Fatal("the wake took the files while the check of the account was under way")
 	}
-	close(release)
+	letGo()
 	<-checked
 	if ended, _ := procs.endedAndStops(); !slices.Contains(ended, 300) {
 		t.Errorf("the sleeping account's process was not ended: %v", ended)
@@ -166,7 +185,7 @@ func TestAWakeDuringTheCheckWaitsAndItsChatRunsOn(t *testing.T) {
 		t.Fatal("the woken chat did not get its files and its account")
 	}
 	procs.start(uid, process{pid: 301, started: 3, command: "claude"})
-	r.slots.tidy(context.Background(), keptRules{Days: 7})
+	r.slots.quiet(context.Background())
 	if ended, _ := procs.endedAndStops(); slices.Contains(ended, 301) {
 		t.Errorf("the woken chat's process was ended: %v", ended)
 	}

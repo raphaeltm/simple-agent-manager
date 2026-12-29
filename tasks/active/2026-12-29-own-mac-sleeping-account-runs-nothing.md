@@ -9,8 +9,10 @@ What starts them is not yet known.
 
 ## Research
 
-- `slotManager.tidy` (`keeping.go`) runs after every heartbeat (`heartbeatInterval`, 30 s) in
-  `run.go`; it returned at once when SAM keeps no files (`rules.Days <= 0`).
+- `slotManager.tidy` (`keeping.go`) runs only after a successful renew with SAM (`renewAndUpdate`,
+  every 2 minutes, `run.go`), not on the heartbeat. A check there would stop whenever SAM cannot be
+  reached, and would share `tidying` with long walks of kept files. The check gets its own loop,
+  started by `keep` (`slots_settle.go`), which needs no answer from SAM.
 - `processesOf` (`accounts_processes.go`) lists the processes with an ID in any of the three places
   from one `sysctl`, without side effects. `kill` ends the account fully (launchd's stops, every-ID
   kill), and is what sleep runs.
@@ -21,10 +23,10 @@ What starts them is not yet known.
 
 - [x] `accountLauncher.Quiet`: list the account's processes; only when there are any, end the account
       with `kill` (no launchd call per pass when nothing runs).
-- [x] `slotManager.quiet` in `tidy`, before the kept-files setting gate; each slot under its own lock,
-      after re-checking it still sleeps.
+- [x] `slotManager.keepQuiet`: its own loop every 15 s (`slotCheckInterval`), started by `keep` before
+      SAM answers; each slot under its own lock, after re-checking it still sleeps.
 - [x] Log what ran (pid and the kernel's short program name), so the trigger can be traced.
-- [x] Tests: helpers of a sleeping account ended (also with no kept-files setting); nothing asked when
+- [x] Tests: helpers of a sleeping account ended through `keep` with SAM never answering; nothing asked when
       nothing runs; a running chat is not ended; a wake during the check waits for it and its chat runs
       on; a slot that is not asleep is left alone. Each guard removed once, the intended test red.
 - [x] Darwin: the kernel list carries the program name (run on the Mac).

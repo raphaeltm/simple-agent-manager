@@ -8,6 +8,16 @@ import (
 	"os"
 )
 
+const (
+	// quietLogLimit bounds how many of the processes found in one account a log line names.
+	quietLogLimit = 20
+)
+
+// quietInterval is how often the accounts of sleeping chats are looked at; tests shorten it.
+var quietInterval = slotCheckInterval
+
+var _ sleepQuieter = accountLauncher{}
+
 // A sleeping chat runs nothing. Its sleep ended every process of its account and took the account
 // from launchd (kill), but its files stay, owned by the account, and macOS can start helpers of its
 // own in the account later, such as its preferences, notification and keychain helpers. So could
@@ -39,13 +49,20 @@ func (a accountLauncher) Quiet(ctx context.Context, workspaceID string) ([]proce
 	if len(found) == 0 {
 		return nil, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, containerRemoveTimeout)
-	defer cancel()
-	return found, a.kill(ctx, number)
+	return found, a.kill(ctx, number) // bounded by itself
+}
+
+// keepQuiet looks at the accounts of sleeping chats every quietInterval, for as long as the service
+// runs. It needs no word from SAM: a Mac that cannot reach SAM keeps its sleeping chats quiet too.
+func (m *slotManager) keepQuiet(ctx context.Context) {
+	for ctx.Err() == nil {
+		m.quiet(ctx)
+		pause(ctx, quietInterval)
+	}
 }
 
 // quiet ends what runs in the accounts of sleeping chats, and records what it found, so that what
-// started it can be traced.
+// started it can be traced. Each account that will not end costs up to kill's bound (about 30 s).
 func (m *slotManager) quiet(ctx context.Context) {
 	quieter, ok := m.launcher.(sleepQuieter)
 	if !ok {
@@ -60,21 +77,22 @@ func (m *slotManager) quiet(ctx context.Context) {
 }
 
 // quietOne holds the slot's lock, which a wake takes before it moves the files to the next
-// workspace, so a chat that wakes is never ended by this.
+// workspace, so a chat that wakes is never ended by this. A wake leaves the old record asleep but
+// moves the slot's link, so the account of a slot that woke since it was listed is not found (Quiet).
 func (m *slotManager) quietOne(ctx context.Context, quieter sleepQuieter, workspaceID string) {
 	defer m.lock(workspaceID)()
-	if m.sleeping(workspaceID) == nil || !exists(m.layout.SlotDir(workspaceID)) {
-		return // woke, or went, since it was listed
+	if m.sleeping(workspaceID) == nil {
+		return // went since it was listed
 	}
 	found, err := quieter.Quiet(ctx, workspaceID)
 	if len(found) > 0 {
-		ran := make([]string, len(found))
-		for i, p := range found {
-			ran[i] = fmt.Sprintf("%d %q", p.pid, p.command)
+		ran := make([]string, 0, min(len(found), quietLogLimit))
+		for _, p := range found[:min(len(found), quietLogLimit)] {
+			ran = append(ran, fmt.Sprintf("%d %q", p.pid, p.command))
 		}
 		slog.Warn("machine: processes ran as a sleeping chat's account, and were ended", "workspaceId", workspaceID, "count", len(found), "processes", ran, "ended", err == nil)
 	}
-	if err != nil {
+	if err != nil && ctx.Err() == nil { // not when the service stops
 		slog.Error("machine: a sleeping chat's account could not be ended", "workspaceId", workspaceID, "error", err)
 	}
 }
