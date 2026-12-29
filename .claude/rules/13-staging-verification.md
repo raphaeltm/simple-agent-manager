@@ -3,12 +3,12 @@
 Full procedure in `.agent-instructions/reference/rules/13-staging-verification-full.md`.
 
 - Record staging, even non-UI fixes. Require a reviewed, annotated Library MP4 before merge per `scripts/quality/staging-video.md`.
-- Two staging installations, `staging` (`sammy.party`) and `staging2` (`sammy2.party`), each with its own installation service, queue and data. Deploy only with `node scripts/deploy/staging-service.mjs`; no GitHub Actions staging deploy exists. Origins: `scripts/deploy/staging-services.json`.
-- Each call except `smoke` runs through `exec_with_secrets` with `oidc: { audience: "<serviceOrigin>" }`, `secretNames: []`, `shell: "bash"` (fresh token per call). `smoke` uses `secretNames: ["SAM_PLAYWRIGHT_PRIMARY_USER"]`.
-- `status` both, `reserve` the freer (not first: wake at `turnStarts`, end the turn), `deploy <inst> --wait` (exit 75: rerun the printed `job ... --wait`), `smoke`, live checks, `release` last; message the next task if early.
-- A branch adding a Durable Object migration uses `staging2`, only if it will merge: main-based deploys fail there until it does, and redeploying main cannot undo it. Details: full reference.
-- Authenticate Playwright against `https://api.sammy.party/api/auth/token-login` with `SAM_PLAYWRIGHT_PRIMARY_USER`; do not exchange staging tokens against production.
-- Alternative without a stored token: when staging trusts production (`AGENT_SIGN_IN_TRUST`), exchange your workload identity at `https://api.sammy.party/api/auth/workload-identity-login` (audience = that URL) and add the returned session cookie in Playwright. staging2: workload identity only. Exact values and commands: the full reference, section 2.
+- Available installations, domains and origins: `scripts/deploy/staging-services.json`. Each has its own queue and data. Deploy only with `node scripts/deploy/staging-service.mjs`; no Actions staging deploy.
+- Service calls: `exec_with_secrets`, fresh `oidc: { audience: "<serviceOrigin>" }`, `secretNames: []`, `shell: "bash"`. Smoke follows registry `smokeAuth`: token mode needs `SAM_PLAYWRIGHT_PRIMARY_USER`; workload identity needs the API `/api/auth/workload-identity-login` audience and no stored secret. Full reference has commands.
+- `status` all, `reserve` a free or shorter queue, wake at `turnStarts`, `deploy <inst> --wait` (exit 75: resume printed `job ... --wait`), `smoke`, live checks, cleanup, `release`; message the next task if early. If wakes are unavailable, ask the coordinator for a timer. Never poll or bypass turns.
+- New Durable Object migrations use `staging2` only if intended to merge. Until merge, main deploys fail there; redeploy cannot undo migrations. See full reference.
+- Sign Playwright into the selected API; never send staging credentials to production. Workload login needs owner-set `AGENT_SIGN_IN_TRUST` (staging2 uses it). Exact values: full reference, section 2.
 - For VM/cloud-init/DNS/TLS infrastructure, provision a real VM, verify heartbeat and access, then clean it up.
-- Before repeated, concurrent, or long-running staging tests that may materially increase the Cloudflare or VM bill, estimate the incremental cost or a conservative upper bound and check with Raphaël before starting. Keep routine verification bounded and promptly clean up test resources.
+- For GCP, inspect the test identity's project → user → installation pool. OAuth alone supplies no compute. Source order permits Hetzner reuse/fallback; use an approved GCP-only test pool. Provider-specific tests need deliberate pool selection. See “Compute for VM tests” in the full reference.
+- Bound tests and clean up promptly. Estimate incremental cost and check with Raphaël before repeated, concurrent or long-running Cloudflare/VM tests that may materially increase the bill.
 - If staging fails, inspect Cloudflare state/logs before changing code and do not merge with a known staging failure.

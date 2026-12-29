@@ -627,8 +627,9 @@ export async function runInstallerEngine(
           // An adopted deployment already has its administrators; an owner binding would lock
           // out every user but one (bootstrap-owner.ts). Empty leaves any existing value alone.
           BOOTSTRAP_OWNER_EMAIL: c.adoption ? '' : c.ownerEmail,
-          // An unset agent sign-in trust deletes the Worker's: an adopted deployment keeps its own.
-          ...(c.adoption ? { AGENT_SIGN_IN_TRUST_KEEP_WHEN_UNSET: 'true' } : {}),
+          // Both adopted and fresh staging installations keep the trust their owner set.
+          // Preserving an absent secret never enables sign-in; ordinary fresh installs stay off.
+          ...(c.adoption || c.stagingMode ? { AGENT_SIGN_IN_TRUST_KEEP_WHEN_UNSET: 'true' } : {}),
         },
       }
     );

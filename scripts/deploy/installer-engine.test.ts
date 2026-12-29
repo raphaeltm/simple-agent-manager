@@ -2470,6 +2470,21 @@ describe('installation engine: adopting an existing deployment', () => {
     expect(secrets?.env.AGENT_SIGN_IN_TRUST_KEEP_WHEN_UNSET).toBeUndefined();
   });
 
+  it('keeps owner-set sign-in trust when a fresh installation deploys in staging mode', async () => {
+    const f = adoptionFixture({ bucketStatus: 404, stacks: '[]' });
+    const { state, error } = await run({ ...config, stagingMode: true }, f, false);
+    expect(error).toBeUndefined();
+    expect(state?.status).toBe('completed');
+    const secrets = f.commands.find((entry) =>
+      entry.args.includes('scripts/deploy/configure-secrets.sh')
+    );
+    expect(secrets).toBeDefined();
+    expect(secrets?.env.AGENT_SIGN_IN_TRUST_KEEP_WHEN_UNSET).toBe('true');
+    // Preservation neither invents trust nor changes the new installation's owner binding.
+    expect(secrets?.env.AGENT_SIGN_IN_TRUST).toBeUndefined();
+    expect(secrets?.env.BOOTSTRAP_OWNER_EMAIL).toBe(config.ownerEmail);
+  });
+
   it('accepts adoption settings only with an explicit prefix, a valid bucket and an installation', () => {
     expect(validateEngineConfig(adopted).adoption).toEqual(adoption);
     expect(() => validateEngineConfig({ ...adopted, prefix: undefined })).toThrow('adoption');

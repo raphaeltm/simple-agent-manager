@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 
 import * as v from 'valibot';
 
+import { readConfig } from '../deploy/staging-service-lib.mjs';
 import { verifyRecord, videoRecord } from './check-staging-video';
 
 const integer = v.pipe(v.number(), v.integer(), v.minValue(0));
@@ -24,11 +25,16 @@ const scene = v.strictObject({
 });
 const plan = v.strictObject({
   pr: positive,
-  installation: v.picklist(['staging', 'staging2']),
+  installation: v.picklist(Object.keys(readConfig())),
   scenes: v.array(scene),
 });
 type Scene = v.InferOutput<typeof scene>;
 type Plan = v.InferOutput<typeof plan>;
+
+/** The producer and CI receipt both use the same registered installation names. */
+export function parseVideoPlan(value: unknown): Plan {
+  return v.parse(plan, value);
+}
 const sha = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
 const currentHead = () =>
   execFileSync('/usr/bin/git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
@@ -222,10 +228,10 @@ function verify(p: Plan, local: string, download: string, url: string) {
 function main() {
   const [command, path, local, copy, url, reviewed] = process.argv.slice(2);
   if (!path || !local) throw new Error('See scripts/quality/staging-video.md.');
-  const p = v.parse(plan, JSON.parse(readFileSync(path, 'utf8')));
+  const p = parseVideoPlan(JSON.parse(readFileSync(path, 'utf8')));
   if (command === 'render') render(p, local);
   else if (command === 'verify' && copy && url && reviewed === '--reviewed')
     verify(p, local, copy, url);
   else throw new Error('Render, check playback, then verify the Library download with --reviewed.');
 }
-main();
+if (import.meta.url === 'file://' + process.argv[1]) main();

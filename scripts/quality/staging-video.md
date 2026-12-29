@@ -72,7 +72,7 @@ Replace the example with real observations, times and paths.
 }
 ```
 
-Use `staging` or `staging2`. Repeat labels for extra beats. Pick a start
+Use a name from `scripts/deploy/staging-services.json`. Repeat labels for extra beats. Pick a start
 in source seconds and a whole number of seconds on screen. Speed 2 consumes
 twice that much footage and labels the cut. Skip dead time by moving the
 next start. Keep decisive actions readable at normal speed. Include both a tight

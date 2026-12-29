@@ -238,9 +238,9 @@ No owner viewing pause is required.
 ### 6a. Standard Verification (All Code Changes)
 
 Staging deploys go through each installation's **installation service**; there is no GitHub
-Actions staging deploy. There are two installations, `staging` (`sammy.party`) and `staging2`
-(`sammy2.party`), each with its own service, queue and data. Their service origins are in
-`scripts/deploy/staging-services.json`. One command, `node scripts/deploy/staging-service.mjs`,
+Actions staging deploy. Available installations, domains, smoke authentication and service origins
+are registered in `scripts/deploy/staging-services.json`; each has its own service, queue and data.
+One command, `node scripts/deploy/staging-service.mjs`,
 does every step (`--help` lists them and the exit codes). Full procedure:
 `.agent-instructions/reference/rules/13-staging-verification-full.md`, section 1.
 
@@ -250,7 +250,7 @@ does every step (`--help` lists them and the exit codes). Full procedure:
 into that one process; the script never prints it. A token lasts about 5 minutes: never reuse
 one across calls.
 
-1. **Pick an installation.** Run `status staging` and `status staging2` and take the one that is
+1. **Pick an installation.** Run `status <name>` for all available registered installations and take one that is
    free or has the shorter queue. A branch that adds a Durable Object migration tag `origin/main`
    lacks must use `staging2`, and only if you intend to merge it: until it merges, every
    main-based deploy to staging2 fails the migration preflight, and redeploying `origin/main`
@@ -261,7 +261,8 @@ one across calls.
 2. **Reserve:** `reserve <installation>` (label defaults to your branch, task to `SAM_TASK_ID`).
    If you are not first, schedule a one-time SAM wake (`schedules_write`, method `create`,
    `message_session` for your session) at the printed `turnStarts`, persist the schedule ID, and
-   end the turn or do independent work. Do not poll. Reserving again renews your place. When the
+   end the turn or do independent work. If scheduling is unavailable, tell the coordinator a timer
+   is needed; do not poll or bypass the queue. Reserving again renews your place. When the
    slot frees, only the head of the queue may take it, for a 10-minute grace period.
 
 3. **On your turn, deploy:** `deploy <installation> --wait` (`--hold N`, default 30, capped by the service:
@@ -274,11 +275,13 @@ one across calls.
    refused the commit (for example `SOURCE_UNSUPPORTED`: rebase onto `origin/main`).
 
 4. **Smoke tests:** `node scripts/deploy/staging-service.mjs smoke <installation>` through
-   `exec_with_secrets` with `secretNames: ["SAM_PLAYWRIGHT_PRIMARY_USER"]` (no `oidc`). Exit 0
+   `exec_with_secrets` using the registry's `smokeAuth`. Token mode (the default) needs
+   `secretNames: ["SAM_PLAYWRIGHT_PRIMARY_USER"]`, no `oidc`. Workload-identity mode needs
+   `secretNames: []` and `oidc: { audience: "https://api.<baseDomain>/api/auth/workload-identity-login" }`;
+   the configured target must be the working test account. The CLI revokes its session after the suite. Exit 0
    means the selected tests passed (with no spec file, every smoke test).
 
-5. **Open the live app** using Playwright: `app.sammy.party` (staging) or `app.sammy2.party`
-   (staging2).
+5. **Open the live app** using Playwright at `https://app.<baseDomain>` from the selected registry entry.
 
 6. **Authenticate** using the smoke test token via token-login API:
 
@@ -292,7 +295,7 @@ one across calls.
 
    On `staging2` (`sammy2.party`), sign in with your workload identity instead (audience
    `https://api.sammy2.party/api/auth/workload-identity-login`, target `staging2-test-user`, the
-   account that holds staging2's credentials, once the trust names it); see "Two Staging
+   account that holds staging2's credentials, once the trust names it); see "Registered Staging
    Installations" in the full reference.
 
 7. **Verify the changed behavior works end-to-end:**

@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 
 import * as v from 'valibot';
 
+import { readConfig } from '../deploy/staging-service-lib.mjs';
+
 const sha = v.pipe(v.string(), v.regex(/^[0-9a-f]{40}$/));
 const prEvent = v.object({
   pull_request: v.object({
@@ -109,11 +111,15 @@ export function verifyRecord(body: string, pr: number, head: string, library: st
   const title = lines
     .shift()
     ?.match(
-      /^\[Watch the MP4\]\(([^\s()]+)\) · staging2? · ([1-9]\d*)s · PR #(\d+) · `([a-f0-9]{40})`$/
+      /^\[Watch the MP4\]\(([^\s()]+)\) · ([a-z][a-z0-9-]*) · ([1-9]\d*)s · PR #(\d+) · `([a-f0-9]{40})`$/
     );
   requireEvidence(
-    title?.[3] === String(pr) && title[4] === head,
+    title?.[4] === String(pr) && title[5] === head,
     'Regenerate the record for this PR and current head.'
+  );
+  requireEvidence(
+    Object.hasOwn(readConfig(), title[2] ?? ''),
+    'Use an installation registered in scripts/deploy/staging-services.json.'
   );
   const link = title[1] ?? '';
   const prefix = library + '?preview=';
@@ -126,7 +132,7 @@ export function verifyRecord(body: string, pr: number, head: string, library: st
     'Verify the uploaded file and include its digest.'
   );
   requireEvidence(lines.pop() === review, 'Review playback, annotations and privacy.');
-  const duration = Number(title[2]);
+  const duration = Number(title[3]);
   let last = -1;
   const labels = new Set<string>();
   for (const line of lines) {
