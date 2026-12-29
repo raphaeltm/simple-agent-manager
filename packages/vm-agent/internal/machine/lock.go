@@ -296,7 +296,9 @@ func (key lockPasskey) verify(app, challenge string, signed *lockSignature) erro
 	case *ecdsa.PublicKey:
 		valid = ecdsa.VerifyASN1(public, digest[:], signature)
 	case *rsa.PublicKey:
-		valid = rsa.VerifyPKCS1v15(public, crypto.SHA256, digest[:], signature) == nil
+		// RS256 of WebAuthn is this padding by definition (COSE algorithm -257). It checks a
+		// signature and encrypts nothing.
+		valid = rsa.VerifyPKCS1v15(public, crypto.SHA256, digest[:], signature) == nil // NOSONAR go:S5542 -- see comment above
 	}
 	if !valid {
 		return errors.New("the signature is wrong")
