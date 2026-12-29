@@ -346,6 +346,39 @@ func TestConfinedReadsRefuseEveryPathOutOfTheWorkingTree(t *testing.T) {
 	})
 }
 
+// A symlink inside the working tree that points into .git, to a file or to the directory, is
+// refused like a direct .git path: the check applies to the resolved target, not the name asked
+// for. A symlink to an ordinary file in the tree still reads.
+func TestConfinedReadsRefuseASymlinkIntoGit(t *testing.T) {
+	forEachConfinementRuntime(t, func(t *testing.T, f confinementFixture) {
+		for target, name := range map[string]string{
+			".git/sam-test-marker":   "git-file-link",
+			".git":                   "git-dir-link",
+			"vendor/lib/.git/config": "nested-git-link",
+		} {
+			if err := os.Symlink(target, filepath.Join(f.repo, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, endpoint := range []string{"files/raw", "files/download", "git/file"} {
+			for _, path := range []string{"git-file-link", "git-dir-link/sam-test-marker", "nested-git-link"} {
+				rec := f.get(t, endpoint, confined(map[string]string{"path": path}))
+				if body := bodyOf(t, rec); rec.Code != http.StatusNotFound || strings.Contains(body, "inside .git") {
+					t.Errorf("%s %q: status %d, want 404 without content: %s", endpoint, path, rec.Code, body)
+				}
+			}
+		}
+		if rec := f.get(t, "files/list", confined(map[string]string{"path": "git-dir-link"})); rec.Code != http.StatusNotFound {
+			t.Errorf("listing git-dir-link: status %d, want 404: %s", rec.Code, bodyOf(t, rec))
+		}
+		// Control: a link that stays inside the tree, outside .git, still reads.
+		rec := f.get(t, "files/raw", confined(map[string]string{"path": "inside-link"}))
+		if body := bodyOf(t, rec); rec.Code != http.StatusOK || !strings.Contains(body, "inside") {
+			t.Fatalf("files/raw inside-link: %d %s", rec.Code, body)
+		}
+	})
+}
+
 // Control: the same endpoints serve the working tree, including a symlink that stays inside.
 func TestConfinedReadsServeTheWorkingTree(t *testing.T) {
 	forEachConfinementRuntime(t, func(t *testing.T, f confinementFixture) {
