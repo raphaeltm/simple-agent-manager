@@ -245,6 +245,28 @@ describe('buildCelldConfig failure modes', () => {
     ).toThrow(/vars.BASE_DOMAIN is generated/);
   });
 
+  // Self-host operators can pass vars from secrets.env (options.vars); a window other than the
+  // activation record's 60 seconds would fail every SAM tool call (migration 0288).
+  it('refuses a SAM tools request window the activation record cannot hold', () => {
+    expect(() =>
+      buildCelldConfig(base(), { ...options, vars: { MCP_RATE_LIMIT_WINDOW_SECONDS: '120' } })
+    ).toThrow(/MCP_RATE_LIMIT_WINDOW_SECONDS=120 differs from the 60-second window/);
+    const sixty = buildCelldConfig(base(), {
+      ...options,
+      vars: { MCP_RATE_LIMIT_WINDOW_SECONDS: '60' },
+    });
+    expect(sixty.config.vars.MCP_RATE_LIMIT_WINDOW_SECONDS).toBe('60');
+  });
+
+  it('refuses a SAM tools request window in secrets.env the activation record cannot hold', () => {
+    expect(() =>
+      assertOperatorSecretsAllowed({ MCP_RATE_LIMIT_WINDOW_SECONDS: '30' }, '/etc/sam/secrets.env')
+    ).toThrow(/secrets\.env: MCP_RATE_LIMIT_WINDOW_SECONDS=30 differs/);
+    expect(() =>
+      assertOperatorSecretsAllowed({ MCP_RATE_LIMIT_WINDOW_SECONDS: '60', OTHER: 'x' }, 'secrets.env')
+    ).not.toThrow();
+  });
+
   it('refuses an assets directory outside the project', () => {
     expect(() => buildCelldConfig(base(), { ...options, assetsDirectory: '../web' })).toThrow(
       /no \.\./

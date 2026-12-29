@@ -108,10 +108,13 @@ describe('reliability storage activation by default (migration 0288)', () => {
     // The record's window must equal the Worker's effective default, or every call fails closed
     // with "MCP rate window differs from shared activation". Default env: no window override.
     expect(api.MCP_RATE_LIMIT_WINDOW_SECONDS).toBeUndefined();
+    const identity = crypto.randomUUID();
     clockAt(rateCutoverAt + 1);
-    await expect(checkMcpRateLimit(api.KV, crypto.randomUUID(), api)).resolves.toMatchObject({
+    await expect(checkMcpRateLimit(api.KV, identity, api)).resolves.toMatchObject({
       allowed: true,
     });
+    // The Durable Object counted it: the KV counter for that window was never written.
+    expect(await api.KV.get(rateKey(identity, rateCutoverAt))).toBeNull();
   });
 
   it('an installation that was never activated moves over at its next update', async () => {
@@ -132,7 +135,17 @@ describe('reliability storage activation by default (migration 0288)', () => {
     expect(record).not.toBeNull();
     expect(record!.rateCutoverAt).toBeGreaterThan(preUpdate);
 
-    // The window in progress at publication stays with KV: no count is lost or doubled.
+    // The window in progress at publication stays with KV and keeps counting from where the old
+    // Worker left it: no count is lost or doubled.
+    expect(record!.rateCutoverAt).toBeGreaterThan(preWindow + 60);
+    clockAt(preUpdate);
+    await expect(checkMcpRateLimit(api.KV, identity, api)).resolves.toMatchObject({
+      allowed: true,
+      remaining: 118,
+    });
+    expect(await api.KV.get(rateKey(identity, preWindow), 'json')).toMatchObject({ count: 2 });
+
+    // So does every window before the cutover (here the last one).
     clockAt(record!.rateCutoverAt - 1);
     const lastKvWindow = record!.rateCutoverAt - 60;
     const lastKv = await checkMcpRateLimit(api.KV, identity, api);
@@ -151,6 +164,8 @@ describe('reliability storage activation by default (migration 0288)', () => {
   });
 
   it('a burst after the cutover is counted exactly by the atomic counter, with no KV write', async () => {
+    await resetActivation();
+    await applyDefaultActivation();
     const record = (await readStorageActivation(api.DATABASE))!;
     const windowStart = record.rateCutoverAt + 60;
     clockAt(windowStart + 5);
@@ -168,7 +183,34 @@ describe('reliability storage activation by default (migration 0288)', () => {
     expect(await api.KV.get(rateKey(identity, windowStart))).toBeNull();
   });
 
-  it('boot logs after the cutover are written to the Durable Object only', async () => {
+  it('a workspace booting across the cutover keeps its log, and later entries skip KV', async () => {
+    await resetActivation();
+    await applyDefaultActivation();
+    const record = (await readStorageActivation(api.DATABASE))!;
+    const workspace = crypto.randomUUID();
+    const started = {
+      step: 'clone',
+      status: 'started' as const,
+      message: 'Cloning',
+      timestamp: '2026-12-29T00:00:00Z',
+    };
+    const finished = { ...started, status: 'completed' as const, message: 'Cloned' };
+
+    // Before the cutover the bridge still writes the legacy KV log.
+    clockAt(record.bootLogCutoverAt - 5);
+    await appendBootLog(api.KV, workspace, started, api);
+    expect(await api.KV.get(`bootlog:${workspace}`, 'json')).toEqual([started]);
+
+    // From the cutover entries go to the Durable Object, which still shows the earlier entry.
+    clockAt(record.bootLogCutoverAt + 5);
+    await appendBootLog(api.KV, workspace, finished, api);
+    expect(await getBootLogs(api.KV, workspace, api)).toEqual([started, finished]);
+    expect(await api.KV.get(`bootlog:${workspace}`, 'json')).toEqual([started]);
+  });
+
+  it('boot logs of a workspace that starts after the cutover never touch KV', async () => {
+    await resetActivation();
+    await applyDefaultActivation();
     const record = (await readStorageActivation(api.DATABASE))!;
     clockAt(record.bootLogCutoverAt + 5);
     const workspace = crypto.randomUUID();
