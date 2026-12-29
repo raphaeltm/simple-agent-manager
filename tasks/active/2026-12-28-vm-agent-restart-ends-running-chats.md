@@ -372,10 +372,18 @@ Still to do:
 - [x] Earlier review fixes: bf002014f (another checkout does not continue the cut-off turn), bbb4d6c7d
   (`noteReturnEnded` for a chat stopped or slept on its way back), c646073c7 (turn start reported only while
   its attempt is open; a given-up report not repeated over a chat that came back).
-- [x] Validator on 927e7239d: H1 flaky `TestAChatStoppedDuringItsReturnStaysStopped` fixed in c7c3f6617
-  (80 of 80 under `-race`); L5 (a chat stopped while host setup fails was told it could not start) fixed in
-  1eb953083 with two subtests proven red; L4 docs fixed. M1 (the second `noteReturnEnded` call has no test of
-  its own): reports from the host's reporter and the restart path race in the harness, so a final-report
-  assertion did not discriminate; see the PR's Untested Gaps.
-- [x] Security deltas: cad04661e..927e7239d PASS (0 findings); c52feb5ed PASS (2 LOW, noted in the PR).
+- [x] Validator on 927e7239d and f021dbf02: H1 flaky `TestAChatStoppedDuringItsReturnStaysStopped`. The first
+  fix (c7c3f6617) waited for any `recovering`, which the first agent's own start also reports; the final fix
+  counts only restart-path reports (no `restartCount`): it waits for the announcement and expects exactly one
+  plain `idle`. 300 runs without `-race` at `-cpu=2` and 10 under `-race` pass (the validator saw 4 of 400 and
+  28 of 120 red). M1 and the two f021dbf02 windows now have tests through the real restore, each proven red on
+  revert: `TestAChatWhoseWorkspaceGoesDuringItsReturnIsNotComingBack`,
+  `TestAChatResumedWhileItsReturnIsReportedStaysWorking`, `TestASuspendedChatIsNotToldItCouldNotStartWhenHostSetupFails`.
+  L5 fixed in 1eb953083 with two subtests proven red; L4 docs fixed. Still without a test of its own: the
+  give-up branch's caller of the settled activity report (validator LOW).
+- [x] Security deltas: cad04661e..927e7239d PASS (0 findings); c52feb5ed PASS (2 LOW, noted in the PR);
+  c52feb5ed..1eb953083 PASS (2 LOW, fixed in f021dbf02).
+- [x] Staging on f021dbf02 (2026-12-29 16:52-17:11Z): idle SIGKILL (capsule shown and cleared, follow-up
+  answered by one new agent, `Agent state file modes` owner-only before and after) and a mid-reply SIGKILL
+  (the turn continued once without re-running the cut-off reply). Node deleted, staging released.
 

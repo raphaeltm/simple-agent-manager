@@ -43,6 +43,10 @@ type rentedVM struct {
 	refuseGiveUp bool                 // answers "try later" to every report that a chat was given up
 	reports      []string             // each settling report received, refused or not, in order
 	refusalBody  string               // what SAM says with each refusal
+	announced    int                  // restart-path reports that a chat is coming back
+	plainEnds    int                  // restart-path reports with no agentRestart: a return that ended
+	arrived      chan struct{}        // closed when the next settling report arrives, if set
+	release      chan struct{}        // that report is answered once this is closed
 }
 
 // settledActivity is the activity a settling report travelled with.
@@ -51,11 +55,11 @@ type settledActivity struct {
 	promptStartedAt *int64
 }
 
-// heard reports, without clearing it, what SAM was told since the last call to told.
-func (vm *rentedVM) heard() []string {
+// returnAnnounced says whether the restart path told SAM that a chat is coming back.
+func (vm *rentedVM) returnAnnounced() bool {
 	vm.mu.Lock()
 	defer vm.mu.Unlock()
-	return slices.Clone(vm.activities)
+	return vm.announced > 0
 }
 
 // told returns what SAM was told since the last call.
@@ -77,10 +81,19 @@ func newRentedVM(t *testing.T) *rentedVM {
 			Activity        string
 			PromptStartedAt *int64
 			AgentRestart    *agentRestartReport
+			RestartCount    *int // set by the agent host's own reports, never by the restart path
 		}
 		if strings.HasSuffix(r.URL.Path, "/activity") && json.NewDecoder(r.Body).Decode(&report) == nil {
 			vm.mu.Lock()
 			vm.activities = append(vm.activities, report.Activity)
+			if report.RestartCount == nil {
+				switch {
+				case report.AgentRestart == nil:
+					vm.plainEnds++
+				case report.Activity == "recovering":
+					vm.announced++
+				}
+			}
 			// As SAM decides (`handleAgentRestartReport`): a report that says the chat is back, or
 			// "idle", settles its return.
 			settled := report.AgentRestart != nil && (report.Activity == "idle" || report.AgentRestart.Restored)
@@ -102,7 +115,15 @@ func newRentedVM(t *testing.T) *rentedVM {
 				vm.settledAs = append(vm.settledAs, settledActivity{report.Activity, report.PromptStartedAt})
 			}
 			body := vm.refusalBody
+			arrived, release := vm.arrived, vm.release
+			if settled {
+				vm.arrived = nil
+			}
 			vm.mu.Unlock()
+			if settled && arrived != nil {
+				close(arrived)
+				<-release
+			}
 			if refusal != 0 {
 				w.WriteHeader(refusal)
 				_, _ = w.Write([]byte(body))
@@ -606,8 +627,9 @@ func TestAChatStoppedDuringItsReturnStaysStopped(t *testing.T) {
 			after := vm.startAgent("success")
 			ready := after.BeginSystemProvisioning()
 			after.ResumeRememberedSessions()
-			// The owner acts once SAM has heard that the chat is coming back.
-			waitUntil(t, func() bool { return slices.Contains(vm.heard(), "recovering") }, "the return to be announced")
+			// The owner acts once SAM has heard that the chat is coming back. The first agent's own
+			// start also reports "recovering", so only the restart path's announcement counts.
+			waitUntil(t, vm.returnAnnounced, "the return to be announced")
 			if w := nodeManagementPOST(t, after, c.handler(after), "ws", "session", "/", nil); w.Code != http.StatusOK {
 				t.Fatalf("%s: %d %s", name, w.Code, w.Body)
 			}
@@ -627,14 +649,11 @@ func TestAChatStoppedDuringItsReturnStaysStopped(t *testing.T) {
 			// SAM was told the chat is coming back; it hears that it is not, and not that its agent
 			// could not be started.
 			waitForResumes(t, after)
-			// The first agent's own reports can arrive late, so only what follows the announcement counts.
-			told := strings.Fields(vm.told())
-			from := slices.Index(told, "recovering")
-			if from < 0 || len(told)-from < 2 || told[len(told)-1] != "idle" {
-				t.Errorf("SAM was told: %v", told)
-			}
 			vm.mu.Lock()
 			defer vm.mu.Unlock()
+			if vm.plainEnds != 1 {
+				t.Errorf("SAM was told %d times that the chat is no longer coming back", vm.plainEnds)
+			}
 			if len(vm.settled) != 0 || len(vm.reports) != 0 {
 				t.Errorf("SAM settled the return: %+v %v", vm.settled, vm.reports)
 			}
