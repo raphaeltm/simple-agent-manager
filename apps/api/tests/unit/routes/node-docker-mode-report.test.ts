@@ -58,14 +58,7 @@ function fixture(input: {
         docker_mode,docker_mode_applied,docker_mode_problem,created_at,updated_at)
        VALUES ('node-1','owner-1','VM',?,'healthy','managed','workspace','vm',?,?,?,?,?)`
     )
-    .run(
-      input.status,
-      input.recorded,
-      input.applied ?? null,
-      input.problem ?? null,
-      now,
-      now
-    );
+    .run(input.status, input.recorded, input.applied ?? null, input.problem ?? null, now, now);
   const env = { DATABASE: createSqliteD1(sqlite), BASE_DOMAIN: 'example.test' } as Env;
   const app = new Hono<{ Bindings: Env }>();
   app.onError((error, c) =>

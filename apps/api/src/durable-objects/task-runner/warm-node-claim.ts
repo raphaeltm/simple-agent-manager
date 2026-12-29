@@ -391,10 +391,10 @@ export async function tryClaimWarmNode(
         .first<
           | (NodePlacementFields &
               NodeDockerModeState & {
-              status: string;
-              warmSince: string | null;
-              agentVersion: string | null;
-            })
+                status: string;
+                warmSince: string | null;
+                agentVersion: string | null;
+              })
           | null
         >();
 
@@ -402,7 +402,9 @@ export async function tryClaimWarmNode(
         fresh && isNodeAgentVersionCompatible(fresh.agentVersion, rc.env.VM_AGENT_REQUIRED_VERSION);
       const dockerModeRefused = fresh ? nodeDockerModeRefusal(fresh) !== null : false;
       const selection =
-        fresh && compatible && !dockerModeRefused ? resolveReusableNodeSelection(state, fresh) : null;
+        fresh && compatible && !dockerModeRefused
+          ? resolveReusableNodeSelection(state, fresh)
+          : null;
       if (!fresh || !selection) {
         let reason: TaskRunnerWarmRefusalReason = 'selection_unresolved';
         if (!fresh) reason = 'node_no_longer_warm';

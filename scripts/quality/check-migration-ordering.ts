@@ -189,10 +189,7 @@ const LEGACY_ALLOWED_DUPLICATE_FILES = new Map<string, Map<string, Set<string>>>
       // d1_migrations id 310 on 2026-12-28 at 11:09:12 UTC, before #3347 claimed prefix
       // 0286 on main (staging2 id 312). Wrangler tracks exact filenames, so renumbering
       // would replay ALTER TABLE nodes ADD COLUMN docker_mode against staging2.
-      [
-        '0286',
-        new Set(['0286_node_docker_mode.sql', '0286_session_snapshot_capture_budget.sql']),
-      ],
+      ['0286', new Set(['0286_node_docker_mode.sql', '0286_session_snapshot_capture_budget.sql'])],
     ]),
   ],
 ]);

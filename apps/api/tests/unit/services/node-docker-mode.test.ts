@@ -6,7 +6,7 @@ import { updateAdminSettings } from '../../../src/services/admin-settings';
 import {
   dockerModeReportUpdate,
   MAX_DOCKER_MODE_PROBLEM_LENGTH,
-    nodeDockerModeRefusal,
+  nodeDockerModeRefusal,
   readReportedDockerMode,
   recordedDockerMode,
   resolveNewNodeDockerMode,
@@ -120,5 +120,4 @@ describe('reading an agent report', () => {
       dockerModeProblem: null,
     });
   });
-
 });

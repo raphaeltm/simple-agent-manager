@@ -168,7 +168,9 @@ export async function handleNodeSelection(
     const dockerModeRefusal = nodeDockerModeRefusal(node);
     if (dockerModeRefusal && dockerModeRefusal !== 'docker_mode_unreported') {
       throw Object.assign(
-        new Error(`Specified node is unusable: ${describeNodeDockerModeRefusal(dockerModeRefusal)}`),
+        new Error(
+          `Specified node is unusable: ${describeNodeDockerModeRefusal(dockerModeRefusal)}`
+        ),
         { permanent: true }
       );
     }

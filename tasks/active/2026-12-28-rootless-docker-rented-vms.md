@@ -108,7 +108,13 @@ VM agent
 - [x] Port proxy, local forward and `expose_port` dial through it in rootless mode
 - [x] Git credential callback listener inside the RootlessKit namespace in rootless mode
       (`workspace_network_listener.go`: serves only `GET /git-credential`, follows a daemon
-      restart, closes on server stop; live git push still to prove)
+      restart, closes on server stop)
+- [ ] Live on a switch-on node: git push from a workspace. Both staging runs so far failed in both
+      modes with "Proxy CONNECT aborted", a relay bug on main fixed by #3352 (now merged into this
+      branch); to re-run in the Hetzner run on `staging`
+- [x] The user daemon keeps the journald log driver the node log reader needs: `setup.sh` copies
+      `/etc/docker/daemon.json` without `cgroup-parent` and `live-restore`. Live check that the
+      node log view shows a switch-on workspace's container logs: Hetzner run
 - [ ] Resource history: confirm live that the cgroup walk finds rootless container scopes
       (2026-12-28 21:20Z: the bounded walk visits system.slice first and stops after 5000 entries,
       so it could miss scopes under the Docker user's systemd manager. `ResolveCgroupPath` now looks
@@ -152,7 +158,14 @@ Docs
 
 - [ ] Slice 2: run the devcontainer CLI as the Docker user (initializeCommand and other host-side
       hooks); list of host hooks in the idea note (posted: note 01MAY46K8MM1X5Z4EBXSCDRC4B)
-- [ ] Move samtools onto `internal/netns` after the proxy owner's PR lands
+- [x] Move samtools onto `internal/netns` after the proxy owner's PR lands (`samtools/netns.go`
+      `listenInNamespace` calls `netns.Listen`; the old `samtools/netns_linux.go` is gone)
+- [x] Network helper: `slirp4netns` (MTU 65520) chosen over `pasta` after the GCP MTU finding in
+      the spike. No measured comparison between them; recorded, not tuned (it matters for
+      on-by-default, not for merging with the switch off)
+- [ ] Deferred: the operator-only `sam-verify-workload-cgroup.sh` assumes the root daemon's
+      `sam-workload.slice`; no code calls it
+      (`tasks/backlog/2026-12-29-verify-workload-cgroup-script-rootless.md`)
 - [x] Backlog note: the switch reads false when settings are unavailable; revisit when the default
       turns on (`tasks/backlog/2026-12-28-rootless-docker-settings-outage-default.md`)
 
@@ -166,7 +179,9 @@ build. Those results are a precondition for recommending the switch on by defaul
 Results (GCP n2d-standard-2 unless noted; switch on vs off):
 
 - Functional suite (docker-in-docker devcontainer): W01-W20 pass in both modes (1:55 on, 2:01
-  off). W21, a cold pull inside the suite, fails identically in both modes on one layer: a suite
+  off). They cover: run, cold pull, build, buildx with the container driver, Compose
+  build/healthcheck/named volume/bind mount/published port, inner memory and CPU limits, and
+  Testcontainers with Ryuk. W21, a cold pull inside the suite, fails identically in both modes on one layer: a suite
   artefact, not a regression.
 - Two workspaces on one node: in both modes the second reaches the first's port, from the
   workspace and from a nested container (same 172.17.0.0/16 bridge). One Docker user per node keeps
@@ -197,7 +212,10 @@ namespace file, so it does not depend on that race. `TestNetworkNamespaceOpensTh
 covers both layouts, and fails on the old lookup for the cold node's layout with the production
 error text.
 
-Not tested on this build: containment probes; sleep, wake and delete leftovers; the VM agent restart
+Not tested on this build: git push (the relay bug fixed by #3352), the owner's local forward, a
+preview URL to a Compose service, file browsing; the #3329 SAM tools checks beyond get_instructions
+and the port refusal (no SAM token in the agent's configuration, environment or arguments; Codex
+as well as Claude Code; suspend/resume and sleep/wake); containment probes; sleep, wake and delete leftovers; the VM agent restart
 case (keeps the user daemon and its workspaces running); Hetzner functional rows (the test user has
 no Hetzner credential and the admin agent's AI gateway balance is empty); the relay check with the
 switch off; node reboot. The terminal row no longer applies (human terminals were removed in #3246).
