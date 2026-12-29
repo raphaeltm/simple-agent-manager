@@ -67,7 +67,7 @@ one; see [Chat or Task](/docs/guides/chat-features/#chat-or-task)):
   branch first) or when you select **Complete** in the session tool rail. When the agent reports
   it, you get a **Task completed** notification, which links the pull request if the agent reported
   one; completing it yourself sends no notification. The session then goes to sleep: its workspace
-  is saved for seven days, and a follow-up message wakes it. If the task worked on an
+  is saved for seven days by default, and a follow-up message wakes it. If the task worked on an
   [idea](/docs/guides/ideas/), the idea shows **In review** or **Merged** while its pull request
   is open or merged, and is only **Done** once someone marks it done.
 - **A Chat** stays open for more messages until you put it to **Sleep** or **Archive** it.
@@ -111,7 +111,7 @@ the GitHub App may also lack the permission; see
   names. (If you completed the task yourself there's no notification; once the branch is pushed, it's
   listed in the project's **Files** tab.)
 - Or reply in the chat, for example "open a pull request for this". The reply wakes the session
-  (within the seven days its workspace is kept), and the agent pushes and opens it.
+  (while its workspace is kept, seven days by default), and the agent pushes and opens it.
 
 If the branch isn't on GitHub, the agent didn't push it. Replying "push your branch" works the same
 way.
@@ -119,7 +119,7 @@ way.
 ### Work that hasn't been pushed yet
 
 Unpushed work normally survives a sleep. The sleep snapshot keeps the repository's changed files,
-staged changes, and local commits for seven days, and waking the chat brings them back. Taking the
+staged changes, and local commits for seven days by default, and waking the chat brings them back. Taking the
 snapshot doesn't push anything or switch branches. A second worktree next to the
 repository isn't covered. **Archive** deletes the saved workspace, so ask
 the agent to push anything you want to keep first.

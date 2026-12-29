@@ -144,7 +144,7 @@ Select **New automation**, then **Once, at a time you pick**:
    - **Message a chat** sends your message to a chat you pick. A busy agent gets it when its
      current turn ends. A sleeping chat wakes up for it, so an agent can schedule a message to
      itself and be woken by it later, as long as the chat can still be woken: after seven days
-     asleep a chat [expires](/docs/guides/session-troubleshooting/#expired-saved-workspace), and
+     asleep (the default) a chat [expires](/docs/guides/session-troubleshooting/#expired-saved-workspace), and
      the message can't reach it. For a reminder further out, use **Start a new chat**. You can message a chat you started, or one
      [shared with you](/docs/guides/collaboration/#share-a-chat) while your access lasts. A message
      you schedule into a shared chat shows as yours, and is cancelled if your access ends before

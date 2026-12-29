@@ -28,7 +28,7 @@ export interface TerminalTaskCleanupOptions {
   errorMessage?: string | null;
   requiredUserId?: string;
   logContext?: Record<string, unknown>;
-  /** Archive/delete intent: discard the seven-day restore state. */
+  /** Archive/delete intent: discard the restore state. */
   destructiveSessionEnd?: boolean;
   /** Trusted runtime callback only; persisted/user-supplied error text cannot grant fresh-harness preservation. */
   freshInstantStartupFailure?: boolean;

@@ -2968,6 +2968,12 @@ export const sessionSnapshots = sqliteTable(
     cleanupIdentityJson: text('cleanup_identity_json'),
     snapshotGeneration: text('snapshot_generation'),
     captureGeneration: text('capture_generation'),
+    /**
+     * The save size limit `prepare` gave the agent for `captureGeneration`, in bytes. The
+     * capture's uploads and completion are checked against it. NULL: not recorded (a capture
+     * prepared before migration 0286), so the limit as it is now applies.
+     */
+    captureBudgetBytes: integer('capture_budget_bytes'),
     captureError: text('capture_error'),
     authorizedHomeBytes: integer('authorized_home_bytes'),
     authorizedHomeSha256: text('authorized_home_sha256'),

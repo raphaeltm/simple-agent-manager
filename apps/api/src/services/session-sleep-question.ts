@@ -33,7 +33,7 @@ import {
   type SleepRequirement,
 } from './session-sleep-requirement';
 import { loadSleepWorkspace, type SleepWorkspace } from './session-sleep-workspace';
-import { getSessionSnapshotConfig } from './session-snapshot-artifacts';
+import { resolveSessionSnapshotLimits } from './session-snapshot-limits';
 
 const SLEEP_QUESTION_SENDER_ID = 'session-sleep';
 /** Bounds the prompt. The question still covers the files it does not name. */
@@ -207,7 +207,7 @@ export async function askAgentBeforeSleep(
   };
   const prompt = sleepQuestionPrompt(files, {
     minutes,
-    limitMb: Math.floor(getSessionSnapshotConfig(env).totalBudgetBytes / (1024 * 1024)),
+    limitMb: Math.floor((await resolveSessionSnapshotLimits(env)).totalBudgetBytes / (1024 * 1024)),
   });
   try {
     await projectDataService.acceptPromptDelivery(env, workspace.projectId, {

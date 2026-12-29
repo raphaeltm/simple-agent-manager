@@ -20,10 +20,8 @@ import { repairProviderLimitRejectionObservation } from './provider-limit-reject
 import { resolveProviderLimitResetWindowTolerance } from './provider-limit-settings';
 import { rejectedProviderWindow } from './provider-limit-window';
 import { queueWorkspaceSessionSleep } from './session-sleep';
-import {
-  DEFAULT_SESSION_SLEEP_AFTER_MS,
-  getSessionSnapshotConfig,
-} from './session-snapshot-artifacts';
+import { DEFAULT_SESSION_SLEEP_AFTER_MS } from './session-snapshot-artifacts';
+import { resolveSessionSnapshotLimits } from './session-snapshot-limits';
 
 const AttributionSchema = v.object({
   id: v.string(),
@@ -138,7 +136,7 @@ export async function parkTaskForProviderLimit(
       resetsAt: Math.max(input.resetsAt ?? 0, window?.resetsAt ?? 0) || null,
       snapshotExpiresAt: Number.isFinite(expiry)
         ? expiry
-        : now + getSessionSnapshotConfig(env).ttlDays * 24 * 60 * 60_000,
+        : now + (await resolveSessionSnapshotLimits(env)).ttlDays * 24 * 60 * 60_000,
     });
     wait = {
       ...wait,

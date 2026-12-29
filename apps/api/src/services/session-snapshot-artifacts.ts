@@ -9,9 +9,6 @@ import { stripSignedUrlMaterial } from './secret-redaction';
 
 type Db = ReturnType<typeof drizzle<typeof schema>>;
 
-export const DEFAULT_SESSION_SNAPSHOT_TTL_DAYS = 7;
-export const DEFAULT_SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES = 256 * 1024 * 1024;
-export const DEFAULT_SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES = 256 * 1024 * 1024;
 export const DEFAULT_SESSION_SNAPSHOT_TRANSFER_IDLE_TIMEOUT_MS = 30_000;
 export const DEFAULT_SESSION_SNAPSHOT_JSON_BODY_MAX_BYTES = 256 * 1024;
 export const DEFAULT_SESSION_SNAPSHOT_R2_PREFIX = 'session-snapshots';
@@ -131,10 +128,11 @@ export interface SessionSnapshotManifest {
   createdAt: string;
 }
 
-export interface SessionSnapshotConfig {
-  ttlDays: number;
-  totalBudgetBytes: number;
-  entryThresholdBytes: number;
+/**
+ * The snapshot values that only the environment sets. How big a save may be and how long it is
+ * kept are admin settings: `session-snapshot-limits.ts`.
+ */
+export interface SessionSnapshotTransferConfig {
   transferIdleTimeoutMs: number;
   jsonBodyMaxBytes: number;
   r2Prefix: string;
@@ -211,17 +209,8 @@ export async function getSessionSnapshotCaptureState(
   );
 }
 
-export function getSessionSnapshotConfig(env: Env): SessionSnapshotConfig {
+export function getSessionSnapshotConfig(env: Env): SessionSnapshotTransferConfig {
   return {
-    ttlDays: parsePositiveInt(env.SESSION_SNAPSHOT_TTL_DAYS, DEFAULT_SESSION_SNAPSHOT_TTL_DAYS),
-    totalBudgetBytes: parsePositiveInt(
-      env.SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES,
-      DEFAULT_SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES
-    ),
-    entryThresholdBytes: parsePositiveInt(
-      env.SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES,
-      DEFAULT_SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES
-    ),
     transferIdleTimeoutMs: parsePositiveInt(
       env.SESSION_SNAPSHOT_TRANSFER_IDLE_TIMEOUT_MS,
       DEFAULT_SESSION_SNAPSHOT_TRANSFER_IDLE_TIMEOUT_MS
@@ -261,7 +250,8 @@ function objectChecksumMatchesOrIsAbsent(
   return actualSha256 === null || actualSha256 === expectedSha256.toLowerCase();
 }
 
-function manifestArtifactSize(
+/** The size a completed save recorded for one artifact, or null when it recorded none. */
+export function manifestArtifactSize(
   manifestJson: string | null,
   artifact: 'home' | 'wip'
 ): number | null {
