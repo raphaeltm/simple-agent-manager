@@ -219,10 +219,11 @@ type SessionHost struct {
 	// to zero, so a caller whose own selection was skipped can wait for every one under way.
 	selectionsRunning int
 	selectionDone     chan struct{}
-	// selectionsByType counts the running selections of each agent type. It guards the fresh-host
-	// window where h.process is still nil during the multi-second credential-fetch/install phase,
-	// so two concurrent selections for the same agent cannot double-spawn a process for one session,
-	// while a retry of another type's failed selection is not mistaken for a duplicate.
+	// selectionsByType counts the running selections of each agent type. With h.agentType it
+	// guards the fresh-host window where h.process is still nil during the multi-second
+	// credential-fetch/install phase: a second selection of the agent type currently selected is
+	// skipped as a duplicate, while a retry of another type's failed selection is not. It does not
+	// stop a superseded selection from launching (tasks/backlog/2026-12-30-superseded-selection-still-launches.md).
 	selectionsByType map[string]int
 	// Identifies only the explicit resume that actually selected this host.
 	resumeAttemptID    string

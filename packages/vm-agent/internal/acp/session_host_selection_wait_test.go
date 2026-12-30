@@ -126,6 +126,11 @@ func TestARetryOfAFailedSelectionRunsWhileAnotherAgentTypeIsStillSelecting(t *te
 		t.Fatalf("host status after the failed codex selection = %q, want %q", got, HostError)
 	}
 	// The retry, while the claude selection still holds its credential fetch open.
+	select {
+	case <-claudeDone:
+		t.Fatal("the claude selection ended early, so the retry would not overlap it")
+	default:
+	}
 	if ran, _ := host.SelectAgent(context.Background(), "openai-codex"); !ran {
 		t.Fatal("the codex retry was skipped as a duplicate of a selection that had already failed")
 	}
