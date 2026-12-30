@@ -106,7 +106,22 @@ Follow-up to #3391 (merged as 0a52527e8), which keeps chats on rented VMs going 
       fresh-start wake answered once, Codex in SAM mode answered across a restart). The recordings were lost
       when the workspace was replaced at a wake (they did not fit in the save), so the run is repeated
 - [x] Merged main 5eae5fdb5 into the branch (eb24381ba)
-- [ ] Second staging run at the merged head, with recordings uploaded after each case
+- [x] Second staging run at 5a7f0be78 (07:42 to 08:30Z on `staging`), recordings in the Library under
+      /pr-evidence/3405/ (caseA, caseB, caseC raw MP4s). A: Claude chat resumed after the VM agent was
+      killed (load_session_ok, resumed_after_restart attempt 1, marker kept). B: session files deleted,
+      sleep, message while asleep: "starting fresh" notice and one answer. C: Codex chat resumed after a
+      systemctl restart (attempt 1, marker kept). Both test VMs deleted, slot released 08:30:02Z.
+      Findings: (1) case B shows a raw "Agent startup failed: ACP LoadSession failed" line before the
+      recovery notice, also in run 1; on main from code (restore path, unchanged here):
+      `tasks/backlog/2026-12-30-failed-resume-shows-startup-error.md`. (2) Both runs' case C ran on the
+      user's Codex OAuth credential, so neither exercised the #3340 local route (no SAM provider section in
+      the agent's config.toml, OPENAI_BASE_URL unset, key not the stand-in). (3) After the restart, every
+      Codex turn ends with the UI on "working" for about 30 s and then "Agent went quiet — no confirmed
+      activity"; the server is idle on time. Worker logs: only those turns end with a message batch arriving
+      after the last activity callback
+- [ ] Main-build control on `staging` (queued, number 4): the same Codex restart steps on origin/main, to
+      show whether finding (3) is on main already (then backlog + known limits) or comes from this PR (then
+      a fix here and a new case C, after telling the coordinator)
 - [ ] CodeRabbit request
 
 ## Acceptance criteria and tests
