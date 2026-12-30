@@ -51,15 +51,15 @@ native-package-manager tests. The confirmation/cancellation interleavings are fi
 by `dnfConfirmation.mu`; use a level-2 transition table rather than claim a formal verification.
 No TLA+/TLC run is claimed. Parent lifecycle and passkey-lock protocols remain their owners' scope.
 
-| State/event | Guard and state owner | Result and regression |
-| --- | --- | --- |
-| Trial plan arrives | Whole plan passes strict parser/allowlist before fixed answer | Other packages/actions/unknown output refuse before download; per-refusal tests and mutations |
-| Download completes; cached plan arrives | Every action/name/architecture/version/source matches the trial | Any drift refuses before installation; exact-plan refusal tests |
-| Cancellation before or during validation | Context checked before and after validation under confirmation mutex | No affirmative answer; cancellation-before-confirmation and during-check tests |
-| Cancellation races approval | Approval transition and cancellation callback share mutex | Only an approved install is protected; real child-process tests cover both modes |
-| Cancellation after download approval | Callback also checks download-only mode | Download process is killed; real process cancellation control |
-| Cancellation after install approval | Callback observes approved installation | Installation finishes and Docker is checked with independent timeout; real process and health tests |
-| Later prompt/output after first answer | Input closed after one fixed answer; no global yes | Later prompt receives EOF; split-prompt and late-prompt process tests |
+| State/event                              | Guard and state owner                                                | Result and regression                                                                               |
+| ---------------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Trial plan arrives                       | Whole plan passes strict parser/allowlist before fixed answer        | Other packages/actions/unknown output refuse before download; per-refusal tests and mutations       |
+| Download completes; cached plan arrives  | Every action/name/architecture/version/source matches the trial      | Any drift refuses before installation; exact-plan refusal tests                                     |
+| Cancellation before or during validation | Context checked before and after validation under confirmation mutex | No affirmative answer; cancellation-before-confirmation and during-check tests                      |
+| Cancellation races approval              | Approval transition and cancellation callback share mutex            | Only an approved install is protected; real child-process tests cover both modes                    |
+| Cancellation after download approval     | Callback also checks download-only mode                              | Download process is killed; real process cancellation control                                       |
+| Cancellation after install approval      | Callback observes approved installation                              | Installation finishes and Docker is checked with independent timeout; real process and health tests |
+| Later prompt/output after first answer   | Input closed after one fixed answer; no global yes                   | Later prompt receives EOF; split-prompt and late-prompt process tests                               |
 
 Assumptions: the owner's installed dnf5 executable and package-manager configuration are trusted;
 its English transaction format matches a recognized grammar. Unknown formats fail closed. The
