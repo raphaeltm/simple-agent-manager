@@ -42,7 +42,7 @@ Before marking feature work complete:
 - [ ] E2E coverage added or explicitly justified as not applicable
 - [ ] Local test run passes for impacted packages
 - [ ] CI test checks are expected to pass with the changes
-- [ ] Staging deployment succeeded and live app verified via Playwright (see `13-staging-verification.md`)
+- [ ] Verified the proof selected by Secret Scan on this head (rule 13)
 - [ ] Playwright visual audit passed for all changed UI surfaces — mobile + desktop, overflow asserted (see `.claude/rules/17-ui-visual-testing.md`; required when `apps/web/`, `packages/ui/`, are modified)
 - [ ] Alarm/cron/sweep candidate-selection changes include the control-loop load review required by `.claude/rules/47-control-loop-io-budget.md`: expected candidate volume, worst-case per-candidate cost, tiered timeout, and candidate escape path.
 
@@ -328,7 +328,11 @@ String containment tests on structured output create false confidence. The test 
 
 ## Staging Deployment and Live Verification (Hard Merge Gate)
 
-**Full details in `.claude/rules/13-staging-verification.md`.** Summary of the hard requirements:
+Check Secret Scan before joining a queue. Only the cases in
+[the proof guide](../../../scripts/quality/staging-video.md) can use same-run CI
+evidence. The required gate must confirm all selected jobs passed.
+For every other diff, follow rule 13 and attach the reviewed annotated MP4.
+Reuse it only after Secret Scan validates every later commit as docs, tests or notes.
 
 1. **Staging deployment MUST be green.** Staging deploys are manual and go through each installation's own service: reserve a place and deploy your branch with `node scripts/deploy/staging-service.mjs` (never while another branch holds the installation or has its turn). A failed staging deployment is the same severity as a failed test — it blocks merge.
 2. **Live app MUST be verified via Playwright.** After staging deploys, authenticate the Playwright browser context for `app.sammy.party` (staging — NOT `app.simple-agent-manager.org`, which is production) using the smoke/API token in `SAM_PLAYWRIGHT_PRIMARY_USER` env var via `POST https://api.sammy.party/api/auth/token-login` with body `{ "token": "<value>" }`, then navigate and actively test the application in that browser. Do not use `SAM_API_URL` for this token; staging tokens correctly fail against production. See `.claude/rules/13-staging-verification.md` for the full login procedure.

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"time"
@@ -104,7 +105,9 @@ func (s *Server) sendNodeReady() bool {
 	}
 
 	url := s.nodeControlPlaneURL() + "/api/nodes/" + s.config.NodeID + "/ready"
-	body, err := json.Marshal(map[string]interface{}{"agentVersion": sysinfo.Version, "provisionTimings": provisioningTimingSummary(s.eventStore)})
+	payload := map[string]interface{}{"agentVersion": sysinfo.Version, "provisionTimings": provisioningTimingSummary(s.eventStore)}
+	s.addDockerMode(context.Background(), payload)
+	body, err := json.Marshal(payload)
 	if err != nil {
 		slog.Error("Node ready callback payload marshal failed", "error", err)
 		return false

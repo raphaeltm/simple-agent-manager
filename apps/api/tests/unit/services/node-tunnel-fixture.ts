@@ -25,6 +25,7 @@ import {
 const mocks = vi.hoisted(() => ({
   assertPlan: vi.fn(),
   createProvider: vi.fn(),
+  resolveCredentialSource: vi.fn(),
   createVM: vi.fn(),
   deleteVM: vi.fn(),
   cloudInitVars: [] as Array<Record<string, unknown>>,
@@ -38,6 +39,7 @@ vi.mock('../../../src/services/node-allocation-validation', () => ({
 }));
 vi.mock('../../../src/services/provider-credentials', () => ({
   createProviderForUser: mocks.createProvider,
+  resolveCredentialSource: mocks.resolveCredentialSource,
   exactProviderCredentialBindingFromPlacementSnapshot: () => ({
     credentialSource: 'user',
     credentialReference: 'cred-1',
@@ -49,7 +51,10 @@ vi.mock('../../../src/services/jwt', () => ({
   signCurrentNodeCallbackToken: mocks.signCallbackToken,
 }));
 vi.mock('../../../src/lib/secrets', () => ({ getCredentialEncryptionKey: () => 'test-key' }));
-vi.mock('../../../src/services/observability', () => ({ persistError: vi.fn() }));
+vi.mock('../../../src/services/observability', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/services/observability')>()),
+  persistError: vi.fn(),
+}));
 vi.mock('@simple-agent-manager/cloud-init', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@simple-agent-manager/cloud-init')>()),
   generateCloudInit: (vars: Record<string, unknown>) => {
@@ -215,6 +220,7 @@ beforeEach(() => {
   mocks.assertPlan.mockResolvedValue(undefined);
   mocks.signCallbackToken.mockResolvedValue('callback-token');
   mocks.createProvider.mockResolvedValue(provider);
+  mocks.resolveCredentialSource.mockResolvedValue(provider);
   mocks.createVM.mockImplementation(async () => vmFor());
   mocks.deleteVM.mockResolvedValue(undefined);
   mocks.createARecord.mockResolvedValue('a-record-1');

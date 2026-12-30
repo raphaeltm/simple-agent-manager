@@ -32,6 +32,12 @@ Whoever runs your SAM installation can run anything on a machine that joins it. 
 [what such a machine can and cannot reach](/docs/architecture/security/#machines-people-add-themselves)
 before you add one that holds something private.
 
+When Docker uses SELinux, SAM labels only its own folders that it shares with chats. It keeps
+SELinux on and leaves the labels of your home and other files alone.
+Keep Docker's built-in seccomp profile. SAM refuses to start a chat with SELinux if that profile
+is missing or replaced. Each chat and its Docker helper keep their own private SELinux categories;
+SAM does not install a broader policy or disable label checks.
+
 ### Prepare a Mac
 
 - **Install Apple's developer tools.** To build apps, install Xcode, open it once, and let it download
@@ -119,6 +125,10 @@ Each chat gets its own container with SAM's default image. Agents can:
 - run containers of their own, with `docker` and `docker compose`.
 
 Tools that need installing with `apt` can run in a container instead.
+
+Containers that need `--privileged` do not start inside a Linux chat. This affects tools that require
+that mode, such as some local Kubernetes setups. Ordinary containers, image builds and
+`docker compose` can run.
 
 ### On a Mac
 

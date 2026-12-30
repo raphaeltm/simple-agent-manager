@@ -19,31 +19,35 @@ type networkTarget struct {
 	retryID   string
 }
 
+// The namespace is read through the container's first process, not Docker's SandboxKey: a
+// daemon owned by the Docker user (RootlessKit) mounts its sandbox files in a mount namespace of
+// its own, so that path does not exist on the VM. The process's ns/net link is the same
+// namespace for both daemons.
 func (c *Collector) discoverNetwork(ctx context.Context, id string) networkTarget {
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.SampleInterval)
 	defer cancel()
-	const format = "{{.HostConfig.NetworkMode}} {{.State.Pid}} {{.NetworkSettings.SandboxKey}}"
+	const format = "{{.HostConfig.NetworkMode}} {{.State.Pid}}"
 	out, err := exec.CommandContext(ctx, container.DockerCLIPath(), "inspect", "--type", "container", "--format", format, "--", id).Output()
 	if err != nil {
 		return networkTarget{retryID: id}
 	}
 	info := strings.Fields(string(out))
-	if len(info) != 3 || info[0] == "host" || info[0] == "none" || strings.HasPrefix(info[0], "container:") {
+	if len(info) != 2 || info[0] == "host" || info[0] == "none" || strings.HasPrefix(info[0], "container:") {
 		return networkTarget{}
 	}
 	pid, err := strconv.Atoi(info[1])
-	if err != nil || pid <= 0 || !filepath.IsAbs(info[2]) {
+	if err != nil || pid <= 0 {
 		return networkTarget{}
 	}
-	sandbox, err := os.Stat(info[2])
+	namespace, err := os.Stat(filepath.Join(c.cfg.ProcRoot, info[1], "ns/net"))
 	if err != nil {
 		return networkTarget{retryID: id}
 	}
 	host, err := os.Stat(filepath.Join(c.cfg.ProcRoot, "self/ns/net"))
-	if err != nil || os.SameFile(sandbox, host) {
+	if err != nil || os.SameFile(namespace, host) {
 		return networkTarget{}
 	}
-	return networkTarget{pid: info[1], namespace: sandbox}
+	return networkTarget{pid: info[1], namespace: namespace}
 }
 
 // Recheck ownership around each read so a recycled PID cannot silently

@@ -112,6 +112,68 @@ func TestSamToolsProxy_HostNetworkContainerIsRefused(t *testing.T) {
 	f.assertFallbackReported(t, samToolsFallbackHostNetwork)
 }
 
+// The same container in SAM AI proxy mode: no listener is possible, so the agent does not start and
+// the chat says what to change in the repository.
+func TestAIRoute_HostNetworkContainerIsRefused(t *testing.T) {
+	own, err := samtools.NamespaceID("/proc/self/ns/net")
+	if err != nil {
+		t.Skipf("own network namespace unreadable: %v", err)
+	}
+	f := newAIRouteFixture(t, func(c *SamToolsConfig) {
+		c.Proxy.Listen = nil
+		c.HostNamespaceID = own
+	})
+	h := aiHarnesses[0]
+	f.assertRefused(t, f.startAgentAs(h.agentType, f.samAICredential(h)), samToolsFallbackHostNetwork, "network_mode: host")
+}
+
+// On a node whose workspaces run on the Docker user's daemon, a host-networked devcontainer shares
+// that daemon's namespace, not the VM's, and so does every other host-networked container on the
+// node. A listener there would serve them all, so the start falls back as for the VM's network.
+func TestSamToolsProxy_ContainerInTheDaemonsSharedNamespaceIsRefused(t *testing.T) {
+	own, err := samtools.NamespaceID("/proc/self/ns/net")
+	if err != nil {
+		t.Skipf("own network namespace unreadable: %v", err)
+	}
+	f := newSamToolsFixture(t, func(c *SamToolsConfig) {
+		// The "container" is this process, so the shared namespace is this process's namespace.
+		c.SharedNamespaceID = func() (string, error) { return own, nil }
+	})
+	f.start(t, "")
+	if f.host.AgentUsesSamToolsProxy() || f.host.SamToolsProxyPort() != 0 {
+		t.Fatal("a container in the daemon's shared namespace got the proxy")
+	}
+	f.assertDirectConfig(t)
+	f.assertFallbackReported(t, samToolsFallbackHostNetwork)
+}
+
+// Control: on the same kind of node, a container with a namespace of its own is still proxied, and
+// a node on root's daemon (no shared namespace) is unaffected.
+func TestSamToolsProxy_ContainerOutsideTheSharedNamespaceIsProxied(t *testing.T) {
+	for name, shared := range map[string]func() (string, error){
+		"another namespace is shared":     func() (string, error) { return "4026531840:4026532999", nil },
+		"no shared namespace on the node": func() (string, error) { return "", nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSamToolsFixture(t, func(c *SamToolsConfig) { c.SharedNamespaceID = shared })
+			f.start(t, "")
+			if !f.host.AgentUsesSamToolsProxy() || f.host.SamToolsProxyPort() == 0 {
+				t.Fatal("a container with its own namespace must be proxied")
+			}
+		})
+	}
+}
+
+// If the daemon's namespace cannot be read, the start cannot tell whether the container shares it.
+// Falling back would hand the token to the container, so SAM tools are withheld.
+func TestSamToolsProxy_UnreadableSharedNamespaceWithholdsSamTools(t *testing.T) {
+	f := newSamToolsFixture(t, func(c *SamToolsConfig) {
+		c.SharedNamespaceID = func() (string, error) { return "", errors.New("daemon child not running") }
+	})
+	f.start(t, "")
+	f.assertWithheld(t, samToolsFallbackNamespaceUnresolved)
+}
+
 // dialInNetns connects to addr from inside the network namespace of pid.
 func dialInNetns(pid int, addr string) (net.Conn, error) {
 	type result struct {

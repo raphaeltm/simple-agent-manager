@@ -18,6 +18,7 @@ import type Database from 'better-sqlite3';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import agentKeySamAiProxy from '../../../../tests/fixtures/agent-key-sam-ai-proxy-v1.json';
 import { createAgentCredentialAttributionFixture } from '../helpers/agent-credential-attribution-fixture';
 
 // --- Mock dependencies ---
@@ -570,27 +571,13 @@ describe('runtime.ts always-proxy', () => {
       mockGetDecryptedAgentKey.mockResolvedValueOnce(null);
 
       const response = await postAgentKey(agentType);
-      const json = (await response.json()) as { inferenceConfig?: unknown };
       expect(response.status).toBe(200);
-      outputs[agentType] = json.inferenceConfig;
+      outputs[agentType] = await response.json();
     }
 
-    expect(outputs).toMatchInlineSnapshot(`
-      {
-        "claude-code": {
-          "apiKeySource": "callback-token",
-          "baseURL": "https://api.example.com/ai/anthropic",
-          "model": "claude-sonnet-5-6",
-          "provider": "anthropic-proxy",
-        },
-        "openai-codex": {
-          "apiKeySource": "callback-token",
-          "baseURL": "https://api.example.com/ai/v1",
-          "model": "gpt-4.1",
-          "provider": "openai-proxy",
-        },
-      }
-    `);
+    // The VM agent's own test starts each agent from this same file
+    // (packages/vm-agent/internal/acp/session_host_ai_route_lifecycle_test.go).
+    expect(outputs).toMatchObject(agentKeySamAiProxy);
   });
 
   it.each([

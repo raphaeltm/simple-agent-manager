@@ -376,6 +376,16 @@ export function restoredSessionNotice(): SamNotice {
   });
 }
 
+export function agentRestartNotice(): SamNotice {
+  return buildSamNotice({
+    type: 'session.agent_restarted',
+    headline: 'The SAM agent on this machine restarted',
+    detail: 'It cut off the work in this chat. SAM asked the chat to continue where it was.',
+    severity: 'warning',
+    refs: [],
+  });
+}
+
 export function sleepQuestionNotice(files: number, minutes: number): SamNotice {
   return buildSamNotice({
     type: 'sleep.question',

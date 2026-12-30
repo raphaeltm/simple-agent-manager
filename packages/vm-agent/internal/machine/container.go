@@ -28,10 +28,13 @@ const (
 	machineLabel     = "sam.machine"
 	dockerPlugins    = "/usr/local/libexec/docker/cli-plugins"
 	// A cloud host's metadata service hands out that host's credentials to anything that asks.
-	metadataNetwork     = "169.254.0.0/16"
-	appArmorProfile     = "sam-inner-docker"
-	appArmorProfilePath = "/etc/apparmor.d/" + appArmorProfile
-	warmContainer       = "sam-agents"
+	metadataNetwork        = "169.254.0.0/16"
+	appArmorProfile        = "sam-inner-docker"
+	appArmorProfilePath    = "/etc/apparmor.d/" + appArmorProfile
+	warmContainer          = "sam-agents"
+	dockerSecurityOption   = "--security-opt"
+	dockerDropCapabilities = "--cap-drop"
+	dockerProcessLimit     = "--pids-limit"
 
 	// Where a slot sees its own directory. Snapshots expect attached files in it (snapshotAttachmentsDir).
 	slotInside = "/workspaces"
@@ -60,6 +63,8 @@ type containerLauncher struct {
 	layout Layout
 	// innerProfile is the AppArmor profile of the second container; empty without AppArmor.
 	innerProfile string
+	// selinux follows the Docker daemon, not the distribution or the host alone.
+	selinux bool
 }
 
 func newContainerLauncher(ctx context.Context, layout Layout) (launcher, error) {
@@ -82,7 +87,11 @@ func newContainerLauncher(ctx context.Context, layout Layout) (launcher, error) 
 	if err != nil {
 		return nil, err
 	}
-	return containerLauncher{layout: layout, innerProfile: profile}, nil
+	labels, err := dockerUsesSELinux(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return containerLauncher{layout: layout, innerProfile: profile, selinux: labels}, nil
 }
 
 // loadInnerProfile returns the AppArmor profile for the inner Docker. Some systems (Ubuntu 23.10 and
@@ -117,7 +126,7 @@ func (c containerLauncher) Tools(ctx context.Context) error {
 }
 
 func (c containerLauncher) Warm(ctx context.Context, controlPlaneURL string) error {
-	return c.layout.warmShared(ctx, controlPlaneURL)
+	return c.warmShared(ctx, controlPlaneURL)
 }
 
 // ShieldsSecret: process 1 of the container is the agent binary's own init (SlotInitCommand), which
@@ -127,6 +136,15 @@ func (containerLauncher) ShieldsSecret() bool { return true }
 func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (address string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, containerStartTimeout)
 	defer cancel()
+	// A daemon reload can change its default profile after this launcher was admitted. Never
+	// start the SELinux pair on a stale assumption about syscall or label confinement.
+	labels, err := dockerUsesSELinux(ctx)
+	if err != nil {
+		return "", err
+	}
+	if labels != c.selinux {
+		return "", errors.New("Docker's SELinux mode changed; restart the SAM machine service")
+	}
 	name := slotContainer(spec.WorkspaceID)
 	if err := removeContainers(ctx, spec.WorkspaceID); err != nil {
 		return "", err
@@ -165,7 +183,14 @@ func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (address 
 	if err := command(ctx, "nsenter", "--target", pid, "--net", "ip", "route", "add", "unreachable", metadataNetwork); err != nil {
 		return "", err
 	}
-	if err := command(ctx, "docker", c.innerArgs(spec)...); err != nil {
+	level := ""
+	if c.selinux {
+		level, err = slotSELinuxLevel(ctx, name)
+		if err != nil {
+			return "", err
+		}
+	}
+	if err := command(ctx, "docker", c.innerArgs(spec, level)...); err != nil {
 		return "", err
 	}
 	address, err = c.Address(ctx, spec.WorkspaceID)
@@ -182,7 +207,7 @@ func (c containerLauncher) slotArgs(spec launchSpec) []string {
 		// Process 1 is the agent binary's own init (SlotInitCommand), not Docker's --init: it shares the
 		// workspace's user and holds the slot's environment, so it must keep that environment unreadable.
 		"--user", fmt.Sprintf("%d:%d", slotUserID, slotUserID),
-		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", slotProcessLimit,
+		dockerDropCapabilities, "ALL", dockerSecurityOption, "no-new-privileges", dockerProcessLimit, slotProcessLimit,
 		// The supervisor starts it again: Docker would do so without the metadata block.
 		"--restart", "no",
 		"--network", slotContainer(spec.WorkspaceID),
@@ -198,27 +223,49 @@ func (c containerLauncher) slotArgs(spec launchSpec) []string {
 	for _, shared := range []string{spec.Binary, c.layout.Node(), c.layout.Agents(), c.layout.Docker(), acp.SharedCodexRuntimeRoot} {
 		args = append(args, "--volume", shared+":"+shared+":ro")
 	}
-	return append(args, "--entrypoint", spec.Binary, slotImage, SlotInitCommand)
+	if c.selinux {
+		// Both ends of the private Docker socket need the same confined type. Unlike the helper,
+		// the workspace retains the built-in seccomp profile, no devices, zero caps and NNP.
+		args = append(args, dockerSecurityOption, "label=type:container_userns_t")
+	}
+	return sharedSELinuxMounts(append(args, "--entrypoint", spec.Binary, slotImage, SlotInitCommand), c.selinux)
 }
 
-func (c containerLauncher) innerArgs(spec launchSpec) []string {
+func (c containerLauncher) innerArgs(spec launchSpec, level string) []string {
 	args := []string{"run", "--detach", "--name", innerDocker(spec.WorkspaceID), "--label", machineLabel,
 		"--restart", "unless-stopped",
 		"--network", "container:" + slotContainer(spec.WorkspaceID),
 		"--oom-score-adj", "500",
 		"--log-driver", "local",
-		"--security-opt", "seccomp=unconfined", "--security-opt", "systempaths=unconfined",
+		dockerSecurityOption, "seccomp=unconfined", dockerSecurityOption, "systempaths=unconfined",
 		// What rootless Docker needs to give its containers their own user ids, and nothing else.
-		"--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", "--pids-limit", slotProcessLimit,
+		dockerDropCapabilities, "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", dockerProcessLimit, slotProcessLimit,
 		"--device", "/dev/net/tun", "--device", "/dev/fuse",
 		"--volume", spec.Dir + ":" + slotInside,
 		"--mount", "type=volume,source=" + innerDocker(spec.WorkspaceID) +
 			",target=/home/rootless/.local/share/docker,volume-label=" + machineLabel,
 		"--env", "DOCKER_TLS_CERTDIR="}
 	if c.innerProfile != "" {
-		args = append(args, "--security-opt", "apparmor="+c.innerProfile)
+		args = append(args, dockerSecurityOption, "apparmor="+c.innerProfile)
 	}
-	return append(args, innerDockerImage, "dockerd", "--host="+innerDockerHost(slotInside))
+	if c.selinux {
+		// The installed rootless policy permits proc mounts and keeps MCS confinement. Initial
+		// host-namespace kernel capabilities stay bounded to SETUID/GID, independently of MAC.
+		args = append(args, dockerSecurityOption, "label=type:container_userns_t")
+	}
+	if level != "" {
+		args = append(args, dockerSecurityOption, "label=level:"+level)
+	}
+	// Known Linux limit: inherited read-only sysfs prevents privileged nested starts.
+	// Keep it read-only; follow-up: 01MB1WQEHSY8DG1F9T2EW3V88P.
+	if c.selinux {
+		// Reuse the helper's read-only cgroup subtree instead of asking the confined inner
+		// runtime to mount a new cgroup filesystem. "host" here is this explicitly private
+		// helper namespace, never the machine's namespace.
+		args = append(args, "--cgroupns=private")
+		return sharedSELinuxMounts(append(args, innerDockerImage, "dockerd", "--host="+innerDockerHost(slotInside), "--default-cgroupns-mode=host"), true)
+	}
+	return sharedSELinuxMounts(append(args, innerDockerImage, "dockerd", "--host="+innerDockerHost(slotInside)), c.selinux)
 }
 
 func innerDockerHost(inside string) string {
@@ -348,22 +395,23 @@ func (l Layout) prepareDocker(ctx context.Context) error {
 
 // warmShared installs the shared coding agents. Installing one runs its authors' scripts, so it
 // happens in a container that can write only where the agents go.
-func (l Layout) warmShared(ctx context.Context, controlPlaneURL string) error {
+func (c containerLauncher) warmShared(ctx context.Context, controlPlaneURL string) error {
 	ctx, cancel := context.WithTimeout(ctx, warmTimeout)
 	defer cancel()
 	if err := unlessMissing(command(ctx, "docker", "rm", "--force", warmContainer)); err != nil {
 		return err
 	}
-	return command(ctx, "docker", l.warmArgs(controlPlaneURL)...)
+	return command(ctx, "docker", c.warmArgs(controlPlaneURL)...)
 }
 
-func (l Layout) warmArgs(controlPlaneURL string) []string {
+func (c containerLauncher) warmArgs(controlPlaneURL string) []string {
+	l := c.layout
 	args := []string{"run", "--rm", "--name", warmContainer, "--label", machineLabel, "--log-driver", "none",
 		// Root, so that the agents belong to root and no workspace can change them.
-		"--user", "0:0", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", slotProcessLimit,
+		"--user", "0:0", dockerDropCapabilities, "ALL", dockerSecurityOption, "no-new-privileges", dockerProcessLimit, slotProcessLimit,
 		"--volume", l.Binary() + ":" + l.Binary() + ":ro", "--volume", l.Node() + ":" + l.Node() + ":ro",
 		"--volume", l.Agents() + ":" + l.Agents(), "--volume", acp.SharedCodexRuntimeRoot + ":" + acp.SharedCodexRuntimeRoot,
 		"--env", "HOME=/tmp/home", "--env", "NPM_CONFIG_PREFIX=" + l.Agents(), "--env", "NPM_CONFIG_CACHE=/tmp/npm",
 		"--env", "PATH=" + filepath.Join(l.Agents(), "bin") + ":" + filepath.Join(l.Node(), "bin") + ":/usr/local/bin:/usr/bin:/bin"}
-	return append(args, "--entrypoint", l.Binary(), slotImage, "machine", "warm", "--url", controlPlaneURL)
+	return sharedSELinuxMounts(append(args, "--entrypoint", l.Binary(), slotImage, "machine", "warm", "--url", controlPlaneURL), c.selinux)
 }
