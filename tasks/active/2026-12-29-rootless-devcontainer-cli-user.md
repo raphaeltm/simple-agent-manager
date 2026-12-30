@@ -89,10 +89,10 @@ root fallback when the user lookup fails).
       `devcontainer_cli_user` at 03:18:28Z; no-config chat replied READY; switch off, root uid 0,
       write access, no notice. Restart check on the switch-on node passed (approval 03:43:39Z,
       restart executed 03:43:44Z, notice 03:44:27Z, reply after restart 03:46:17Z)
-- [ ] Local reviewers: go-specialist ADDRESSED (two rounds), security-auditor ADDRESSED (re-review
-      clean); task-completion-validator re-run on the final head pending
-- [x] Staging run builds on a rootless node from a restored image: "Using the stored devcontainer
-      image" at 03:18:25Z, devcontainer ready 03:19:00Z. The fixture has no committed lockfile, so
+- [x] Local reviewers: go-specialist ADDRESSED (two rounds), security-auditor ADDRESSED (re-review
+      clean), task-completion-validator FAIL at b682a4e73 (wording and docs), PASS at a69393995
+- [x] Staging run builds on a rootless node after restoring the stored image: "Using the stored
+      devcontainer image" at 03:18:25Z, devcontainer ready 03:19:00Z. The fixture has no committed lockfile, so
       the code passes `--no-lockfile` (`devcontainerLockfileArgs`); the flag itself was not seen in
       a log. That buildx actually imported the restored cache was not observed: the restore line
       is logged before the grants and the build, and a cache buildx skips for permissions only
