@@ -465,8 +465,8 @@ func markedForDeletion(r *rig, ids ...string) (marked []string) {
 	return marked
 }
 
-// Without a walk the clean-up of a full disk holds nothing back, as before the Mac's rule: a discard
-// that fails does not keep the other sleeping chats from being given up.
+// Without a walk the clean-up of a full disk holds nothing back, as on main: a discard that fails does
+// not keep the other sleeping chats from being given up, however many fail.
 func TestAFullDiskWithoutAWalkGoesOnPastADiscardThatFailed(t *testing.T) {
 	l := &stubLauncher{}
 	r := newRig(t, noWalk{l})
@@ -478,16 +478,16 @@ func TestAFullDiskWithoutAWalkGoesOnPastADiscardThatFailed(t *testing.T) {
 		}
 	}
 	l.mu.Lock()
-	l.removeFails = 1
+	l.removeFails = 100
 	l.mu.Unlock()
 	r.slots.diskPercent = func() (float64, error) { return 99, nil }
 	r.slots.tidy(context.Background(), keptRules{Days: 7, DiskPercent: 80})
-	if !r.has("A", "") {
-		t.Error("A's discard failed, and its files went anyway")
+	if got := markedForDeletion(r, ids...); !slices.Equal(got, ids) {
+		t.Errorf("marked for deletion %v, want all of them, as on main", got)
 	}
-	for _, id := range []string{"B", "C"} {
-		if r.slots.sleeping(id) != nil || r.has(id, "") {
-			t.Errorf("%s was kept on a full disk behind a discard that failed, on a machine without a walk", id)
+	for _, id := range ids {
+		if !r.has(id, "") {
+			t.Errorf("%s's discard failed, and its files went anyway", id)
 		}
 	}
 }

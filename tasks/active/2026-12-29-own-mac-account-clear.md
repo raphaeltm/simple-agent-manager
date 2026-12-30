@@ -333,9 +333,9 @@ accounts` shows "files of the workspace are still looked for", the phase (walk o
       never holds the full-disk clean-up, exactly as on main
       (`TestAFullDiskWithoutAWalkGoesOnPastADiscardThatFailed`). That own Linux machines mark every
       sleeping chat when every removal fails is main's existing behaviour (idea 01MB2GBY7DR65S63NPK7JJZQJF)
-- Found live, not in this PR: stopping an own-Mac workspace leaves the chat's own processes
-      running (03:13Z); given by the coordinator to a separate agent. Deleting it afterwards
-      cleared everything (03:21Z)
+- Found live, not in this PR: an issue with the workspace Stop action on an own Mac (03:13Z),
+      given by the coordinator to a separate agent. Deleting that chat afterwards cleared
+      everything (03:21Z)
 
 - [ ] Live proof on the test Mac: plant cron, at, a launchd job and a background process in one
       chat; end it; the next chat on the same number finds none. Not shown live in one chat: macOS
@@ -391,7 +391,10 @@ accounts` shows "files of the workspace are still looked for", the phase (walk o
       chat's user write there (if so, the number is held or retired by the existing mechanism).
       Shown: a chat cannot make Messages, Safari or Mail itself (02:33Z). Not shown live: an Xcode
       or simulator chat (no Xcode chat run on the test Mac)
-- [ ] Live: rerun `TestAccountsOnARealMac` (integration build) on the test Mac
+- [ ] Live: rerun `TestAccountsOnARealMac` (integration build) on the test Mac. Not run yet: it
+      needs SAM's own accounts gone, so it is the test Mac's last step, right before deletion
+      (coordinator, 30 Dec); it passed on a real Mac before this change
+      (`tasks/archive/2026-12-26-own-machines-mac.md`)
 - [x] Live: the integration build without a single named test refuses to run (0e947f566)
 - [x] Darwin as root on the test Mac (0e947f566, 7 passed, none skipped): `TestAWalkLeavesOutAGuardedFolderOfAChatOnlyWhileItIsClosed`,
       `TestTheWalksRunAtTheLowestPriority`, and the four darwin tests run at 19:18Z

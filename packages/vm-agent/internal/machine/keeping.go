@@ -272,9 +272,9 @@ type walkWaiter interface {
 
 // stuckDiscards is how many discards that have not ended, for any reason, hold back the clean-up of
 // a full disk on a Mac. It keeps a failure of the whole machine (a clear that fails for every account)
-// from marking every sleeping chat: at most this many are given up. It is not 1, because one account
-// that is stuck for good (a mount the clear cannot undo, say) must not stop all clean-up. Two stuck
-// for good do stop it, until one settles.
+// from marking every sleeping chat: at most this many are given up at a time. It is not 1, because
+// one account that is stuck for good (a mount the clear cannot undo, say) must not stop all clean-up.
+// Two stuck for good do stop it, until one settles.
 const stuckDiscards = 2
 
 // discarding says whether kept files are being deleted in a way that holds back the clean-up of a full
