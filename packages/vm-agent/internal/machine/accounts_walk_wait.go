@@ -11,8 +11,12 @@ var _ walkWaiter = accountLauncher{}
 // The wait counts from the earlier of when the release first asked for the walk and when its number
 // began to wait. After a restart of the service no release has asked yet, and the number's note
 // alone says it waits for a walk that was getting further. A list that keeps failing and starting
-// over therefore holds the clean-up back for that bound at most, and one deletion that waits for
-// anything else, such as a mount the clear cannot undo, holds back nothing by itself.
+// over therefore holds the clean-up back for that bound at most. A number whose walk was asked for
+// stays wanted until a walk finds it clear, so one whose walk left a file it could not remove holds
+// the clean-up back too, for the same bound at most; one that never reached the walk, such as one
+// with a mount the clear cannot undo, holds back nothing by itself. A restart before a try has
+// written the note, or after one that got no further, loses the hold: then stuckDiscards bounds what
+// goes.
 func (a accountLauncher) waitsOnWalk(workspaceID string, now time.Time) bool {
 	number, err := a.number(a.layout.SlotDir(workspaceID))
 	if err != nil {
@@ -22,5 +26,5 @@ func (a accountLauncher) waitsOnWalk(workspaceID string, now time.Time) bool {
 	if note, ok := readNote(a.layout.clearing(number)); ok && (note.Since.Before(since) || since.IsZero() && note.Soon) {
 		since = note.Since
 	}
-	return !since.IsZero() && now.Sub(since) < inventoryTimeout
+	return now.Sub(since) < inventoryTimeout // zero, when nothing says it waits, is past the bound
 }

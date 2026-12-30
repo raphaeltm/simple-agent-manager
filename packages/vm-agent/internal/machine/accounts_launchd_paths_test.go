@@ -1033,11 +1033,20 @@ func TestAfterARestartTheNoteSaysTheDeletionWaitsForTheWalk(t *testing.T) {
 		{accountNote{Since: now.Add(-time.Minute), Reason: "a mount"}, false},
 		{accountNote{Since: now.Add(-inventoryTimeout - time.Minute), Reason: "walking", Soon: true}, false},
 	} {
+		files.wanting = map[int]time.Time{}
 		if err := writeNote(l.layout.clearing(number), c.note); err != nil {
 			t.Fatal(err)
 		}
 		if got := l.waitsOnWalk("A", now); got != c.want {
 			t.Errorf("note %+v: waits on the walk %v, want %v", c.note, got, c.want)
 		}
+	}
+	// A walk asked for past the bound is not held again by a newer note.
+	files.wanting = map[int]time.Time{number: now.Add(-inventoryTimeout - time.Minute)}
+	if err := writeNote(l.layout.clearing(number), accountNote{Since: now.Add(-time.Minute), Reason: "walking", Soon: true}); err != nil {
+		t.Fatal(err)
+	}
+	if l.waitsOnWalk("A", now) {
+		t.Error("a newer note holds the clean-up back again past the bound of a walk asked for before it")
 	}
 }
