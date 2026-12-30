@@ -534,6 +534,38 @@ func TestNumbersKeptBackDoNotKeepANewChatFromFreeOnes(t *testing.T) {
 	}
 }
 
+// Only a note whose next try is due makes a number one to try: a held number below a clear one is
+// tried by one chat, and the next chat reaches the clear one behind it.
+func TestAClearNumberBehindAHeldOneIsReachedByTheNextChat(t *testing.T) {
+	l, w := onAMacWithLaunchd(t)
+	for _, id := range []string{"A", "B"} {
+		newChat(t, l, id)
+	}
+	for number, id := range []string{"A", "B"} {
+		w.record(t, number)
+		w.set(func() { w.off[firstUserID+number] = []string{"com.example a"} })
+		if err := endChat(t, l, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An administrator turned 1's jobs on again; 0 stays held. Both notes are due.
+	w.set(func() { w.off[firstUserID+1] = nil; w.on[firstUserID+1]++ })
+	timePasses(t, l.layout, 0, clearRetryMax)
+	timePasses(t, l.layout, 1, clearRetryMax)
+	if got := newChat(t, l, "C"); got == 0 || got == 1 {
+		t.Fatalf("the first chat got %d, want a free number after trying held 0", got)
+	}
+	if note, _ := readNote(l.layout.clearing(0)); note.Attempts < 2 {
+		t.Fatalf("the first chat did not try held 0: %+v", note)
+	}
+	if got := newChat(t, l, "D"); got != 1 || exists(l.layout.clearing(1)) {
+		t.Errorf("the next chat got %d, want the clear number 1 behind held 0", got)
+	}
+	if _, waiting := l.layout.waiting(0, time.Now()); !waiting {
+		t.Error("held 0 is no longer waiting")
+	}
+}
+
 // launchd's list is read up to launchdListLimit bytes: a longer one holds the number with its own
 // reason, which says how to get it back.
 func TestALaunchdListLongerThanSAMReadsHoldsTheNumber(t *testing.T) {
