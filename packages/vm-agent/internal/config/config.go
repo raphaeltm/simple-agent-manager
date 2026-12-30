@@ -15,8 +15,13 @@ type Config struct {
 	Role string
 
 	// Server settings
-	Port           int
-	Host           string
+	Port int
+	Host string
+	// Socket replaces Host:Port by a unix socket at this path (env: VM_AGENT_SOCKET). On a Mac that a
+	// person added, every chat shares one loopback: another chat could take a port while this agent
+	// restarts, and the git helper would hand its bearer to it. A socket in the chat's own closed
+	// folder cannot be taken, and the listener refuses every other user (server/local_socket.go).
+	Socket         string
 	AllowedOrigins []string
 	// Tunnel is the loopback ingress listener for Cloudflare Tunnel nodes (disabled by default).
 	Tunnel TunnelConfig

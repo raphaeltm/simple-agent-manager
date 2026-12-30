@@ -94,7 +94,7 @@ func newStandaloneCredentialExchange(t *testing.T, workspaceID string, mintStatu
 	t.Cleanup(func() { _ = bootstrap.RemoveCredentialHelperFromHost(workspaceID) })
 
 	exchange.helperPath = filepath.Join(t.TempDir(), "git-credential-sam")
-	if err := writeStandaloneGitCredentialHelper(exchange.helperPath, 5*time.Second, exchangeToken); err != nil {
+	if err := writeStandaloneGitCredentialHelper(exchange.helperPath, 5*time.Second, exchangeToken, testHelperEndpoint); err != nil {
 		t.Fatalf("write credential helper: %v", err)
 	}
 	return exchange
