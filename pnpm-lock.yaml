@@ -671,8 +671,8 @@ importers:
         specifier: 4.21.4
         version: 4.21.4(typescript@5.9.3)
       '@pulumi/tls':
-        specifier: 5.6.1
-        version: 5.6.1(typescript@5.9.3)
+        specifier: 5.6.4
+        version: 5.6.4(typescript@5.9.3)
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -4420,8 +4420,8 @@ packages:
   '@pulumi/random@4.21.4':
     resolution: {integrity: sha512-CKWWZDfIZxdIB8/Xax5IqqGQNyPEdT8TFwJwooK4saU6kU0ozdmrySZ9jt8U1thlYIQTaYitP9EeMBnPbVK+1g==}
 
-  '@pulumi/tls@5.6.1':
-    resolution: {integrity: sha512-Uijxsh1TfNpr52a307WA3kUTYLOu/jU/nApuz5ovYRZseZkLTLrrF/PiYpIwudum0AXt04XiBHPCHqleM7YX2Q==}
+  '@pulumi/tls@5.6.4':
+    resolution: {integrity: sha512-3izPqF2OZhr18d4oEbJmlfC7GuxrINwxihjSGH2mX2z79DfoWlKoyfyplNeHR2/fvVrnrHod0AnnfN2/EBTInA==}
 
   '@reduxjs/toolkit@2.16.0':
     resolution: {integrity: sha512-MZAZNNvsNJrMttw/+rfBhay3+/zxPZNmuK/lFmahE+SAJTemxW643i+USptYg69guUohrtUu/4/XXbocOxVFIA==}
@@ -13584,7 +13584,7 @@ snapshots:
       - ts-node
       - typescript
 
-  '@pulumi/tls@5.6.1(typescript@5.9.3)':
+  '@pulumi/tls@5.6.4(typescript@5.9.3)':
     dependencies:
       '@pulumi/pulumi': 3.270.0(typescript@5.9.3)
     transitivePeerDependencies:
