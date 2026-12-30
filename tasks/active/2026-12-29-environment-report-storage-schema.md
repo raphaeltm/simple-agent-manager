@@ -180,3 +180,10 @@ explicit-limit SQLite adapter. The final focused set passes 381 tests in seven f
 including 48 real-route cases. API lint/typecheck and the root build passed. The
 pre-review full monorepo run remains the 33,105-test baseline; final-head CI is tracked
 separately in the PR and local workflow state.
+
+
+Ready CI then exposed an older ingestion fixture whose hand-written table omitted
+the shipped age index. Both scheduled-purge cases failed with that fixture; all 36
+ingestion cases pass after loading every shipped observability migration instead.
+This correction changes tests only. Staging must confirm the index exists and a real
+scheduled purge completes; post-release production checks must confirm purge completion too.
