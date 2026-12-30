@@ -148,6 +148,7 @@ func (p *AcceptedPrompt) Run() {
 	// The terminal arbiter also guards the status write, so completion between
 	// this active check and publication cannot resurrect prompting.
 	if !h.markPromptStarted(p.attempt, p.request.sessionID, len(p.request.blocks), p.viewerID) {
+		h.finishPromptForRetiredRuntime(p.attempt, p.reqID, info, nil)
 		return
 	}
 	// Publish prompting before arming its watchdog or doing the filesystem probe. A
@@ -158,6 +159,10 @@ func (p *AcceptedPrompt) Run() {
 	var err error
 	err = h.checkPromptAgentState(p.ctx, p.request, p.attempt, p.reqID, info)
 	if !h.isPromptActive(p.attempt.id) {
+		return
+	}
+	if errors.Is(err, errPromptRuntimeRetired) {
+		h.finishPromptForRetiredRuntime(p.attempt, p.reqID, info, nil)
 		return
 	}
 	if p.ctx.Err() != nil {
@@ -177,6 +182,10 @@ func (p *AcceptedPrompt) Run() {
 		// A filesystem refusal never invokes ACP, so keep its restore warning pending.
 		p.attachPendingPromptNote()
 		resp, err = h.promptWithTransientRetry(p.ctx, p.request, p.attempt, p.reqID, info, credentialAttribution{CredentialReference: p.attempt.credentialReference, CredentialGeneration: p.attempt.credentialGeneration})
+	}
+	if errors.Is(err, errPromptRuntimeRetired) {
+		h.finishPromptForRetiredRuntime(p.attempt, p.reqID, info, nil)
+		return
 	}
 
 	if !h.isPromptActive(p.attempt.id) {
@@ -223,7 +232,8 @@ func (h *SessionHost) promptWithTransientRetry(
 	var err error
 	for attempt := 1; attempt <= totalAttempts; attempt++ {
 		if attempt > 1 {
-			if stateErr := h.checkPromptAgentState(promptCtx, promptReq, owner, reqID, info); stateErr != nil {
+			if stateErr := h.checkPromptAgentState(promptCtx, promptReq, owner, reqID, info, err); stateErr != nil {
+				h.finishRetiredProbe(stateErr, err, owner, reqID, info)
 				return resp, stateErr
 			}
 		}
@@ -240,7 +250,8 @@ func (h *SessionHost) promptWithTransientRetry(
 		if isCrashPromptError(err) {
 			return resp, err
 		}
-		if stateErr := h.checkPromptAgentState(promptCtx, promptReq, owner, reqID, info); stateErr != nil {
+		if stateErr := h.checkPromptAgentState(promptCtx, promptReq, owner, reqID, info, err); stateErr != nil {
+			h.finishRetiredProbe(stateErr, err, owner, reqID, info)
 			return resp, stateErr
 		}
 		if !h.shouldRetryPromptError(promptCtx, err, attempt, totalAttempts, accepted...) {
@@ -511,11 +522,7 @@ func (h *SessionHost) startPromptWatchdog(
 // idle or overwrite that owner's status from this cancelled attempt.
 func (h *SessionHost) markPromptDoneForAttempt(attempt *promptAttempt) {
 	if attempt.guardedCancel.Load() {
-		h.promptMu.Lock()
-		if h.promptAttempt == attempt {
-			h.stopPromptActivityRereport()
-		}
-		h.promptMu.Unlock()
+		h.stopPromptActivityForAttempt(attempt)
 		return
 	}
 	h.markPromptDone()

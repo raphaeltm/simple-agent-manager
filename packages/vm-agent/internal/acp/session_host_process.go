@@ -350,6 +350,7 @@ func (h *SessionHost) clearCurrentAgentSessionLocked() {
 	h.samTools.ai.Store(nil) // a restart opens its own route; without one nothing may keep spending
 	h.process = nil
 	h.stateProbeExitedProcess = nil
+	h.stateProbeExitIntentional = false
 	h.acpConn = nil
 	h.setSessionIDLocked("")
 	h.agentSupportsLoadSession = false

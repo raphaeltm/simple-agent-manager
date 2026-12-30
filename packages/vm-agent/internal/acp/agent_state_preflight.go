@@ -12,60 +12,52 @@ import (
 // Published only during an actual prompt filesystem check. h.promptMu guards
 // this record; h.mu precedes it whenever the process/connection is inspected.
 type agentStateProbe struct {
-	process      agentProcess
-	cancel       context.CancelFunc
-	timeout      time.Duration
-	exitObserved bool
-	reqID        json.RawMessage
-	info         promptStartInfo
+	process         agentProcess
+	cancel          context.CancelFunc
+	timeout         time.Duration
+	exitObserved    bool
+	intentionalExit bool
+	priorError      error
+	reqID           json.RawMessage
+	info            promptStartInfo
 }
 
 type agentStateProbeExit struct {
-	attempt       *promptAttempt
-	budgetExpired bool
-	reqID         json.RawMessage
-	info          promptStartInfo
+	attempt         *promptAttempt
+	budgetExpired   bool
+	reqID           json.RawMessage
+	info            promptStartInfo
+	intentionalExit bool
+	priorError      error
 }
 
-func (h *SessionHost) checkPromptAgentState(ctx context.Context, req preparedPromptRequest, attempt *promptAttempt, reqID json.RawMessage, info promptStartInfo) error {
+func (h *SessionHost) checkPromptAgentState(ctx context.Context, req preparedPromptRequest, attempt *promptAttempt, reqID json.RawMessage, info promptStartInfo, priorError ...error) error {
 	if req.stateCheck == nil {
 		return nil
 	}
 	probeCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	probe := &agentStateProbe{cancel: cancel, timeout: req.stateCheck.timeout, reqID: append(json.RawMessage(nil), reqID...), info: info}
-	h.mu.Lock()
-	h.promptMu.Lock()
-	if h.acpConn != req.acpConn || h.sessionID != req.sessionID {
-		h.promptMu.Unlock()
-		h.mu.Unlock()
-		return nil // A stale request proves nothing about the replacement's files.
+	if len(priorError) > 0 {
+		probe.priorError = priorError[0]
 	}
-	if h.process != nil && h.stateProbeExitedProcess == h.process {
-		if h.canOwnAgentStateProbeExitLocked(attempt) {
-			h.claimAgentStateProbeActivityLocked(attempt)
-		}
-		h.promptMu.Unlock()
-		h.mu.Unlock()
-		return io.EOF // Genuine Wait proof preceded publication; never start Node.
+	if err := h.publishPromptStateProbe(req, attempt, probe); err != nil {
+		return err
 	}
-	if attempt != nil && h.promptAttempt == attempt && h.promptInFlight &&
-		h.process != nil {
-		probe.process = h.process
-		attempt.stateProbe = probe
-	}
-	h.promptMu.Unlock()
-	h.mu.Unlock()
-
 	stateErr := req.stateCheck.check(probeCtx, "prompt")
 	h.mu.RLock()
 	h.promptMu.Lock()
 	interrupted := probe.exitObserved
+	retired := probe.intentionalExit || h.acpConn != req.acpConn || h.sessionID != req.sessionID ||
+		(probe.process != nil && h.process != probe.process)
 	if attempt != nil && attempt.stateProbe == probe {
 		attempt.stateProbe = nil
 	}
 	h.promptMu.Unlock()
 	h.mu.RUnlock()
+	if retired {
+		return errPromptRuntimeRetired
+	}
 	if interrupted {
 		// Only monitorProcessExit's genuine Wait proof can set this flag. The
 		// ordinary Run handler retains cancellation/checkpoint/deadline priority.
@@ -77,16 +69,39 @@ func (h *SessionHost) checkPromptAgentState(ctx context.Context, req preparedPro
 	return nil
 }
 
+func (h *SessionHost) publishPromptStateProbe(req preparedPromptRequest, attempt *promptAttempt, probe *agentStateProbe) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.promptMu.Lock()
+	defer h.promptMu.Unlock()
+	if h.acpConn != req.acpConn || h.sessionID != req.sessionID {
+		return errPromptRuntimeRetired // Never invoke a retired prepared connection.
+	}
+	if h.process != nil && h.stateProbeExitedProcess == h.process {
+		intentional := h.stateProbeExitIntentional
+		if h.canOwnAgentStateProbeExitLocked(attempt) {
+			h.claimAgentStateProbeActivityLocked(attempt)
+		}
+		if intentional {
+			return errPromptRuntimeRetired
+		}
+		return io.EOF // Genuine Wait proof preceded publication; never start Node.
+	}
+	if attempt != nil && h.promptAttempt == attempt && h.promptInFlight &&
+		h.process != nil {
+		probe.process = h.process
+		attempt.stateProbe = probe
+	}
+	return nil
+}
+
 // Called only after Wait returned. It never waits while holding lifecycle
 // decision locks: Run needs that same arbiter to register ordinary recovery.
 func (h *SessionHost) interruptAgentStateProbeForExit(process agentProcess, intentionalStop bool) *agentStateProbeExit {
 	h.mu.Lock()
 	if h.process == process {
 		h.stateProbeExitedProcess = process
-	}
-	if intentionalStop {
-		h.mu.Unlock()
-		return nil
+		h.stateProbeExitIntentional = intentionalStop
 	}
 	h.promptMu.Lock()
 	attempt := h.promptAttempt
@@ -95,6 +110,7 @@ func (h *SessionHost) interruptAgentStateProbeForExit(process agentProcess, inte
 		probe = attempt.stateProbe
 		if probe != nil && probe.process == process {
 			probe.exitObserved = true
+			probe.intentionalExit = intentionalStop
 			h.claimAgentStateProbeActivityLocked(attempt)
 		} else {
 			probe = nil
@@ -108,6 +124,7 @@ func (h *SessionHost) interruptAgentStateProbeForExit(process agentProcess, inte
 	probe.cancel()
 	result := h.waitForAgentStateProbeExit(attempt, probe.timeout)
 	result.reqID, result.info = probe.reqID, probe.info
+	result.intentionalExit, result.priorError = intentionalStop, probe.priorError
 	return result
 }
 
@@ -161,19 +178,25 @@ func (h *SessionHost) settleAgentStateProbeOwnerLocked(process agentProcess, exi
 		return true
 	}
 	if !cancelRequested && ctxErr == nil {
+		if exit.intentionalExit && exit.budgetExpired {
+			h.finishPromptForRetiredRuntimeLocked(attempt, exit.reqID, exit.info, exit.priorError)
+			return true
+		}
 		return false
 	}
 	if errors.Is(ctxErr, context.DeadlineExceeded) {
-		message := "Prompt cancelled (context deadline exceeded)"
-		if exit.info.timeout > 0 {
-			message = fmt.Sprintf("Prompt timed out after %s", exit.info.timeout)
-		}
-		h.finishPromptTimeoutLocked(attempt, exit.info.viewerID, exit.reqID, message)
+		h.finishPromptTimeoutLocked(attempt, exit.info.viewerID, exit.reqID, agentStateProbeTimeoutMessage(exit.info.timeout))
 		return false // The existing timeout owner detached the exited process.
-	} else {
-		h.finishPromptCancelledLocked(attempt, exit.reqID, exit.info)
 	}
+	h.finishPromptCancelledLocked(attempt, exit.reqID, exit.info)
 	return true
+}
+
+func agentStateProbeTimeoutMessage(timeout time.Duration) string {
+	if timeout > 0 {
+		return fmt.Sprintf("Prompt timed out after %s", timeout)
+	}
+	return "Prompt cancelled (context deadline exceeded)"
 }
 
 func (h *SessionHost) waitForAgentStateProbeExit(attempt *promptAttempt, budget time.Duration) *agentStateProbeExit {

@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -63,8 +64,9 @@ func TestAgentStateProbeChecksOnlyCurrentRequestFiles(t *testing.T) {
 			} else if stale == "session" {
 				request.sessionID = "other-synthetic-session"
 			}
-			if err := host.checkPromptAgentState(accepted.ctx, request, accepted.attempt, accepted.reqID, promptStartInfo{}); err != nil {
-				t.Fatal("request identity change invented a filesystem or crash diagnosis")
+			checkErr := host.checkPromptAgentState(accepted.ctx, request, accepted.attempt, accepted.reqID, promptStartInfo{})
+			if (stale == "none" && checkErr != nil) || (stale != "none" && !errors.Is(checkErr, errPromptRuntimeRetired)) {
+				t.Fatal("request identity change did not refuse the retired runtime distinctly")
 			}
 			_, err := os.Stat(marker)
 			if (err == nil) != (stale == "none") {
