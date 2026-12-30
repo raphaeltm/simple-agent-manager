@@ -4,6 +4,7 @@ import { drizzle } from 'drizzle-orm/d1';
 import * as observabilitySchema from '../db/observability-schema';
 import * as schema from '../db/schema';
 import type { Env } from '../env';
+import { ENVIRONMENT_REPORT_SQL } from './environment-report-identity';
 import {
   DEFAULT_MAX_ROWS,
   DEFAULT_RETENTION_DAYS,
@@ -163,7 +164,11 @@ export async function purgeExpiredErrors(db: D1Database, env: Env): Promise<Purg
     const oldestRows = await drizzleDb
       .select({ id: platformErrors.id })
       .from(platformErrors)
-      .orderBy(platformErrors.createdAt)
+      // Reports must not displace ordinary errors from the shared retention budget.
+      .orderBy(
+        sql.raw(`CASE WHEN ${ENVIRONMENT_REPORT_SQL} THEN 0 ELSE 1 END`),
+        platformErrors.createdAt
+      )
       .limit(excess);
 
     for (const row of oldestRows) {

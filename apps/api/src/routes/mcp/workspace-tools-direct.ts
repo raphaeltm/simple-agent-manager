@@ -15,6 +15,16 @@ import type { Env } from '../../env';
 import { log } from '../../lib/logger';
 import { parsePositiveInt } from '../../lib/route-helpers';
 import { listAgentActivityTasks } from '../../services/agent-activity';
+import { ENVIRONMENT_REPORT_ID_PREFIX } from '../../services/environment-report-identity';
+import { redactSensitiveData } from '../../services/observability';
+import {
+  DEFAULT_MAX_CONTEXT_LENGTH,
+  DEFAULT_MAX_MESSAGE_LENGTH,
+  getFieldLimit,
+  serializeBoundedContext,
+  truncate,
+} from '../../services/observability-fields';
+import { persistErrorBatchStrict } from '../../services/observability-strict';
 import {
   getMcpLimits,
   INTERNAL_ERROR,
@@ -306,51 +316,101 @@ export async function handleReportEnvironmentIssue(
   }
 
   try {
-    // Store in observability database if available
-    if (env.OBSERVABILITY_DATABASE) {
-      // Cap diagnostic data to prevent unbounded D1 writes
-      const maxDiagnosticBytes = parsePositiveInt(
-        env.WORKSPACE_TOOL_DIAGNOSTIC_MAX_BYTES,
-        DEFAULT_DIAGNOSTIC_MAX_BYTES
-      );
-      let diagnosticData = params.diagnosticData;
-      if (diagnosticData) {
-        const serialized = JSON.stringify(diagnosticData);
-        if (serialized.length > maxDiagnosticBytes) {
-          diagnosticData = serialized.slice(0, maxDiagnosticBytes) + '... [truncated]';
-        }
-      }
-
-      await env.OBSERVABILITY_DATABASE.prepare(
-        `INSERT INTO errors (id, source, level, message, context, created_at)
-         VALUES (?, 'workspace-agent', ?, ?, ?, datetime('now'))`
+    const messageLimit = getFieldLimit(
+      env,
+      'OBSERVABILITY_ERROR_MESSAGE_MAX_LENGTH',
+      DEFAULT_MAX_MESSAGE_LENGTH
+    );
+    const contextLimit = getFieldLimit(
+      env,
+      'OBSERVABILITY_ERROR_CONTEXT_MAX_LENGTH',
+      DEFAULT_MAX_CONTEXT_LENGTH
+    );
+    const safeCategory = truncate(redactSensitiveData(category), messageLimit);
+    const context = {
+      severity,
+      category: safeCategory,
+      projectId: tokenData.projectId,
+      workspaceId: tokenData.workspaceId,
+      taskId: tokenData.taskId || null,
+      sessionId: tokenData.chatSessionId ?? null,
+      agentSessionId: tokenData.agentSessionId ?? null,
+    };
+    const diagnosticLimit = Math.min(
+      parsePositiveInt(env.WORKSPACE_TOOL_DIAGNOSTIC_MAX_BYTES, DEFAULT_DIAGNOSTIC_MAX_BYTES),
+      Math.max(
+        0,
+        contextLimit -
+          JSON.stringify({ ...context, diagnosticData: null }).length +
+          JSON.stringify(null).length
       )
-        .bind(
-          crypto.randomUUID(),
-          severity,
-          `[${category}] ${description}`,
-          JSON.stringify({
-            workspaceId: tokenData.workspaceId,
-            projectId: tokenData.projectId,
-            taskId: tokenData.taskId,
-            diagnosticData,
-          })
-        )
-        .run();
+    );
+    // Redact the complete value before any preview/truncation can sever a secret's shape.
+    let diagnosticData: unknown =
+      params.diagnosticData === undefined
+        ? undefined
+        : JSON.parse(
+            serializeBoundedContext(
+              { data: redactSensitiveData(params.diagnosticData) },
+              diagnosticLimit
+            )
+          );
+    if (
+      diagnosticData !== undefined &&
+      new TextEncoder().encode(JSON.stringify(diagnosticData)).byteLength > diagnosticLimit
+    ) {
+      diagnosticData = { contextTruncated: true };
     }
+    if (
+      diagnosticData !== undefined &&
+      new TextEncoder().encode(JSON.stringify(diagnosticData)).byteLength > diagnosticLimit
+    ) {
+      throw new Error('Diagnostic budget cannot hold truncation metadata');
+    }
+    const storedContext = {
+      ...context,
+      ...(diagnosticData === undefined ? {} : { diagnosticData }),
+    };
+    // Do not let the generic context sentinel discard verified attribution/category/severity.
+    if (JSON.stringify(storedContext).length > contextLimit)
+      throw new Error('Report metadata exceeds storage limit');
+    const level = severity === 'low' ? 'info' : severity === 'medium' ? 'warn' : 'error';
+    await persistErrorBatchStrict(
+      env.OBSERVABILITY_DATABASE,
+      [
+        {
+          id: `${ENVIRONMENT_REPORT_ID_PREFIX}${crypto.randomUUID()}`,
+          source: 'api',
+          level,
+          message: `[Environment report: ${severity}] [${safeCategory}] ${redactSensitiveData(description)}`,
+          context: storedContext,
+          userId: tokenData.userId,
+          workspaceId: tokenData.workspaceId,
+          taskId: tokenData.taskId || null,
+          sessionId: tokenData.chatSessionId ?? null,
+        },
+      ],
+      env
+    );
 
     return jsonRpcSuccess(requestId, {
-      content: [{ type: 'text', text: JSON.stringify({ status: 'reported', category, severity }) }],
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({ status: 'reported', category: safeCategory, severity }),
+        },
+      ],
     });
-  } catch (e) {
-    log.warn('workspace_tools.report_issue_failed', { error: String(e) });
+  } catch {
+    // Storage exceptions may echo SQL bind values. Never log the exception/report here.
+    log.warn('workspace_tools.report_issue_failed');
     return jsonRpcSuccess(requestId, {
       content: [
         {
           type: 'text',
           text: JSON.stringify({
             status: 'report_failed',
-            note: 'Issue was logged but storage failed',
+            note: 'Issue storage could not be confirmed. Retry later.',
           }),
         },
       ],

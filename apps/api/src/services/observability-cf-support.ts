@@ -7,13 +7,7 @@
  * pure extraction, no behavior change. Re-exported from observability.ts so
  * existing consumers keep their import path.
  */
-import { REDACTED, redactSecretPatterns } from './secret-redaction';
-
-/**
- * Remove potentially sensitive fields from CF API response details.
- */
-const SENSITIVE_KEY_PATTERN =
-  /^(authorization|proxy-authorization|cookie|set-cookie|x-api-key|api[-_]?key|access[-_]?token|refresh[-_]?token|token|secret|password|private[-_]?key|user[-_]?id|ip[-_]?address|user[-_]?agent)$/i;
+import { isSensitiveDiagnosticKey, REDACTED, redactSecretPatterns } from './secret-redaction';
 
 function redactString(value: string): string {
   return redactSecretPatterns(value);
@@ -27,7 +21,7 @@ export function redactSensitiveData<T>(value: T): T {
 
   const result: Record<string, unknown> = {};
   for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
-    result[key] = SENSITIVE_KEY_PATTERN.test(key) ? REDACTED : redactSensitiveData(nested);
+    result[key] = isSensitiveDiagnosticKey(key) ? REDACTED : redactSensitiveData(nested);
   }
   return result as T;
 }

@@ -1,0 +1,121 @@
+# Store environment reports through canonical observability
+
+## Problem and evidence
+
+`handleReportEnvironmentIssue` (`apps/api/src/routes/mcp/workspace-tools-direct.ts`)
+inserts into `errors`. Applying every shipped observability migration to SQLite leaves
+`platform_errors`, with no `errors` table; the handler's INSERT fails before storage.
+Reproduced locally on 2026-12-29. This is separate from restore and notification, so it
+is tracked rather than included in that repair.
+
+The historical production report failure lacks a retained diagnostic; this reproduction
+identifies an unconditional code/schema mismatch, not a recovered historical log.
+
+## Acceptance
+
+- [x] Execute with `/do`; use the existing observability persistence helper and valid
+      source/level mapping, preserving severity and verified session/workspace/task attribution.
+- [x] Keep bounded, sanitized diagnostics; do not claim a report was logged or stored when it was not.
+- [x] Real MCP route test applies shipped observability migrations and queries the stored report.
+- [x] Missing-binding and refused-write controls return a truthful failed status.
+- [ ] Verify on staging with sanitized evidence and clean up.
+
+## Preflight and design
+
+Classification: business logic, public surface, security sensitive, cross-component.
+One insert and the existing strict readback determine the response. Behavioral tests
+cover the success/failure boundary; no new lifecycle or concurrent protocol needs TLC.
+No migration, dependency or tunable is needed. The feature branch reuses its dedicated
+SAM checkout. Existing unrelated runtime configuration edits are excluded.
+
+The coordinator chose dashboard storage without automatic incident triage. The mapping
+is low → info, medium → warn, high/critical → error, with source `api`. The message
+labels the original severity; context retains severity/category and verified token
+attribution. Reports have distinct server-issued IDs in a reserved namespace; neither
+agent arguments nor browser errors can set an API report identity.
+
+`persistErrorBatchStrict` verifies the canonical row after writing it. A missing binding,
+thrown write, or silently ignored insert cannot produce `reported`. Redaction precedes
+bounding; diagnostic truncation cannot discard attribution. An impossibly small metadata
+budget returns `report_failed` rather than acknowledging a metadata-free sentinel.
+
+## Downstream reader inventory
+
+| Reader                                                                                      | Effect of stored reports                                                                                                                                                                           |
+| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `platform-feedback-triage/runner.ts` and `grouping.ts`                                      | Exclude server-issued report identities before the selection limit and grouping. Arbitrary agent text cannot create incidents or misleading shared signatures. Ordinary errors still enter triage. |
+| `platform-feedback-triage/watched-recurrence.ts`, `platform-feedback-incidents/watching.ts` | Reports cannot increment watched signatures or trigger spike escalation because they never enter grouping.                                                                                         |
+| `scheduled/incident-triggers.ts`, `platform-feedback-incidents/dispatch.ts`                 | No report-derived incidents reach task dispatch. Existing severity, batch, rate-window, lease and attempt bounds remain.                                                                           |
+| `observability-summary.ts:purgeExpiredErrors`                                               | Same age/global row limits; report rows are evicted before ordinary errors when over the cap. A real SQL regression proves oldest-first alone evicts an ordinary error.                            |
+| `routes/admin/observability.ts`, `observability-errors.ts:queryErrors`                      | Reports appear in existing filtered/paginated admin results with severity in the message/context and workspace/task/session/user correlation. Health/trend aggregates count them normally.         |
+| `scripts/quality/check-observability-noise.ts`                                              | High/critical reports are error rows and participate in its existing exact-message recurrence groups. Low/medium reports do not. Script and thresholds unchanged.                                  |
+| `fleet-ops/timeline-sources.ts`, `fleet-ops/session-story.ts`, operations error search      | Reports become correlated diagnostic evidence; these reads do not create work.                                                                                                                     |
+| `diagnostic-incident-reconciliation.ts`                                                     | Its VM-agent error source filter excludes these API reports; no VM artifact-repair incident is created.                                                                                            |
+
+The MCP route's existing per-task/agent/workspace rate limiter defaults to 120 requests
+per 60 seconds. Report storage also shares the configured age and row cap (defaults:
+30 days and 100,000 rows). Retention prioritizes report eviction so these writes cannot
+displace ordinary retained errors when the purge runs. The query ordering adds no
+per-row network I/O. The row target is enforced by a five-minute sweep, so it sorts
+the current row count, including inter-sweep arrivals, and performs the existing one
+delete per excess row. One saturated MCP identity can add 600 reports per five-minute
+interval with the default request limit; N saturated identities can add 600N. A delayed
+sweep permits further overshoot. This is not an admission-time storage cap. Triage
+selection shrinks and retains its existing candidate cap.
+
+## Implementation and verification checklist
+
+- [x] Reproduce through real MCP HTTP routing, token/lifecycle checks, both shipped
+      observability migrations and a real SQLite engine: one collected test failed
+      because no canonical row was stored. No historical incident was recovered.
+- [x] Reuse strict observability persistence, valid source/levels and verified attribution.
+- [x] Bound/redact diagnostics before persistence; preserve metadata outside truncation.
+- [x] Truthful absent-binding, rejected-write and silently ignored-write controls.
+- [x] Keep invalid-parameter responses; update tool description and the older mocked test
+      that incorrectly expected success without a database.
+- [x] Add real triage exclusion and ordinary-error admission controls, unique reports,
+      source-forgery control and retention-cap protection.
+- [x] Remove each new guard once and record the tests failing for the intended reason.
+- [ ] Finish lint, typecheck, full tests and build; complete local specialist reviews.
+- [ ] Open/subscribe to PR; integrate current main before staging proof.
+- [ ] Reserve staging in turn, send a real workspace-token report, show stored row/admin
+      view, annotate/review/upload video, record noise counts and promptly delete fixtures.
+- [ ] Archive only with completed checklist; finish ready-PR CI/CodeRabbit/review gates.
+- [ ] Merge, monitor the merge commit's main CI, and report release verification still due.
+
+## Validation so far
+
+- Baseline root lint: 22 packages passed (one existing web hook warning); baseline root
+  typecheck: 36 tasks passed.
+- Focused regression set: 5 test files, 363 tests passed before the final readback-fault control, including the route, legacy MCP
+  validation, triage, persistence and retention suites. Main-database fixtures substitute
+  schema-derived tables without defaults; observability uses the complete shipped SQL.
+  The ordinary-error control verifies actual triage-row admission, not external model work.
+- Latest route suite: 39 tests passed; the route plus legacy MCP suite passed 297 tests.
+  Includes storage exception secrecy, a committed write with failed verification,
+  and a secret crossing the oversized diagnostic preview boundary.
+- Final API lint/typecheck and root build (18 tasks) passed. Local specialist reviews
+  passed; full monorepo tests are running with serial packages and two Vitest workers
+  after unchanged web timing failures under concurrent load. No tests skipped or
+  timeouts raised; incidental issue tracked in the adjacent backlog task.
+
+| Removed protection                                              | Regression that failed                            |
+| --------------------------------------------------------------- | ------------------------------------------------- |
+| Strict helper readback                                          | Ignored-insert refusal                            |
+| Triage exclusion; server report namespace (separately)          | All four severities excluded, distinct rows       |
+| Marker API-source condition                                     | Client cannot forge exclusion                     |
+| Report-first retention order                                    | Ordinary error survives a report flood at the cap |
+| UTF-8 diagnostic bound                                          | Oversized multibyte diagnostics bounded           |
+| Metadata-size refusal                                           | Undersized context cannot produce reported        |
+| Nested sensitive-key redaction; free-text patterns (separately) | Secrets absent from stored rows                   |
+| Omission of raw storage exceptions from logs                    | Secret-echo failure emits only a safe warning     |
+| Tiny diagnostic truncation-marker budget                        | Impossible diagnostic budget returns failure      |
+| Complete authentication scheme and header consumption (separately) | Short/long auth values and all cookie values hidden |
+| URI scheme coverage, empty username, whole-scheme boundary (separately) | Database credentials hidden; long harmless input bounded |
+| Escaped quotes, structured credentials, consumed-match skip (separately) | Full secret removed, harmless suffix preserved |
+| Whole assignment identifier boundary                            | Long harmless assignment scanning bounded         |
+
+Each of these twenty surgical mutations produced the intended assertion failure with test
+collection intact. Every source file was restored. The redundant explicit binding check
+was removed permanently: the strict helper's failure already reaches the truthful catch,
+and the missing-binding control passes through that production path.
