@@ -23,8 +23,12 @@ carry these calls the same way.
   - Plain own key: unchanged.
 - **Machine service.**
   - Keeps the workspace credential per slot in the root-only slot record: written at slot create,
-    replaced at restart and on a broker renewal (compare-and-set on the presented copy), removed with
-    the slot.
+    replaced at restart and when the slot's agent hands over a token it took on (from a checkpoint
+    or a renewal), removed with the slot.
+  - The hand-over (`POST /slots/{ws}/workspace-token`, slot secret as Bearer) is kept only if the
+    token's signature verifies against SAM's keys for this workspace, it is the kept copy's
+    generation or the slot's recorded run, and it expires later. Every refusal has a named reason and
+    is logged. The AI route reports when it is about to send an expired token.
   - Adds the AI and Codex renewal routes to the chat's `samtools.Proxy` (`Config.AIAdmit`).
   - Each chat gets a random AI key (distinct prefix from the SAM tools stand-in) and a random path
     segment in its renewal address; both compared in constant time; Bearer or x-api-key on AI paths
@@ -49,13 +53,22 @@ carry these calls the same way.
 - [ ] Route down: SAM mode and own-key-at-address refuse with a sentence; Codex starts with a chat
       line and a record; plain own key unchanged (same table)
 - [ ] No hook: `runtime_not_covered` as before (`TestSamToolsConfigAsksTheMachineServiceOnlyWhenItOffersTheRoute`)
-- [ ] The machine service keeps one root-only copy of the workspace credential per slot, replaced at
-      restart and on renewal by compare-and-set (`TestMacAIRouteFollowsTheKeptWorkspaceCredential`).
+- [x] The machine service keeps one root-only copy of the workspace credential per slot, replaced at
+      restart and on a hand-over from the slot's agent (`TestMacAIRouteFollowsTheKeptWorkspaceCredential`).
       The slot agent also keeps it in `<slot>/state/state.db`, encrypted with a key derived from the
       slot secret
-- [ ] A renewal of the kept credential's generation with a later expiry is kept even when the
-      presented copy differs, as is one of the run the slot was last restarted with; any other
-      generation is refused (`TestMacKeptCredentialFollowsRenewalsOfItsGeneration`)
+- [x] A handed-over token is kept only if its signature verifies, it is of the kept generation or
+      the recorded run, and it expires later; forged, other-workspace, node-scoped, expired,
+      retired-generation, no-generation and earlier-expiry tokens are refused with named reasons
+      (`TestMacKeptCredentialFollowsHandedOverCredentials`)
+- [x] The slot's agent hands over the token a checkpoint gave it, through the real hibernate
+      handler; a failed hand-over is retried at the next heartbeat, a final refusal is not; a rented
+      VM's agent hands nothing over (`TestMachineSlotHandsTheCheckpointsCredentialToTheMachine`,
+      `TestMachineSlotRetriesAFailedHandOverAndStopsOnARefusal`, `TestRentedVMAgentHandsNothingToAMachine`).
+      Paired on the shared `samtools` contract: the server package imports the machine package, so
+      one test cannot hold both real sides
+- [x] The AI route reports an expired token it is about to send (`TestMacAIRouteNamesAnExpiredCredential`)
+- [x] The new tests fail on `c786acf0c` (before the hand-over)
 - [ ] A restart replaces the kept credential only for a run that is not older than the recorded one
       (`TestMacRestartKeepsOnlyANewerRunsToken`)
 - [ ] Concurrent grants share one key, and a listener reopened during a grant keeps it
@@ -81,6 +94,9 @@ carry these calls the same way.
 
 - Slots created before this change keep the direct key until their slot agent restarts: an older
   slot agent has no `SAM_SLOT_AI_ROUTE` and reads it as false.
+- Renewals pass through the broker unchanged, as on main. An earlier commit on this branch had
+  the broker keep renewed tokens; the hand-over replaces it, and only slot agents from this change
+  use the AI route (`SAM_SLOT_AI_ROUTE`).
 - `codexRefreshTarget` ignores any path prefix on the control plane endpoint. That is fine for SAM's
   `api.<domain>`, which has none.
 
@@ -90,6 +106,9 @@ carry these calls the same way.
 - [ ] The chat's own key gets through
 - [ ] A wrong key gets 401
 - [ ] A slot created before the update stays on the direct key; a new slot gets the route
+- [ ] (i) After a turn, the slot record's token expiry has moved, and an AI answer arrives after the
+      creation token's original expiry (short lifetime, test-only tree)
+- [ ] (ii) One long turn past half-life: a real renewal through the broker, handed over and kept
 
 ## Open questions
 
