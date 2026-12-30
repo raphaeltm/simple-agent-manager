@@ -88,7 +88,7 @@ export async function resolveFreshStartQueuedPrompt(
     input.recoveryPrompt
   );
   if (!queued) return null;
-  let unreachable = false;
+  let unreachable: string | null = null;
   const capabilities = await nodeAgentRequest(
     input.nodeId,
     env,
@@ -101,20 +101,22 @@ export async function resolveFreshStartQueuedPrompt(
       recoverContainerOnTimeout: false,
       noWakeContainer: true,
     }
-  ).catch(() => {
-    unreachable = true;
+  ).catch((error: unknown) => {
+    unreachable = (error instanceof Error ? error.message : String(error)).slice(0, 200);
     return null;
   });
   if (!supportsQueuedPromptStart(capabilities)) {
     // Either way the start keeps the wake's own prompt and the runner delivers the message.
-    const event = unreachable
-      ? 'fresh_start_queued_prompt.capabilities_unavailable'
-      : 'fresh_start_queued_prompt.agent_unsupported';
+    const event =
+      unreachable === null
+        ? 'fresh_start_queued_prompt.agent_unsupported'
+        : 'fresh_start_queued_prompt.capabilities_unavailable';
     log.info(event, {
       projectId: input.projectId,
       chatSessionId: input.chatSessionId,
       nodeId: input.nodeId,
       deliveryId: queued.deliveryId,
+      ...(unreachable === null ? {} : { error: unreachable }),
     });
     return null;
   }

@@ -331,7 +331,10 @@ export async function runPromptDeliveryClaim(
     // cannot be hot-looped.
     hooks.nudgeDeliveries(claim.message.targetSessionId);
   }
-  if (applied && result.kind === 'accepted') {
+  // A receipt already completed is a turn that is over: the agent took the message earlier (a
+  // fresh start takes a queued message at admission) and reported its end before this reply. The
+  // delivery is settled, but the chat is not marked working again.
+  if (applied && result.kind === 'accepted' && result.receipt?.state !== 'completed') {
     sessionState.markPromptAccepted(
       sql,
       result.acpSessionId,

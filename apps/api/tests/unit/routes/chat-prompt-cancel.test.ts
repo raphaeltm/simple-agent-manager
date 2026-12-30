@@ -659,6 +659,35 @@ describe('POST /sessions/:sessionId/attention/:markerId/resolve', () => {
     expect(projectDataService.releaseAttentionAnswer).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ['its turn could not be saved', { status: 'not_ready', reason: 'turn_not_saved' }],
+    ['another prompt holds the agent', { status: 'busy' }],
+  ])(
+    'releases the answer for a retry when the agent refused it before running it (%s)',
+    async (_name, refusal) => {
+      // The VM agent's own 409 on the unversioned prompt path comes before it dispatches anything
+      // (handleSendPrompt), so the answer did not run.
+      const { NodeAgentHttpError } = await vi.importActual<
+        typeof import('../../../src/services/node-agent')
+      >('../../../src/services/node-agent');
+      const refused = new NodeAgentHttpError(409, JSON.stringify(refusal));
+      mocks.sendPromptToAgentOnNode.mockRejectedValueOnce(refused);
+      await expect(
+        answerAttention(
+          { DATABASE: {} } as Env,
+          'user-1',
+          'proj-1',
+          'chat-1',
+          'marker-1',
+          'Approve'
+        )
+      ).rejects.toBe(refused);
+      expect(projectDataService.releaseAttentionAnswer).toHaveBeenCalledOnce();
+      expect(projectDataService.completeAttentionAnswer).not.toHaveBeenCalled();
+      expect(takeRejectedBeforeEffects(refused)).toBe(true);
+    }
+  );
+
   it('forwards an allowed answer before finalizing the marker', async () => {
     const response = await postAnswer();
 

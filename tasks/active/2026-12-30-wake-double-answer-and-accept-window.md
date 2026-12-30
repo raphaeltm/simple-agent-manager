@@ -67,7 +67,16 @@ Follow-up to #3391 (merged as 0a52527e8), which keeps chats on rented VMs going 
       falls back to the wake's own prompt; failed chat save kept in memory (`unsavedSessions`); start
       refusal and failed starts leave no marker; old-agent gate tested
 - [x] Flaky `TestARetryLeavesAnAgentThatCameUpAlone` (from #3391): test-only, see Notes
-- [ ] Specialist review of the fix commits
+- [x] Specialist review, round 2 of the fix commits (go, security, cloudflare, task-completion): no
+      CRITICAL; HIGH and MEDIUM fixed, see below and PR body
+- [x] Round 2 fixes: one admission per queued start (`beginQueuedStart`; a repeat sent while the agent
+      starts gets `202` and no second agent); a failed start clears the turn marker only while no prompt
+      holds the host (`SessionHost.UnlessPromptHeld`); `takeDelivery` never reports an unclaimed receipt as
+      taken; an unsaved chat record follows its status; the runner does not mark a chat working for a
+      duplicate whose turn already completed; an attention answer refused by the agent (`409`) is released
+      for the person to send again; error detail on the capability lookup; stale comments and docs
+- [x] Remaining design windows filed: `tasks/backlog/2026-12-30-start-admission-windows.md`
+- [ ] Fresh review of the round 2 fix commit
 - [ ] Staging verification with video
 - [ ] CodeRabbit request
 
@@ -82,6 +91,12 @@ Follow-up to #3391 (merged as 0a52527e8), which keeps chats on rented VMs going 
 - [x] A failed save refuses the prompt, leaves the receipt Accepted and the host ready; the retry is taken.
 - [x] A repeated delivery is not answered positively before its turn is saved.
 - [x] Housekeeping prompts and own machines accept without a marker.
+- [x] A repeat of a queued start while its agent starts is one start (`TestAQueuedStartSentAgainWhileItsAgentStartsIsOneStart`).
+- [x] A start that loses its agent keeps the turn of a prompt already admitted
+      (`TestAStartThatLosesTheAgentLeavesAnAdmittedPromptsTurn`); a queued start puts no turn on record while
+      its agent starts; a queued start whose save fails leaves the message open.
+- [x] The runner marks the chat working for a duplicate only while its turn runs (unit and worker tests).
+- [x] A refused attention answer is released (`chat-prompt-cancel.test.ts`).
 - [x] The refusal reaches SAM's real adapter and delivery runner in a fixed order (refused, then retried and
       accepted): no turn is stopped, the retry is a fresh submit, one accepted delivery
       (`durable-prompt-delivery.test.ts`; body checked against the shared fixture on both sides).

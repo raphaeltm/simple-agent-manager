@@ -82,7 +82,7 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 	})
 
 	if body.DeliveryID != "" {
-		receipt, accepted := s.claimAgentSessionStart(w, workspaceID, sessionID, body)
+		receipt, accepted := s.claimAgentSessionStart(w, host, workspaceID, sessionID, body)
 		if !accepted {
 			return
 		}
@@ -182,6 +182,7 @@ func (s *Server) startAgentWithPromptObserved(host *acp.SessionHost, input agent
 	preAdmission := observer
 	if input.queuedDeliveryID != "" {
 		preAdmission = nil
+		defer s.endQueuedStart(workspaceID, sessionID, input.queuedDeliveryID)
 	}
 	if !s.selectAgentForInitialPrompt(host, input, preAdmission) {
 		return
@@ -228,11 +229,10 @@ func (s *Server) startAgentWithPromptObserved(host *acp.SessionHost, input agent
 	// legitimate origin=system producer (the injected instructions block).
 	accepted, ok := host.AcceptPrompt(ctx, syntheticReqID, promptParams, "server", true, "", observer)
 	if !ok {
-		// A prompt that holds the host (a wake message admitted first) owns the chat's turn on record,
-		// and its own turn end clears it. Otherwise the first turn never began and is not continued.
-		if host.Status() != acp.HostPrompting {
-			s.rememberTurnEnded(sessionID, false)
-		}
+		// A prompt that holds the host (a wake message admitted first, running or not yet) owns the
+		// chat's turn on record, and its own turn end clears it. Otherwise the first turn never began
+		// and is not continued.
+		host.UnlessPromptHeld(func() { s.rememberTurnEnded(sessionID, false) })
 		if observer == nil {
 			return
 		}

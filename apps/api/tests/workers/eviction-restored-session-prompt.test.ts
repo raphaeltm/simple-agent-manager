@@ -11,6 +11,7 @@
  * instead drive snapshot completion, node selection, provisioning/readiness and TaskRunner linking.
  */
 import { resolveDurableExecutionConfig } from '@simple-agent-manager/project-data/internal/do/durable-execution-config';
+import { upsertActivityState } from '@simple-agent-manager/project-data/internal/do/session-state';
 import { buildVmPromptDeliveryCapabilitiesPath } from '@simple-agent-manager/shared';
 import { env, runInDurableObject, SELF } from 'cloudflare:test';
 import { eq } from 'drizzle-orm';
@@ -259,17 +260,21 @@ function installReplacementVm(
   nodeId: string,
   workspaceId: string,
   restore: string | Record<string, unknown>,
-  agent: { queuedPromptStart: boolean } = { queuedPromptStart: true }
+  agent: { queuedPromptStart: boolean; holdAdmission?: boolean } = { queuedPromptStart: true }
 ) {
   const restoreResponse = typeof restore === 'string' ? { status: restore } : restore;
   const calls: NodeCall[] = [];
   // The VM agent's receipt contract: a start that carried a queued delivery (`queuedPrompt`)
-  // makes a later submit of that delivery a duplicate, not a turn (queued_prompt_start_test.go).
-  // An agent older than `queuedPromptStart` ignores the flag and records the start under its own
-  // fingerprint, so a later submit of a delivery a start carried is a conflict.
-  const startedDeliveries = new Set<string>();
+  // records it unclaimed (`accepted`, no runtime yet) and claims it when the fresh agent admits the
+  // prompt. A submit of that delivery before admission is refused `not_ready`; after it, it is a
+  // duplicate, not a turn (queued_prompt_start_test.go, handleVersionedPromptDelivery).
+  // `holdAdmission` keeps the fresh agent from admitting until `admit()`. An agent older than
+  // `queuedPromptStart` ignores the flag and records the start under its own fingerprint, so a
+  // later submit of a delivery a start carried is a conflict.
+  const startedDeliveries = new Map<string, 'accepted' | 'in_flight' | 'completed'>();
   const oldAgentStarts = new Set<string>();
   const duplicates: NodeCall[] = [];
+  const refusals: NodeCall[] = [];
   const base = getNodeBackendBaseUrl(nodeId, testEnv);
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const request = input instanceof Request ? input : new Request(String(input), init);
@@ -296,9 +301,10 @@ function installReplacementVm(
       body?.queuedPrompt === true &&
       typeof body.deliveryId === 'string'
     ) {
-      startedDeliveries.add(body.deliveryId);
+      startedDeliveries.set(body.deliveryId, agent.holdAdmission ? 'accepted' : 'in_flight');
+      const reply = acceptedPromptResponse(start[1]!, body.deliveryId, '', Date.now());
       return Response.json(
-        acceptedPromptResponse(start[1]!, body.deliveryId, RUNTIME_IDENTITY, Date.now()),
+        { ...reply, receipt: { ...reply.receipt, state: 'accepted' } },
         { status: 202 }
       );
     }
@@ -317,11 +323,26 @@ function installReplacementVm(
           { status: 409 }
         );
       }
-      if (startedDeliveries.has(deliveryId)) {
+      const taken = startedDeliveries.get(deliveryId);
+      if (taken === 'accepted') {
+        refusals.push(calls.pop()!);
+        const reply = acceptedPromptResponse(prompt[1]!, deliveryId, RUNTIME_IDENTITY, Date.now());
+        return Response.json(
+          { ...reply, status: 'not_ready', receipt: { ...reply.receipt, state: 'accepted' } },
+          { status: 409 }
+        );
+      }
+      if (taken) {
         duplicates.push(calls.pop()!);
+        const reply = acceptedPromptResponse(prompt[1]!, deliveryId, RUNTIME_IDENTITY, Date.now());
         return Response.json({
-          ...acceptedPromptResponse(prompt[1]!, deliveryId, RUNTIME_IDENTITY, Date.now()),
+          ...reply,
           status: 'duplicate',
+          receipt: {
+            ...reply.receipt,
+            state: taken,
+            completedAt: taken === 'completed' ? Date.now() : null,
+          },
         });
       }
       return Response.json(
@@ -335,6 +356,10 @@ function installReplacementVm(
     /** Prompts that started a turn; a duplicate of a delivery a start carried is not one. */
     prompts: () => calls.filter((call) => /\/agent-sessions\/[^/]+\/prompt$/.test(call.path)),
     duplicates: () => duplicates,
+    /** Submits refused because the fresh agent had not admitted the start's message yet. */
+    refusals: () => refusals,
+    /** The fresh agent admits the start's queued message and answers it. */
+    admit: (deliveryId: string) => startedDeliveries.set(deliveryId, 'completed'),
   };
 }
 
@@ -759,6 +784,58 @@ describe('a task woken by a queued message that starts a fresh agent', () => {
     expect(vm.duplicates()).toHaveLength(1);
     expect(await deliveryState(f, `follow-up-${f.id}`)).toBe('acked');
     expect(await continuationRows(f)).toEqual([]);
+  });
+});
+
+describe('a queued message the fresh agent has not taken yet when the runner sends it', () => {
+  it('is refused until the agent takes it, then answered once and the chat left idle', async () => {
+    const f = await agentOnVm('task');
+    const followUp = 'Did CI pass? Fix it if not.';
+    await sleepAndQueueFollowUp(f, followUp);
+    expect(await runDueDelivery(f)).toMatchObject({ kind: 'retry' });
+    const replacement = await provisionReplacementWorkspace(f);
+    const vm = installReplacementVm(
+      replacement.nodeId,
+      replacement.workspaceId,
+      { status: 'degraded' },
+      { queuedPromptStart: true, holdAdmission: true }
+    );
+    const deliveryId = `follow-up-${f.id}`;
+
+    await runInDurableObject(taskRunner(f.taskId), (instance) => instance.alarm());
+    await waitForWakeReadiness(f);
+    expect(vm.starts()).toHaveLength(1);
+    // The fresh agent is still starting: the runner's submit is refused and the message stays due.
+    await runDueDelivery(f, Date.now() + config.retryMaxMs);
+    expect(vm.refusals()).toHaveLength(1);
+    expect(vm.duplicates()).toHaveLength(0);
+    expect(await deliveryState(f, deliveryId)).not.toBe('acked');
+
+    // The agent takes the message, answers it and says so; then the runner's retry is a duplicate.
+    vm.admit(deliveryId);
+    // The agent session the start named; its turn end is the VM's own idle report.
+    const agentSessionId = /\/agent-sessions\/([^/]+)\/start$/.exec(vm.starts()[0]!.path)![1]!;
+    await runInDurableObject(f.stub, (_instance, durable) =>
+      upsertActivityState(durable.storage.sql, agentSessionId, {
+        activity: 'idle',
+        observedAt: Date.now(),
+        source: 'vm_report',
+      })
+    );
+    for (let pass = 2; pass <= 6; pass++) {
+      if ((await runDueDelivery(f, Date.now() + pass * config.retryMaxMs)) === null) break;
+    }
+
+    expect(agentTurns(vm)).toHaveLength(1);
+    expect(agentTurns(vm)[0]).toContain(followUp);
+    expect(vm.duplicates()).toHaveLength(1);
+    expect(await deliveryState(f, deliveryId)).toBe('acked');
+    const [after] = await sqlRows<{ activity: string }>(
+      f.stub,
+      'SELECT activity FROM session_state WHERE session_id = ?',
+      agentSessionId
+    );
+    expect(after?.activity).toBe('idle');
   });
 });
 

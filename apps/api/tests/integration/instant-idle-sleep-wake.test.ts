@@ -392,9 +392,15 @@ class ContainerVmAgent {
           this.runtimeIdentity,
           Date.now()
         );
+        // This agent admits the message at once, so its stored receipt is in flight; the start's own
+        // 202 is sent before admission, as the real agent's is: unclaimed and with no runtime yet.
+        // The not-yet-admitted order is covered in eviction-restored-session-prompt.test.ts.
         this.startedDeliveries.add(start.deliveryId);
         this.receipts.set(start.deliveryId, taken.receipt);
-        return Response.json(taken, { status: 202 });
+        return Response.json(
+          { ...taken, receipt: { ...taken.receipt, state: 'accepted', runtimeIdentity: '' } },
+          { status: 202 }
+        );
       }
       return Response.json({ status: 'started' });
     }

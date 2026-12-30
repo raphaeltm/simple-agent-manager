@@ -1613,6 +1613,41 @@ describe('ProjectData durable prompt delivery', () => {
     expect(mailbox.getMessage(sql, 'delivery-1')?.acceptedAt).not.toBeNull();
   });
 
+  it.each([
+    { state: 'completed' as const, activity: 'idle' },
+    // Control: a turn still running is the chat's current turn.
+    { state: 'in_flight' as const, activity: 'prompting' },
+  ])(
+    'marks the chat working for a duplicate only while its turn runs ($state)',
+    async ({ state, activity }) => {
+      // Order is fixed, as on a wake whose fresh agent took the queued message at admission: the
+      // agent answered and reported idle before the runner's retry heard "duplicate".
+      seedBusyTargetSession();
+      sessionState.upsertActivityState(sql, 'acp-1', {
+        activity: 'idle',
+        observedAt: 9_500,
+        source: 'vm_report',
+      });
+      expect(sessionState.getSessionState(sql, 'acp-1')).toMatchObject({ activity: 'idle' });
+      preparationMocks.capabilities.mockResolvedValue(capabilities);
+      preparationMocks.send.mockImplementationOnce(async () => ({
+        status: 'duplicate',
+        sessionId: 'acp-1',
+        receipt: {
+          deliveryId: 'delivery-1',
+          state,
+          runtimeIdentity: 'runtime-1',
+          acceptedAt: 9_000,
+          completedAt: state === 'completed' ? 9_400 : null,
+        },
+      }));
+
+      await expect(runBusyClaim('deliver')).resolves.toMatchObject({ kind: 'accepted' });
+      expect(mailbox.getMessage(sql, 'delivery-1')?.acceptedAt).not.toBeNull();
+      expect(sessionState.getSessionState(sql, 'acp-1')).toMatchObject({ activity });
+    }
+  );
+
   it('sends a prompt again when the refusal was lost and the receipt shows it was never taken', async () => {
     // Order is fixed: the refusal's reply is lost (the transport fails after the VM refused), so the
     // adapter reads the receipt. The VM's stored record for a prompt it never took is the shared

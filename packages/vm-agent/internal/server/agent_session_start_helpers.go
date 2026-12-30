@@ -105,7 +105,7 @@ func agentStartReceiptFingerprint(body *agentSessionStartRequest) string {
 		body.InitialPrompt, body.InjectedInstructions, body.AcpInteractions)
 }
 
-func (s *Server) claimAgentSessionStart(w http.ResponseWriter, workspaceID, sessionID string, body *agentSessionStartRequest) (persistence.PromptDeliveryReceipt, bool) {
+func (s *Server) claimAgentSessionStart(w http.ResponseWriter, host *acp.SessionHost, workspaceID, sessionID string, body *agentSessionStartRequest) (persistence.PromptDeliveryReceipt, bool) {
 	hash := agentStartReceiptFingerprint(body)
 	receipt, _, conflict, receiptErr := s.store.AcceptPromptDelivery(workspaceID, sessionID,
 		body.DeliveryID, body.ProtocolVersion, hash)
@@ -134,6 +134,15 @@ func (s *Server) claimAgentSessionStart(w http.ResponseWriter, workspaceID, sess
 	if body.QueuedPrompt {
 		// The queued message is taken when its prompt is admitted (admitQueuedInitialPrompt), not
 		// now: SAM's own delivery of it until then is refused as not ready, not answered as a duplicate.
+		// The same start sent again meanwhile (its 202 was lost) is answered as the first one was,
+		// without a second start: that one's agent selection would find the first one's under way and
+		// report a failed start.
+		if !s.beginQueuedStart(workspaceID, sessionID, body.DeliveryID) {
+			writeJSON(w, http.StatusAccepted, versionedPromptResponse{
+				Status: "accepted", SessionID: sessionID, Receipt: receipt,
+			})
+			return receipt, false
+		}
 		return receipt, true
 	}
 	// As for a prompt (handleVersionedPromptDelivery), the first turn is on record before the receipt
@@ -152,7 +161,8 @@ func (s *Server) claimAgentSessionStart(w http.ResponseWriter, workspaceID, sess
 		// continued after a restart as well. Not claimable means another start of this delivery took
 		// it: the chat's turn on record is that start's.
 		if claimErr != nil {
-			s.rememberTurnEnded(sessionID, false)
+			// Unless a prompt holds the host: that turn on record is its own.
+			host.UnlessPromptHeld(func() { s.rememberTurnEnded(sessionID, false) })
 		}
 		writeJSON(w, http.StatusConflict, versionedPromptResponse{
 			Status: "not_ready", SessionID: sessionID, Receipt: receipt,
@@ -309,7 +319,12 @@ func (s *Server) admitQueuedInitialPrompt(ctx context.Context, host *acp.Session
 			return err
 		}
 		_, claimed, err := s.store.ClaimPromptDelivery(workspaceID, sessionID, deliveryID, s.executionRuntimeID)
-		if err == nil && !claimed {
+		if claimed {
+			// The receipt is in flight now: SAM takes the message as delivered, so it must run. An error
+			// here is only from reading the row back.
+			return nil
+		}
+		if err == nil {
 			err = errors.New("delivery receipt was not claimable")
 		}
 		if err != nil {
@@ -327,4 +342,28 @@ func (s *Server) admitQueuedInitialPrompt(ctx context.Context, host *acp.Session
 		s.rememberSessionStartFingerprint(workspaceID+":"+sessionID, fingerprints[0])
 	}
 	accepted.Run()
+}
+
+// beginQueuedStart marks a queued start as under way until its goroutine ends (endQueuedStart), and
+// reports whether no start of that delivery was under way already. Admitted, the delivery's receipt
+// is claimed and a repeat is answered as a duplicate; not admitted, the receipt stays open and the
+// next start of it runs again.
+func (s *Server) beginQueuedStart(workspaceID, sessionID, deliveryID string) bool {
+	key := workspaceID + ":" + sessionID + ":" + deliveryID
+	s.queuedStartsMu.Lock()
+	defer s.queuedStartsMu.Unlock()
+	if _, running := s.queuedStarts[key]; running {
+		return false
+	}
+	if s.queuedStarts == nil {
+		s.queuedStarts = map[string]struct{}{}
+	}
+	s.queuedStarts[key] = struct{}{}
+	return true
+}
+
+func (s *Server) endQueuedStart(workspaceID, sessionID, deliveryID string) {
+	s.queuedStartsMu.Lock()
+	defer s.queuedStartsMu.Unlock()
+	delete(s.queuedStarts, workspaceID+":"+sessionID+":"+deliveryID)
 }

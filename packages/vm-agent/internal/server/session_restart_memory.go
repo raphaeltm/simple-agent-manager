@@ -171,7 +171,13 @@ func (s *Server) rememberSessionStatus(workspaceID, sessionID string) {
 	defer s.rememberedSessionsMu.Unlock()
 	remembered, err := s.readRememberedSession(rememberedSessionName(sessionID))
 	if errors.Is(err, os.ErrNotExist) {
-		return // it never started
+		unsaved, kept := s.unsavedSessions[sessionID]
+		if !kept {
+			return // it never started
+		}
+		// A record that could not be written follows the chat's status as a written one does, so a
+		// later turn never writes a stopped chat back with its old status (recordAcceptedTurn).
+		remembered, err = unsaved, nil
 	}
 	if err != nil {
 		if session.Status == agentsessions.StatusStopped && !s.config.ResumeSessionsOnStart {

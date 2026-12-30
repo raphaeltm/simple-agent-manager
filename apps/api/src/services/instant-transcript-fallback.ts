@@ -150,8 +150,9 @@ export async function instantRecoveryPointStart(
 /**
  * An Instant fresh start that carries the person's queued message as its prompt when one waits
  * and this container's agent supports it (`services/fresh-start-queued-prompt.ts`). The wake runs
- * inside the delivery attempt for that message; the start's receipt makes the attempt's own
- * submit a duplicate, so the message is answered once.
+ * inside the delivery attempt for that message. The agent claims the message when it admits the
+ * prompt; the attempt's own submit is refused until then and a duplicate after, so the message is
+ * answered once.
  */
 export async function instantStartWithQueuedPrompt(
   env: Env,

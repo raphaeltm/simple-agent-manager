@@ -689,8 +689,9 @@ export async function startAgentSessionOnNode(
   acpInteractions?: ReturnType<typeof buildAcpInteractionRuntimeConfig>,
   /**
    * The queued prompt delivery `initialPrompt` is (a wake's fresh start, idea
-   * 01MB1T41694KACJRHEJ6ZA4E5B). The VM agent records it as handed to this start, so the delivery
-   * runner's own later submit of it is a duplicate. Only for agents advertising `queuedPromptStart`.
+   * 01MB1T41694KACJRHEJ6ZA4E5B). The VM agent claims it when the fresh agent admits the prompt, after
+   * the turn is on record: the delivery runner's own submit is refused `not_ready` before that and is
+   * a duplicate after it. Only for agents advertising `queuedPromptStart`.
    */
   queuedPrompt?: { deliveryId: string; messageId: string }
 ): Promise<unknown> {

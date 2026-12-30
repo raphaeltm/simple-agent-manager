@@ -337,17 +337,36 @@ export async function answerAttention(
     throw cause instanceof Error ? markRejectedBeforeEffects(cause) : cause;
   }
 
-  // Every transport/response error after this boundary is outcome-unknown: the
-  // VM agent dispatches asynchronously before responding. Preserve the claim so
-  // an approval is never replayed. The marker ID is also propagated as the
-  // stable downstream message ID for persistence-level deduplication.
-  await sendPreparedPromptToLiveAgent(env, preparedPrompt, markerId);
+  // Every transport/response error after this boundary is outcome-unknown, except a 409: the
+  // VM agent answers that only before it dispatches anything (busy, not ready, or its turn could
+  // not be saved; `handleSendPrompt`), so the answer did not run and its claim is released for
+  // the person to send it again. Otherwise preserve the claim so an approval is never replayed.
+  // The marker ID is also propagated as the stable downstream message ID for persistence-level
+  // deduplication.
+  try {
+    await sendPreparedPromptToLiveAgent(env, preparedPrompt, markerId);
+  } catch (cause) {
+    if (isAgentRefusalBeforeDispatch(cause)) {
+      await projectDataService.releaseAttentionAnswer(env, projectId, sessionId, markerId, answer);
+      throw markRejectedBeforeEffects(cause);
+    }
+    throw cause;
+  }
   await projectDataService.completeAttentionAnswer(env, projectId, sessionId, markerId, answer);
   // The answer goes straight to the live agent, not through the prompt-delivery queue, so
   // there is no delivery row to carry `metadata.wake`. A teammate's answer records it on the
   // shared-answer audit event instead; an owner's answer is the owner acting for themself.
   await recordSharedSessionAnswer(env, writer, { markerId, wake: agentWakeRecord(wake) });
   return { resolved: true, alreadyResolved: false, answer };
+}
+
+/** The VM agent's 409 (a `NodeAgentHttpError`): it refused the prompt before dispatching it. */
+function isAgentRefusalBeforeDispatch(cause: unknown): cause is Error {
+  return (
+    cause instanceof Error &&
+    cause.name === 'NodeAgentHttpError' &&
+    (cause as { statusCode?: unknown }).statusCode === 409
+  );
 }
 
 /**

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/workspace/vm-agent/internal/acp"
+	"github.com/workspace/vm-agent/internal/agentsessions"
 	"github.com/workspace/vm-agent/internal/persistence"
 )
 
@@ -438,4 +441,229 @@ func TestAnUnversionedPromptWhoseTurnCannotBeSavedIsRefused(t *testing.T) {
 	if taken := nodeManagementPOST(t, s, s.handleSendPrompt, "ws", "session", "/", unversioned); taken.Code != http.StatusAccepted {
 		t.Fatalf("the next try: %d %s", taken.Code, taken.Body)
 	}
+}
+
+// A chat whose record could not be written keeps that record in memory (recordAcceptedTurn). When
+// the chat is suspended meanwhile, the kept record says so too: a later write of it must never
+// bring the chat back as running.
+func TestAnUnsavedChatRecordFollowsItsStatus(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("a read-only folder does not stop root")
+	}
+	vm := newRentedVM(t)
+	s := vm.startAgent("success")
+	s.upsertWorkspaceRuntime("ws", "owner/repo", "main", "running", "token", workspaceRuntimeOpts{ProjectID: "project", ChatSessionID: "chat"})
+	if _, _, err := s.agentSessions.CreateRouted("ws", "session", "", "", "project", "chat"); err != nil {
+		t.Fatal(err)
+	}
+	folder := s.rememberedSessionsDir()
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(folder, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o700) })
+	s.rememberSession("ws", "session", "claude-code", acp.AcpInteractionRuntimeConfig{})
+	s.rememberedSessionsMu.Lock()
+	_, kept := s.unsavedSessions["session"]
+	s.rememberedSessionsMu.Unlock()
+	if !kept {
+		t.Fatal("the chat whose record could not be written was not kept")
+	}
+
+	if _, err := s.agentSessions.Suspend("ws", "session"); err != nil {
+		t.Fatal(err)
+	}
+	s.rememberSessionStatus("ws", "session")
+	s.rememberedSessionsMu.Lock()
+	unsaved := s.unsavedSessions["session"]
+	s.rememberedSessionsMu.Unlock()
+	if unsaved.Status != agentsessions.StatusSuspended {
+		t.Fatalf("the kept record of a suspended chat says %q", unsaved.Status)
+	}
+}
+
+// A start that finds the agent held by a prompt admitted but not yet running (the host still reads
+// ready) leaves the chat's turn on record: that prompt's own turn end clears it, not the start.
+func TestAStartThatLosesTheAgentLeavesAnAdmittedPromptsTurn(t *testing.T) {
+	vm := newRentedVM(t)
+	s := vm.startAgent("success")
+	readyChat(t, vm, s)
+	s.sessionHostMu.Lock()
+	host := s.sessionHosts["ws:session"]
+	s.sessionHostMu.Unlock()
+	// Admitted as handleVersionedPromptDelivery admits a prompt, its turn saved by the server's own
+	// step, and held before it runs.
+	params, err := buildInitialPromptParamsWithMessageID("go on", "", "message-held")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqID, _ := json.Marshal("held")
+	held, ok, err := host.AcceptPromptRecorded(t.Context(), reqID, params, "control-plane", false, "held", nil,
+		func() error { return s.recordAcceptedTurn("session") })
+	if err != nil || !ok {
+		t.Fatalf("the prompt was not admitted: %v %v", ok, err)
+	}
+	t.Cleanup(func() { held.Abort(errors.New("the test is over")) })
+	if vm.record(s, "session").TurnStartedAt == 0 || host.Status() != acp.HostReady {
+		t.Fatalf("the admitted prompt: turn %d, host %s", vm.record(s, "session").TurnStartedAt, host.Status())
+	}
+
+	start := nodeManagementPOST(t, s, s.handleStartAgentSession, "ws", "session", "/", map[string]any{
+		"agentType": "claude-code", "initialPrompt": "begin again", "deliveryId": "second-start",
+		"messageId": "message-second-start", "protocolVersion": vmExecutionProtocolVersion,
+	})
+	if start.Code != http.StatusAccepted {
+		t.Fatalf("start: %d %s", start.Code, start.Body)
+	}
+	waitUntil(t, func() bool {
+		receipt, err := s.store.GetPromptDelivery("ws", "session", "second-start", s.executionRuntimeID)
+		return err == nil && receipt.CompletedAt != nil
+	}, "the start to give up its prompt")
+	if turn := vm.record(s, "session").TurnStartedAt; turn == 0 {
+		t.Fatal("the start that lost the agent ended the admitted prompt's turn on record")
+	}
+}
+
+// queuedStartChat registers a chat on a rented VM the way SAM does before a wake's fresh start.
+func queuedStartChat(t *testing.T, s *Server) {
+	t.Helper()
+	s.upsertWorkspaceRuntime("ws", "owner/repo", "main", "running", "token", workspaceRuntimeOpts{ProjectID: "project", ChatSessionID: "chat"})
+	if _, _, err := s.agentSessions.CreateRouted("ws", "session", "", "", "project", "chat"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.InsertTab(persistence.Tab{ID: "session", WorkspaceID: "ws", Type: "chat"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A wake's fresh start that carries the queued message (followUp("queued")'s text and identity).
+func queuedStart() map[string]any {
+	return map[string]any{"agentType": "claude-code", "initialPrompt": "go on", "messageId": "message-queued",
+		"deliveryId": "queued", "protocolVersion": vmExecutionProtocolVersion, "queuedPrompt": true}
+}
+
+// SAM hears that a wake's fresh agent took the queued message only as the "duplicate" answer to its
+// own delivery, once the message is admitted. By then its turn is on disk: a restart from the disk
+// as it was at that answer brings the chat back with the turn cut off, not idle. (That the turn is
+// saved before the message is taken is TestAQueuedStartWhoseTurnCannotBeSavedLeavesTheMessageOpen:
+// agent selection writes the chat's record too, so its writer cannot be held here to order it.)
+func TestAQueuedStartsMessageIsOnRecordWhenSAMHearsItWasTaken(t *testing.T) {
+	vm := newRentedVM(t)
+	s := vm.startAgent("hang")
+	queuedStartChat(t, s)
+	if started := nodeManagementPOST(t, s, s.handleStartAgentSession, "ws", "session", "/", queuedStart()); started.Code != http.StatusAccepted {
+		t.Fatalf("start: %d %s", started.Code, started.Body)
+	}
+	waitUntil(t, func() bool {
+		receipt, err := s.store.GetPromptDelivery("ws", "session", "queued", s.executionRuntimeID)
+		return err == nil && receipt.State == persistence.PromptReceiptInFlight
+	}, "the fresh agent to take the queued message")
+
+	w := postWithSnapshot(t, s, s.handleSendPrompt, "session", followUp("queued", false), true)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"duplicate"`) || w.dir == "" {
+		t.Fatalf("SAM's delivery of the queued message: %d %s", w.Code, w.Body)
+	}
+	if turn := restartFrom(t, vm, w.dir); turn == 0 {
+		t.Fatal("SAM heard the queued message was taken, and a restart brought the chat back idle")
+	}
+}
+
+// A wake's fresh agent whose turn cannot be saved does not take the queued message: the receipt stays
+// open, no turn runs, SAM's delivery is refused as not ready, and once the record can be written the
+// delivery is taken and runs.
+func TestAQueuedStartWhoseTurnCannotBeSavedLeavesTheMessageOpen(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("a read-only folder does not stop root")
+	}
+	vm := newRentedVM(t)
+	s := vm.startAgent("success")
+	queuedStartChat(t, s)
+	folder := s.rememberedSessionsDir()
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(folder, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o700) })
+
+	if started := nodeManagementPOST(t, s, s.handleStartAgentSession, "ws", "session", "/", queuedStart()); started.Code != http.StatusAccepted {
+		t.Fatalf("start: %d %s", started.Code, started.Body)
+	}
+	waitUntil(t, func() bool { return vm.listed(s, "session") == "ready" }, "the fresh agent")
+	// Liveness: the start ran to its end (its admission refused the message) before the check.
+	waitUntil(t, func() bool {
+		s.queuedStartsMu.Lock()
+		defer s.queuedStartsMu.Unlock()
+		return len(s.queuedStarts) == 0
+	}, "the start to finish")
+	receipt, err := s.store.GetPromptDelivery("ws", "session", "queued", s.executionRuntimeID)
+	if err != nil || receipt.State != persistence.PromptReceiptAccepted || receipt.CompletedAt != nil {
+		t.Fatalf("a message whose turn was not saved must stay open: %+v %v", receipt, err)
+	}
+	if vm.listed(s, "session") != "ready" {
+		t.Fatal("the message whose turn was not saved ran")
+	}
+
+	refused := nodeManagementPOST(t, s, s.handleSendPrompt, "ws", "session", "/", followUp("queued", false))
+	var answer versionedPromptResponse
+	if err := json.Unmarshal(refused.Body.Bytes(), &answer); err != nil {
+		t.Fatal(err)
+	}
+	if refused.Code != http.StatusConflict || answer.Status != "not_ready" || answer.Reason != turnNotSavedReason {
+		t.Fatalf("SAM's delivery while the turn cannot be saved = %d %+v", refused.Code, answer)
+	}
+
+	if err := os.Chmod(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if taken := nodeManagementPOST(t, s, s.handleSendPrompt, "ws", "session", "/", followUp("queued", false)); taken.Code != http.StatusAccepted {
+		t.Fatalf("SAM's next try: %d %s", taken.Code, taken.Body)
+	}
+	waitUntil(t, vm.answered(s, "session", "queued"), "the answer")
+}
+
+// A wake's fresh start that carries the queued message puts no turn on record while its agent starts:
+// the message's admission does. A restart meanwhile brings the chat back idle and SAM's delivery of
+// the still-open message runs it; a turn on record would be continued as well, answering it twice.
+// A plain start (control) is on record from its 202.
+func TestAQueuedStartPutsNoTurnOnRecordWhileItsAgentStarts(t *testing.T) {
+	plain := map[string]any{"agentType": "claude-code", "initialPrompt": "begin"}
+	for name, tc := range map[string]struct {
+		body     map[string]any
+		recorded bool
+	}{
+		"queued start":          {queuedStart(), false},
+		"plain start (control)": {plain, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			vm := newRentedVM(t)
+			s := vm.startAgent("hangnew") // its conversation never opens: the start stays under way
+			queuedStartChat(t, s)
+			if started := nodeManagementPOST(t, s, s.handleStartAgentSession, "ws", "session", "/", tc.body); started.Code != http.StatusAccepted {
+				t.Fatalf("start: %d %s", started.Code, started.Body)
+			}
+			waitUntil(t, func() bool { return vm.listed(s, "session") == "starting" }, "the agent to be starting")
+			if recorded := vm.record(s, "session").TurnStartedAt != 0; recorded != tc.recorded {
+				t.Fatalf("turn on record while the agent starts = %v, want %v", recorded, tc.recorded)
+			}
+		})
+	}
+}
+
+// A start whose agent fails ends the first turn it put on record: nothing runs it, and a restart must
+// not continue it.
+func TestAStartWhoseAgentFailsLeavesNoTurnOnRecord(t *testing.T) {
+	vm := newRentedVM(t)
+	s := vm.startAgent("success")
+	s.acpConfig.ProcessLauncher = failingStartLauncher{}
+	queuedStartChat(t, s)
+	if started := nodeManagementPOST(t, s, s.handleStartAgentSession, "ws", "session", "/",
+		map[string]any{"agentType": "claude-code", "initialPrompt": "begin"}); started.Code != http.StatusAccepted {
+		t.Fatalf("start: %d %s", started.Code, started.Body)
+	}
+	waitUntil(t, func() bool { return vm.listed(s, "session") == "error" }, "the failed start")
+	waitUntil(t, func() bool { return vm.record(s, "session").TurnStartedAt == 0 }, "the first turn to end on record")
 }

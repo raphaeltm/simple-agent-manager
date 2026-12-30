@@ -10,8 +10,9 @@ import { senderLacksSessionAccess } from './session-access-expiry';
  *
  * A wake that cannot resume the saved agent starts a new one, and the start needs a prompt. When a
  * person's queued message caused the wake, that message is the prompt: the start sends it with
- * its own delivery id, so the VM agent records it as handed to that turn, and this queue's later
- * submit of the same delivery is answered as a duplicate (`queuedPrompt` on the VM agent's start).
+ * its own delivery id. The VM agent claims the delivery when the fresh agent admits the prompt, and
+ * this queue's submit of it is refused as not ready before that and answered as a duplicate after
+ * (`queuedPrompt` on the VM agent's start).
  *
  * Only the head of the chat's queue lane qualifies, in the order the delivery runner would send
  * it (`noEarlierDeliverySql` in `prompt-delivery.ts`), so a message never jumps the queue. The

@@ -126,6 +126,9 @@ type instantStartupFixture struct {
 	received         chan map[string]any
 	handshakeReached chan struct{}
 	releaseHandshake func()
+	// onAgentKey, when set, runs before the agent's credential is answered: agent selection is
+	// under way then, outside the host's lock, with the host starting.
+	onAgentKey atomic.Pointer[func()]
 }
 
 func TestInstantStartupFailureReportsTerminalTaskThroughStartEndpoint(t *testing.T) {
@@ -188,6 +191,9 @@ func newInstantStartupFixture(t *testing.T, tc instantStartupScenario) *instantS
 			<-releaseHandshake
 			io.WriteString(w, `{}`)
 		case strings.HasSuffix(r.URL.Path, "/agent-key"):
+			if hook := f.onAgentKey.Load(); hook != nil {
+				(*hook)()
+			}
 			io.WriteString(w, `{"apiKey":"test-only-invalid","credentialKind":"api-key","credentialProvider":"openai","providerMode":"direct"}`)
 		case strings.HasSuffix(r.URL.Path, "/runtime-assets"):
 			io.WriteString(w, `{"workspaceId":"workspace-1","envVars":[{"key":"SAM_CODEX_C2_CANDIDATE","value":"0"}],"files":[]}`)

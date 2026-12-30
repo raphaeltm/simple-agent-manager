@@ -163,3 +163,84 @@ func TestAQueuedMessageWhoseStartFailsIsDeliveredLater(t *testing.T) {
 	default:
 	}
 }
+
+// The same queued start sent again while the first is still starting its agent (its 202 was lost)
+// is answered as the first was and starts nothing more: a second start would find the first one's
+// agent selection under way and report a failed start for a chat that is starting normally. Once
+// the message is taken, a repeat is a duplicate.
+func TestAQueuedStartSentAgainWhileItsAgentStartsIsOneStart(t *testing.T) {
+	modelPrompts := make(chan json.RawMessage, 4)
+	releaseModel := make(chan struct{})
+	close(releaseModel)
+	f := newWakePromptFixture(t, false, modelPrompts, releaseModel)
+	s := f.server
+	restoreWakePromptFixture(t, s, false)
+	// Agent selection is held at its credential fetch, outside the host's lock, with the host starting.
+	entered, gate := make(chan struct{}, 4), make(chan struct{})
+	openGate := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(openGate)
+	hold := func() {
+		entered <- struct{}{}
+		<-gate
+	}
+	f.onAgentKey.Store(&hold)
+
+	const message = "Did CI pass? Fix it if not."
+	start := func() *httptest.ResponseRecorder {
+		return nodeManagementPOST(t, s, s.handleStartAgentSession, "workspace-1", "agent-1",
+			"/workspaces/workspace-1/agent-sessions/agent-1/start", map[string]any{
+				"protocolVersion": 1, "deliveryId": "follow-up", "messageId": "message-1", "queuedPrompt": true,
+				"agentType": "openai-codex", "initialPrompt": message, "settingsResolved": true,
+				"injectedInstructions": "Resume this conversation from the persisted transcript.",
+			})
+	}
+	if response := start(); response.Code != http.StatusAccepted {
+		t.Fatalf("start=%d %s", response.Code, response.Body)
+	}
+	select {
+	case <-entered: // the first start is selecting its agent, and is held there
+	case <-time.After(5 * time.Second):
+		t.Fatal("the start never began selecting its agent")
+	}
+	s.sessionHostMu.Lock()
+	host := s.sessionHosts["workspace-1:agent-1"]
+	s.sessionHostMu.Unlock()
+	if status := host.Status(); status != acp.HostStarting {
+		t.Fatalf("the held start left the host %s, want starting", status)
+	}
+	if response := start(); response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), `"accepted"`) {
+		t.Fatalf("the repeated start = %d %s, want the first start's 202", response.Code, response.Body)
+	}
+	openGate()
+
+	select {
+	case raw := <-modelPrompts:
+		if !strings.Contains(string(raw), message) {
+			t.Fatalf("the first turn lost the message: %s", raw)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the queued message never reached the agent")
+	}
+	waitUntil(t, func() bool {
+		receipt, err := s.store.GetPromptDelivery("workspace-1", "agent-1", "follow-up", s.executionRuntimeID)
+		return err == nil && receipt.CompletedAt != nil && host.Status() == acp.HostReady
+	}, "the turn to end")
+	if len(entered) != 0 {
+		t.Error("the agent was selected a second time")
+	}
+	s.eventMu.Lock()
+	for _, event := range s.nodeEvents {
+		if event.Type == "agent_session.start_failed" {
+			t.Errorf("a start that went well was reported failed: %+v", event)
+		}
+	}
+	s.eventMu.Unlock()
+	select {
+	case raw := <-modelPrompts:
+		t.Fatalf("the queued message ran a second turn: %s", raw)
+	default:
+	}
+	if response := start(); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"duplicate"`) {
+		t.Fatalf("a repeat after the message was taken = %d %s, want 200 duplicate", response.Code, response.Body)
+	}
+}

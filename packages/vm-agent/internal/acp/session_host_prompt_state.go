@@ -81,6 +81,21 @@ func (h *SessionHost) beginPromptForDeliveryWithMessageID(ctx context.Context, c
 	return attempt, true
 }
 
+// UnlessPromptHeld runs fn only while no prompt holds the host, and reports whether it ran. A prompt
+// is admitted under the same lock (beginPromptForDeliveryWithMessageID), so none can be admitted
+// between the check and fn: the server ends a chat's turn on record this way, without ending the
+// turn of a message admitted but not yet running, which still reads as ready. A housekeeping prompt
+// (SAM's own question) does not count: it keeps no turn of its own.
+func (h *SessionHost) UnlessPromptHeld(fn func()) bool {
+	h.promptMu.Lock()
+	defer h.promptMu.Unlock()
+	if h.promptInFlight && (h.promptAttempt == nil || !h.promptAttempt.housekeeping.Load()) {
+		return false
+	}
+	fn()
+	return true
+}
+
 func (h *SessionHost) activePromptAttempt() (*promptAttempt, bool) {
 	h.promptMu.Lock()
 	defer h.promptMu.Unlock()
