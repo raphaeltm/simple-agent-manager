@@ -22,6 +22,10 @@ What starts them is not yet known.
 - Tidy holds the same lock while it walks a sleeping chat's files (`measure`, `dropCaches`) or deletes
   them (`discard`, which ends the account itself). The check must not wait for it, or one large chat
   holds back every other account (review, 2026-12-30).
+- Walk speed, for the bound stated in the guide: on the staging2 Mac, 2026-12-30, a walk with a stat of
+  every entry over `/Applications/Xcode.app` covered 166,797 entries in 1.9 s (about 87,000 entries/s,
+  warm cache). A 1,000,000-entry kept folder is then about 12 s; at a conservative cold-cache 20,000/s,
+  about 50 s ("about a minute" in the guide).
 
 ## Checklist
 
@@ -38,7 +42,8 @@ What starts them is not yet known.
       chat is not ended; a wake during the check waits for it (gated at launchd's stop, the wake seen
       waiting for the lock) and its chat runs on; a slot that woke since it was listed is left alone
       while another of the list is ended; a busy slot does not hold back another and is checked once
-      free; an account that cannot be listed is logged as an error and the next is still ended. Each
+      free; an account that cannot be listed, or whose processes cannot be ended, is logged as an
+      error with what ran (not as ended) and the next is still ended. Each
       guard removed once, the intended test red.
 - [x] Darwin: the kernel list carries the program name (run on the Mac).
 - [x] Docs: own-machines guide, "When a chat sleeps".
@@ -53,7 +58,9 @@ What starts them is not yet known.
 
 ## Deferred (LOW, review 2026-12-30)
 
-Recorded in the private idea for the Mac work: a slot named by another's `Continues` is not checked
-until its wake moves the files; a sleeping account found running at a restart keeps its folder access
-until it next sleeps; a recheck of the account's user ID in `Quiet`; a limit on repeated log lines
-while SAM cannot be reached; one process list per pass instead of one per sleeping chat.
+Recorded in idea 01MB09A5F6X9S9DDDA9C2W6VCK (note of 2026-12-30): a slot named by another's
+`Continues` is not checked until its wake moves the files; a sleeping account found running at a
+restart keeps its folder access until it next sleeps; a recheck of the account's user ID in `Quiet`; a
+limit on repeated log lines while SAM cannot be reached; one process list per pass instead of one per
+sleeping chat; and checking slots in parallel, so that an account that will not end (up to kill's
+bound, 30 s) does not delay the accounts after it in the same pass.

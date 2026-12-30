@@ -351,9 +351,15 @@ func TestABusySlotDoesNotHoldBackTheOthersAndIsCheckedLater(t *testing.T) {
 	unlock := sync.OnceFunc(held.Unlock)
 	defer unlock()
 	useQuietInterval(t, 10*time.Millisecond)
+	logged := &lockedBuffer{}
+	was := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(was) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(logged, nil)))
 	runKeep(t, r)
 
 	waitFor(t, "the free slot's account is ended while the other is held", func() bool { return !procs.isRunning(free, 700) })
+	// Once that pass is over (its line is logged), kill's own sweeps no longer count as passes.
+	waitFor(t, "the pass is over", func() bool { return strings.Contains(logged.String(), "workspaceId=WS2") })
 	lists := procs.listed()
 	waitFor(t, "more passes run", func() bool { return procs.listed() >= lists+3 })
 	if !procs.isRunning(busy, 600) {
@@ -363,15 +369,26 @@ func TestABusySlotDoesNotHoldBackTheOthersAndIsCheckedLater(t *testing.T) {
 	waitFor(t, "the held slot is checked once it is free", func() bool { return !procs.isRunning(busy, 600) })
 }
 
-// When an account cannot be looked at, the error is logged with the workspace and the account, the
-// next sleeping account is still ended, and the slot's lock is let go.
+// When an account cannot be looked at, or its processes cannot be ended, the error is logged with the
+// workspace, the account and what ran, it is not logged as ended, the next sleeping account is still
+// ended, and the slot's lock is let go.
 func TestAnAccountThatCannotBeCheckedIsLoggedAndTheOthersAreNot(t *testing.T) {
 	r := newMacRig(t)
 	r.asleep(t, "WS1")
+	r.asleep(t, "WS3")
 	r.asleep(t, "WS2")
 	procs := useFakeAccountProcesses(t)
-	bad, good := r.userOf(t, "WS1"), r.userOf(t, "WS2")
+	bad, stuck, good := r.userOf(t, "WS1"), r.userOf(t, "WS3"), r.userOf(t, "WS2")
 	procs.broken = map[int]bool{bad: true}
+	procs.start(stuck, process{pid: 900, started: 1, command: "keepsgoing"})
+	// The first list finds 900; from launchd's stop on, its account cannot be listed, so kill fails.
+	procs.stopping = func(uid int) {
+		if uid == stuck {
+			procs.mu.Lock()
+			procs.broken[stuck] = true
+			procs.mu.Unlock()
+		}
+	}
 	procs.start(good, process{pid: 800, started: 1, command: "lsd"})
 	var logged bytes.Buffer
 	was := slog.Default()
@@ -380,17 +397,23 @@ func TestAnAccountThatCannotBeCheckedIsLoggedAndTheOthersAreNot(t *testing.T) {
 
 	r.slots.quiet(t.Context())
 	out := logged.String()
-	var line string
+	var line, stuckLine string
 	for _, l := range strings.Split(out, "\n") {
 		switch {
+		case strings.Contains(l, "and were ended") && (strings.Contains(l, "workspaceId=WS1 ") || strings.Contains(l, "workspaceId=WS3 ")):
+			t.Errorf("an account that was not ended is logged as ended: %q", l)
 		case strings.Contains(l, "level=ERROR") && strings.Contains(l, "workspaceId=WS1 "):
 			line = l
-		case strings.Contains(l, "and were ended") && strings.Contains(l, "workspaceId=WS1 "):
-			t.Errorf("WS1 is logged as ended: %q", l)
+		case strings.Contains(l, "level=ERROR") && strings.Contains(l, "workspaceId=WS3 "):
+			stuckLine = l
 		}
 	}
 	if !strings.Contains(line, "could not be ended") || !strings.Contains(line, "user="+accountName(bad-firstUserID)) {
 		t.Errorf("no error naming WS1 and its account: %q", out)
+	}
+	if !strings.Contains(stuckLine, "could not be ended") || !strings.Contains(stuckLine, "user="+accountName(stuck-firstUserID)) ||
+		!strings.Contains(stuckLine, "count=1") || !strings.Contains(stuckLine, "keepsgoing") {
+		t.Errorf("no error naming WS3, its account and what ran: %q", out)
 	}
 	if procs.isRunning(good, 800) || !strings.Contains(out, "workspaceId=WS2") {
 		t.Errorf("the next account was not ended and logged: %q", out)

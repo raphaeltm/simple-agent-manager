@@ -85,8 +85,9 @@ func (m *slotManager) quiet(ctx context.Context) {
 //
 // It does not wait for the lock: tidy holds it while it walks or deletes the slot's kept files, which
 // can take long, and waiting would hold back every other sleeping account in this pass. The slot is
-// looked at again in the next pass, so a process in its account runs at most until tidy is done with
-// it and one interval more.
+// looked at again in the next pass once its lock is free. A process in its account runs until then,
+// and up to one interval more (plus kill's bound for each account before it in that pass that will
+// not end).
 func (m *slotManager) quietOne(ctx context.Context, quieter sleepQuieter, workspaceID string) {
 	busy := m.busyLock(workspaceID)
 	if !busy.TryLock() {
