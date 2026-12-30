@@ -55,13 +55,11 @@ func (s *Server) prepareFreshSessionAfterDegradedRestore(workspaceID, sessionID 
 		s.sessionHostMu.Unlock()
 		return // The eviction retains ownership; do not replace or stop its host.
 	}
-	host := s.sessionHosts[hostKey]
-	if host != nil {
-		delete(s.sessionHosts, hostKey)
-	}
+	taken := s.takeSessionHostsLocked(func(key string) bool { return key == hostKey })
 	s.sessionHostMu.Unlock()
-	if host != nil {
+	for _, host := range taken {
 		host.Stop()
+		s.stoppedSessionHost(host)
 	}
 
 	if _, err := s.agentSessions.PrepareDegradedRestoreFallback(workspaceID, sessionID); err != nil {

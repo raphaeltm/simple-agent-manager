@@ -220,6 +220,7 @@ export async function reportActivity(
     runtimeWorkSource?: string;
     runtimeWorkProgressAt?: number | null;
     steeringSupported?: boolean;
+    agentRestartStartedAt?: number | null;
   }
 ): Promise<ActivityReportOutcome> {
   const applied = sessionState.upsertActivityState(sql, sessionId, {
@@ -234,6 +235,7 @@ export async function reportActivity(
     runtimeWorkSource: extra?.runtimeWorkSource,
     runtimeWorkProgressAt: extra?.runtimeWorkProgressAt,
     steeringSupported: extra?.steeringSupported,
+    agentRestartStartedAt: extra?.agentRestartStartedAt,
   });
   if (!applied) {
     log.info('activity_report_stale_rejected', {
@@ -256,6 +258,7 @@ export async function reportActivity(
       activity: currentActivity,
       promptStartedAt: extra?.promptStartedAt ?? persistedState?.promptStartedAt ?? null,
       steeringSupported: persistedState?.steeringSupported ?? null,
+      agentRestartStartedAt: persistedState?.agentRestartStartedAt ?? null,
     },
     chatSessionId
   );

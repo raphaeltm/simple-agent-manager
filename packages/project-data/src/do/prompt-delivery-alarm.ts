@@ -9,7 +9,7 @@ import * as delivery from './prompt-delivery';
 import { runPromptDeliveryClaim } from './prompt-delivery-runner';
 import { isProviderLimitHoldExpiry } from './provider-limit-delivery-hold';
 import type { Env } from './types';
-import { raiseSessionWakeFailure } from './wake-failure';
+import { raiseSessionWakeFailure, showUndeliveredMessage } from './wake-failure';
 
 const log = createModuleLogger('project_data.durability_foundation');
 
@@ -76,6 +76,10 @@ export function processPromptDeliveryAlarm(
                 continue;
               }
               seen.add(wakeFailure.targetSessionId);
+              if (wakeFailure.awake) {
+                showUndeliveredMessage(sql, wakeFailure, hooks.broadcastEvent);
+                continue;
+              }
               await raiseSessionWakeFailure(
                 sql,
                 env,

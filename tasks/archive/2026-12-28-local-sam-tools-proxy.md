@@ -109,7 +109,7 @@ the control plane. Same design on every runtime, shipped in slices: (a) rented V
 - [x] SAM tool calls work through the proxy end to end on a staging rented VM (Claude Code and Codex; staging, PR #3329 video)
 - [x] Renewal swaps the token without restarting a proxied agent (local tests)
 - [x] A port-exposure request for the proxy port is refused; an ordinary port still works (local tests)
-- [x] Listener comes back after agent process restart, suspend/resume and sleep/wake, and config names the live port (local tests; suspend/resume and sleep/wake live on staging). A VM agent restart on a rented VM ends running chats today with or without this change (`tasks/backlog/2026-12-28-vm-agent-restart-ends-running-chats.md`), so the next agent start was shown through wake
+- [x] Listener comes back after agent process restart, suspend/resume and sleep/wake, and config names the live port (local tests; suspend/resume and sleep/wake live on staging). A VM agent restart on a rented VM ends running chats today with or without this change (`tasks/active/2026-12-28-vm-agent-restart-ends-running-chats.md`), so the next agent start was shown through wake
 - [x] Fallback is recorded in stored data and the chat is never treated as proxied (local tests)
 - [x] Benchmark numbers (p50/p95/p99 small calls, large payloads, parallel chats, VM agent CPU/memory) in PR and idea
 

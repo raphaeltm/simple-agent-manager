@@ -3468,6 +3468,7 @@ export class ProjectData extends DurableObject<Env> {
       runtimeWorkSource?: string;
       runtimeWorkProgressAt?: number | null;
       steeringSupported?: boolean;
+      agentRestartStartedAt?: number | null;
     }
   ): Promise<ActivityReportOutcome> {
     return durability.reportActivity(this.sql, this.durabilityHooks(), sessionId, activity, extra);
