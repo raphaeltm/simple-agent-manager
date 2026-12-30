@@ -16,6 +16,10 @@ import (
 // agent next starts, without a restart of the service.
 func (l Layout) chatProcessLimitFile() string { return filepath.Join(l.State(), "chat-process-limit") }
 
+// perUserProcessCeiling is what one account may have on this machine, read at every start; tests
+// replace it to reach the clamp on any platform.
+var perUserProcessCeiling = childenv.PerUserProcessCeiling
+
 // chatProcessLimit resolves the setting: no file, one that cannot be read, or one that holds no whole
 // number above zero gives the default, never none, and a number above what one account may have is
 // lowered to it (childenv.ResolveChatProcessLimit). The note says what was changed, for the log.
@@ -23,10 +27,10 @@ func (a accountLauncher) chatProcessLimit() (uint64, string) {
 	file := a.layout.chatProcessLimitFile()
 	raw, err := os.ReadFile(file)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		limit, note := childenv.ResolveChatProcessLimit(file, "", childenv.PerUserProcessCeiling())
+		limit, note := childenv.ResolveChatProcessLimit(file, "", perUserProcessCeiling())
 		return limit, joinNotes(file+" cannot be read ("+err.Error()+"); using the default", note)
 	}
-	return childenv.ResolveChatProcessLimit(file, string(raw), childenv.PerUserProcessCeiling())
+	return childenv.ResolveChatProcessLimit(file, string(raw), perUserProcessCeiling())
 }
 
 func joinNotes(first, second string) string {

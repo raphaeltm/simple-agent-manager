@@ -41,8 +41,13 @@ func TestAMacChatIsToldItsProcessLimitAtEachStart(t *testing.T) {
 	}
 }
 
-// A setting that is not a whole number above zero gives the default, never no limit.
+// A setting that is not a whole number above zero gives the default, never no limit, and the machine
+// log says so.
 func TestABadChatProcessLimitSettingGivesTheDefault(t *testing.T) {
+	logged := &lockedBuffer{}
+	was := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(was) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(logged, nil)))
 	r := newMacRig(t)
 	accounts := accountLauncher{r.layout}
 	for _, value := range []string{"0", "-3", "lots", ""} {
@@ -55,6 +60,9 @@ func TestABadChatProcessLimitSettingGivesTheDefault(t *testing.T) {
 		if _, note := accounts.chatProcessLimit(); value != "" && !strings.Contains(note, r.layout.chatProcessLimitFile()) {
 			t.Errorf("setting %q: the note %q does not name the file", value, note)
 		}
+	}
+	if want := `level=WARN msg="machine: chat process limit" workspaceId=WS1 user=_samws0 limit=1024 note=`; strings.Count(logged.String(), want) != 3 {
+		t.Errorf("want 3 warnings %q for the bad settings, got:\n%s", want, logged.String())
 	}
 	if err := os.Remove(r.layout.chatProcessLimitFile()); err != nil {
 		t.Fatal(err)
@@ -85,5 +93,39 @@ func TestARefusedProcessLimitIsTheChatsStartError(t *testing.T) {
 	err := r.slots.awaitAgent(t.Context(), "WSL", "127.0.0.1:1", 0)
 	if err == nil || !strings.Contains(err.Error(), "the workspace agent did not start: refusing to start: the chat's process limit is not in place") {
 		t.Fatalf("awaitAgent = %v, want the process limit refusal", err)
+	}
+}
+
+// A setting above what one account may have on the machine is lowered to it, and the machine log says
+// the number the chat actually gets.
+func TestAChatProcessLimitAboveTheMachinesIsLowered(t *testing.T) {
+	logged := &lockedBuffer{}
+	was := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(was) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(logged, nil)))
+	wasCeiling := perUserProcessCeiling
+	t.Cleanup(func() { perUserProcessCeiling = wasCeiling })
+	perUserProcessCeiling = func() uint64 { return 900 }
+
+	r := newMacRig(t)
+	accounts := accountLauncher{r.layout}
+	if err := os.WriteFile(r.layout.chatProcessLimitFile(), []byte("2000"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := accounts.processLimitEntry("WS1", 0); got != "SAM_CHAT_PROCESS_LIMIT=900" {
+		t.Errorf("a setting above the machine's 900 gave %s", got)
+	}
+	if want := `level=WARN msg="machine: chat process limit" workspaceId=WS1 user=_samws0 limit=900 note=`; !strings.Contains(logged.String(), want) {
+		t.Errorf("the machine log lacks %q:\n%s", want, logged.String())
+	}
+	// control: a setting below the machine's is used as given, without a warning
+	if err := os.WriteFile(r.layout.chatProcessLimitFile(), []byte("800"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := accounts.processLimitEntry("WS2", 0); got != "SAM_CHAT_PROCESS_LIMIT=800" {
+		t.Errorf("a setting below the machine's gave %s", got)
+	}
+	if want := `level=INFO msg="machine: chat process limit" workspaceId=WS2 user=_samws0 limit=800`; !strings.Contains(logged.String(), want) {
+		t.Errorf("the machine log lacks %q:\n%s", want, logged.String())
 	}
 }
