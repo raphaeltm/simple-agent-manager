@@ -73,7 +73,8 @@ published. Refresh controls for the startup serialization change before ready.
 - [x] Refuse unsafe source/destination paths and label failures.
 - [x] Prove guards with discriminating negative controls; run machine/race tests.
 - [x] Independent Go, security, test, documentation and completion reviews.
-- [x] Draft focused prerequisite PR, then full CI and trusted CodeRabbit request.
+- [x] Open the focused prerequisite PR; request full CI and trusted CodeRabbit review.
+- [ ] Pass the complete CI suite on the final candidate.
 - [ ] Price and coordinate one bounded enforcing Fedora VM; verify real systemd
       execution before and after ordinary/warm containers, upgrade and rollback.
 - [ ] Verify ordinary chat/build/Compose and privileged-host refusal; record and
