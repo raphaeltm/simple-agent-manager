@@ -171,6 +171,30 @@ sign its program this way, chats on the Mac do not start and say why. If an upda
 from before this protection, the Mac runs without it until it updates again. This relies on System Integrity
 Protection, which macOS has on unless you turned it off.
 
+### How many processes a chat may run on a Mac
+
+A chat on a Mac may run at most 1024 processes at once: its agent, its builds, its simulators and everything
+they start. One chat that starts processes without end then cannot fill the Mac's table of processes, which
+would stop your own programs and the other chats from starting any. A chat at its limit can look stuck:
+commands in that chat fail with "resource temporarily unavailable", while other chats and the Mac go on. The
+machine log (`/opt/sam/state/machine.log`) has a line "chat process limit" with the limit each chat got when it
+started.
+
+To allow a different number, write it to a file on the Mac:
+
+```bash
+echo 2048 | sudo tee /opt/sam/state/chat-process-limit
+```
+
+A chat gets the new limit the next time its agent starts, for example when it wakes after a sleep. A number
+above what one account may have on the Mac (`sysctl kern.maxprocperuid`, 2666 unless changed) is lowered to it,
+and anything but a whole number above zero gives 1024. Delete the file to go back to 1024.
+
+The limit is for each chat, not for all of them together: a few chats at their limits can still fill the table
+(`sysctl kern.maxproc`, 4000 unless changed). Processes that macOS starts through launchd for the chat's account
+count towards it, but are not held to it. A chat that was running when the Mac updated to a version with the
+limit has none until its agent next starts. On Linux each chat's container keeps its own limit of 8192.
+
 ### Ports and ids that SAM keeps for itself on a Mac
 
 You only need this if a program of yours cannot get a port, or if you manage the Mac's accounts yourself.

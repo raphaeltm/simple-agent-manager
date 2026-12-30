@@ -36,7 +36,11 @@ type Config struct {
 	// WorkspaceFilesKept is set when this workspace took over the files of the chat's last one. They
 	// are newer and more complete than the backup, so a wake must not unpack that over them.
 	WorkspaceFilesKept bool
-	JWKSEndpoint       string
+	// ChatProcessLimit is the chat's process limit as the machine service passed it
+	// (SAM_CHAT_PROCESS_LIMIT, childenv.ChatProcessLimitEnv). It is read on a person's own Mac only,
+	// where an empty or bad value means the default (main.limitChatProcesses).
+	ChatProcessLimit string
+	JWKSEndpoint     string
 	// GitCredentialHelperPath is where standalone mode installs its git credential helper.
 	// Several slots share one machine, so each has its own.
 	GitCredentialHelperPath string

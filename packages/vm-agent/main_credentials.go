@@ -38,6 +38,8 @@ func loadAgentConfig() (*config.Config, error) {
 // /proc/<pid>/environ then stays readable to processes of its user. Refusing to
 // start would take every Instant chat down on a kernel that rejects the call.
 //
+// On a person's own Mac the chat's process limit is set first (limitChatProcesses).
+//
 // On a person's own Mac the protection is the hardened runtime the program is
 // signed with (internal/machine/hardened.go), and a process without it does not
 // start: the error says why, and the agent's log records it
@@ -47,6 +49,9 @@ func protectControlPlaneCredentials(cfg *config.Config) error {
 	if !cfg.IsStandaloneMode() {
 		return nil
 	}
+	if err := limitChatProcesses(cfg.ChatProcessLimit); err != nil {
+		return err
+	}
 	if err := childenv.HardenProcess(); err != nil {
 		if childenv.HardeningRequired {
 			return fmt.Errorf("refusing to start: %w", err)
@@ -54,6 +59,24 @@ func protectControlPlaneCredentials(cfg *config.Config) error {
 		slog.Error("Failed to mark the agent process non-dumpable", "error", err)
 	} else if childenv.HardeningRequired {
 		slog.Info("Agent process runs with the hardened runtime and writes no core file")
+	}
+	return nil
+}
+
+// limitChatProcesses caps how many processes a chat on a person's own Mac may run, before the agent
+// starts anything (childenv.LimitChatProcesses); elsewhere it does nothing. It logs the limit applied,
+// and a note when the setting was not used as given. A limit that cannot be set stops the start: a
+// chat must not run without one by accident.
+func limitChatProcesses(raw string) error {
+	limit, note, err := childenv.LimitChatProcesses(raw)
+	if note != "" {
+		slog.Warn("Chat process limit setting not used as given", "note", note)
+	}
+	if err != nil {
+		return fmt.Errorf("refusing to start: %w", err)
+	}
+	if limit > 0 {
+		slog.Info("Chat process limit applied", "limit", limit)
 	}
 	return nil
 }
