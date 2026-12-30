@@ -83,7 +83,7 @@ export function Workspace() {
     core.isRunning,
     core.agentSessions,
     core.setAgentSessions,
-    core.setError,
+    core.showPassingError,
     core.loadWorkspaceState,
     nav.activeWorktree,
     chatSessionRefs,
@@ -537,9 +537,9 @@ export function Workspace() {
                 isMobile={isMobile}
                 actionLoading={core.actionLoading}
                 onStop={() => {
-                  // Close the menu so Stop's answer, or its reason for refusing, is not hidden.
-                  setMobileMenuOpen(false);
-                  void core.handleStop();
+                  // The menu shows Stop's progress; close it once Stop has answered so its
+                  // reason for refusing, shown below the header, is not hidden.
+                  void core.handleStop().finally(() => setMobileMenuOpen(false));
                 }}
                 onRestart={core.handleRestart}
                 onRebuild={core.handleRebuild}

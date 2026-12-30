@@ -31,6 +31,8 @@ export interface UseWorkspaceCoreResult {
   loading: boolean;
   error: string | null;
   setError: React.Dispatch<React.SetStateAction<string | null>>;
+  /** Shows an error that the next successful workspace read clears (session actions use it). */
+  showPassingError: (message: string | null) => void;
   actionLoading: boolean;
   connectionToken: string | null;
   connectionError: string | null;
@@ -78,6 +80,15 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
     errorFromLoadRef.current = false;
     setError(err instanceof Error ? err.message : fallback);
   }, []);
+  // An action that starts again clears the message its last attempt left.
+  const clearActionError = useCallback(() => {
+    errorFromLoadRef.current = false;
+    setError(null);
+  }, []);
+  const showPassingError = useCallback((message: string | null) => {
+    errorFromLoadRef.current = message !== null;
+    setError(message);
+  }, []);
 
   const isRunning = isWorkspaceOperational(workspace?.status);
 
@@ -113,9 +124,10 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
 
     try {
       const workspaceData = await getWorkspace(id);
-      // A successful read clears only an error an earlier read showed. An action's error (a
-      // refused Stop says why and what to do instead) stays until the person dismisses it or
-      // acts again, or the 5 s poll would erase it before it can be read.
+      // A successful read clears only an error an earlier read (or a session action) showed. A
+      // workspace action's error (a refused Stop says why and what to do instead) stays until
+      // the person dismisses it or starts an action again, or the 5 s poll would erase it
+      // before it can be read.
       if (errorFromLoadRef.current) {
         errorFromLoadRef.current = false;
         setError(null);
@@ -247,6 +259,7 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
     if (!id) return;
     const projectId = workspace?.projectId ?? null;
     try {
+      clearActionError();
       setActionLoading(true);
       stopInFlightRef.current = true;
       const result = await stopWorkspace(id);
@@ -276,6 +289,7 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
   const handleRestart = async () => {
     if (!id) return;
     try {
+      clearActionError();
       setActionLoading(true);
       await restartWorkspace(id);
       setWorkspace((prev) =>
@@ -293,6 +307,7 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
     const confirmed = window.confirm('This will rebuild the devcontainer from scratch. Continue?');
     if (!confirmed) return;
     try {
+      clearActionError();
       setActionLoading(true);
       await rebuildWorkspace(id);
       setWorkspace((prev) =>
@@ -308,6 +323,7 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
   const handleRename = async () => {
     if (!id || !displayNameInput.trim()) return;
     try {
+      clearActionError();
       setRenaming(true);
       const updated = await updateWorkspace(id, { displayName: displayNameInput.trim() });
       setWorkspace(updated);
@@ -324,6 +340,7 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
     loading,
     error,
     setError,
+    showPassingError,
     actionLoading,
     connectionToken,
     connectionError,

@@ -340,6 +340,18 @@ describe('Workspace page: Stop that keeps the chat as sleeping', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('clears a refused Stop’s message when Stop is pressed again and succeeds', async () => {
+    mocks.stopWorkspace.mockRejectedValueOnce(new Error('The machine is busy. Try again.'));
+    renderWorkspace();
+    await pressStop();
+    expect(await screen.findByRole('alert')).toHaveTextContent('The machine is busy');
+
+    mocks.stopWorkspace.mockResolvedValueOnce({ status: 'stopping' });
+    await pressStop();
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect(mocks.stopWorkspace).toHaveBeenCalledTimes(2);
+  });
+
   it('control: a failed poll read is cleared by the next successful one', async () => {
     renderWorkspace();
     await screen.findByRole('button', { name: 'Stop', exact: true });
