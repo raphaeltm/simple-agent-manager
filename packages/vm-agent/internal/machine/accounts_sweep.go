@@ -190,7 +190,7 @@ func (w *sweepWalk) changedSince(st *unix.Stat_t) bool {
 // root walks one folder and what is below it on the same file system. Only an ended context stops it
 // with an error.
 func (w *sweepWalk) root(ctx context.Context, root string) error {
-	fd, err := unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	fd, err := openWalk(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if errors.Is(err, unix.ENOENT) {
 		return nil
 	}
@@ -365,7 +365,7 @@ func (w *sweepWalk) list(ctx context.Context, folder *os.File, fd int, path stri
 			}
 			name := entry.Name()
 			var es unix.Stat_t
-			if err := unix.Fstatat(fd, name, &es, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			if err := fstatatWalk(fd, name, &es, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 				if gone(err) {
 					vanished = true
 				} else {
@@ -463,7 +463,7 @@ func (w *sweepWalk) enter(ctx context.Context, parent int, path, name string, es
 // subdir walks a folder below, and says whether it got in: one that went or was swapped since it was
 // looked at was not gone into.
 func (w *sweepWalk) subdir(ctx context.Context, parent int, path, name string, es *unix.Stat_t, dev uint64, depth int, full bool) (bool, error) {
-	fd, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	fd, err := openatWalk(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if gone(err) {
 		return false, nil
 	}

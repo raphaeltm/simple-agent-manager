@@ -84,7 +84,7 @@ func (w *sweepWalk) takeAway(parent int, path, name string, es *unix.Stat_t) {
 // folder from "/" one name at a time without following links, and checks it is the same folder,
 // still root's with the mode takeAway gave, before it removes it.
 func removeTakenAway(f takenFolder) bool {
-	parent, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	parent, err := openWalk("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return false
 	}
@@ -93,7 +93,7 @@ func removeTakenAway(f takenFolder) bool {
 		if step == "" {
 			continue
 		}
-		next, err := unix.Openat(parent, step, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		next, err := openatWalk(parent, step, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 		unix.Close(parent)
 		if err != nil {
 			return gone(err)
@@ -102,13 +102,13 @@ func removeTakenAway(f takenFolder) bool {
 	}
 	defer unix.Close(parent)
 	var st unix.Stat_t
-	if err := unix.Fstatat(parent, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+	if err := fstatatWalk(parent, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return gone(err)
 	}
 	if keyOf(&st) != (inodeKey{f.Dev, f.Ino}) || !isTakenAway(&st) {
 		return true // not the folder taken away any more
 	}
-	return unix.Unlinkat(parent, name, unix.AT_REMOVEDIR) == nil
+	return unlinkatWalk(parent, name, unix.AT_REMOVEDIR) == nil
 }
 
 func (l Layout) sweepTaken() string { return filepath.Join(l.State(), "sweep-taken.json") }

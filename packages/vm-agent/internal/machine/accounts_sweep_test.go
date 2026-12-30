@@ -1306,3 +1306,60 @@ func TestAFolderWhoseAccessListStaysIsNotTakenAway(t *testing.T) {
 		t.Error("a folder that kept its access list is not stuck")
 	}
 }
+
+// A call the walk and the list make on a name can be interrupted (EINTR), as on a cloud service's
+// folder in an owner's home: it is made again, so one interruption keeps no number waiting, and a
+// folder interrupted at every try still counts as one the walk could not look into.
+func TestAnInterruptedCallIsMadeAgain(t *testing.T) {
+	interrupt := func(t *testing.T, target string, times int) {
+		t.Helper()
+		wasOpen, wasStat := walkOpenat, walkFstatat
+		t.Cleanup(func() { walkOpenat, walkFstatat = wasOpen, wasStat })
+		opened, statted := 0, 0
+		walkOpenat = func(dir int, name string, flags int, mode uint32) (int, error) {
+			if name == target && opened < times {
+				opened++
+				return -1, unix.EINTR
+			}
+			return unix.Openat(dir, name, flags, mode)
+		}
+		walkFstatat = func(dir int, name string, st *unix.Stat_t, flags int) error {
+			if name == target && statted < times {
+				statted++
+				return unix.EINTR
+			}
+			return unix.Fstatat(dir, name, st, flags)
+		}
+	}
+	setup := func(t *testing.T) (*fileSweeper, accountLauncher, string) {
+		t.Helper()
+		_, a := chatsLayout(t)
+		sweeper := useSweep(t, 7, t.TempDir())
+		volume := t.TempDir()
+		inventoryRoot = volume
+		open := filepath.Join(volume, "srv", "drop")
+		writeLeft(t, filepath.Join(open, "deep", "left"), 0o644)
+		if err := os.Chmod(open, 0o777); err != nil {
+			t.Fatal(err)
+		}
+		return sweeper, a, open
+	}
+	t.Run("once", func(t *testing.T) {
+		sweeper, a, open := setup(t)
+		interrupt(t, "srv", 1)
+		if err := sweeper.try(t.Context(), a, 7); err != nil {
+			t.Fatalf("one interruption kept the number waiting: %v", err)
+		}
+		if !absent(filepath.Join(open, "deep")) {
+			t.Error("what the chat left below the interrupted folder is still there")
+		}
+	})
+	t.Run("at every try", func(t *testing.T) {
+		sweeper, a, _ := setup(t)
+		interrupt(t, "srv", sweepEINTRTries*4)
+		err := sweeper.try(t.Context(), a, 7)
+		if err == nil || !strings.Contains(err.Error(), "interrupted system call") {
+			t.Errorf("a folder interrupted at every try: %v, want the number waiting on it", err)
+		}
+	})
+}

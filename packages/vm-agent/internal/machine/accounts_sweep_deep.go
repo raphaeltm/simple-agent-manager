@@ -27,19 +27,19 @@ func (w *sweepWalk) reach(root string, f deepFolder) (parent, fd int, st unix.St
 		return -1, -1, st, false
 	}
 	names := strings.Split(rel, string(filepath.Separator))
-	parent, err = unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	parent, err = openWalk(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	for _, name := range names[:len(names)-1] {
 		if err != nil {
 			break
 		}
 		var next int
-		next, err = unix.Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		next, err = openatWalk(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 		unix.Close(parent)
 		parent = next
 	}
 	fd = -1
 	if err == nil {
-		fd, err = unix.Openat(parent, names[len(names)-1], unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		fd, err = openatWalk(parent, names[len(names)-1], unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 		if err == nil {
 			err = unix.Fstat(fd, &st)
 		}

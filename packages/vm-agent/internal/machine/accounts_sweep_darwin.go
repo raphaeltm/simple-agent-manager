@@ -30,7 +30,7 @@ func unlockEntry(parent int, name string, st *unix.Stat_t) error {
 	if st.Flags&userLocks == 0 {
 		return nil
 	}
-	fd, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_SYMLINK|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	fd, err := openatWalk(parent, name, unix.O_RDONLY|unix.O_SYMLINK|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err
 	}

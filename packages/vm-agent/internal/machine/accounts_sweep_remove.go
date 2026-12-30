@@ -82,7 +82,7 @@ func (w *sweepWalk) remove(parent int, path, name string, es *unix.Stat_t) bool 
 
 // writer opens a file for writing through a name it has here, after checking it is the same file.
 func (w *sweepWalk) writer(parent int, name string, st *unix.Stat_t) (int, error) {
-	fd, err := unix.Openat(parent, name, unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	fd, err := openatWalk(parent, name, unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return -1, err
 	}
@@ -99,7 +99,7 @@ func (w *sweepWalk) writer(parent int, name string, st *unix.Stat_t) (int, error
 // locked again after, and it is tried once more; a second refusal makes the number wait.
 func (w *sweepWalk) unlinkSame(parent int, path, name string, es *unix.Stat_t, flags int) bool {
 	var now unix.Stat_t
-	if err := unix.Fstatat(parent, name, &now, unix.AT_SYMLINK_NOFOLLOW); err != nil || keyOf(&now) != keyOf(es) {
+	if err := fstatatWalk(parent, name, &now, unix.AT_SYMLINK_NOFOLLOW); err != nil || keyOf(&now) != keyOf(es) {
 		w.went = true
 		return false
 	}
@@ -176,8 +176,8 @@ func (w *sweepWalk) keptByMacOS(parent int, path, name string, st *unix.Stat_t) 
 // openEntryAt opens an entry the walk looked at, and unlinkEntryAt removes its name; tests make them
 // refuse.
 var (
-	openEntryAt   = unix.Openat
-	unlinkEntryAt = unix.Unlinkat
+	openEntryAt   = openatWalk
+	unlinkEntryAt = unlinkatWalk
 )
 
 // refused counts a file the walk could not open or remove as stuck, unless macOS keeps it from the
