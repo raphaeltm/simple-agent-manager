@@ -774,7 +774,7 @@ func TestAWalkOfTheSharedFoldersThatRunsOutOfTimeSaysWhatToDo(t *testing.T) {
 	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("a walk out of time gave %v", err)
 	}
-	for _, want := range []string{shared, "too many files", "remove the files that are not needed", "start the workspace again"} {
+	for _, want := range []string{"it was in " + shared, "may hold many files", "files of your own", "leave the system's files alone", "start the workspace again"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("%q does not say %q", err, want)
 		}

@@ -766,6 +766,7 @@ func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
 		{name: "a table for cron", check: onTheCheck{pgrepErr: none}, plant: filepath.Join("tabs", accountName(2)), found: true},
 		{name: "a login item in launchd's record", check: onTheCheck{pgrepErr: none}, plant: "loginitems." + strconv.Itoa(firstUserID+2) + ".plist", found: true},
 		{name: "launchd's record of login items cannot be looked at", check: onTheCheck{pgrepErr: none}, closed: true, blind: true},
+		{name: "a table for cron while launchd's record cannot be looked at", check: onTheCheck{pgrepErr: none}, plant: filepath.Join("tabs", accountName(2)), closed: true, found: true},
 		{name: "a job it turned off in launchd", check: onTheCheck{pgrepErr: none, turnedOff: turnedOffList("com.example.a", "enabled", "com.example.b", "disabled")}, held: true},
 		{name: "jobs it turned off and turned on again", check: onTheCheck{pgrepErr: none, turnedOff: turnedOffList("com.example.a", "enabled", "com.example.b", "enabled")}},
 		{name: "launchd's record of jobs turned off kept, with none turned off", check: onTheCheck{pgrepErr: none}, plant: "disabled." + strconv.Itoa(firstUserID+2) + ".plist"},
@@ -1106,5 +1107,36 @@ func TestTheCheckOfASleepLeavesTheFilesInTheSharedPlaces(t *testing.T) {
 	}
 	if err := (macJanitor{}).leftovers(t.Context(), l, 4, true); !isFound(err) {
 		t.Errorf("the check of a release did not find the file left: %v", err)
+	}
+}
+
+// A clear that cannot look at launchd's record of the user's login items says so, so the number waits.
+func TestAClearThatCannotLookAtLaunchdsRecordFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can look into a folder closed to everybody")
+	}
+	plantingRoots(t)
+	const number = 990
+	_, a := chatsLayout(t)
+	was, wasRun, wasList := hostOutput, hostRun, listMounts
+	t.Cleanup(func() { hostOutput, hostRun, listMounts = was, wasRun, wasList })
+	hostOutput = func(_ context.Context, tool string, _ ...string) (string, error) {
+		if tool == "/usr/bin/ipcs" {
+			return "IPC status from <running system>\n", nil
+		}
+		return "", fmt.Errorf("unexpected %s", tool)
+	}
+	hostRun = func(context.Context, string, ...string) error { return nil }
+	listMounts = func(int) ([]mounted, error) { return nil, nil }
+	if err := (macJanitor{}).clear(t.Context(), a, number); err != nil {
+		t.Fatalf("control: with launchd's record readable the clear gave %v", err)
+	}
+	if err := os.Chmod(launchdRecords, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(launchdRecords, 0o700) })
+	err := (macJanitor{}).clear(t.Context(), a, number)
+	if err == nil || !strings.Contains(err.Error(), "could not look at launchd's record") {
+		t.Errorf("a clear that could not look at launchd's record gave %v", err)
 	}
 }

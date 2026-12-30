@@ -49,6 +49,10 @@ const (
 // service starts.
 var sharedFolders = []string{"/private/tmp", "/private/var/tmp", "/Users/Shared", "/Library/Caches", "/private/var/db"}
 
+// ownersSharedFolders are those of them that hold no files of the system, where an owner may remove
+// their own files.
+var ownersSharedFolders = []string{"/private/tmp", "/private/var/tmp", "/Users/Shared"}
+
 // accountLauncher runs a slot on a Mac as a hidden user of its own, alone in its own group, because
 // apps for Apple's devices cannot be built in a container. There is no Seatbelt sandbox around it:
 // Xcode runs every Swift macro, #Preview and @Observable included, in a sandbox of its own, and

@@ -243,14 +243,14 @@ func (macJanitor) leftovers(ctx context.Context, a accountLauncher, number int, 
 	if err != nil {
 		return err
 	}
-	items, err := launchdLeft(id)
-	if err != nil {
-		return err
-	}
+	items, unseen := launchdLeft(id)
 	if found = append(found, items...); len(found) > 0 {
 		// A Mac without Full Disk Access for the service keeps it from removing them, and a chat there cannot
 		// make them either: someone did, over ssh. Say who can remove them.
 		return leftover{fmt.Sprintf("jobs of %s are still there, such as %q: remove them as an administrator over ssh", name, found[0])}
+	}
+	if unseen != nil {
+		return unseen // what was found counts first: only a look that found nothing says it could not look
 	}
 	listing, err := hostOutput(ctx, "/usr/bin/ipcs", "-a")
 	if err != nil {

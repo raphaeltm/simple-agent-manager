@@ -456,23 +456,30 @@ func skippedBySweep() func(path string, st *unix.Stat_t) bool {
 func sweepShared(ctx context.Context, uid int) error {
 	walk := newSweepWalk(sweepUsers{uint32(uid): true})
 	walk.skip, walk.protected, walk.onlyUnlink, walk.walked = skippedBySweep(), protectedFromSweep, true, sweepWalked
-	got := make(chan error, 1)
+	type ended struct {
+		err error
+		at  string // the folder it was in
+	}
+	got := make(chan ended, 1)
 	go func() {
 		_ = throttleThisThread()
-		var failed error
 		for _, root := range sharedFolders {
 			if err := walk.root(ctx, root); err != nil {
-				failed = err
-				break
+				got <- ended{err, root}
+				return
 			}
 		}
-		got <- failed
+		got <- ended{}
 	}()
-	if err := <-got; err != nil {
+	if end := <-got; end.err != nil {
+		err := end.err
 		if errors.Is(err, context.DeadlineExceeded) {
-			// Each try walks them again from the start, so on such a Mac every new chat is refused until
-			// they hold fewer files: say which folders and what to do.
-			return fmt.Errorf("could not look through the folders open to every user (%s) in time, because they hold too many files: remove the files that are not needed from them, then start the workspace again: %w", strings.Join(sharedFolders, ", "), err)
+			// Each try walks them again from the start, so on such a Mac every new chat may be refused
+			// until they hold fewer files. The time is shared with the other steps of the clear and the
+			// walk runs at low priority, so many files are a likely cause, not a certain one. Some of these
+			// folders hold the system's own files: point the owner at their own.
+			return fmt.Errorf("could not look through the folders open to every user (%s) in time; it was in %s: they may hold many files, or the disk may be busy. Remove files of your own that you no longer need from %s, and leave the system's files alone, then start the workspace again: %w",
+				strings.Join(sharedFolders, ", "), end.at, strings.Join(ownersSharedFolders, ", "), err)
 		}
 		return fmt.Errorf("could not look for files of the workspace: %w", err)
 	}
