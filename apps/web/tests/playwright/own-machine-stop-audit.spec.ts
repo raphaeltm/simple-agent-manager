@@ -72,9 +72,16 @@ interface Server {
   workspaceReadsAfterStop: number;
   /** True while the Stop request waits for its answer. */
   stopPending: boolean;
-  /** Reads of the machine's ports or events made while Stop waited for its answer. */
+  /** Reads of the machine itself (ports, events, git status, worktrees) made while Stop waited. */
   hostReadsWhileStopPending: string[];
+  /** Every read of the machine itself, with its time, so a test can show the reads were live. */
+  hostReads: { path: string; at: number }[];
+  /** When Stop answered, or 0. */
+  stopAnsweredAt: number;
 }
+
+/** The reads that go to the machine itself rather than to SAM's API. */
+const HOST_READS = ['/ports', '/events', '/git/status', '/worktrees'];
 
 /**
  * Workspace page mocks. The chat page after the redirect is served by the shared sleeping-chat
@@ -92,6 +99,8 @@ async function setupWorkspacePage(
     workspaceReadsAfterStop: 0,
     stopPending: false,
     hostReadsWhileStopPending: [],
+    hostReads: [],
+    stopAnsweredAt: 0,
   };
   await page.addInitScript(() => {
     window.localStorage.setItem('sam-onboarding-wizard-dismissed-user-1', 'true');
@@ -156,6 +165,7 @@ async function setupWorkspacePage(
         await new Promise((resolve) => setTimeout(resolve, stopAnswerDelayMs));
         server.stopPending = false;
       }
+      server.stopAnsweredAt = Date.now();
       if (answer === 'sleeping') {
         server.deleted = true;
         return fulfill(route, SLEEPING_ANSWER);
@@ -187,8 +197,9 @@ async function setupWorkspacePage(
   await page.route(`**/workspaces/${WORKSPACE_ID}/**`, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.startsWith('/api/')) return route.fallback();
-    if (server.stopPending && (path.endsWith('/ports') || path.endsWith('/events'))) {
-      server.hostReadsWhileStopPending.push(path);
+    if (HOST_READS.some((k) => path.endsWith(k))) {
+      server.hostReads.push({ path, at: Date.now() });
+      if (server.stopPending) server.hostReadsWhileStopPending.push(path);
     }
     if (path.endsWith('/agent-sessions')) return fulfill(route, { sessions: [] });
     if (path.endsWith('/events')) return fulfill(route, { events: [], nextCursor: null });
@@ -217,6 +228,8 @@ test.describe('Own-machine Stop: workspace page', () => {
   test('a sleeping answer opens the chat and never reads the deleted workspace', async ({
     page,
   }) => {
+    // Waits 12 s on purpose (two workspace poll intervals); CI's default test limit is 15 s.
+    test.setTimeout(45_000);
     // Everything that goes wrong after the press: console errors and failed API responses.
     let pressed = false;
     const consoleErrors: string[] = [];
@@ -262,18 +275,26 @@ test.describe('Own-machine Stop: workspace page', () => {
     await screenshot(page, 'own-machine-stop-chat-after');
   });
 
-  test('while Stop waits for its answer, the page does not ask the machine for ports or events', async ({
+  test('while Stop waits for its answer, the page does not read the machine at all', async ({
     page,
   }) => {
-    test.setTimeout(90_000);
-    // Longer than one ports and one events poll interval (10 s each).
-    const server = await setupWorkspacePage(page, 'sleeping', 22_000);
+    test.setTimeout(120_000);
+    // Longer than the git status poll (30 s) from the page opening, and than three ports and
+    // events polls (10 s each), so a tick of every poll falls due while Stop waits.
+    const server = await setupWorkspacePage(page, 'sleeping', 35_000);
     await page.goto(`/workspaces/${WORKSPACE_ID}`);
     await expect(page.getByText('Running').first()).toBeVisible({ timeout: 10_000 });
+    // Liveness: the page really reads each of them before Stop, so an empty list below means
+    // the reads paused, not that they never ran.
+    await expect
+      .poll(() => HOST_READS.every((k) => server.hostReads.some((r) => r.path.endsWith(k))), {
+        timeout: 15_000,
+      })
+      .toBe(true);
     await pressWorkspaceStop(page);
     // Liveness: the Stop request is really waiting, so the count below covers that window.
     await expect.poll(() => server.stopPending, { timeout: 5_000 }).toBe(true);
-    await page.waitForURL(`**/projects/${PROJECT_ID}/chat/${CHAT_SESSION_ID}`, { timeout: 40_000 });
+    await page.waitForURL(`**/projects/${PROJECT_ID}/chat/${CHAT_SESSION_ID}`, { timeout: 60_000 });
     expect(server.hostReadsWhileStopPending).toEqual([]);
   });
 
@@ -299,6 +320,8 @@ const REFUSAL = {
 
 test.describe('Own-machine Stop: refused', () => {
   test('the reason stays on screen, wrapped, while the page keeps polling', async ({ page }) => {
+    // Waits 12 s on purpose (two workspace poll intervals); CI's default test limit is 15 s.
+    test.setTimeout(45_000);
     await setupWorkspacePage(page, 'refused');
     await page.goto(`/workspaces/${WORKSPACE_ID}`);
     await expect(page.getByText('Running').first()).toBeVisible({ timeout: 10_000 });
@@ -315,6 +338,43 @@ test.describe('Own-machine Stop: refused', () => {
     await screenshot(page, 'own-machine-stop-refused');
     await alert.getByRole('button', { name: 'Dismiss error' }).click();
     await expect(alert).toHaveCount(0);
+  });
+
+  test('after a refusal that took a while, every machine read resumes at once', async ({
+    page,
+  }) => {
+    test.setTimeout(45_000);
+    const server = await setupWorkspacePage(page, 'refused', 5_000);
+    await page.goto(`/workspaces/${WORKSPACE_ID}`);
+    await expect(page.getByText('Running').first()).toBeVisible({ timeout: 10_000 });
+    await expect
+      .poll(() => HOST_READS.every((k) => server.hostReads.some((r) => r.path.endsWith(k))), {
+        timeout: 15_000,
+      })
+      .toBe(true);
+    await pressWorkspaceStop(page);
+    await expect.poll(() => server.stopPending, { timeout: 5_000 }).toBe(true);
+    await expect(page.getByRole('alert').filter({ hasText: 'delete its workspace' })).toBeVisible({
+      timeout: 15_000,
+    });
+    expect(server.hostReadsWhileStopPending).toEqual([]);
+    // Each poll waits 10 s or more between ticks, so a read within 3 s of the answer is the
+    // resume, not a tick that happened to fall due.
+    await expect
+      .poll(
+        () =>
+          HOST_READS.filter(
+            (k) =>
+              !server.hostReads.some(
+                (r) =>
+                  r.path.endsWith(k) &&
+                  r.at >= server.stopAnsweredAt &&
+                  r.at <= server.stopAnsweredAt + 3_000
+              )
+          ),
+        { timeout: 4_000 }
+      )
+      .toEqual([]);
   });
 });
 
