@@ -70,6 +70,10 @@ interface Server {
   deleted: boolean;
   stopping: boolean;
   workspaceReadsAfterStop: number;
+  /** True while the Stop request waits for its answer. */
+  stopPending: boolean;
+  /** Reads of the machine's ports or events made while Stop waited for its answer. */
+  hostReadsWhileStopPending: string[];
 }
 
 /**
@@ -77,8 +81,18 @@ interface Server {
  * mocks; the workspace routes are registered after them, so they win. After a sleeping Stop the
  * workspace row is gone, as in production: any further read is a 404.
  */
-async function setupWorkspacePage(page: Page, answer: StopAnswer): Promise<Server> {
-  const server: Server = { deleted: false, stopping: false, workspaceReadsAfterStop: 0 };
+async function setupWorkspacePage(
+  page: Page,
+  answer: StopAnswer,
+  stopAnswerDelayMs = 0
+): Promise<Server> {
+  const server: Server = {
+    deleted: false,
+    stopping: false,
+    workspaceReadsAfterStop: 0,
+    stopPending: false,
+    hostReadsWhileStopPending: [],
+  };
   await page.addInitScript(() => {
     window.localStorage.setItem('sam-onboarding-wizard-dismissed-user-1', 'true');
   });
@@ -136,6 +150,12 @@ async function setupWorkspacePage(page: Page, answer: StopAnswer): Promise<Serve
     const path = new URL(route.request().url()).pathname;
     const method = route.request().method();
     if (path === `/api/workspaces/${WORKSPACE_ID}/stop` && method === 'POST') {
+      if (stopAnswerDelayMs > 0) {
+        // As on an own machine: Stop takes ~20 s to answer, and the chat's processes end first.
+        server.stopPending = true;
+        await new Promise((resolve) => setTimeout(resolve, stopAnswerDelayMs));
+        server.stopPending = false;
+      }
       if (answer === 'sleeping') {
         server.deleted = true;
         return fulfill(route, SLEEPING_ANSWER);
@@ -167,6 +187,9 @@ async function setupWorkspacePage(page: Page, answer: StopAnswer): Promise<Serve
   await page.route(`**/workspaces/${WORKSPACE_ID}/**`, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.startsWith('/api/')) return route.fallback();
+    if (server.stopPending && (path.endsWith('/ports') || path.endsWith('/events'))) {
+      server.hostReadsWhileStopPending.push(path);
+    }
     if (path.endsWith('/agent-sessions')) return fulfill(route, { sessions: [] });
     if (path.endsWith('/events')) return fulfill(route, { events: [], nextCursor: null });
     if (path.endsWith('/worktrees')) return fulfill(route, { worktrees: [] });
@@ -237,6 +260,21 @@ test.describe('Own-machine Stop: workspace page', () => {
     expect(consoleErrors.filter((e) => /workspaces\/|Workspace not found/.test(e))).toEqual([]);
     await assertNoOverflow(page);
     await screenshot(page, 'own-machine-stop-chat-after');
+  });
+
+  test('while Stop waits for its answer, the page does not ask the machine for ports or events', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    // Longer than one ports and one events poll interval (10 s each).
+    const server = await setupWorkspacePage(page, 'sleeping', 22_000);
+    await page.goto(`/workspaces/${WORKSPACE_ID}`);
+    await expect(page.getByText('Running').first()).toBeVisible({ timeout: 10_000 });
+    await pressWorkspaceStop(page);
+    // Liveness: the Stop request is really waiting, so the count below covers that window.
+    await expect.poll(() => server.stopPending, { timeout: 5_000 }).toBe(true);
+    await page.waitForURL(`**/projects/${PROJECT_ID}/chat/${CHAT_SESSION_ID}`, { timeout: 40_000 });
+    expect(server.hostReadsWhileStopPending).toEqual([]);
   });
 
   test('control: an ordinary answer keeps the workspace page, stopping', async ({ page }) => {
