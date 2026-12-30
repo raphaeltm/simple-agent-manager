@@ -28,6 +28,11 @@ import { log } from '../lib/logger';
 import { stopWorkspaceOnNode } from './node-agent';
 import { handOffEmptyWorkspaceNode } from './node-warm-handoff';
 import { stopNodeResources } from './nodes';
+import {
+  queueOwnMachineWorkspaceSleep,
+  stopOwnMachineWorkspaceBySleep,
+  workspaceEndsBySleep,
+} from './own-machine-workspace-stop';
 import { sleptFallbackRecord } from './session-sleep-episode';
 import { finalizeWorkspaceLifecycleClosure } from './workspace-lifecycle-finalizer';
 
@@ -122,6 +127,7 @@ export async function cleanupTaskRun(
     .select({
       id: schema.nodes.id,
       runtime: schema.nodes.runtime,
+      nodeClass: schema.nodes.nodeClass,
     })
     .from(schema.nodes)
     .where(and(eq(schema.nodes.id, workspace.nodeId), eq(schema.nodes.userId, cleanupUserId)))
@@ -195,6 +201,30 @@ export async function cleanupTaskRun(
     // A legacy stopped row may have been written after a swallowed node failure.
     // Do not replay a stop or manufacture acknowledgement from control-plane state.
     throw new Error('SAM workspace stop acknowledgement is unavailable');
+  }
+
+  // On a person's own machine a node stop leaves the chat's processes and slot behind, so the
+  // workspace ends by sleeping (services/own-machine-workspace-stop.ts). Without a resumable agent
+  // session nothing can be saved, and background cleanup keeps its ordinary stop below.
+  if (
+    (workspace.status === 'running' || workspace.status === 'recovery') &&
+    workspaceEndsBySleep(node)
+  ) {
+    const request = {
+      nodeId: workspace.nodeId,
+      workspaceId: workspace.id,
+      userId: cleanupUserId,
+      reason: 'Task run cleanup on own machine',
+    };
+    if (options.requireStopAcknowledgement) {
+      await stopOwnMachineWorkspaceBySleep(env, { ...request, workspaceStatus: workspace.status });
+      log.info('task_run.cleanup.own_machine_slept', { taskId, workspaceId: workspace.id });
+      return;
+    }
+    if (await queueOwnMachineWorkspaceSleep(env, request)) {
+      log.info('task_run.cleanup.own_machine_sleep_queued', { taskId, workspaceId: workspace.id });
+      return;
+    }
   }
 
   // Stop the workspace (idempotent: only if still running/recovery)

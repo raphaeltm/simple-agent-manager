@@ -259,6 +259,11 @@ The files of a sleeping chat are deleted:
 - when a chat went on from its backup on another machine and falls asleep there. What the backup left out
   is then gone.
 
+**Stop** on a chat on your machine puts the chat to sleep: SAM saves it, ends every process it started,
+keeps its files as above and frees its place on the machine. Send a message to go on with it. A chat
+SAM cannot save, for example one whose agent never started, is not stopped: SAM says so, and you can
+delete the chat to end it. A task that is cancelled on your machine is put to sleep the same way.
+
 If a workspace stops or fails before SAM could save all of it, its files stay until you delete it.
 
 SAM never deletes files of a chat you are using, or anything of your own. The machine's page shows how
