@@ -124,9 +124,17 @@ Follow-up to #3391 (merged as 0a52527e8), which keeps chats on rented VMs going 
       Codex turn ends with the UI on "working" for about 30 s and then "Agent went quiet — no confirmed
       activity"; the server is idle on time. Worker logs: only those turns end with a message batch arriving
       after the last activity callback
-- [ ] Main-build control on `staging` (queued, number 4): the same Codex restart steps on origin/main, to
-      show whether finding (3) is on main already (then backlog + known limits) or comes from this PR (then
-      a fix here and a new case C, after telling the coordinator)
+- [x] Main-build control on `staging`, 2026-12-30 10:03 to 10:18Z, `main` a98bcb872: one Codex chat, a first
+      turn, four turns, a turn that queued a `systemctl restart` of the VM agent, four turns after. The resume
+      worked (marker kept, turns 5 to 8 answered). The "Agent went quiet" warning showed in 3 of 4 turns before
+      the restart and 3 of 4 after, so finding (3) is on `main` and not from this PR. Every warning turn had a
+      message batch reach the Worker after the idle report; a trailing activity report did not reliably clear
+      it. Table and recording: `tasks/backlog/2026-12-30-late-message-batch-after-idle.md`.
+- [x] Merge of `main` a98bcb872 (#3392): `SelectAgent` returns `(ran, err)`; the snapshot restore reads `err`
+      as on `main`, the start helper reads `ran` (on `main` the start path never read the error). go-specialist:
+      no CRITICAL or HIGH; its MEDIUM test gap fixed (`TestFreshHarnessRestoreCredentialOutageAnswersTemporaryFailure`,
+      red with the error ignored), its MEDIUM on `main` filed
+      (`tasks/backlog/2026-12-30-superseded-selection-still-launches.md`), LOW 3 and 5 fixed, LOW 4 left.
 - [ ] CodeRabbit request
 
 ## Acceptance criteria and tests

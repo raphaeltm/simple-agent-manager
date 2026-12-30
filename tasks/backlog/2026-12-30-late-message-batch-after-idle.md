@@ -6,7 +6,7 @@ At the end of a turn the chat can stay on "working" (Stop button, Steer box) for
 the answer is complete, and then show the warning "Agent went quiet — no confirmed activity", although
 the server recorded the chat as idle on time.
 
-By code, on `main` (traced in the code; whether it is seen on a `main` build is pending, see below):
+By code, on `main`, and seen on a `main` build (a98bcb872, see below):
 
 1. At the end of a turn `markPromptDone` (`packages/vm-agent/internal/acp/session_host_prompt.go`)
    reports `idle` through `reportActivity`, which posts it from its own goroutine
@@ -20,14 +20,15 @@ By code, on `main` (traced in the code; whether it is seen on a `main` build is 
    the activity to `responding` and arms the verify timer for every non-user message. The idle
    broadcast has already been applied, so nothing clears it until `useActivityVerifyTimer` reads the
    server state, finds it idle, and calls `onVerifiedStale`, which shows the warning.
-4. A later activity callback repairs the browser: the debounced harness report
+4. A later activity callback does not reliably repair the browser. The debounced harness report
    (`nudgeHarnessActivityReport` → `flushHarnessActivityReport` → `reportCoalescedHarnessActivity`,
-   `session_host_harness_work.go`) lands after the idle report only when the turn's last tool-call edge
-   falls within its 750 ms debounce of the turn end, and it is skipped when it would repeat the last
-   successful report.
+   `session_host_harness_work.go`) can land after the batch, but on the `main` build three turns showed
+   the warning although an activity callback reached the Worker after the turn's last batch. Why a
+   trailing callback sometimes clears "working" and sometimes not is not established; the reliable
+   signal is a batch arriving after the idle report.
 
-Nothing here depends on the agent type or on a restart of the VM agent, so if the order occurs on `main`
-it can hit any chat on a rented VM.
+Nothing here depends on the agent type or on a restart of the VM agent, and the `main` build shows it
+before a restart as often as after one, so it can hit any chat on a rented VM.
 
 ## Context
 
@@ -47,15 +48,34 @@ log arrival times (Workers Observability; activity callback = `POST
 | Claude fresh wake | batch 08:15:03.226, activity 08:15:04.032 | no |
 | Claude, other turn | batch 08:11:56.868, activity 08:11:57.541 | no |
 
-Only the turns that end with a batch after the last activity callback show the warning. The recordings
-are in the project library under `/pr-evidence/3405/` (`caseC-3405b-raw.mp4`). #3405 changes none of
+In that run only the turns that ended with a batch after the last activity callback showed the warning;
+the `main` build below shows that rule is too simple. The recordings are in the project library under `/pr-evidence/3405/` (`caseC-3405b-raw.mp4`). #3405 changes none of
 the functions named above.
 
-Seen on a `main` build: pending (a main-build control run on `staging`, four Codex turns before a
-restart of the VM agent and four after, is queued). The Worker logs of the last deploy whose VM agent
-and chat code equal `main` (ef4abc595, 06:39 to 07:47) hold a single chat turn, which ended with the
-activity callback last (batch 06:44:35.898, activity 06:44:36.385); one turn says nothing about how
-often the order occurs.
+Seen on a `main` build: yes. Main-build control on `staging`, 2026-12-30, `main` a98bcb872 (#3392,
+whose changes do not touch the functions above), the same test account and prompts: one Codex chat,
+a first turn, four turns, a turn that queued a `systemctl restart` of the VM agent (about 10:13:58),
+and four turns after it. Browser outcome from the recorder's state log; Worker arrival times as above:
+
+| Turn | Idle report | Last batch | Last activity | Warning |
+| --- | --- | --- | --- | --- |
+| First | 10:08:54.141 | 10:08:54.906 | 10:08:55.579 | no |
+| 1 | 10:09:47.724 | 10:09:48.929 | 10:09:48.873 | yes |
+| 2 | 10:10:42.558 | 10:10:43.631 | 10:10:44.203 | yes |
+| 3 | 10:11:42.002 | 10:11:43.103 | 10:11:43.666 | no |
+| 4 | 10:12:38.855 | 10:12:39.632 | 10:12:39.981 | yes |
+| Restart turn | 10:13:37.534 | 10:13:38.927 | 10:13:38.844 | no (cleared by the resume's own reports, 10:13:55 to 10:14:35) |
+| 5 | 10:14:55.133 | 10:14:55.555 | 10:14:55.496 | yes |
+| 6 | 10:15:53.770 | 10:15:51.591 (before idle) | 10:15:53.770 | no |
+| 7 | 10:16:47.539 | 10:16:48.980 | 10:16:49.165 | yes |
+| 8 | 10:17:45.313 | 10:17:47.538 | 10:17:47.315 | yes |
+
+The idle report is the activity callback matching SAM's recorded idle time. The warning showed in three
+of the four turns before the restart and three of the four after it. Every turn with the warning had a
+batch arrive after the idle report; turn 6, the only turn whose batches all came first, had none. Two
+turns (the first, and 3) also had a batch after idle but no warning, so a late batch is necessary for
+the warning and not sufficient; what else decides it is not established. The recording is
+`/pr-evidence/3405/ctl-main-a98bcb872-raw.mp4` (Library file 01MB37V7Q2Z0BMX2X40HFCBYW4) in the project library.
 
 ## Proposed fix
 
