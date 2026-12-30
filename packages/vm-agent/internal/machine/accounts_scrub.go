@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -174,12 +175,29 @@ func unmount(ctx context.Context, id int) error {
 	return failed
 }
 
-// clear ends the user, then deletes its jobs for cron and at, turns on the jobs it turned off in launchd,
+// removeCronTable has the system's own tool remove a user's cron jobs. On a Mac whose service has no
+// Full Disk Access, deleting the table is refused, while the tool may remove it. The tool runs whether a
+// table is seen or not, since that look can be refused too; with no table it only says so. Its failure
+// is logged, not a failed step: what it leaves, the check finds (leftovers), and decides on.
+func removeCronTable(ctx context.Context, name string) {
+	err := hostRun(ctx, "/usr/bin/crontab", "-u", name, "-r")
+	if err == nil {
+		return
+	}
+	if _, seen := os.Lstat(filepath.Join(scheduleRoot, "tabs", name)); errors.Is(seen, os.ErrNotExist) {
+		return // there was none
+	}
+	slog.Warn("machine: the system's tool did not remove the cron jobs of a user", "user", name, "error", err)
+}
+
+// clear ends the user, then has the system's tool remove its cron jobs (removeCronTable) and deletes
+// what of its jobs for cron and at is left, turns on the jobs it turned off in launchd,
 // deletes launchd's record of its login items, its mailbox, its System V objects and its mounts. Its files in the places open to every user are the walk's
 // (files.try, in release). Each step runs even when one before it failed.
 func (macJanitor) clear(ctx context.Context, a accountLauncher, number int) error {
 	name, id := accountName(number), firstUserID+number
 	failed := errors.Join(a.kill(ctx, number), turnOnAgain(ctx, strconv.Itoa(id)))
+	removeCronTable(ctx, name)
 	found, err := scheduled(name, id)
 	failed = errors.Join(failed, err)
 	items, err := launchdLeft(id)

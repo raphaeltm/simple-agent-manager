@@ -1046,6 +1046,7 @@ func TestTheRealClearRemovesWhatAUserLeft(t *testing.T) {
 	}
 	want := [][]string{
 		{"/bin/launchctl", "enable", "user/" + strconv.Itoa(id) + "/com.example.off"}, // one argument, no shell
+		{"/usr/bin/crontab", "-u", name, "-r"},
 		{"/usr/bin/ipcrm", "-q", "65536"},
 		{"/usr/bin/ipcrm", "-m", "65537"},
 		{"/usr/sbin/diskutil", "unmount", "force", "/dev/disk5s1"},
