@@ -1264,13 +1264,17 @@ jobs:
       - devcontainer
       - devcontainer-volume-mount
     if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft }}
-    timeout-minutes: 10
+    # The step may wait for SonarCloud's verdict until at most 30 minutes after this run was
+    # created (MAX_VERDICT_WAIT_SECONDS in check-sonarcloud-head.ts), plus about a minute of
+    # setup; sonarcloud-shipped-mode.test.ts keeps this above that ceiling.
+    timeout-minutes: 40
     runs-on: ubuntu-latest
     permissions:
       contents: read
       checks: read
       pull-requests: read
-      # This run's creation time (the clock when SonarCloud posted no suite) and job id.
+      # This run's creation time (the verdict wait's clock, and the start window's clock when
+      # SonarCloud posted no suite) and job id.
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
+import { MAX_VERDICT_WAIT_SECONDS } from './check-sonarcloud-head';
 import { loadWorkflow } from './ci-job-simulator';
 import {
   comment,
@@ -186,5 +187,11 @@ describe('the gate as ci.yml ships it', () => {
     expect(pkg.scripts['quality:sonarcloud-head']).toBe(
       'tsx scripts/quality/check-sonarcloud-head.ts'
     );
+  });
+
+  it('gives the job time to finish the longest verdict wait before it is killed', () => {
+    const job = loadWorkflow().jobs.sonarcloud! as { 'timeout-minutes'?: number };
+    // A job killed mid-wait ends as a failure with none of the gate's wording.
+    expect(job['timeout-minutes']).toBeGreaterThanOrEqual(MAX_VERDICT_WAIT_SECONDS / 60 + 5);
   });
 });

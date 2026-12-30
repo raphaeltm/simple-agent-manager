@@ -116,9 +116,28 @@ Boundary guidance and sanctioned Valibot patterns are in
 Analysis, a GitHub App (`sonarqubecloud`, app id 12526) that posts the check run `SonarCloud Code
 Analysis`; no workflow produced it before, so a red or absent result never failed CI. The job runs
 on ready PRs after every other job except PR Evidence (the gate's `needs`, minus itself; the gate
-depends on it), reads that app's runs on `github.event.pull_request.head.sha` once (the newest
-decides; a newer run without a verdict cannot hide a failure),
-and never waits for SonarCloud on a runner. The retry is re-running this one job: its summary
+depends on it), reads that app's runs on `github.event.pull_request.head.sha` (the newest
+decides; a newer run without a verdict cannot hide a failure), and decides a posted result at once.
+
+**Bounded verdict wait.** While SonarCloud is still analysing or has not posted, the job re-reads
+every `SONARCLOUD_GATE_VERDICT_POLL_SECONDS` (default and floor 30 s) until a verdict or until
+`SONARCLOUD_GATE_VERDICT_WAIT_SECONDS` (default 25 min, clamped in code to 30 min) after this
+workflow run's `created_at`, then decides as below. The clock is the run's creation from the API,
+never a commit date; a re-run keeps it, so a re-run does not wait again. A manual run with no
+`GITHUB_RUN_ID` does not wait. Why: on a quiet queue the job's `needs` can finish before
+SonarCloud. On the 45 completed ready-PR runs of 2026-12-28 the job would have started a median 26
+min after the run's creation (fastest quarter 14 min or less), and 3 of the 45 heads were still
+being analysed then; all three ended green, so deciding at once would have blocked three good PRs.
+The 25 min is the p99 (and maximum) of SonarCloud's completion over the 93 analysed heads of the
+last 100 merged PRs, 1494 s after the head's first pull_request CI run was created (median 535 s,
+p90 816 s), rounded up. Runner cost: a job that starts after 25 min, or finds a result posted,
+waits nothing; otherwise it waits on the runner it already holds until the result, at most
+(25 - m) minutes. On 2026-12-28 that was 3 of 45 runs, waiting 2, 3 and 6 minutes. The job's
+`timeout-minutes` is 40, above the 30-minute ceiling (`sonarcloud-shipped-mode.test.ts`).
+Behaviour after the wait is unchanged: still analysing blocks with the re-run command, never posted
+only warns.
+
+The retry is re-running this one job: its summary
 prints `gh run rerun <run-id> --job <job-id>`, which re-runs the gate too (`--failed` re-runs it
 only when a job it depends on failed, not because it warned). Main pushes are not gated (`deploy.yml`: SonarCloud must not hold
 back a release).
@@ -128,8 +147,8 @@ back a release).
 | success                                  | none                         | passes                                                         |
 | failure (the newest run with a verdict)  | `SONARCLOUD_GATE_ON_FAILURE` | quality gate failed                                            |
 | newest run cancelled, neutral, timed out | `SONARCLOUD_GATE_ON_FAILURE` | did not pass: its result is not success                        |
-| analysis still running                   | `SONARCLOUD_GATE_ON_FAILURE` | still analysing; re-run this job when it finishes              |
-| no run, under 20 min                     | `SONARCLOUD_GATE_ON_MISSING` | not started yet; re-run when it posts                          |
+| analysis still running after the wait    | `SONARCLOUD_GATE_ON_FAILURE` | still analysing; re-run this job when it finishes              |
+| no run, under 20 min (after the wait)    | `SONARCLOUD_GATE_ON_MISSING` | not started yet; re-run when it posts                          |
 | no run, 20+ min                          | `SONARCLOUD_GATE_ON_MISSING` | SonarCloud skipped this commit; not a finding against the code |
 
 Each switch is `block` or `report`; any other value blocks. A run without a verdict (cancelled,
@@ -188,7 +207,7 @@ Other overrides, all with code defaults: `SONARCLOUD_APP_ID`, `SONARCLOUD_APP_SL
 shipped with both on `report` (project policy f9ae7f88). Blocking on failure would have stopped
 14 of the last 100 merges, every one an instance of the incident class (a red result merged);
 each such PR now needs a fix or an accepted "finding incorrect" exception (a PR comment and a
-re-run of the job; no push). `ON_FAILURE` also fails closed on an analysis still running, a run
+re-run of the job; no push). `ON_FAILURE` also fails closed on an analysis still running after the verdict wait, a run
 without a verdict and an unreadable result: each clears by re-running the job once SonarCloud has a
 verdict, because an analysis nobody has seen may still end red. Blocking on a missing
 result would stop about a quarter of pushes until a "never ran" exception, so it stays a warning
