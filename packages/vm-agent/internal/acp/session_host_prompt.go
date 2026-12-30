@@ -149,6 +149,11 @@ func (p *AcceptedPrompt) Run() {
 		return
 	}
 	if p.ctx.Err() != nil {
+		if errors.Is(p.ctx.Err(), context.Canceled) && p.attempt.checkpointRequested.Load() && !h.isPromptCancelRequested(p.attempt.id) {
+			// Checkpoint cancellation releases rpcDone; its existing terminal
+			// owner completes only after strict same-session resume.
+			return
+		}
 		if errors.Is(p.ctx.Err(), context.DeadlineExceeded) {
 			h.finishPromptTimeout(p.attempt, p.viewerID, p.reqID, fmt.Sprintf("Prompt timed out after %s", p.timeout))
 		} else {

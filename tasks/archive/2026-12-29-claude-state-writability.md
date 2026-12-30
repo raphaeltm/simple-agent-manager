@@ -93,6 +93,8 @@ Implementation and local review are complete. Archived at the /do pre-staging ch
 
 ## Acceptance and release follow-up
 
+New review escalated probe interruption ownership to a bounded level-3 model before editing. A real `HandlePrompt` and `CheckpointRollover` with a held initial Node check failed on the published candidate: checkpoint-only cancellation completed as ordinary cancellation and skipped strict resume. The early cancellation branch now reuses the existing checkpoint intent/user-cancel distinction and terminal arbiter; deadlines retain the timeout path. The model checked five safety invariants and two convergence properties over 131 distinct states, with strict resume success/failure, user cancellation and deadlines; removing the early guard violates checkpoint ownership. Focused real checkpoint and probe-interruption race controls pass. A separate actual process-exit-during-probe finding remains under investigation; no completion claim is made for it.
+
 No changes to nested containers, credential isolation, host state modes or exact restore. Errors contain no file contents, credentials, environment values or raw stderr. Do not repair unknown ownership by changing all of HOME. New agent releases use the existing content-addressed version gate; old agents keep their old behavior until replaced.
 
 Production releases require Raphaël's approval; never run Deploy Production. After release check that there are no new failed tasks due to permission failures on an agent state folder; only then close the originating idea.
