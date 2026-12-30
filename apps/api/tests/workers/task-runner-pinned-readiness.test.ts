@@ -28,7 +28,8 @@ type Fixture = {
 async function fixture(
   status = 'creating',
   version: string | null = null,
-  sharedUserId?: string
+  sharedUserId?: string,
+  dockerMode: string | null = null
 ): Promise<Fixture> {
   const suffix = crypto.randomUUID();
   const userId = sharedUserId ?? `pinned-user-${suffix}`;
@@ -56,9 +57,9 @@ async function fixture(
        provider_instance_disk_gb = 40, observed_hardware_source = 'observed',
        observed_provider_instance_type = 'cx23', observed_provider_instance_vcpu_count = 2,
        observed_provider_instance_memory_mb = 4096, observed_provider_instance_disk_gb = 40,
-       agent_version = ?, agent_ready_at = NULL WHERE id = ?`
+       agent_version = ?, agent_ready_at = NULL, docker_mode = ? WHERE id = ?`
   )
-    .bind(`server-${suffix}`, version, nodeId)
+    .bind(`server-${suffix}`, version, dockerMode, nodeId)
     .run();
   await seedTask(taskId, projectId, userId, { status: 'queued' });
   const input: StartTaskInput = {
@@ -151,7 +152,12 @@ async function assertNoWorkspace(f: Fixture, nodeStatus: string): Promise<void> 
   ).toEqual({ status: nodeStatus });
 }
 
-async function callback(f: Fixture, kind: 'heartbeat' | 'ready', agentVersion = REQUIRED_VERSION) {
+async function callback(
+  f: Fixture,
+  kind: 'heartbeat' | 'ready',
+  agentVersion = REQUIRED_VERSION,
+  extra: Record<string, unknown> = {}
+) {
   const jwt = await signNodeCallbackToken(f.nodeId, env, { callbackGeneration: null });
   const response = await SELF.fetch(`https://api.test.example.com/api/nodes/${f.nodeId}/${kind}`, {
     method: 'POST',
@@ -159,6 +165,7 @@ async function callback(f: Fixture, kind: 'heartbeat' | 'ready', agentVersion = 
     body: JSON.stringify({
       agentVersion,
       metrics: { cpuLoadAvg1: 0, memoryPercent: 15, diskPercent: 20 },
+      ...extra,
     }),
   });
   expect(response.status, await response.text()).toBe(200);
@@ -517,6 +524,169 @@ describe('allocated TaskRunner late readiness', () => {
     expect(
       await env.DATABASE.prepare('SELECT status FROM nodes WHERE id = ?').bind(f.nodeId).first()
     ).toEqual({ status: 'deleted' });
+    expect(
+      await env.DATABASE.prepare('SELECT COUNT(*) AS count FROM workspaces WHERE node_id = ?')
+        .bind(f.nodeId)
+        .first()
+    ).toEqual({ count: 0 });
+  });
+});
+
+/**
+ * A pinned node created for rootless Docker (`nodes.docker_mode = 'rootless'`), driven through
+ * the real /ready and heartbeat callbacks: it is not used until its agent reports the daemon
+ * it set up, and a report that differs from the record, or a problem, refuses it.
+ */
+describe('TaskRunner pinned node Docker mode', () => {
+  const ROOTLESS = { dockerMode: 'rootless', dockerModeProblem: '' };
+
+  it('waits for a rootless node to report its Docker mode, then allocates', async () => {
+    const f = await fixture('creating', null, undefined, 'rootless');
+    // Ready and current, but from an agent that has not reported the mode yet.
+    await callback(f, 'heartbeat');
+    await callback(f, 'ready');
+    const waiting = await alarm(f);
+    expect(waiting.state).toMatchObject({
+      currentStep: 'node_selection',
+      completed: false,
+      stepResults: { nodeId: null, workspaceId: null },
+    });
+    await assertNoWorkspace(f, 'running');
+
+    await callback(f, 'heartbeat', REQUIRED_VERSION, ROOTLESS);
+    await callback(f, 'ready', REQUIRED_VERSION, ROOTLESS);
+    const selected = await alarm(f);
+    expect(selected.state).toMatchObject({
+      currentStep: 'workspace_creation',
+      stepResults: { nodeId: f.nodeId },
+    });
+    const allocated = await alarm(f);
+    expect(allocated.state.stepResults.workspaceId).toEqual(expect.any(String));
+    expect(await task(f)).toMatchObject({ status: 'delegated', error_message: null });
+  });
+
+  it.each([
+    [
+      'reports the root daemon',
+      { dockerMode: 'root', dockerModeProblem: '' },
+      'Node runs a different Docker daemon than it was created for',
+    ],
+    [
+      'reports a problem',
+      {
+        dockerMode: 'rootless',
+        dockerModeProblem: 'add metadata block for uid 1002: exit status 4',
+      },
+      'Node reported a problem setting up its Docker daemon',
+    ],
+  ])('refuses a rootless node that %s', async (_name, report, reason) => {
+    const f = await fixture('creating', null, undefined, 'rootless');
+    await callback(f, 'heartbeat', REQUIRED_VERSION, report);
+    await callback(f, 'ready', REQUIRED_VERSION, report);
+    const result = await alarm(f);
+    expect(result.state.completed).toBe(true);
+    expect(await task(f)).toMatchObject({
+      status: 'failed',
+      error_message: `Specified node is unusable: ${reason}`,
+    });
+    await assertNoWorkspace(f, 'running');
+  });
+
+  it('fails at the deadline with the Docker mode as the reason', async () => {
+    const f = await fixture('running', REQUIRED_VERSION, undefined, 'rootless');
+    await callback(f, 'ready');
+    const first = await alarm(f);
+    expect(first.state.completed).toBe(false);
+    await runInDurableObject(f.stub, async (instance) => {
+      const state = await instance.ctx.storage.get<TaskRunnerState>('state');
+      if (!state) throw new Error('Missing runner state');
+      state.agentReadyStartedAt = Date.now() - DEFAULT_TASK_RUNNER_AGENT_READY_TIMEOUT_MS;
+      await instance.ctx.storage.put('state', state);
+    });
+    expect((await alarm(f)).state.completed).toBe(true);
+    expect(await task(f)).toMatchObject({
+      status: 'failed',
+      error_message:
+        'Specified node not ready by deadline: agent has not reported its Docker mode yet',
+    });
+    await assertNoWorkspace(f, 'running');
+  });
+
+  it('control: a root-daemon node from an agent that does not report the mode allocates', async () => {
+    const f = await fixture('creating');
+    await callback(f, 'heartbeat');
+    await callback(f, 'ready');
+    const selected = await alarm(f);
+    expect(selected.state).toMatchObject({
+      currentStep: 'workspace_creation',
+      stepResults: { nodeId: f.nodeId },
+    });
+  });
+});
+
+/**
+ * A node the runner provisioned for rootless Docker, waiting in `node_agent_ready`: the real
+ * alarm runs the step and the real callbacks write the report. Unreported waits like a missing
+ * ready signal, a problem or a different daemon ends the boot, and a matching report proceeds.
+ */
+describe('allocated TaskRunner node Docker mode', () => {
+  async function allocatedRootlessRunner(): Promise<Fixture> {
+    const f = await fixture('creating', null, undefined, 'rootless');
+    await allocatedRunner(f);
+    await runInDurableObject(f.stub, async (instance) => {
+      // A fresh wait window, so only the Docker mode decides; no replacement VM is created.
+      instance.env = { ...instance.env, TASK_RUNNER_BOOT_MAX_REPLACEMENTS: '0' };
+      const state = await instance.ctx.storage.get<TaskRunnerState>('state');
+      if (!state) throw new Error('Missing runner state');
+      state.agentReadyStartedAt = Date.now();
+      await instance.ctx.storage.put('state', state);
+    });
+    // Positive no-allocation proof, so a failed boot is finalized without provider I/O.
+    await env.DATABASE.prepare(
+      'UPDATE nodes SET provider_instance_id = NULL, transport = NULL, runtime_termination_confirmed_at = created_at WHERE id = ?'
+    )
+      .bind(f.nodeId)
+      .run();
+    return f;
+  }
+
+  it('waits while the agent has not reported its Docker mode, then proceeds on rootless', async () => {
+    const f = await allocatedRootlessRunner();
+    await callback(f, 'heartbeat');
+    await callback(f, 'ready');
+    const waiting = await alarm(f);
+    expect(waiting.state).toMatchObject({ currentStep: 'node_agent_ready', completed: false });
+    expect(waiting.nextAlarm).toEqual(expect.any(Number));
+    expect(await task(f)).toMatchObject({ error_message: null });
+
+    await callback(f, 'heartbeat', REQUIRED_VERSION, {
+      dockerMode: 'rootless',
+      dockerModeProblem: '',
+    });
+    await callback(f, 'ready', REQUIRED_VERSION, { dockerMode: 'rootless', dockerModeProblem: '' });
+    const ready = await alarm(f);
+    expect(ready.state).toMatchObject({ currentStep: 'workspace_creation', completed: false });
+  });
+
+  it.each([
+    ['reports the root daemon', { dockerMode: 'root', dockerModeProblem: '' }],
+    [
+      'reports a problem',
+      {
+        dockerMode: 'rootless',
+        dockerModeProblem: 'add metadata block for uid 1002: exit status 4',
+      },
+    ],
+  ])('ends the boot when the node %s, without a workspace', async (_name, report) => {
+    const f = await allocatedRootlessRunner();
+    await callback(f, 'heartbeat', REQUIRED_VERSION, report);
+    await callback(f, 'ready', REQUIRED_VERSION, report);
+    const failed = await alarm(f);
+    expect(failed.state.completed).toBe(true);
+    expect(await task(f)).toMatchObject({
+      status: 'failed',
+      error_message: expect.stringContaining('docker_mode_refused'),
+    });
     expect(
       await env.DATABASE.prepare('SELECT COUNT(*) AS count FROM workspaces WHERE node_id = ?')
         .bind(f.nodeId)

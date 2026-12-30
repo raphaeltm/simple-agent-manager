@@ -62,6 +62,7 @@ func (s *Server) handleSendPrompt(w http.ResponseWriter, r *http.Request) {
 	s.sessionHostMu.Unlock()
 
 	if host == nil {
+		s.resumeForPrompt(workspaceID, sessionID) // SAM sends the prompt again later
 		writeError(w, http.StatusNotFound, "no active agent session found")
 		return
 	}

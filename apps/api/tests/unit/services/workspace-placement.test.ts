@@ -562,6 +562,63 @@ describe('reserveWorkspacePlacement', () => {
     expect(countWorkspace()).toBe(0);
   });
 
+  // The final atomic write repeats the Docker-mode refusal (rule 69): a reported problem or a
+  // report that differs from the recorded mode refuses. "Not reported yet" is admitted here and
+  // refused at dispatch (`nodeDockerModeDispatchRefusal`), because a workspace may be attached
+  // before the machine's first report.
+  it.each([
+    [
+      'a reported problem',
+      {
+        docker_mode: 'rootless',
+        docker_mode_applied: 'rootless',
+        docker_mode_problem: 'block missing',
+      },
+      false,
+    ],
+    [
+      'a rootless node running the root daemon',
+      { docker_mode: 'rootless', docker_mode_applied: 'root', docker_mode_problem: null },
+      false,
+    ],
+    [
+      'a root node running the rootless daemon',
+      { docker_mode: null, docker_mode_applied: 'rootless', docker_mode_problem: null },
+      false,
+    ],
+    [
+      'a rootless node that has not reported yet',
+      { docker_mode: 'rootless', docker_mode_applied: null, docker_mode_problem: null },
+      true,
+    ],
+    [
+      'a rootless node that reported rootless',
+      { docker_mode: 'rootless', docker_mode_applied: 'rootless', docker_mode_problem: null },
+      true,
+    ],
+    [
+      'a root node from before the report',
+      { docker_mode: null, docker_mode_applied: null, docker_mode_problem: null },
+      true,
+    ],
+    [
+      'a root node that reported root',
+      { docker_mode: null, docker_mode_applied: 'root', docker_mode_problem: null },
+      true,
+    ],
+  ])(
+    'final admission applies the Docker-mode refusal on %s',
+    async (_name, dockerColumns, admitted) => {
+      const database = createDb();
+      seedNode(dockerColumns);
+
+      await expect(
+        reserveWorkspacePlacement(database, reserveInput(capacitySnapshot()), admissionPolicy())
+      ).resolves.toBe(admitted);
+      expect(countWorkspace()).toBe(admitted ? 1 : 0);
+    }
+  );
+
   it('uses observed hardware for final capacity instead of planned provider estimates', async () => {
     const database = createDb();
     const snapshot = capacitySnapshot();

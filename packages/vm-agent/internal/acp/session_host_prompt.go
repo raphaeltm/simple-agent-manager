@@ -71,7 +71,20 @@ func (h *SessionHost) AcceptPrompt(
 	if viewerID == "control-plane" || viewerID == "server" {
 		messageID = promptReq.messageID
 	}
-	attempt, ok := h.beginPromptForDeliveryWithMessageID(promptCtx, promptCancel, deliveryID, messageID, observer)
+	// Readiness and this prepared connection must still hold when the slot is
+	// reserved. A competing runtime transition can invalidate the earlier read.
+	h.mu.RLock()
+	current := h.status == HostReady && h.acpConn == promptReq.acpConn && h.sessionID == promptReq.sessionID
+	var attempt *promptAttempt
+	if current {
+		attempt, ok = h.beginPromptForDeliveryWithMessageID(promptCtx, promptCancel, deliveryID, messageID, observer)
+	}
+	h.mu.RUnlock()
+	if !current {
+		promptCancel()
+		h.sendJSONRPCErrorToViewer(viewerID, reqID, -32603, "Agent is not ready for prompts")
+		return nil, false
+	}
 	if !ok {
 		promptCancel()
 		h.sendJSONRPCErrorToViewer(viewerID, reqID, -32603, "Prompt already in progress")
@@ -116,31 +129,55 @@ func (p *AcceptedPrompt) Abort(err error) {
 // recovery takes ownership of the terminal outcome.
 func (p *AcceptedPrompt) Run() {
 	h := p.host
-	// Admission may still be aborted when the durable delivery receipt cannot be claimed.
-	// Keep machine/recovery notes pending until this prompt actually invokes the harness.
-	priorBlocks := len(p.request.blocks)
-	h.promptMu.Lock()
-	p.attempt.invoked = true
-	p.request.blocks = h.withNextPromptNote(p.request.blocks, p.request.firstTextContent)
-	h.promptMu.Unlock()
-	// Visible input was mirrored at admission. Only a newly attached startup block belongs here;
-	// optional machine notes remain hidden, and the original message identity is not reused.
-	if len(p.request.blocks) > priorBlocks && contentBlockOrigin(p.request.blocks[priorBlocks]) == OriginSystem {
-		h.injectUserMessageNotifications(p.request.sessionID, p.request.blocks[priorBlocks:], "")
-	}
-	promptDone := h.startPromptWatchdog(p.attempt, p.ctx, p.viewerID, p.reqID, p.timeout)
-	defer close(promptDone)
 	defer p.cancel()
 	defer close(p.attempt.rpcDone)
-
-	// Capture recovery prerequisites (session ID, agent type, LoadSession
-	// capability, process) BEFORE dispatching the prompt. If the agent process
-	// exits mid-prompt, a concurrent monitorProcessExit can clear these live
-	// fields before the blocked Prompt returns "peer disconnected"; the captured
-	// snapshot lets finishPromptWithError still begin LoadSession recovery.
+	// Capture recovery prerequisites before dispatch: monitorProcessExit can
+	// clear live fields before Prompt returns "peer disconnected". This snapshot
+	// lets finishPromptWithError still begin LoadSession recovery.
 	recovery := h.captureCrashRecoveryPrerequisites()
-	h.markPromptStarted(p.attempt, p.request.sessionID, len(p.request.blocks), p.viewerID)
-	resp, err := h.promptWithTransientRetry(p.ctx, p.request, p.attempt.startedAt, credentialAttribution{CredentialReference: p.attempt.credentialReference, CredentialGeneration: p.attempt.credentialGeneration})
+	info := promptStartInfo{startedAt: p.attempt.startedAt, timeout: p.timeout, viewerID: p.viewerID, recovery: recovery}
+	if !h.isPromptActive(p.attempt.id) {
+		return
+	}
+	// Persist before status notifications: lifecycle reporting can synchronously
+	// write SQLite. A restart during that I/O must already know about this turn.
+	p.attempt.noteTurnStarted(h)
+	if !h.isPromptActive(p.attempt.id) {
+		return
+	}
+	// The terminal arbiter also guards the status write, so completion between
+	// this active check and publication cannot resurrect prompting.
+	if !h.markPromptStarted(p.attempt, p.request.acpConn, p.request.sessionID, len(p.request.blocks), p.viewerID) {
+		h.finishPromptForRetiredRuntime(p.attempt, p.reqID, info, nil)
+		return
+	}
+	// Publish prompting before arming its watchdog or doing the filesystem probe. A
+	// timeout during the probe must never be overwritten by a later status write.
+	promptDone := h.startPromptWatchdog(p.attempt, p.ctx, p.viewerID, p.reqID, p.timeout)
+	defer close(promptDone)
+	var resp acpsdk.PromptResponse
+	var err error
+	err = h.checkPromptAgentState(p.ctx, p.request, p.attempt, p.reqID, info)
+	if !h.isPromptActive(p.attempt.id) {
+		return
+	}
+	if errors.Is(err, errPromptRuntimeRetired) {
+		h.finishPromptForRetiredRuntime(p.attempt, p.reqID, info, nil)
+		return
+	}
+	if p.ctx.Err() != nil {
+		p.finishCancelledBeforeInvocation()
+		return
+	}
+	if err == nil {
+		// A filesystem refusal never invokes ACP, so keep its restore warning pending.
+		p.attachPendingPromptNote()
+		resp, err = h.promptWithTransientRetry(p.ctx, p.request, p.attempt, p.reqID, info, credentialAttribution{CredentialReference: p.attempt.credentialReference, CredentialGeneration: p.attempt.credentialGeneration})
+	}
+	if errors.Is(err, errPromptRuntimeRetired) {
+		h.finishPromptForRetiredRuntime(p.attempt, p.reqID, info, nil)
+		return
+	}
 
 	if !h.isPromptActive(p.attempt.id) {
 		return
@@ -151,18 +188,15 @@ func (p *AcceptedPrompt) Run() {
 		// completed only after strict same-session LoadSession succeeds or fails.
 		return
 	}
-	h.finishPrompt(p.attempt, p.ctx, p.reqID, promptStartInfo{
-		startedAt: p.attempt.startedAt,
-		timeout:   p.timeout,
-		viewerID:  p.viewerID,
-		recovery:  recovery,
-	}, resp, err, cancelRequested)
+	h.finishPrompt(p.attempt, p.ctx, p.reqID, info, resp, err, cancelRequested)
 }
 
 func (h *SessionHost) promptWithTransientRetry(
 	promptCtx context.Context,
 	promptReq preparedPromptRequest,
-	startedAt time.Time,
+	owner *promptAttempt,
+	reqID json.RawMessage,
+	info promptStartInfo,
 	accepted ...credentialAttribution,
 ) (acpsdk.PromptResponse, error) {
 	// Retrying is limited to hard Prompt() errors before an ACP response is
@@ -188,6 +222,12 @@ func (h *SessionHost) promptWithTransientRetry(
 	var resp acpsdk.PromptResponse
 	var err error
 	for attempt := 1; attempt <= totalAttempts; attempt++ {
+		if attempt > 1 {
+			if stateErr := h.checkPromptAgentState(promptCtx, promptReq, owner, reqID, info, err); stateErr != nil {
+				h.finishRetiredProbe(stateErr, err, owner, reqID, info)
+				return resp, stateErr
+			}
+		}
 		resp, err = promptReq.acpConn.Prompt(promptCtx, acpsdk.PromptRequest{
 			SessionId: promptReq.sessionID,
 			Prompt:    promptReq.blocks,
@@ -195,11 +235,21 @@ func (h *SessionHost) promptWithTransientRetry(
 		if err == nil {
 			return resp, nil
 		}
+		// Register disconnect recovery immediately. A filesystem probe here can
+		// outlast the process monitor's exit grace and turn a recoverable crash
+		// into a terminal active-prompt failure. Recovery checks state at startup.
+		if isCrashPromptError(err) {
+			return resp, err
+		}
+		if stateErr := h.checkPromptAgentState(promptCtx, promptReq, owner, reqID, info, err); stateErr != nil {
+			h.finishRetiredProbe(stateErr, err, owner, reqID, info)
+			return resp, stateErr
+		}
 		if !h.shouldRetryPromptError(promptCtx, err, attempt, totalAttempts, accepted...) {
 			return resp, err
 		}
 
-		h.reportPromptRetry(promptReq.sessionID, attempt, totalAttempts, delay, startedAt, err)
+		h.reportPromptRetry(promptReq.sessionID, attempt, totalAttempts, delay, info.startedAt, err)
 		if sleepErr := h.sleepBeforePromptRetry(promptCtx, delay); sleepErr != nil {
 			return resp, sleepErr
 		}
@@ -267,6 +317,7 @@ func isTransientProviderPromptError(err error) bool {
 }
 
 type preparedPromptRequest struct {
+	stateCheck       *agentStateCheck
 	acpConn          *acpsdk.ClientSideConnection
 	sessionID        acpsdk.SessionId
 	blocks           []acpsdk.ContentBlock
@@ -282,7 +333,7 @@ type promptStartInfo struct {
 }
 
 func (h *SessionHost) preparePromptRequest(params json.RawMessage, viewerID string, reqID json.RawMessage, trustedSource bool) (preparedPromptRequest, bool) {
-	acpConn, sessionID := h.currentACPSession()
+	acpConn, sessionID, stateCheck := h.currentACPSession()
 	if acpConn == nil || sessionID == acpsdk.SessionId("") {
 		slog.Warn("Prompt request received but no ACP session active")
 		h.reportLifecycle("warn", "Prompt received but no ACP session active", nil)
@@ -308,6 +359,7 @@ func (h *SessionHost) preparePromptRequest(params json.RawMessage, viewerID stri
 		stripInjectedOriginMarker(blocks)
 	}
 	return preparedPromptRequest{
+		stateCheck:       stateCheck,
 		acpConn:          acpConn,
 		sessionID:        sessionID,
 		blocks:           blocks,
@@ -316,10 +368,10 @@ func (h *SessionHost) preparePromptRequest(params json.RawMessage, viewerID stri
 	}, true
 }
 
-func (h *SessionHost) currentACPSession() (*acpsdk.ClientSideConnection, acpsdk.SessionId) {
+func (h *SessionHost) currentACPSession() (*acpsdk.ClientSideConnection, acpsdk.SessionId, *agentStateCheck) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	return h.acpConn, h.sessionID
+	return h.acpConn, h.sessionID, h.stateCheck
 }
 
 func parsePromptBlocks(params json.RawMessage) ([]acpsdk.ContentBlock, string, string, error) {
@@ -456,34 +508,12 @@ func (h *SessionHost) startPromptWatchdog(
 	return promptDone
 }
 
-func (h *SessionHost) markPromptStarted(attempt *promptAttempt, sessionID acpsdk.SessionId, blockCount int, viewerID string) {
-	h.setStatus(HostPrompting, "")
-	h.broadcastControl(MsgSessionPrompting, nil)
-	h.reportActivity("prompting")
-	h.startPromptActivityRereport()
-
-	fields := attempt.logFields(map[string]interface{}{
-		"acpSessionId": string(sessionID),
-		"blockCount":   blockCount,
-		"viewerId":     viewerID,
-	})
-	if attempt != nil {
-		fields["promptId"] = attempt.id
-	}
-	slog.Info("ACP: sending Prompt", "sessionID", string(sessionID), "blockCount", blockCount, "promptId", fields["promptId"])
-	h.reportLifecycle("info", "ACP Prompt started", fields)
-}
-
 // Guarded cancellation stops a captured process. Its monitor owns runtime
 // activity even when local SDK completion arrives after restart. Never publish
 // idle or overwrite that owner's status from this cancelled attempt.
 func (h *SessionHost) markPromptDoneForAttempt(attempt *promptAttempt) {
 	if attempt.guardedCancel.Load() {
-		h.promptMu.Lock()
-		if h.promptAttempt == attempt {
-			h.stopPromptActivityRereport()
-		}
-		h.promptMu.Unlock()
+		h.stopPromptActivityForAttempt(attempt)
 		return
 	}
 	h.markPromptDone()
@@ -589,6 +619,13 @@ func (h *SessionHost) finishPromptAttemptWithError(attempt *promptAttempt, promp
 }
 
 func (h *SessionHost) finishPromptAttemptWithErrorLocked(attempt *promptAttempt, promptCtx context.Context, reqID json.RawMessage, info promptStartInfo, err error) {
+	var stateErr *agentStateError
+	if errors.As(err, &stateErr) {
+		h.reportAgentStateError(stateErr)
+		h.broadcastMessage(h.marshalJSONRPCError(reqID, -32603, stateErr.Error()))
+		attempt.completeWith(h, "error", stateErr, func() { h.markPromptDoneForAttempt(attempt) })
+		return
+	}
 	if errors.Is(promptCtx.Err(), context.DeadlineExceeded) {
 		if h.parkPromptCrashForEviction("prompt_deadline", func() {
 			h.finishPromptAttemptWithError(attempt, promptCtx, reqID, info, err)

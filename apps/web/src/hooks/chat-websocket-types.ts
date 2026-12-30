@@ -54,7 +54,9 @@ export interface UseChatWebSocketOptions {
     activity: 'prompting' | 'idle' | 'recovering' | 'error',
     promptStartedAt?: number | null,
     /** Whether the agent's adapter can steer; absent when the server has no report yet. */
-    steeringSupported?: boolean
+    steeringSupported?: boolean,
+    /** Set while the chat recovers from a restart of its VM agent; null otherwise. */
+    agentRestartStartedAt?: number | null
   ) => void;
   /** Called when the session metadata or lifecycle status changes server-side. */
   onSessionUpdated?: (updates: SessionUpdatedFields) => void;
