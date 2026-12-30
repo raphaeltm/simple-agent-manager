@@ -334,6 +334,41 @@ func TestMacRestartKeepsOnlyANewerRunsToken(t *testing.T) {
 	}
 }
 
+// SAM moves a workspace to a new run in its own database before it tells the machine. A credential
+// of the new run that reaches the slot's agent in that gap (a checkpoint's, say) is refused as another
+// run's, and the route keeps the old one; once the restart is recorded the new run's credentials are
+// kept again.
+func TestMacNewRunsCredentialIsKeptOnlyOnceTheRestartIsRecorded(t *testing.T) {
+	r := newAIRig(t)
+	grant := r.modelRoute(t, "S1")
+	r.sam.answers = map[string]any{"/api/workspaces/WS1/mcp-token/rotate": map[string]string{"token": "rotated"}}
+	kept := r.sam.callback(t, "WS1", firstRun, time.Hour)
+	if err := r.slots.change("WS1", func(s *Slot) { s.Generation, s.CallbackToken = firstRun, kept }); err != nil {
+		t.Fatal(err)
+	}
+	early := r.sam.callback(t, "WS1", secondRun, 5*time.Hour)
+	if got := r.handOver(t, early); got != samtools.MachineTokenOtherRun {
+		t.Fatalf("a credential of a run the machine has not recorded was answered %q", got)
+	}
+	if got := r.sends(t, grant); got != "Bearer "+kept {
+		t.Fatal("the route took a credential of a run the machine has not recorded")
+	}
+	restarted := r.sam.callback(t, "WS1", secondRun, 2*time.Hour)
+	if w := call(r.http, "POST", "/workspaces/WS1/restart", r.sam.management(t, "NODE1", "WS1", "user1"), route("WS1"),
+		map[string]string{"evictionGeneration": secondRun, "callbackToken": restarted}); w.Code != http.StatusOK {
+		t.Fatalf("restart: %d %s", w.Code, w.Body)
+	}
+	if got := r.sends(t, grant); got != "Bearer "+restarted {
+		t.Fatal("the restart's credential was not kept")
+	}
+	if got := r.handOver(t, early); got != "" {
+		t.Fatalf("a later credential of the recorded run was refused: %s", got)
+	}
+	if got := r.sends(t, grant); got != "Bearer "+early {
+		t.Fatal("the recorded run's later credential is not used")
+	}
+}
+
 // Two grants for one chat at once end with one key, and both agents hold it.
 func TestMacConcurrentGrantsShareOneKey(t *testing.T) {
 	r := newAIRig(t)
