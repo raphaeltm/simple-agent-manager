@@ -58,7 +58,7 @@ func copyVMDisk(t *testing.T, s *Server, lockRecords bool) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	if _, err := db.ExecContext(context.Background(), "VACUUM INTO ?", filepath.Join(dir, "state.db")); err != nil {
 		t.Fatal(err)
 	}
