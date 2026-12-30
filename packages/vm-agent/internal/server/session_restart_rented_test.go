@@ -1629,6 +1629,11 @@ func TestAStartKeepsItsInteractionSettingsForLaterHosts(t *testing.T) {
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("start: %d %s", w.Code, w.Body)
 	}
+	// The accepted start runs asynchronously. Keep its registry writes inside the
+	// fixture's lifetime before cleanup stops the host and removes its state.
+	waitUntil(t, func() bool {
+		return vm.listed(s, "session") == "prompting" && vm.record(s, "session").TurnStartedAt != 0
+	}, "the persisted started turn")
 	s.sessionHostMu.Lock()
 	kept := s.sessionManualInteractionConfig["ws:session"]
 	s.sessionHostMu.Unlock()

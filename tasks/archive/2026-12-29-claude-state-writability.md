@@ -103,6 +103,8 @@ Reproducible source-only artifacts contain no runtime logs, diagnostics or conve
 
 Main #3340 is integrated. The native Go suite passed 6,661 tests/subtests, with 66 skipped, across 41 passing packages and one skipped package. Independent final source review passed. Final race/build/vet, exact-head CI and fresh staging/video results are recorded in the PR; historical runs above do not replace those gates.
 
+Full ACP, bootstrap, SAM tools and configuration race suites pass. A selected server lifecycle race run exposed fixture cleanup overlapping an accepted asynchronous start. The settings fixture now waits for real prompting and its persisted turn marker; its original settings assertion is unchanged. The fixed targeted test passes 20 race repeats, and the complete selected server suite passes 254 tests/subtests from 30 files. Old isolated runs also passed 120 repeats, so the observed failure remains the broader-suite cleanup collision, not a claimed deterministic isolated regression. No production shutdown behavior was changed.
+
 No changes to nested containers, credential isolation, host state modes or exact restore. Errors contain no file contents, credentials, environment values or raw stderr. Do not repair unknown ownership by changing all of HOME. New agent releases use the existing content-addressed version gate; old agents keep their old behavior until replaced.
 
 Production releases require Raphaël's approval; never run Deploy Production. After release check that there are no new failed tasks due to permission failures on an agent state folder; only then close the originating idea.
