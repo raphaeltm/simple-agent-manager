@@ -27,8 +27,8 @@ import (
 // the container and SAM delivers the internal address (SamMcpEntryIsInternalHost).
 type SamToolsConfig struct {
 	Enabled bool
-	// AIRoute sends a devcontainer agent's calls to SAM's AI proxy through the same listener
-	// (session_host_ai_route.go). Independent of Enabled: either one alone opens the listener.
+	// AIRoute sends a devcontainer agent's calls to SAM's AI proxy, and its Codex sign-in renewal,
+	// through the same listener (session_host_ai_route.go). Independent of Enabled: either one alone opens the listener.
 	AIRoute   bool
 	Proxy     samtools.Config
 	Inspector samtools.ContainerInspector
@@ -41,6 +41,10 @@ type SamToolsConfig struct {
 	// would sit on the VM's own loopback, reachable by every host process. Empty means it could not
 	// be read, and every start falls back.
 	HostNamespaceID string
+	// MachineAIRoute, set on a person's own machine whose service offers it, asks the machine service
+	// to carry a standalone agent's AI calls or Codex sign-in renewal on the chat's SAM tools listener
+	// (session_host_ai_route_machine.go). Nil leaves standalone starts as they were.
+	MachineAIRoute func(context.Context, samtools.MachineRouteRequest) (samtools.MachineRouteGrant, error)
 	// SharedNamespaceID names a network namespace that containers of every workspace on the node
 	// can join: on a node whose workspaces run on the Docker user's daemon, that daemon's own
 	// namespace (RootlessKit's), which a host-networked devcontainer shares instead of the VM's. A
@@ -121,7 +125,8 @@ type samToolsState struct {
 	// for the direct configuration, token included. Lock-free: startup paths read it while h.mu is
 	// held elsewhere.
 	agentURL atomic.Pointer[string]
-	// ai is the chat's SAM AI proxy route through this listener, nil when its AI calls do not use it.
+	// ai is the chat's route through this listener for its model calls or its Codex sign-in renewal,
+	// nil when neither uses it.
 	ai atomic.Pointer[aiRoute]
 }
 
@@ -135,18 +140,18 @@ type samToolsState struct {
 // agentURL is stored once, when the decision is made, so a token renewal never sees a half-prepared
 // start as "not proxied" and restarts the new process for nothing.
 func (h *SessionHost) prepareSamToolsProxy(ctx context.Context, containerID string) {
-	h.samTools.agentURL.Store(h.decideSamToolsProxy(ctx, containerID))
+	agentURL := h.decideSamToolsProxy(ctx, containerID)
+	h.samTools.agentURL.Store(agentURL)
+	h.samTools.closeUnused(agentURL)
 }
 
 func (h *SessionHost) decideSamToolsProxy(ctx context.Context, containerID string) *string {
 	// A trusted side outside this process already holds the token and listens at SAM's entry (a
 	// person's own Linux machine or Mac). The agent is proxied as on a rented VM: it gets that address
-	// with the stand-in (no SAM credential) and SAM_MCP_URL, and a renewal restarts nothing.
+	// with the stand-in (no SAM credential) and SAM_MCP_URL, and a renewal restarts nothing. This
+	// process's own listener is then closed by closeUnused unless the chat's AI route uses it.
 	aiRoute := h.samTools.ai.Load()
 	if url, _, ok := h.samToolsLocalEntry(); ok {
-		if aiRoute == nil {
-			h.samTools.dropListener()
-		}
 		return &url
 	}
 	cfg := h.config.SamTools
@@ -172,12 +177,6 @@ func (h *SessionHost) decideSamToolsProxy(ctx context.Context, containerID strin
 	if err == nil {
 		url := proxy.URL()
 		return &url
-	}
-	// A listener left from an earlier start would keep serving inside the container although this
-	// process is not proxied; withheld must mean no SAM tools access at all. The AI route's own
-	// listener stays: the agent about to start is configured with its address.
-	if aiRoute == nil {
-		h.samTools.dropListener()
 	}
 	if samToolsWithheld[reason] {
 		slog.Error("SAM tools proxy could not be opened safely; agent starts without SAM tools",
@@ -212,6 +211,7 @@ func (h *SessionHost) openLocalListener(ctx context.Context, containerID string)
 	proxyCfg := cfg.Proxy
 	proxyCfg.Logger = slog.With("workspace", h.config.WorkspaceID, "session", h.config.SessionID)
 	proxyCfg.AI = h.aiUpstream
+	proxyCfg.CodexRefresh = h.codexRefreshUpstream
 	var reason string
 	var err error
 	for attempt := 1; attempt <= samToolsOpenAttempts; attempt++ {
@@ -292,6 +292,20 @@ func (s *samToolsState) close() {
 	s.closeLocked()
 	s.agentURL.Store(nil)
 	s.ai.Store(nil)
+}
+
+// closeUnused closes a listener left from an earlier start when the agent about to start uses it for
+// neither its AI route nor SAM tools (agentURL). It would keep serving inside the container although
+// this process is not proxied; withheld must mean no SAM tools access at all.
+func (s *samToolsState) closeUnused(agentURL *string) {
+	if s.ai.Load() != nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.proxy != nil && (agentURL == nil || *agentURL != s.proxy.URL()) {
+		s.closeLocked()
+	}
 }
 
 // dropListener closes the listener without touching agentURL, which the caller is about to set.
@@ -442,21 +456,25 @@ func (h *SessionHost) withSamToolsURLEnv(envVars []string) []string {
 
 // withLocalRoutesUnproxied keeps the agent's calls to its SAM addresses away from an HTTP proxy the
 // repository or a person configured (HTTP_PROXY), which cannot reach them: loopback, when a rented VM's
-// devcontainer agent has a local address to call (SAM tools or the AI route), and the internal SAM tools
-// name in an Instant chat, which only the container's own outbound interception answers. The exemptions
-// the agent would have had are kept: this start's variables and, where it sets none, the container's (or,
-// with no container, this process's, whose environment the agent inherits).
+// devcontainer agent has a local address to call (SAM tools or the AI route) or the start runs on an own
+// Mac whose machine service offers the AI route, and the internal SAM tools name in an Instant chat,
+// which only the container's own outbound interception answers. The exemptions the agent would have had
+// are kept: this start's variables and, where it sets none, the container's (or, with no container, this
+// process's, whose environment the agent inherits).
 //
-// Loopback is keyed on containerID: the condition is "this start runs in a rented VM's devcontainer", and
-// a container is what only that start has. Own Linux machines and own Macs also call a loopback address
-// but have no container; they keep what they did before and get their exemption in their own change.
+// The condition is "this start calls a loopback address SAM serves for it". On a rented VM the signal is
+// the container (only that start has one). On an own Mac it is the machine service offering the AI route
+// (MachineAIRoute, set only on Mac slots): they diverge when a Mac chat is not granted a route (a plain own
+// key), which then gets loopback exempted too; that is harmless, as no proxy can reach the Mac's loopback.
+// Own Linux machines have neither signal and keep their earlier environment until their own change.
 func (h *SessionHost) withLocalRoutesUnproxied(ctx context.Context, containerID string, envVars []string) []string {
 	var hosts []string
 	url := h.samTools.agentURL.Load()
 	switch {
 	case url != nil && IsSamToolsInternalURL(*url):
 		hosts = []string{SamToolsInternalHost}
-	case containerID != "" && (h.samTools.ai.Load() != nil || (url != nil && *url != "")):
+	case containerID != "" && (h.samTools.ai.Load() != nil || (url != nil && *url != "")),
+		h.config.SamTools.MachineAIRoute != nil:
 		hosts = []string{"127.0.0.1", "localhost"}
 	default:
 		return envVars

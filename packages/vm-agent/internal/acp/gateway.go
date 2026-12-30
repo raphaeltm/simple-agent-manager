@@ -556,6 +556,9 @@ type agentCredential struct {
 	// enabled and the user has no dedicated agent key). OpenCode is always
 	// bring-your-own-key and never uses these.
 	inferenceConfig *inferenceConfig
+	// codexRefreshURL is where this start's Codex process renews its subscription sign-in: the
+	// chat's local listener. Set only by prepareAIRoute; empty means SAM's own address.
+	codexRefreshURL string
 }
 
 // inferenceConfig holds platform AI proxy configuration returned by the control plane

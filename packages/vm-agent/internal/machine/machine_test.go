@@ -127,6 +127,24 @@ func (f *fakeSAM) management(t *testing.T, node, workspace, user string) string 
 	return signed
 }
 
+// callback signs a workspace callback credential as SAM does (signCallbackToken in the API's jwt.ts):
+// generation is its cgen, ttl its remaining lifetime.
+func (f *fakeSAM) callback(t *testing.T, workspace, generation string, ttl time.Duration) string {
+	t.Helper()
+	claims := jwt.MapClaims{"iss": f.URL, "aud": "workspace-callback", "sub": workspace, "workspace": workspace,
+		"type": "callback", "scope": "workspace", "iat": time.Now().Unix(), "exp": time.Now().Add(ttl).Unix()}
+	if generation != "" {
+		claims["cgen"] = generation
+	}
+	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+	token.Header["kid"] = "k"
+	signed, err := token.SignedString(f.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signed
+}
+
 // stubLauncher stands in for a slot's agent process with a listener of its own.
 type stubLauncher struct {
 	mu      sync.Mutex
@@ -405,7 +423,7 @@ func newRigAt(t *testing.T, l launcher, layout Layout) *rig {
 		slots.releaseAllSamToolsPorts()
 	})
 	return &rig{sam: sam, launcher: stub, slots: slots, layout: layout, id: id,
-		broker: &broker{cp: cp, slots: slots},
+		broker: &broker{cp: cp, slots: slots, verify: verifyWorkspaceTokenWith(validator)},
 		http:   (&server{id: id, cp: cp, slots: slots, jwt: validator, base: ctx}).routes()}
 }
 
