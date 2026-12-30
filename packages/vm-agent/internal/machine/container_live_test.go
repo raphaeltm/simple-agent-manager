@@ -103,7 +103,14 @@ func newContainerProof(t *testing.T) *containerProof {
 	requireLiveSELinuxMode(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	t.Cleanup(cancel)
-	root, err := os.MkdirTemp("/opt", "sam-test-")
+	// Hosted CI makes /opt writable by other users. Without SELinux, use the
+	// root-owned sticky temporary directory rather than changing host permissions.
+	// Enforcing-host proofs retain /opt and its real native execution policy.
+	parent := "/opt"
+	if !selinux.GetEnabled() {
+		parent = "/tmp"
+	}
+	root, err := os.MkdirTemp(parent, "sam-test-")
 	if err != nil {
 		t.Fatal(err)
 	}

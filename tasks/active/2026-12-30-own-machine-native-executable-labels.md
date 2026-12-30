@@ -89,15 +89,18 @@ or material additional spend require escalation to the parent.
 
 ## CI fixture correction
 
-The ready candidate's machine race suite and all API shards passed. The real
-Docker integration refused its directly built executable as writable by other
-users. A controlled local build under umask `0002` produces mode `0775`; Go's
-linker requests that mode. Unlike the fixture, the old and current production
-entrypoint sets umask `0022`, and `installSelf` explicitly applies mode `0755`.
-The fixture now applies that installed mode to its own executable and checks the
-trusted path before launching. It never changes host parent permissions or the
-production guard. Separate `0775` source and parent refusals retain coverage for
-group write access even when world write access is absent.
+The ready candidates' machine race suites and all API shards passed. The real
+Docker integration refused its executable path. The first generic error did not
+identify which component was unsafe. A controlled local build under umask `0002`
+produces mode `0775`, so the fixture was normalized to the installer's explicit
+`0755`. That alone was insufficient: the next CI diagnostic named `/opt` itself
+as writable by other users. The non-SELinux integration now uses root-owned
+sticky `/tmp`; enforcing-host proofs retain `/opt` and its native execution
+policy. The fixture still checks its complete trusted path before launching. It
+never changes host parent permissions or the production guard. Separate `0775`
+source and parent refusals retain coverage for group write access even when world
+write access is absent. The old and current production entrypoint sets umask
+`0022`; `installSelf` explicitly applies mode `0755` to the native executable.
 
 An administrator-customized writable parent can also cause a real machine to
 refuse a chat. Installation checks its final executable path before enrollment;
