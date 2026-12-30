@@ -57,10 +57,12 @@ budget returns `report_failed` rather than acknowledging a metadata-free sentine
 The MCP route's existing per-task/agent/workspace rate limiter defaults to 120 requests
 per 60 seconds. Report storage also shares the configured age and row cap (defaults:
 30 days and 100,000 rows). Retention prioritizes report eviction so these writes cannot
-displace ordinary retained errors when the purge runs. The query ordering adds no
-per-row network I/O. The row target is enforced by a five-minute sweep, so it sorts
-the current row count, including inter-sweep arrivals, and performs the existing one
-delete per excess row. One saturated MCP identity can add 600 reports per five-minute
+displace ordinary retained errors when the purge runs. One snapshot computes the
+excess and selects each class through the shipped age index, avoiding a full-table
+sort. Sparse classes can still require a linear index walk. Selected IDs are deleted
+in batches of at most the canonical 100 D1 parameters, with no other reserved binds.
+A 600-report overflow takes six deletes instead of 600; a 600N overflow takes 6N.
+The row target is enforced by a five-minute sweep. One saturated MCP identity can add 600 reports per five-minute
 interval with the default request limit; N saturated identities can add 600N. A delayed
 sweep permits further overshoot. This is not an admission-time storage cap. Triage
 selection shrinks and retains its existing candidate cap.
@@ -78,7 +80,7 @@ selection shrinks and retains its existing candidate cap.
 - [x] Add real triage exclusion and ordinary-error admission controls, unique reports,
       source-forgery control and retention-cap protection.
 - [x] Remove each new guard once and record the tests failing for the intended reason.
-- [ ] Finish lint, typecheck, full tests and build; complete local specialist reviews.
+- [x] Finish lint, typecheck, full tests and build; complete local specialist reviews.
 - [ ] Open/subscribe to PR; integrate current main before staging proof.
 - [ ] Reserve staging in turn, send a real workspace-token report, show stored row/admin
       view, annotate/review/upload video, record noise counts and promptly delete fixtures.
@@ -97,9 +99,11 @@ selection shrinks and retains its existing candidate cap.
   Includes storage exception secrecy, a committed write with failed verification,
   and a secret crossing the oversized diagnostic preview boundary.
 - Final API lint/typecheck and root build (18 tasks) passed. Local specialist reviews
-  passed, including the scope correction; full monorepo tests are running with serial packages and two Vitest workers
-  after unchanged web timing failures under concurrent load. No tests skipped or
-  timeouts raised; incidental issue tracked in the adjacent backlog task.
+  passed, including the scope and category corrections. Full monorepo validation
+  passed with serial packages and two Vitest workers: 21 package JSON reports all
+  successful, 33,105 tests passed, zero failures and nine existing skips. API:
+  21,050 passed and eight existing skips. No new skips or timeout increases;
+  incidental concurrent-load timing failures are tracked in the adjacent backlog.
 
 | Removed protection                                              | Regression that failed                            |
 | --------------------------------------------------------------- | ------------------------------------------------- |
@@ -139,3 +143,40 @@ when context had room. The real-route control failed before removing that clamp;
 the full redacted category is now preserved, while strict persistence bounds the
 message and the existing context-size refusal handles oversized metadata. All forty
 route cases and five scope controls passed; all three reviewers reaffirmed PASS.
+
+
+## Ready-review regressions
+
+CodeRabbit identified an opaque-credential leak in JSON-escaped log strings and
+retention cost concerns. Three real MCP-route cases with one, two and three JSON
+escape layers failed before the report-only delimiter fix. They cover complete
+multiword values and escaped interior quotes. Two more cases shorten the message
+before the original closing quote would appear, proving redaction precedes bounding
+and preserves the harmless following field. Unmatched ordinary quote/brace prose
+remains intact. Both shared redactors still match main exactly.
+
+Local security review then found repeated scans of an unsuccessful backslash run
+inside a structured credential. A 60 KB regression took over five seconds before
+the linear scan fix and passes its generous two-second local CPU allowance after.
+This is an algorithmic regression control, not a Worker wall-time measurement.
+
+The 100,001-row shipped-SQL plan test failed before replacing the full-table CASE
+sort with indexed class selections. A 201-row overflow initially issued 201 deletes;
+it now issues three statements with 100, 100 and one bound ID. No extra binds are
+reserved by DELETE. The count and both class selections share a single SQL snapshot;
+no new state/concurrency protocol was introduced. Behavioral tests and real query
+plans cover the unchanged atomic SQL contract. Six former mocked purge tests now
+exercise shipped SQLite migrations. A real scheduled Workers/D1 test also crosses
+three delete batches. Counters reflect actual deletion changes, including harmless
+concurrent duplicate deletes and pre-existing legacy NULL-ID behavior.
+
+
+Eleven review-fix mutations each failed their intended collected test and were restored:
+escaped key recognition; value delimiter depth; interior quote handling; nested escape
+modulus; linear backslash-run scanning; redaction before shortening; indexed selection;
+report-first priority; bounded delete parameters; batched write count; real D1 parameter
+ceiling. The unbounded 201-ID DELETE failed on real Miniflare D1 as well as the
+explicit-limit SQLite adapter. The final focused set passes 381 tests in seven files,
+including 48 real-route cases. API lint/typecheck and the root build passed. The
+pre-review full monorepo run remains the 33,105-test baseline; final-head CI is tracked
+separately in the PR and local workflow state.

@@ -29,16 +29,39 @@ function isSensitiveDiagnosticKey(key: string): boolean {
 
 // Match only keys, so a harmless outer assignment cannot consume and hide nested secrets.
 // Whole identifiers prevent repeated restarts within a long hyphenated key.
-const DIAGNOSTIC_ASSIGNMENT = /(?<![A-Za-z0-9_-])([A-Za-z_][A-Za-z0-9_-]*)["']?\s*[:=]\s*/g;
+const DIAGNOSTIC_ASSIGNMENT = /(?<![A-Za-z0-9_-])([A-Za-z_][A-Za-z0-9_-]*)\\*["']?\s*[:=]\s*/g;
 
-function quotedCredentialEnd(value: string, start: number): number {
-  const quote = value.charAt(start);
-  let escaped = false;
-  for (let index = start + 1; index < value.length; index++) {
+interface QuoteDelimiter {
+  quote: string;
+  slashes: number;
+  text: string;
+}
+
+function quoteDelimiter(value: string, start: number): QuoteDelimiter | undefined {
+  let end = start;
+  while (value.charAt(end) === '\\') end++;
+  const quote = value.charAt(end);
+  if (quote !== '"' && quote !== "'") return undefined;
+  return { quote, slashes: end - start, text: value.slice(start, end + 1) };
+}
+
+function quotedCredentialEnd(value: string, start: number, delimiter: QuoteDelimiter): number {
+  let slashes = 0;
+  for (let index = start + delimiter.text.length; index < value.length; index++) {
     const character = value.charAt(index);
-    if (escaped) escaped = false;
-    else if (character === '\\') escaped = true;
-    else if (character === quote) return index + 1;
+    if (character === '\\') {
+      slashes++;
+      continue;
+    }
+    // JSON stringification doubles escapes: delimiters have 0, 1, 3, 7, ... slashes.
+    // Interior escaped quotes have a different remainder, including at nested log depths.
+    if (
+      character === delimiter.quote &&
+      slashes % (2 * (delimiter.slashes + 1)) === delimiter.slashes
+    ) {
+      return index + 1;
+    }
+    slashes = 0;
   }
   return value.length;
 }
@@ -56,12 +79,18 @@ function unquotedCredentialEnd(value: string, start: number, key: string): numbe
 /** Consume a labelled credential, including escaped quotes or a complete JSON object/array. */
 function credentialValueEnd(value: string, start: number, key: string): number {
   const first = value.charAt(start);
-  if (first === '"' || first === "'") return quotedCredentialEnd(value, start);
+  const delimiter = quoteDelimiter(value, start);
+  if (delimiter) return quotedCredentialEnd(value, start, delimiter);
   if (first !== '{' && first !== '[') return unquotedCredentialEnd(value, start, key);
   const closers = [first === '{' ? '}' : ']'];
   for (let index = start + 1; index < value.length; index++) {
     const character = value.charAt(index);
-    if (character === '"' || character === "'") index = quotedCredentialEnd(value, index) - 1;
+    // A failed backslash run was already scanned at its first character.
+    const delimiter =
+      character === '\\' && value.charAt(index - 1) === '\\'
+        ? undefined
+        : quoteDelimiter(value, index);
+    if (delimiter) index = quotedCredentialEnd(value, index, delimiter) - 1;
     else if (character === '{' || character === '[') closers.push(character === '{' ? '}' : ']');
     else if (character === closers.at(-1)) {
       closers.pop();
@@ -79,8 +108,7 @@ function redactAssignments(value: string): string {
     if (match.index < cursor || !isSensitiveDiagnosticKey(match[1] ?? '')) continue;
     const start = match.index + match[0].length;
     const end = credentialValueEnd(value, start, match[1] ?? '');
-    const first = value.charAt(start);
-    const quote = first === '"' || first === "'" ? first : '';
+    const quote = quoteDelimiter(value, start)?.text ?? '';
     chunks.push(value.slice(cursor, start), `${quote}${REDACTED}${quote}`);
     cursor = end;
   }

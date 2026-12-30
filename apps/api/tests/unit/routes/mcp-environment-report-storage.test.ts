@@ -8,10 +8,7 @@ import type { Env } from '../../../src/env';
 import { log } from '../../../src/lib/logger';
 import { ENVIRONMENT_REPORT_ID_PREFIX } from '../../../src/services/environment-report-identity';
 import { redactEnvironmentReportData } from '../../../src/services/environment-report-redaction';
-import {
-  purgeExpiredErrors,
-  queryErrors,
-} from '../../../src/services/observability';
+import { purgeExpiredErrors, queryErrors } from '../../../src/services/observability';
 import { runPlatformFeedbackTriage } from '../../../src/services/platform-feedback-triage';
 import {
   callMcpTool,
@@ -300,6 +297,69 @@ describe('environment reports through the real MCP route and shipped observabili
     await send({ ...report, description: embedded, diagnosticData: { text: embedded } });
     expect(JSON.stringify(rows())).not.toContain('opaque-suffix-value');
     expect(JSON.stringify(rows())).not.toContain('prefix');
+  });
+
+  it.each([1, 2, 3])(
+    'redacts complete credentials inside %s layers of JSON-escaped log text',
+    async (depth) => {
+      let embedded = JSON.stringify({
+        password: 'opaque multi word secret with "quoted" suffix',
+        step: 'fetch',
+      });
+      for (let layer = 0; layer < depth; layer++) embedded = JSON.stringify({ log: embedded });
+      expect(
+        toolResult(
+          await send({ ...report, description: embedded, diagnosticData: { text: embedded } })
+        )
+      ).toMatchObject({ status: 'reported' });
+      const stored = JSON.stringify(rows());
+      for (const word of ['opaque', 'multi', 'quoted', 'suffix']) {
+        expect(stored).not.toContain(word);
+      }
+      expect(stored).toContain('[REDACTED]');
+      expect(stored).toContain('fetch');
+    }
+  );
+
+  it.each([1, 2])(
+    'redacts before shortening cuts a closing quote at JSON escape depth %s',
+    async (depth) => {
+      env.OBSERVABILITY_ERROR_MESSAGE_MAX_LENGTH = '180';
+      env.WORKSPACE_TOOL_DIAGNOSTIC_MAX_BYTES = '128';
+      let embedded = JSON.stringify({
+        password: `opaque-prefix-${'private '.repeat(60)}opaque-suffix`,
+        step: 'fetch',
+      });
+      for (let layer = 0; layer < depth; layer++) embedded = JSON.stringify({ log: embedded });
+      expect(embedded.indexOf('opaque-suffix')).toBeGreaterThan(180);
+      expect(
+        toolResult(
+          await send({ ...report, description: embedded, diagnosticData: { text: embedded } })
+        )
+      ).toMatchObject({ status: 'reported' });
+      const stored = JSON.stringify(rows());
+      expect(stored).not.toContain('opaque-prefix');
+      expect(stored).not.toContain('opaque-suffix');
+      expect(stored).not.toContain('private');
+      expect(rows()[0]!.message).toContain('fetch');
+      expect(stored).toContain('[REDACTED]');
+    }
+  );
+
+  it.each(['ordinary "unmatched quote, fetch failed', 'notes={unmatched brace, fetch failed'])(
+    'keeps ordinary diagnostic text after unmatched syntax',
+    async (text) => {
+      await send({ ...report, description: text, diagnosticData: { text } });
+      expect(rows()[0]!.message).toContain(text);
+      expect(JSON.parse(rows()[0]!.context).diagnosticData.data.text).toBe(text);
+    }
+  );
+
+  it('bounds sanitization of a malformed structured credential with a long backslash run', () => {
+    const text = `credentials={${'\\'.repeat(60_000)} ordinary text`;
+    const started = performance.now();
+    expect(redactEnvironmentReportData(text)).toContain('[REDACTED]');
+    expect(performance.now() - started).toBeLessThan(2_000);
   });
 
   it('bounds sanitization work for long harmless hyphenated input', () => {
