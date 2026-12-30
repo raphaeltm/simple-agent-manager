@@ -259,10 +259,10 @@ The files of a sleeping chat are deleted:
   can [change both](/docs/guides/admin-settings/#peoples-own-machines);
 - when the disk gets nearly full, by default 80%. SAM then deletes download caches of sleeping chats first, on
   a Mac also simulators and what Xcode built, and after that the files of the chats that slept longest, until
-  there is room again. Those chats go on from their backup. While the files of one such chat are not yet
-  deleted, SAM gives up no other chat for the disk. On a Mac it goes on past one deletion that waits for
-  something of that chat's own, but stops while two have not ended, and while one waits for SAM's walk
-  through the folders all chats share, for up to two hours: theirs would wait for the same walk;
+  there is room again. Those chats go on from their backup. On a Mac, SAM goes on past one such deletion
+  that waits for something of that chat's own, but gives up no other chat while two have not ended, or
+  while one waits for SAM's walk through the folders all chats share, for up to two hours: theirs would
+  wait for the same walk;
 - when a chat went on from its backup on another machine and falls asleep there. What the backup left out
   is then gone.
 

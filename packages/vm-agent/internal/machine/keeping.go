@@ -241,9 +241,9 @@ func (m *slotManager) tidy(ctx context.Context, rules keptRules) {
 			m.measure(ctx, slot)
 		}
 	}
-	// A discard that has not ended frees nothing yet, and when the removal fails for every chat (Docker
-	// down, say) the next would not either: no other sleeping chat is given up for the disk meanwhile,
-	// in this tidy or a later one (discarding).
+	// On a Mac a discard that has not ended can hold the rest back, in this tidy or a later one
+	// (discarding). A launcher without a walk, on an own Linux machine, goes on to the next sleeping
+	// chat whatever the last discard did.
 	for _, step := range []func(*Slot) bool{
 		func(slot *Slot) bool { m.dropCaches(ctx, slot); return true },
 		func(slot *Slot) bool {
@@ -278,9 +278,13 @@ type walkWaiter interface {
 const stuckDiscards = 2
 
 // discarding says whether kept files are being deleted in a way that holds back the clean-up of a full
-// disk: any discard that has not ended; on a Mac, one that waits for the walk, for up to its bound, or
-// stuckDiscards of any kind.
+// disk on a Mac: a discard that waits for the walk, for up to its bound, or stuckDiscards of any kind.
+// A launcher without a walk to wait for never holds it back.
 func (m *slotManager) discarding() bool {
+	walker, ok := m.launcher.(walkWaiter)
+	if !ok {
+		return false
+	}
 	m.mu.Lock()
 	var deleting []string
 	for id, slot := range m.slots {
@@ -289,9 +293,8 @@ func (m *slotManager) discarding() bool {
 		}
 	}
 	m.mu.Unlock()
-	walker, ok := m.launcher.(walkWaiter)
-	if !ok || len(deleting) >= stuckDiscards {
-		return len(deleting) > 0
+	if len(deleting) >= stuckDiscards {
+		return true
 	}
 	now := time.Now()
 	return slices.ContainsFunc(deleting, func(id string) bool { return walker.waitsOnWalk(id, now) })

@@ -451,7 +451,7 @@ func TestAFullDiskGoesPastADiscardThatWaitsForSomethingElse(t *testing.T) {
 	}
 }
 
-// noWalk is a launcher whose removals wait for no walk shared by every slot, as on a Linux VM.
+// noWalk is a launcher with no walk shared by every slot, as on an own Linux machine.
 type noWalk struct{ launcher }
 
 func markedForDeletion(r *rig, ids ...string) (marked []string) {
@@ -465,12 +465,12 @@ func markedForDeletion(r *rig, ids ...string) (marked []string) {
 	return marked
 }
 
-// When the removal fails for every chat (Docker down, say), a full disk on a machine with no walk gives
-// up one sleeping chat and stops, in this tidy and the next: it never follows the Mac's rule.
-func TestAFullDiskWithEveryRemovalFailingGivesUpOneChatWithoutAWalk(t *testing.T) {
+// Without a walk the clean-up of a full disk holds nothing back, as before the Mac's rule: a discard
+// that fails does not keep the other sleeping chats from being given up.
+func TestAFullDiskWithoutAWalkGoesOnPastADiscardThatFailed(t *testing.T) {
 	l := &stubLauncher{}
 	r := newRig(t, noWalk{l})
-	ids := []string{"A", "B", "C", "D"}
+	ids := []string{"A", "B", "C"}
 	for i, id := range ids {
 		r.asleep(t, id)
 		if err := r.slots.change(id, func(s *Slot) { s.KeptAt = s.KeptAt.Add(time.Duration(i-10) * time.Hour) }); err != nil {
@@ -478,13 +478,16 @@ func TestAFullDiskWithEveryRemovalFailingGivesUpOneChatWithoutAWalk(t *testing.T
 		}
 	}
 	l.mu.Lock()
-	l.removeFails = 100
+	l.removeFails = 1
 	l.mu.Unlock()
 	r.slots.diskPercent = func() (float64, error) { return 99, nil }
-	for range 2 {
-		r.slots.tidy(context.Background(), keptRules{Days: 7, DiskPercent: 80})
-		if got := markedForDeletion(r, ids...); !slices.Equal(got, []string{"A"}) {
-			t.Fatalf("marked for deletion %v, want only A", got)
+	r.slots.tidy(context.Background(), keptRules{Days: 7, DiskPercent: 80})
+	if !r.has("A", "") {
+		t.Error("A's discard failed, and its files went anyway")
+	}
+	for _, id := range []string{"B", "C"} {
+		if r.slots.sleeping(id) != nil || r.has(id, "") {
+			t.Errorf("%s was kept on a full disk behind a discard that failed, on a machine without a walk", id)
 		}
 	}
 }

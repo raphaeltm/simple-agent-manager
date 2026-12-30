@@ -29,8 +29,10 @@ Details of the gap are kept in a private idea until the fix ships.
 CREATOR ...` with names or uids. Checked on the test Mac on 2026-12-29.
 - The shared-folder check walks `sharedFolders` with `find -x ... -print -quit`: about
   4,400 entries, 0.04-0.15 s on the test Mac without SAM installed.
-- The control plane retries a failed workspace deletion from 60 s, doubling to 1 h, and
-  dead-letters after 24 h.
+- The control plane retries a failed workspace deletion from 60 s, doubling to 1 h (cumulative 1,
+  3, 7, 15, 31, 63 min, then hourly), with 5 s per retry after a 30 s first call. It dead-letters
+  after 24 h, except an explicit deletion on an enrolled own machine, which it retries for as long
+  as the machine is enrolled.
 
 ## Design (decision B, with both security reviews' changes)
 
@@ -230,7 +232,15 @@ accounts` shows "files of the workspace are still looked for", the phase (walk o
 - A sleeping chat keeps every file and its other names; only giving up the number removes them;
   the check of a sleep leaves the shared places alone (`TestASleepingChatKeepsItsFilesAndTheirOtherNames`,
   `TestOnlyASleepKeepsTheFilesOfAMacChat`, `TestTheCheckOfASleepLeavesTheFilesInTheSharedPlaces`).
-- A full disk stops at a discard that did not end (`TestAFullDiskStopsAtADiscardThatDidNotEnd`).
+- A full disk on a Mac stops at a discard that waits for the walk
+  (`TestAFullDiskStopsAtADiscardThatWaitsForTheWalk`), goes past one that waits for something else
+  (`TestAFullDiskGoesPastADiscardThatWaitsForSomethingElse`), and gives up at most `stuckDiscards`
+  (2) chats when every removal fails (`TestAFullDiskWithEveryRemovalFailingGivesUpTwoChatsOnAMac`).
+  The walk's hold lasts up to the list's bound from the earlier of the walk request and the note
+  (`TestADeletionWaitsForTheWalkUpToTheListsBound`), and a restart keeps it when the note says the
+  walk was getting further (`TestAfterARestartTheNoteSaysTheDeletionWaitsForTheWalk`). A launcher
+  without a walk (own Linux machines) never holds, as on main
+  (`TestAFullDiskWithoutAWalkGoesOnPastADiscardThatFailed`).
 - A walk that cannot look everywhere keeps the number waiting; a deep folder is still walked
   (`TestAWalkThatCannotLookEverywhereKeepsTheNumberWaiting`,
   `TestAFolderDeeperThanTheWalkGoesIsWalkedToo`).
@@ -296,14 +306,14 @@ accounts` shows "files of the workspace are still looked for", the phase (walk o
   (`TestTheWalksBoundsAreTheirDefaultsWhenTheServiceStarts`); the clear through `Prepare` walks
   the shared folders below their top level.
 - The walks run at background priority, seen from inside the walk of a release (`fileSweeper.try`)
-  and of a new chat's clear (`sweepShared`) (darwin: `TestTheWalksRunAtTheLowestPriority`; not
-  yet run on the test Mac).
+  and of a new chat's clear (`sweepShared`) (darwin: `TestTheWalksRunAtTheLowestPriority`; passed
+  on the test Mac at 0e947f566).
 - The live build on a Mac refuses to run unless one test is named in full
-  (`accounts_processes_live_test.go`; not yet checked on the test Mac).
+  (`accounts_processes_live_test.go`; checked on the test Mac at 0e947f566).
 - A folder taken away loses its access list (darwin, as root:
   `TestAFolderTakenAwayLosesItsAccessList`; passed on the test Mac 29 Dec 19:18Z, with the three
   other darwin tests, and failed with the access list left; that run predates the later change
-  to `takeAway` and `dropACL`, so it is run again, see the checklist).
+  to `takeAway` and `dropACL`; it passed again at 0e947f566).
 - Live proof on the test Mac as listed in the checklist below.
 
 ## Accepted
@@ -319,10 +329,23 @@ accounts` shows "files of the workspace are still looked for", the phase (walk o
 
 ## Checklist (open)
 
+- [x] Decision (coordinator, 30 Dec 03:37Z): a launcher without a walk, on an own Linux machine,
+      never holds the full-disk clean-up, exactly as on main
+      (`TestAFullDiskWithoutAWalkGoesOnPastADiscardThatFailed`). That own Linux machines mark every
+      sleeping chat when every removal fails is main's existing behaviour (idea 01MB2GBY7DR65S63NPK7JJZQJF)
+- Found live, not in this PR: stopping an own-Mac workspace leaves the chat's own processes
+      running (03:13Z); given by the coordinator to a separate agent. Deleting it afterwards
+      cleared everything (03:21Z)
+
 - [ ] Live proof on the test Mac: plant cron, at, a launchd job and a background process in one
-      chat; end it; the next chat on the same number finds none
+      chat; end it; the next chat on the same number finds none. Not shown live in one chat: macOS
+      refuses a chat `crontab` and `at` (00:43Z), so nothing can be planted; the turned-off launchd
+      job (00:46-00:49Z) and a detached process (02:24-02:28Z) were shown in separate chats
 - [ ] Live: a leftover the clear cannot remove makes the number wait, then retires it; the next
-      chat gets a different number; `machine accounts` shows the states
+      chat gets a different number; `machine accounts` shows the states. Shown: waiting and
+      recovery (number 0, 01:38-01:54Z) and `machine accounts` states; three chats at once got
+      different numbers. Not shown live on a current build: retiring, which needs a leftover of the
+      account's own for an hour (last seen at ca4deb911 with the older rule)
 - [x] Live: files left in places open to every user are cleared; a mounted disk image is unmounted
       (01:36-01:54Z at 36144eb2b; 02:26-02:29Z at 378acc802)
 - [x] Live: kept folders refuse a marker written by the chat user (probe as a chat account 02:00Z:
@@ -361,7 +384,7 @@ accounts` shows "files of the workspace are still looked for", the phase (walk o
 - [x] Live: a chat sleeps and wakes with its files and a `git clone --local` copy in /tmp intact;
       after its number is given up, both are gone (chat B, 02:23-02:29Z)
 - [x] Live (as root): a folder of a released user that keeps files of others is root's and closed (02:27Z)
-- [x] Live: delete a chat while it goes to sleep, and while it wakes; afterwards no file of it
+- [x] Live: delete a chat's workspace while it goes to sleep, and while it wakes; afterwards no file of it
       anywhere, and the number not handed out before a walk (sleep try 2 02:47Z, wake try 2 02:59Z;
       each try 1 missed the window)
 - [ ] Live: guarded folders under `chats/N/home/Library` after an Xcode or simulator chat; can the
