@@ -190,17 +190,24 @@ func installSelf(to string) error {
 		return err
 	}
 	defer in.Close()
-	tmp := to + ".new"
-	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	if err := checkExecutablePath(to, true); err != nil {
+		return err
+	}
+	out, err := os.CreateTemp(filepath.Dir(to), ".vm-agent-*")
 	if err != nil {
 		return err
 	}
+	tmp := out.Name()
+	defer os.Remove(tmp)
 	_, copyErr := io.Copy(out, in)
 	if err := errors.Join(copyErr, out.Chmod(0o755), out.Close()); err != nil {
 		return err
 	}
 	if err := hardenBinary(context.Background(), tmp); err != nil {
 		return errors.Join(err, os.Remove(tmp))
+	}
+	if err := nativeExecutableLabel(context.Background(), tmp, to); err != nil {
+		return err
 	}
 	return os.Rename(tmp, to)
 }

@@ -34,9 +34,64 @@ before you add one that holds something private.
 
 When Docker uses SELinux, SAM labels only its own folders that it shares with chats. It keeps
 SELinux on and leaves the labels of your home and other files alone.
+Starting chats with Docker SELinux additionally requires SAM's executable to have real
+parent directories protected from replacement by other users. New installations validate
+their destination on every machine.
+The installer secures SAM's own files and folders, but leaves existing parents such as
+`/opt` alone. If a chat reports that an executable path is writable by other users, its
+error names the file or folder to fix. Have the machine administrator remove group and
+world write access from that path.
+If the reported path is a symbolic link, have the administrator install SAM through real
+directories instead. SAM does not change existing parent permissions or links.
+With Docker SELinux off, chats keep their existing read-only native executable mount.
+With Docker SELinux on, chats and agent installation use a separate executable copy, so container labels cannot stop
+SAM's native background service or its update unit from starting. SAM repairs its own executable
+using your installed SELinux policy during installation, startup, upgrades and rollback.
+Startup and rollback log a failed repair and keep their original behavior. A poisoned fallback
+whose label cannot be repaired may still need administrator recovery.
+Native agent updates also require a safe executable path and working installed SELinux policy
+tools whenever the host uses SELinux, even if Docker does not. A refused version is tried again
+after six hours; the administrator must fix the reported path or policy lookup before updates
+can resume. Existing chats with Docker SELinux off keep working.
+If an older SAM release already left its service unable to execute, follow
+[Recover a service that cannot start](#recover-a-service-that-cannot-start). A service that
+cannot start cannot repair itself.
 Keep Docker's built-in seccomp profile. SAM refuses to start a chat with SELinux if that profile
 is missing or replaced. Each chat and its Docker helper keep their own private SELinux categories;
 SAM does not install a broader policy or disable label checks.
+
+### Recover a service that cannot start
+
+Use this on an already registered Linux machine when `sam-machine.service` fails with
+`203/EXEC` because SELinux denies execution of SAM's binary. Keep SELinux enforcing.
+First update your SAM installation to a release containing this fix. The normal
+installer downloads that installation's current agent for your processor, checks
+that it understands the machine's lock, and restores SAM's executable label using
+the machine's installed policy.
+
+Keep the saved registration in `/opt/sam/state` intact. If it is missing or cannot
+be read, stop and ask the machine administrator to diagnose it. Do not delete the
+state or add a second machine in SAM. With the saved registration, **no real join
+code is needed**: `recovery` below is only a nonsecret placeholder and is not sent
+to enroll the machine again.
+
+Run these commands on the machine, replacing `https://api.example.com` with your
+installation's HTTPS API address:
+
+```bash
+sudo systemctl stop sam-machine.service
+{ echo SAM_JOIN_CODE=recovery; curl -fsSL https://api.example.com/api/machines/install.sh; } | sudo sh
+```
+
+Stopping the failed service first cancels its automatic restarts, so the installer
+can repair the existing installation. If the download or installation reports an
+error, fix that cause before trying again.
+
+Then open the existing machine in SAM. It should come online under the same name,
+without a second machine appearing. Send a new message in the chat you had open on
+it and check that it replies. If installation reports an unsafe parent path or
+missing policy tool, have the machine administrator fix that cause and repeat the
+recovery; SAM leaves existing parent directories alone.
 
 ### Prepare a Mac
 
