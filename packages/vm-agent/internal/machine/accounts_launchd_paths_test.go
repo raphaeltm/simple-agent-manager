@@ -950,3 +950,36 @@ func TestAFailedKillKeepsTheMarkThatTheChatRanAgain(t *testing.T) {
 		t.Error("the kill failed, and the note no longer says the chat ran again")
 	}
 }
+
+// The pick of a due number whose block is held, made when no number is otherwise free, still refuses
+// what claim refuses (here: Docker may still hold something of it): the chat is told there is no room.
+func TestTheLastPickStillRefusesWhatClaimRefuses(t *testing.T) {
+	l, w := onAMacWithLaunchd(t)
+	first := newChat(t, l, "A")
+	w.record(t, first)
+	w.set(func() { w.off[firstUserID+first] = []string{"com.example a"} })
+	if err := endChat(t, l, "A"); err != nil {
+		t.Fatal(err)
+	}
+	w.set(func() { w.off[firstUserID+first] = nil; w.on[firstUserID+first]++ })
+	timePasses(t, l.layout, first, clearRetryMax)
+	for number := range accountLimit {
+		if number != first {
+			if err := writeNote(l.layout.retired(number), accountNote{Since: time.Now(), Reason: "test"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	d := macDocker{l.layout}
+	if err := errors.Join(writeJSONFile(d.settingsFile(), dockerSettings{4, 4, 60}), os.MkdirAll(d.unfinished(), 0o700), os.WriteFile(d.note(first), []byte("chat-x\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	held, err := net.Listen("tcp4", loopbackPort(samToolsPortsOf(first)[0]))
+	if err != nil {
+		t.Skipf("a port of block %d is in use on this host: %v", first, err)
+	}
+	t.Cleanup(func() { _ = held.Close() })
+	if at, err := l.Prepare(l.layout.SlotDir("B")); err == nil {
+		t.Errorf("the chat got %d, which Docker may still hold", at.UserID-firstUserID)
+	}
+}

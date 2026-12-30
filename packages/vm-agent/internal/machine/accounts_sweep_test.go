@@ -1354,6 +1354,25 @@ func TestAnInterruptedCallIsMadeAgain(t *testing.T) {
 			t.Error("what the chat left below the interrupted folder is still there")
 		}
 	})
+	t.Run("a removal, once", func(t *testing.T) {
+		sweeper, a, open := setup(t)
+		was := walkUnlinkat
+		t.Cleanup(func() { walkUnlinkat = was })
+		interrupted := map[string]bool{}
+		walkUnlinkat = func(dir int, name string, flags int) error {
+			if (name == "left" || name == "deep") && !interrupted[name] {
+				interrupted[name] = true
+				return unix.EINTR // nothing removed
+			}
+			return unix.Unlinkat(dir, name, flags)
+		}
+		if err := sweeper.try(t.Context(), a, 7); err != nil {
+			t.Fatalf("one interrupted removal kept the number waiting: %v", err)
+		}
+		if !interrupted["left"] || !interrupted["deep"] || !absent(filepath.Join(open, "deep")) {
+			t.Errorf("interrupted %v; the file and its folder are gone: %v", interrupted, absent(filepath.Join(open, "deep")))
+		}
+	})
 	t.Run("at every try", func(t *testing.T) {
 		sweeper, a, _ := setup(t)
 		interrupt(t, "srv", sweepEINTRTries*4)
