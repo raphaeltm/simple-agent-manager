@@ -19,6 +19,9 @@ import (
 // workspace credential that has expired by this machine's clock, and resolved when a newer one is kept.
 const workspaceTokenExpired = "workspace_token_expired"
 
+// maxRefusalDetail bounds the error text logged with a refused hand-over.
+const maxRefusalDetail = 120
+
 // verifyWorkspaceTokenWith checks SAM's signature, issuer, audience, type, scope, expiry and
 // workspace claim of a workspace callback credential with the machine's JWKS validator.
 func verifyWorkspaceTokenWith(v *auth.JWTValidator) func(token, workspaceID string) error {
@@ -35,8 +38,13 @@ func verifyWorkspaceTokenWith(v *auth.JWTValidator) func(token, workspaceID stri
 // workspace: a chat can hand over only a credential SAM issued for its own workspace, which it
 // already holds. The answer is sent after the slot's record is written.
 func (b *broker) serveWorkspaceToken(w http.ResponseWriter, r *http.Request, workspaceID string) {
-	refuse := func(status int, reason string) {
-		slog.Warn("machine: handed-over workspace credential not kept", "workspaceId", workspaceID, "reason", reason)
+	// One line per refusal. detail is a failed check's error, cut short: its text can quote the
+	// credential's header (a key ID the caller chose), never the credential.
+	refuse := func(status int, reason, detail string) {
+		if len(detail) > maxRefusalDetail {
+			detail = detail[:maxRefusalDetail] + "..."
+		}
+		slog.Warn("machine: handed-over workspace credential not kept", "workspaceId", workspaceID, "reason", reason, "detail", detail)
 		reply(w, status, map[string]string{"reason": reason})
 	}
 	body, ok := readBody(w, r, maxRenewalBody)
@@ -45,12 +53,12 @@ func (b *broker) serveWorkspaceToken(w http.ResponseWriter, r *http.Request, wor
 	}
 	var handOver samtools.MachineTokenHandOver
 	if json.Unmarshal(body, &handOver) != nil || strings.TrimSpace(handOver.Token) == "" {
-		refuse(http.StatusBadRequest, samtools.MachineTokenBadRequest)
+		refuse(http.StatusBadRequest, samtools.MachineTokenBadRequest, "")
 		return
 	}
 	token := strings.TrimSpace(handOver.Token)
 	if b.verify == nil {
-		refuse(http.StatusUnauthorized, samtools.MachineTokenNotSigned)
+		refuse(http.StatusUnauthorized, samtools.MachineTokenNotSigned, "no validator")
 		return
 	}
 	if err := b.verify(token, workspaceID); err != nil {
@@ -58,17 +66,16 @@ func (b *broker) serveWorkspaceToken(w http.ResponseWriter, r *http.Request, wor
 		// key ID not fetched yet; refreshes are rate-limited). The credential is not kept, and the
 		// slot's agent tries again; a credential that was checked and failed is refused for good.
 		// The error names the failed check and holds no credential.
-		slog.Warn("machine: handed-over workspace credential did not verify", "workspaceId", workspaceID, "error", err)
 		if errors.Is(err, jwt.ErrTokenUnverifiable) {
-			refuse(http.StatusServiceUnavailable, samtools.MachineTokenNotCheckable)
+			refuse(http.StatusServiceUnavailable, samtools.MachineTokenNotCheckable, err.Error())
 			return
 		}
-		refuse(http.StatusUnauthorized, samtools.MachineTokenNotSigned)
+		refuse(http.StatusUnauthorized, samtools.MachineTokenNotSigned, err.Error())
 		return
 	}
 	status, reason := b.slots.keepHandedOverWorkspaceToken(workspaceID, token)
 	if status != http.StatusOK {
-		refuse(status, reason)
+		refuse(status, reason, "")
 		return
 	}
 	reply(w, http.StatusOK, map[string]string{"status": "kept"})
@@ -86,6 +93,11 @@ func (m *slotManager) keepHandedOverWorkspaceToken(workspaceID, token string) (i
 	// is judged as it is then.
 	if s := m.get(workspaceID); s != nil {
 		if status, reason, replace := handOverDecision(workspaceID, s, token); !replace {
+			if status == http.StatusOK {
+				// A repeat of the kept copy, which the caller verified unexpired: the route's
+				// credential is current, also when a restart wrote it into the record directly.
+				m.workspaceTokenCurrent(workspaceID)
+			}
 			return status, reason
 		}
 	}
@@ -104,9 +116,15 @@ func (m *slotManager) keepHandedOverWorkspaceToken(workspaceID, token string) (i
 	case !found:
 		return http.StatusNotFound, samtools.MachineTokenNoSlot
 	case status == http.StatusOK:
-		m.resolveSamTools(workspaceID, workspaceTokenExpired, "The AI route has a current workspace credential again.")
+		m.workspaceTokenCurrent(workspaceID)
 	}
 	return status, reason
+}
+
+// workspaceTokenCurrent resolves an open workspaceTokenExpired report: the slot's agent handed over
+// the kept copy, verified and unexpired.
+func (m *slotManager) workspaceTokenCurrent(workspaceID string) {
+	m.resolveSamTools(workspaceID, workspaceTokenExpired, "The AI route has a current workspace credential again.")
 }
 
 // handOverDecision answers a verified hand-over against slot s: replace the kept copy, or the status

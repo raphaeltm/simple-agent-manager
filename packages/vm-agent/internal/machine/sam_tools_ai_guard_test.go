@@ -210,6 +210,30 @@ func TestMacAIRouteNamesAnExpiredCredential(t *testing.T) {
 	}
 }
 
+// A restart writes a current credential into the record directly; the slot's agent then hands the
+// same credential over. That repeat writes nothing, and it resolves the open expired report.
+func TestMacRepeatOfACurrentCredentialResolvesTheExpiredReport(t *testing.T) {
+	r := newAIRig(t)
+	grant := r.modelRoute(t, "S1")
+	stale := unsignedToken(t, "WS1", "gen-current", time.Now().Add(-time.Minute))
+	if err := r.slots.change("WS1", func(s *Slot) { s.CallbackToken = stale }); err != nil {
+		t.Fatal(err)
+	}
+	r.sends(t, grant)
+	eventually(t, "the expired credential is reported", func() bool { return len(r.reports(t, workspaceTokenExpired)) == 1 })
+	fresh := r.sam.callback(t, "WS1", "gen-current", time.Hour)
+	if err := r.slots.change("WS1", func(s *Slot) { s.CallbackToken = fresh }); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.handOver(t, fresh); got != "" {
+		t.Fatalf("a repeat of the kept credential was refused: %s", got)
+	}
+	eventually(t, "the report is resolved", func() bool { return len(r.reports(t, workspaceTokenExpired)) == 2 })
+	if got := r.sends(t, grant); got != "Bearer "+fresh {
+		t.Fatal("the current credential is not used")
+	}
+}
+
 // A grant whose chat stops, or whose slot starts deleting, after its checks and before its record
 // writes nothing and is refused; with neither, the same held grant is answered.
 func TestMacGrantOverlappingAStopWritesNothing(t *testing.T) {

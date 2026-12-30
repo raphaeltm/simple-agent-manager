@@ -66,6 +66,7 @@ func heartbeat(t *testing.T, s *Server, b *machineBroker) {
 	b.mu.Lock()
 	before := b.heartbeats
 	b.mu.Unlock()
+	passes := s.machineToken.ended.Load()
 	if !s.sendNodeHeartbeat() {
 		t.Fatal("the node heartbeat failed")
 	}
@@ -75,14 +76,8 @@ func heartbeat(t *testing.T, s *Server, b *machineBroker) {
 	if sent != before+1 {
 		t.Fatalf("the heartbeat did not reach the broker (%d before, %d after)", before, sent)
 	}
-	time.Sleep(50 * time.Millisecond) // the pass starts in its own goroutine
-	waitForHandOver(t, "the heartbeat's pass to end", func() bool {
-		if !s.machineToken.running.TryLock() {
-			return false
-		}
-		s.machineToken.running.Unlock()
-		return true
-	})
+	// The pass runs in its own goroutine; wait until it has returned, not for a fixed time.
+	waitForHandOver(t, "the heartbeat's pass to end", func() bool { return s.machineToken.ended.Load() > passes })
 }
 
 func (b *machineBroker) received() []string {
