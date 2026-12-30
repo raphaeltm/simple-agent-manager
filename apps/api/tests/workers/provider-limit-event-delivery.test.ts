@@ -307,7 +307,16 @@ describe('provider-limited project event deliveries through the real alarm', () 
             'SELECT content, tool_metadata FROM chat_messages WHERE id=(SELECT prompt_message_id FROM session_inbox WHERE id=?)',
             batchId
           )
-        ).toEqual(transcript);
+        ).toEqual(
+          transcript.map((row) => ({
+            ...row,
+            // Receipt reconciliation updates the delivery-status mirror, never the wake payload.
+            tool_metadata: JSON.stringify({
+              ...JSON.parse(String(row.tool_metadata)),
+              deliveryState: 'acked',
+            }),
+          }))
+        );
       });
     });
   });

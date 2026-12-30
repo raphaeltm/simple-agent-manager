@@ -113,6 +113,12 @@ Boundary guidance and sanctioned Valibot patterns are in
 
 ## SonarCloud on PR head
 
+On ready PRs and main pushes, edits to `scripts/quality/sonarcloud*.ts` or
+`scripts/quality/check-sonarcloud-head*.ts` select Validate Deploy Scripts. That job
+runs the quality tests, including the gate tests. Secret Scan determines staging
+proof separately. On success, the summary omits “SonarCloud's chance to run began”.
+Other results retain that line. The check run's own timing remains visible.
+
 `pnpm quality:sonarcloud-head` (`check-sonarcloud-head.ts`; classification and verdict in
 `sonarcloud-head-gate.ts`, the verdict wait in `sonarcloud-verdict-wait.ts`, the exception in `sonarcloud-exception.ts`, API clients in
 `sonarcloud-clients.ts`) is the CI job `SonarCloud on PR head`. SonarCloud runs as Automatic
