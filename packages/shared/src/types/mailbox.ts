@@ -268,6 +268,19 @@ export interface AgentMailboxMessage {
   steerReason: string | null;
 }
 
+/**
+ * Whether a queued message is a person's reply that answers a permission request. Such a reply is
+ * checked against its request before it is sent (`rejectInboxReplyPermission`), so only the
+ * delivery runner sends it, never a fresh start.
+ */
+export function answersPermissionRequest(
+  message: Pick<AgentMailboxMessage, 'sourceKind' | 'metadata'>
+): boolean {
+  return (
+    message.sourceKind === 'inbox_reply' && message.metadata?.inboxReplyPermission !== undefined
+  );
+}
+
 // ─── API request/response shapes ───────────────────────────────────────────
 
 export interface SendDurableMessageRequest {

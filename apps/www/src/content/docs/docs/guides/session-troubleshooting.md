@@ -480,9 +480,10 @@ in `apps/api/src/services/fresh-start-queued-prompt.ts`, `instantStartWithQueued
 the fresh agent admits that prompt (`admitQueuedInitialPrompt` in
 `packages/vm-agent/internal/server/agent_session_start_helpers.go`), so if the agent fails to start,
 the message stays queued and SAM delivers it once an agent is running. The message is not carried,
-and SAM delivers it after the recovery prompt as before, when it is not first in the chat's queue
-or has attached files. Nor is it carried when SAM may already have sent it: SAM then checks what the
-agent received and sends it again only if the agent never took it (`freshStartQueuedPrompt` in
+and SAM delivers it after the recovery prompt as before, when it is not first in the chat's queue,
+has attached files, or answers a permission request (SAM checks it against that request first). Nor
+is it carried when SAM may already have sent it: SAM then checks what the agent received and sends
+it again only if the agent never took it (`freshStartQueuedPrompt` in
 `packages/project-data/src/do/fresh-start-queued-prompt.ts`). A message from someone who no longer
 has access to the chat is not carried either, and it is not delivered later: when access is removed
 or expires, SAM marks that person's undelivered messages **Not delivered**

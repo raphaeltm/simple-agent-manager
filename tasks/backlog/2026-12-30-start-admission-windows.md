@@ -4,7 +4,7 @@
 
 Review of PR #3405 (wake double answer and accept window) noted nine narrow cases around a chat
 start. Cases 3, 6, 7 and 9, and the second sentence of case 1, came from the steps it adds; the
-others behave as before that PR. Case 7 was
+others behave as before that PR. Cases 7 and 9 were
 fixed in #3405 itself; the rest remain:
 
 1. Access changes while a start is running. A queued start on a VM wake is also sent before SAM
@@ -21,12 +21,12 @@ fixed in #3405 itself; the rest remain:
 8. Two orderings of a plain start and a queued start can still answer a message twice: a plain start
    that arrives (or comes back from waiting) after the queued turn has ended, and one that passes its
    check just before the queued start registers.
-9. A queued reply to a permission request can be sent as a fresh start's first message before SAM
-   has finished refusing the reply.
+9. Fixed in #3405: a queued reply to a permission request could be sent as a fresh start's first
+   message without the check against its request. A fresh start no longer carries such a reply; the
+   runner sends it after that check (`answersPermissionRequest`, shared by both paths).
 
-Cases 1 to 6 never run a message twice. Cases 1 and 9 are one follow-up: claim the delivery and
-re-check the sender before a queued start is sent. Case 9 also needs the reply's other refusals
-(a request that is gone or already answered), which a sender check does not cover. Details are in project idea 01MB2E3M1DW7FP8DZ67S1YY27V.
+Cases 1 to 6 never run a message twice. The follow-up for case 1: claim the delivery and re-check
+the sender before a queued start is sent. Details are in project idea 01MB2E3M1DW7FP8DZ67S1YY27V.
 
 ## Context
 
@@ -43,5 +43,5 @@ review of the PR, on 2026-12-30.
 - [ ] Case 6: a queued start's recovery note replaces a pending startup note.
 - [x] Case 7: selections are tracked per agent type, so another type's retry runs (fixed in #3405).
 - [ ] Case 8: both orderings answer the message once, proven with controlled ordering.
-- [ ] Case 9: a queued reply that SAM refuses is never sent to a fresh start.
+- [x] Case 9: a queued reply to a permission request is never sent to a fresh start (fixed in #3405).
 - [ ] Each fix has a test that is red without it.

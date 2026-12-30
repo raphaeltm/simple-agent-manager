@@ -1030,6 +1030,7 @@ export type {
   VmSteerResponse,
 } from './mailbox';
 export {
+  answersPermissionRequest,
   canSteerMessageClass,
   DELIVERY_STATE_TRANSITIONS,
   DELIVERY_STATES,

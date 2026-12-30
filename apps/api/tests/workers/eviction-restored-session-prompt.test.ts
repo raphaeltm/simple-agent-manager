@@ -818,6 +818,68 @@ describe('a task woken by a queued message that starts a fresh agent', () => {
   });
 });
 
+describe('a reply to a permission request queued while a chat wakes into a fresh agent', () => {
+  it('is not carried by the start, and goes through the permission check instead', async () => {
+    const f = await agentOnVm('task');
+    // A first message wakes the chat and is then withdrawn, so the reply is the queue's head.
+    await sleepAndQueueFollowUp(f, 'Did CI pass?');
+    expect(await runDueDelivery(f)).toMatchObject({ kind: 'retry' });
+    await sqlRows(
+      f.stub,
+      "UPDATE session_inbox SET delivery_state = 'expired' WHERE id = ?",
+      `follow-up-${f.id}`
+    );
+    const reply = 'Use the second option.';
+    await f.stub.acceptPromptDelivery({
+      deliveryId: `reply-${f.id}`,
+      targetSessionId: f.chatSessionId,
+      displayContent: reply,
+      senderType: 'human',
+      senderId: f.userId,
+      messageClass: 'deliver',
+      sourceKind: 'inbox_reply',
+      metadata: {
+        inboxReplyPermission: {
+          // No such request: the canonical answer path refuses it.
+          interactionId: crypto.randomUUID(),
+          answer: {
+            answerKey: 'answer-1',
+            decision: { kind: 'selected_option', optionId: 'second' },
+          },
+        },
+      },
+      ttlMs: config.ttlMs,
+    } as Parameters<typeof f.stub.acceptPromptDelivery>[0]);
+    const replacement = await provisionReplacementWorkspace(f);
+    const vm = installReplacementVm(replacement.nodeId, replacement.workspaceId, {
+      status: 'degraded',
+    });
+
+    await runInDurableObject(taskRunner(f.taskId), (instance) => instance.alarm());
+    await waitForWakeReadiness(f);
+    for (let pass = 1; pass <= 4; pass++) {
+      if ((await runDueDelivery(f, Date.now() + pass * config.retryMaxMs)) === null) break;
+    }
+
+    // Liveness: the fresh agent was started, with the wake's own prompt rather than the reply.
+    expect(vm.starts()).toHaveLength(1);
+    expect(vm.starts()[0]!.body?.queuedPrompt).toBeUndefined();
+    expect(vm.starts()[0]!.body?.deliveryId).not.toBe(`reply-${f.id}`);
+    // The agent never received the reply; the runner took it through the permission check, whose
+    // answer path is unreachable in this pool, so the reply waits for that check to succeed.
+    expect(agentTurns(vm).some((turn) => turn.includes(reply))).toBe(false);
+    const [row] = await sqlRows(
+      f.stub,
+      'SELECT delivery_state, last_error FROM session_inbox WHERE id = ?',
+      `reply-${f.id}`
+    );
+    expect(row).toMatchObject({
+      delivery_state: 'retry_wait',
+      last_error: expect.stringContaining('Inbox reply permission'),
+    });
+  });
+});
+
 describe('a queued message the fresh agent has not taken yet when the runner sends it', () => {
   it('is refused until the agent takes it, then answered once and the chat left idle', async () => {
     const f = await agentOnVm('task');

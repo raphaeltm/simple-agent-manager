@@ -3,6 +3,7 @@ import type {
   VmPromptDeliveryAdapterInput,
 } from '@simple-agent-manager/project-data';
 import {
+  answersPermissionRequest,
   isUrgentMessageClass,
   VM_PROMPT_DELIVERY_PROTOCOL_VERSION,
   type VmPromptDeliveryCapabilities,
@@ -73,10 +74,7 @@ export class DefaultVmPromptDeliveryAdapter implements VmPromptDeliveryAdapter {
   ): Promise<PromptDeliveryResult | null> {
     // A permission reply must reject through the existing answer path before target
     // resolution can wake an agent or submission can deliver the person's reason.
-    if (
-      input.claim.message.sourceKind === 'inbox_reply' &&
-      input.claim.message.metadata?.inboxReplyPermission !== undefined
-    ) {
+    if (answersPermissionRequest(input.claim.message)) {
       const denied = await runSideEffectGuard(input);
       if (denied) return denied;
       const rejection = await rejectInboxReplyPermission(this.env, input);

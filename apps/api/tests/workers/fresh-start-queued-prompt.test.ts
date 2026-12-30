@@ -1,7 +1,7 @@
 /**
  * Which queued message a wake's fresh agent start may carry (idea 01MB1T41694KACJRHEJ6ZA4E5B):
  * only the head of the chat's queue lane, from a person who may still wake the chat, non-urgent,
- * unexpired, not yet sent and without attachments.
+ * unexpired, not yet sent, without attachments and not answering a permission request.
  * The end-to-end wake is in `eviction-restored-session-prompt.test.ts`.
  */
 import { resolveDurableExecutionConfig } from '@simple-agent-manager/project-data/internal/do/durable-execution-config';
@@ -104,6 +104,26 @@ describe("the queued message a wake's fresh start carries", () => {
       metadata: { attachments: [{ uploadId: 'up-1', filename: 'ci.log', size: 10 }] },
     });
     expect(await stub.getFreshStartQueuedPrompt(chatSessionId)).toBeNull();
+  });
+
+  it('is none when the head answers a permission request, which only the runner checks', async () => {
+    const { stub, chatSessionId, queue } = await chat('permission');
+    await queue('answer', 'Use the second option.', {
+      sourceKind: 'inbox_reply',
+      metadata: {
+        inboxReplyPermission: {
+          interactionId: 'interaction-1',
+          answer: { decision: { kind: 'selected_option', optionId: 'second' } },
+        },
+      },
+    });
+    expect(await stub.getFreshStartQueuedPrompt(chatSessionId)).toBeNull();
+  });
+
+  it('is a plain inbox reply, which answers no permission request', async () => {
+    const { stub, chatSessionId, queue } = await chat('inbox-reply');
+    await queue('reply', 'Yes, go ahead.', { sourceKind: 'inbox_reply' });
+    expect((await stub.getFreshStartQueuedPrompt(chatSessionId))?.id).toBe('reply');
   });
 
   it('is none when the head was sent by someone who may no longer wake the chat', async () => {

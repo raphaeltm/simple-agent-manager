@@ -1,4 +1,4 @@
-import type { AgentMailboxMessage } from '@simple-agent-manager/shared';
+import { type AgentMailboxMessage, answersPermissionRequest } from '@simple-agent-manager/shared';
 import { createModuleLogger } from '@simple-agent-manager/worker-core';
 
 import { UNISSUED_PROMPT_DELIVERY_SQL } from './prompt-delivery-cancellation';
@@ -66,6 +66,8 @@ export function freshStartQueuedPrompt(
   if (!head.promptMessageId || !head.content.trim()) return null;
   const attachments = head.metadata?.attachments;
   if (Array.isArray(attachments) && attachments.length > 0) return null;
+  // Checked against its request before it is sent (`prepareInboxReply` in the API's VM adapter).
+  if (answersPermissionRequest(head)) return null;
   if (senderLacksSessionAccess(sql, head, now)) return null;
   return head;
 }
