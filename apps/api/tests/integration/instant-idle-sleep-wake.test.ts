@@ -322,11 +322,6 @@ class ContainerVmAgent {
     if (!this.lostReadyCalls.has(call)) await this.reportReady(call);
   }
 
-  /** SIGTERM: only a process that still runs can act on it. */
-  terminate(): void {
-    if (!this.hung) this.stop();
-  }
-
   stop(): void {
     this.running = false;
   }
@@ -558,7 +553,7 @@ describe('Instant session wake after idle sleep', () => {
     );
     // The container runtime the Durable Object drives.
     Object.assign(instance, {
-      stop: async () => vmAgent.terminate(),
+      stop: async () => vmAgent.stop(),
       destroy: async () => vmAgent.stop(),
       getState: async () => ({ status: vmAgent.running ? 'running' : 'stopped' }),
       containerFetch: (request: Request) => vmAgent.fetch(request),
@@ -1761,7 +1756,6 @@ describe('Instant session wake after idle sleep', () => {
       await container.onStop({ exitCode: 1, reason: 'exit' });
     }
 
-    /** What `fetchNodeAgent` reports when a request passes its limit. */
     /** A request got no answer, and neither did the question whether the agent is there. */
     async function loseRequest(): Promise<void> {
       env.NODE_AGENT_BACKGROUND_REQUEST_TIMEOUT_MS = '50';
@@ -2327,6 +2321,36 @@ describe('Instant session wake after idle sleep', () => {
         expect(await wake).toMatchObject({ ok: false, status: 'stopped' });
         expect(vmAgent.starts).toBe(0);
         expect(vmAgent.running).toBe(false);
+      });
+
+      it('a start that ends as the chat ends does not undo the end', async () => {
+        await goToRecovery();
+        let answer!: () => void;
+        const held = new Promise<void>((resolve) => {
+          answer = resolve;
+        });
+        // The agent answers at last, so this start succeeds although the chat is being ended.
+        const starting = vi
+          .spyOn(Container.prototype, 'startAndWaitForPorts')
+          .mockImplementationOnce(async () => {
+            await held;
+            vmAgent.hung = false;
+          });
+        const startsBefore = starting.mock.calls.length;
+        const wake = container.resumeRuntime();
+        await vi.waitFor(() => expect(starting.mock.calls.length).toBe(startsBefore + 1));
+
+        const end = container.destroyForUser();
+        await new Promise((resolve) => setTimeout(resolve, LIMIT_MS));
+        // The end waits for the start: they share the lock.
+        expect(vmAgent.running).toBe(true);
+        answer();
+        await end;
+
+        expect(await wake).toMatchObject({ ok: false });
+        expect(vmAgent.running).toBe(false);
+        expect(containerStorage.get('lifecycleStatus')).toMatch(/^stopp(ing|ed)$/);
+        expect(containerStorage.has('runtimeRecovery')).toBe(false);
       });
 
       const REQUESTS: [string, () => Promise<Response>][] = [

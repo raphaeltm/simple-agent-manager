@@ -28,7 +28,8 @@ start attempt. PR #3348 changes only later steps of recovery.
 - [x] A test with a container that never becomes ready shows stop and delete finishing within a
       stated time while recovery is starting it.
 - [x] An explicit stop ends the recovery attempt; nothing restarts the container afterwards.
-- [x] The normal wake path still cannot be interleaved with a stop.
+- [x] The normal wake path still cannot be interleaved with a stop ("a start that ends as the chat ends
+      does not undo the end", `instant-idle-sleep-wake.test.ts`).
 
 ## Outcome
 

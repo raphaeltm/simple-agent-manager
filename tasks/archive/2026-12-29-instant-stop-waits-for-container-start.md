@@ -41,6 +41,8 @@ container that the stop was about to remove.
 
 - Destroying the container, which every way to end a chat does, ends the start in progress before it
   waits for the lock (`wakeStart`). The start does not begin again.
+- A start that succeeds is recorded (`restoring`) under the same lock, so a teardown that comes next
+  is not overwritten by it.
 - The signals of the chat's stop neither start nor recover a container
   (`noWakeContainer`, `recoverContainerOnTimeout: false` in `signalAgentStopBestEffort`,
   `chat-stop.ts`).
@@ -69,9 +71,10 @@ Not covered here:
 - [x] A stop signal without an answer starts no recovery (same test file)
 - [x] A start that was about to begin when the chat ended does not bring the container back (same file)
 - [x] After the end of a container, a chat that ended sets no further alarm, stores the end, and tries
-      again if that fails. A chat that did not end keeps the library's alarm (both test files)
-- [x] Measured again on the test installation (see below). The run of the final commit is in the pull
-      request
+      again if that fails (both test files). A chat that did not end keeps the library's alarm
+      (`vm-agent-container-bootstrap-sdk.test.ts`)
+- [ ] The final commit, with the change to the alarm, measured on the test installation: not yet when
+      this record was written. The result is in the pull request, which is not merged without it
 
 ## Measured again (test installation, 2026-12-29)
 
@@ -106,7 +109,7 @@ by then. In the logs of all six chats that extra alarm is the last thing that ra
 it is also the call that Cloudflare answers with "no container instance". The alarm before it, which
 handles the end, never got that answer. After an ordinary stop the object is unloaded and the extra
 alarm is canceled. Why the object stays loaded after a stop during a recovery is not known. A run of
-the library's alarm in the local runtime shows the same order.
+the library's alarm in the local runtime, not kept as a test, shows the same order.
 
 **Tried and taken out again.** Sending a stopped container no command, and ending the requests that
 still waited for it. Neither changed anything on the slot.
@@ -126,6 +129,5 @@ idea `01MB1Q01EAJ3H17DG2ERV2MFJ7`.
 **Why it was not caught.** Tests replaced the container library's start with one that finishes at
 once, so no test had a start that waits for a container that does not answer.
 
-**Prevention.** While the stand-in container hangs, it now ignores the normal end signal, and a start
-waits for it like the library. The tests of the start's
-wait and of the alarm run the library itself.
+**Prevention.** A start in the tests now waits for a stand-in container that hangs, like the library.
+The tests of the start's wait and of the alarm run the library itself.
