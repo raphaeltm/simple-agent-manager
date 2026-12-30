@@ -186,3 +186,28 @@ correction mutations fail behavioral assertions, then the source is restored; th
 original28 guard/atomicity checks remain separate. Both local reviewers report no
 blockers. Final affected Go checks and exact-commit Darwin/vet are recorded before
 push. Staging, incremental reviews, CI and merge are still pending.
+
+## Credential-forwarding integration (2026-12-30)
+
+Merged main's #3340 credential-forwarding change before staging. Our API and
+credential-retry implementation are unchanged by this merge; the upstream local
+AI route now defaults on. Twelve new real SelectAgent/RestoreAgent cases cover
+Claude and Codex, two temporary credential failures followed by success, both
+route settings, and HTTPS/HTTP MCP endpoint handling. Saved restores preserve
+their ACP identity. All twelve fail when credential lookup is limited to one
+attempt, then pass after restoring the retry guard. Local review found no blockers.
+The merged six-file real-SQL suite passes137/137 and the upstream credential
+contract suites pass36/36. Broader Go race and exact-commit Darwin/vet checks are
+recorded before push.
+
+The ordinary staging wake will run directly with the default local AI route.
+For the single controlled four-second fault only, the disposable owned VM uses
+the supported SAM_AI_PROXY_LOCAL_ENABLED=false setting alongside its loopback
+credential forwarder. This deliberately uses direct AI credentials and produces
+expected switched_off warnings. The throwaway chat/project/node are destroyed
+in that verification turn. No shared Worker setting, certificate authority,
+credential-response rewriting or shipping fault switch is added. Local tests
+prove retries with the default local AI route enabled; the live fault step
+proves retries with that route switched off. HTTPS MCP remains proxied; an HTTP
+MCP endpoint takes its existing endpoint_not_https fallback. Final staging2
+clearance and the live recording remain outstanding.
