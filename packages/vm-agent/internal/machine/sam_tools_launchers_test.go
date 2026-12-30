@@ -21,8 +21,12 @@ func fakeContainerTools(t *testing.T, first, then int, routeFails bool) (calls f
 	docker := `#!/bin/sh
 echo "docker $*" >> ` + log + `
 case "$*" in
+  *SecurityOptions*) printf '%s\n' "${SAM_TEST_DOCKER_INFO:-[\"name=seccomp,profile=builtin\"]}" ;;
   *State.Pid*)
     if [ -f ` + count + ` ]; then echo ` + strconv.Itoa(then) + `; else touch ` + count + `; echo ` + strconv.Itoa(first) + `; fi ;;
+  *ProcessLabel*)
+    [ "$SAM_TEST_LABEL_READ_FAIL" != 1 ] || exit 1
+    printf '%s\n' "$SAM_TEST_SLOT_LABEL" ;;
   port*) echo 127.0.0.1:40000 ;;
 esac
 exit 0

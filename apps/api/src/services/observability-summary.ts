@@ -1,9 +1,11 @@
-import { count, eq, gte, lte, or, sql } from 'drizzle-orm';
+import { chunk, D1_MAX_BOUND_PARAMETERS } from '@simple-agent-manager/worker-core';
+import { count, eq, gte, inArray, lte, or, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 
 import * as observabilitySchema from '../db/observability-schema';
 import * as schema from '../db/schema';
 import type { Env } from '../env';
+import { ENVIRONMENT_REPORT_SQL } from './environment-report-identity';
 import {
   DEFAULT_MAX_ROWS,
   DEFAULT_RETENTION_DAYS,
@@ -149,28 +151,31 @@ export async function purgeExpiredErrors(db: D1Database, env: Env): Promise<Purg
   // 1. Delete by age
   await drizzleDb.delete(platformErrors).where(lte(platformErrors.createdAt, cutoffTimestamp));
 
-  // D1 doesn't return row count from delete, so we track separately
-  // Count remaining rows
-  const [countResult] = await drizzleDb.select({ count: count() }).from(platformErrors);
-
-  const currentCount = countResult?.count ?? 0;
+  // One snapshot computes the excess and selects reports before ordinary errors.
+  // Each ordered branch uses the shipped age index; avoid a CASE sort over the whole table.
+  // A sparse class can still require an index walk of all remaining rows.
+  const oldestRows = await drizzleDb.select({ id: sql`id`.mapWith(platformErrors.id) }).from(sql`(
+    WITH excess AS MATERIALIZED (
+      SELECT MAX(0, COUNT(*) - ${maxRows}) AS n FROM platform_errors
+    ), reports AS MATERIALIZED (
+      SELECT id FROM platform_errors INDEXED BY idx_platform_errors_created_at
+      WHERE ${sql.raw(ENVIRONMENT_REPORT_SQL)} ORDER BY created_at, rowid
+      LIMIT (SELECT n FROM excess)
+    )
+    SELECT id FROM reports
+    UNION ALL SELECT id FROM (
+      SELECT id FROM platform_errors INDEXED BY idx_platform_errors_created_at
+      WHERE NOT ${sql.raw(ENVIRONMENT_REPORT_SQL)} ORDER BY created_at, rowid
+      LIMIT MAX(0, (SELECT n FROM excess) - (SELECT COUNT(*) FROM reports))
+    )
+  ) AS platform_errors`);
+  const ids = oldestRows.map((row) => row.id);
   let deletedByCount = 0;
-
-  // 2. Delete by count (oldest first)
-  if (currentCount > maxRows) {
-    const excess = currentCount - maxRows;
-    // Delete oldest `excess` rows by selecting their IDs
-    const oldestRows = await drizzleDb
-      .select({ id: platformErrors.id })
-      .from(platformErrors)
-      .orderBy(platformErrors.createdAt)
-      .limit(excess);
-
-    for (const row of oldestRows) {
-      await drizzleDb.delete(platformErrors).where(eq(platformErrors.id, row.id));
-    }
-
-    deletedByCount = oldestRows.length;
+  // DELETE has only ID binds; no reserved parameters. Bound each awaited write rather
+  // than constructing an unbounded D1 batch, so 600 burst reports require six writes.
+  for (const batch of chunk(ids, D1_MAX_BOUND_PARAMETERS)) {
+    const result = await drizzleDb.delete(platformErrors).where(inArray(platformErrors.id, batch));
+    deletedByCount += result.meta.changes;
   }
 
   return {

@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as schema from '../../src/db/schema';
 import type { NodeLifecycle } from '../../src/durable-objects/node-lifecycle';
 import {
+  DEFAULT_NODE_PROVISIONING_MAX_ATTEMPTS,
   DIRECT_PROVISIONING_KEY,
   type DirectProvisioningIntent,
   NodeLifecycleProvisioning,
@@ -76,6 +77,7 @@ async function setup(
     attemptDeadlineMs?: number;
     requestTimeoutMs?: number;
     tunnelBudgetMs?: number;
+    maxProvisioningAttempts?: number;
     /** Turn the `vmWorkspaces.rootlessDocker` switch on for this fixture's new machine. */
     rootlessDocker?: boolean;
   } = {}
@@ -124,6 +126,9 @@ async function setup(
     CF_API_TOKEN: 'durable-dns-test',
     NODE_PROVISIONING_REQUEST_TIMEOUT_MS: String(options.requestTimeoutMs ?? 3000),
     NODE_PROVISIONING_RETRY_INTERVAL_MS: '30000',
+    NODE_PROVISIONING_MAX_ATTEMPTS: String(
+      options.maxProvisioningAttempts ?? DEFAULT_NODE_PROVISIONING_MAX_ATTEMPTS
+    ),
     COMPUTE_QUOTA_ENFORCEMENT_ENABLED: 'false',
     ...(tunnelCf
       ? {
@@ -1680,6 +1685,81 @@ describe('the durable attempt deadline (operations.nodeProvisioningAttemptDeadli
 
 describe('durable direct allocation on Cloudflare Tunnel transport', () => {
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it.each([false, true])(
+    'confirms ordinary deletion after tunnel setup exhausts before a workspace runtime exists (delete requested before exhaustion: %s)',
+    async (deleteBeforeExhaustion) => {
+      const cf = new FakeCloudflare('durable-account', 'durable-zone');
+      cf.inject('tunnel.token', { kind: 'status', status: 503 }, 3);
+      const f = await setup(false, false, false, cf, { maxProvisioningAttempts: 1 });
+      f.release();
+      await f.tick();
+      await f.drainAttempts();
+      expect(await f.intent()).toMatchObject({
+        attempts: 1,
+        providerCreateRequested: false,
+        tunnelFailureBeforeVm: true,
+        lastError: expect.stringContaining('HTTP 503'),
+      });
+      // Continue through the user's normal action. A missing node by itself is not proof,
+      // and no synthetic owner-deletion audit or runtime proof is seeded by this test.
+      const app = new Hono<{ Bindings: Env }>();
+      app.route('/api/workspaces', crudRoutes);
+      const background: Promise<unknown>[] = [];
+      const requestDeletion = () =>
+        app.request(
+          `https://api.test.example.com/api/workspaces/${f.workspaceId}`,
+          { method: 'DELETE', headers: { Cookie: f.cookie } },
+          { ...f.testEnv, NODE_LIFECYCLE: env.NODE_LIFECYCLE },
+          {
+            waitUntil: (promise: Promise<unknown>) => background.push(promise),
+            passThroughOnException() {},
+          } as unknown as ExecutionContext
+        );
+      if (deleteBeforeExhaustion) {
+        const pending = await requestDeletion();
+        expect(pending.status, await pending.clone().text()).toBe(202);
+        expect(await pending.json()).toMatchObject({ deletionStatus: 'pending' });
+        await Promise.all(background.splice(0));
+      }
+      await f.tick();
+      await f.drainAttempts();
+      expect(await f.intent()).toMatchObject({ status: 'unresolved', nextAttemptAt: null });
+      expect(
+        await env.DATABASE.prepare('SELECT status,node_id FROM workspaces WHERE id=?')
+          .bind(f.workspaceId)
+          .first()
+      ).toEqual({ status: deleteBeforeExhaustion ? 'stopping' : 'error', node_id: null });
+      expect(f.creates).toHaveLength(0);
+      expect(f.dispatches).toHaveLength(0);
+
+      const response = await requestDeletion();
+      expect(response.status, await response.clone().text()).toBe(200);
+      expect(await response.json()).toMatchObject({ success: true, deletionStatus: 'confirmed' });
+      await Promise.all(background);
+      expect(
+        await env.DATABASE.prepare('SELECT id FROM workspaces WHERE id=?')
+          .bind(f.workspaceId)
+          .first()
+      ).toBeNull();
+
+      await runInDurableObject(f.stub, async (instance) => {
+        (instance as unknown as { provisioningController: unknown }).provisioningController =
+          undefined;
+      });
+      await f.tick();
+      await f.drainAttempts();
+      expect(f.creates).toHaveLength(0);
+      expect(f.dispatches).toHaveLength(0);
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.some(
+            ([url, init]) => String(url).includes('api.hetzner.cloud') && init?.method === 'DELETE'
+          )
+      ).toBe(false);
+    }
+  );
 
   it('resumes the same incarnation after its first attempt is cut mid tunnel setup by the real deadline', async () => {
     const cf = new FakeCloudflare('durable-account', 'durable-zone');
