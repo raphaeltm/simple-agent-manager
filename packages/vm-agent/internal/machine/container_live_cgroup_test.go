@@ -25,6 +25,11 @@ type liveCgroupSlot struct {
 // override here would hide a defective daemon default. Call after both slots start
 // and again after recreation. All new cgroups belong to this disposable fixture.
 func (p *containerProof) checkCgroupConfinement() {
+	for _, id := range []string{"LIVE1", "LIVE2"} {
+		p.t.Run(id+" privileged temporary sysfs limit", func(t *testing.T) {
+			p.checkKnownPrivilegedSysfsLimit(t, id)
+		})
+	}
 	if !p.l.(containerLauncher).selinux {
 		return
 	}
@@ -56,9 +61,6 @@ func (p *containerProof) checkCgroupConfinement() {
 			peer = "LIVE2"
 		}
 		p.checkNestedCgroup(slots[id], slots[peer], hostMarker, probe)
-		p.t.Run(id+" privileged SELinux temporary sysfs limit", func(t *testing.T) {
-			p.checkKnownPrivilegedSELinuxSysfsLimit(t, id)
-		})
 	}
 	t.Log("both nested roots inherit only their own read-only cgroup subtree; host/peer paths absent, writes denied and remount EPERM; host observes nested mount EROFS")
 }

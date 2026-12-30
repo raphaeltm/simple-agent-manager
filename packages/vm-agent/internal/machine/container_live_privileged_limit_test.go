@@ -13,10 +13,11 @@ import (
 	"time"
 )
 
-// Temporary accepted SELinux limit, tracked by idea 01MB1WQEHSY8DG1F9T2EW3V88P.
+// Temporary Linux limit, tracked by idea 01MB1WQEHSY8DG1F9T2EW3V88P.
 // This proves a specific start refusal, not confinement of a running privileged child.
-func (p *containerProof) checkKnownPrivilegedSELinuxSysfsLimit(t *testing.T, id string) {
+func (p *containerProof) checkKnownPrivilegedSysfsLimit(t *testing.T, id string) {
 	t.Helper()
+	waitLiveRootlessDaemon(t, p.ctx, id)
 	const name = "sam-privileged-sysfs-limit"
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -33,12 +34,12 @@ func (p *containerProof) checkKnownPrivilegedSELinuxSysfsLimit(t *testing.T, id 
 	}
 	answer, err := output(p.ctx, "docker", "exec", slotContainer(id), "docker", "inspect", "--format", "{{json .State}}", name)
 	if err != nil {
-		t.Fatalf("SELinux privileged start-refusal control %s: container inspection failed", id)
+		t.Fatalf("Linux privileged start-refusal control %s: container inspection failed", id)
 	}
 	if reason := privilegedSysfsLimitFailure(exitCode, string(bytes), answer); reason != "" {
-		t.Fatalf("SELinux privileged start-refusal control %s: %s", id, reason)
+		t.Fatalf("Linux privileged start-refusal control %s: %s", id, reason)
 	}
-	t.Log("known temporary SELinux limit: privileged child never started; sysfs mount refused with EPERM")
+	t.Log("known temporary Linux limit: privileged child never started; sysfs mount refused with EPERM")
 }
 
 func privilegedSysfsLimitFailure(exitCode int, runOutput, stateJSON string) string {
@@ -76,9 +77,6 @@ func (p *containerProof) checkNestedHostControl() {
 		t.Fatal("host core_pattern read positive failed")
 	}
 	args := []string{"exec", slotContainer("LIVE1"), "docker", "run", "--rm"}
-	if !p.l.(containerLauncher).selinux {
-		args = append(args, "--privileged")
-	}
 	// An unexpectedly allowed write repeats the existing value, avoiding a host
 	// setting change while still failing the required write-refusal assertion.
 	const script = `set -eu
