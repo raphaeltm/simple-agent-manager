@@ -22,6 +22,7 @@ import { createModuleLogger } from '@simple-agent-manager/worker-core';
 import { ulid } from '@simple-agent-manager/worker-core';
 
 import { isMailboxAtCapacity } from './mailbox-capacity';
+import { withoutAttachmentTransferBudget } from './prompt-attachment-budget';
 import { parseMailboxMessageRow } from './row-schemas';
 
 const log = createModuleLogger('mailbox');
@@ -76,6 +77,7 @@ export interface EnqueueOptions {
  * For 'notify' class, ack is not required. For durable classes, ack is required.
  */
 export function enqueueMessage(sql: SqlStorage, opts: EnqueueOptions): AgentMailboxMessage {
+  const metadata = withoutAttachmentTransferBudget(opts.metadata);
   const id = opts.id ?? ulid();
   const now = opts.now ?? Date.now();
   const isDurable = (DURABLE_MESSAGE_CLASSES as readonly string[]).includes(opts.messageClass);
@@ -115,7 +117,7 @@ export function enqueueMessage(sql: SqlStorage, opts: EnqueueOptions): AgentMail
     ackRequired,
     opts.ackTimeoutMs ?? null,
     expiresAt,
-    opts.metadata ? JSON.stringify(opts.metadata) : null,
+    metadata ? JSON.stringify(metadata) : null,
     opts.sourceKind ?? 'agent_mailbox',
     opts.promptMessageId ?? id,
     now,
@@ -139,7 +141,7 @@ export function enqueueMessage(sql: SqlStorage, opts: EnqueueOptions): AgentMail
     messageClass: opts.messageClass,
     deliveryState: 'queued',
     content: opts.content,
-    metadata: opts.metadata ?? null,
+    metadata,
     ackRequired: ackRequired === 1,
     ackTimeoutMs: opts.ackTimeoutMs ?? null,
     deliveryAttempts: 0,

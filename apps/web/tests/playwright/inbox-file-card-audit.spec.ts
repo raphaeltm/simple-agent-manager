@@ -29,6 +29,8 @@ const box = async (locator: Locator) => (await locator.boundingBox())!;
  * the hold would take the page back.
  */
 async function readerScrollsTo(page: Page, locator: Locator) {
+  // Navigation can finish before the SPA mounts its opening-turn scroll hold.
+  await expect(locator).toBeVisible();
   await page.keyboard.press('Shift');
   await locator.scrollIntoViewIfNeeded();
 }

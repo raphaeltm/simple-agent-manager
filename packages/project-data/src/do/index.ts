@@ -114,6 +114,7 @@ import * as standingWatches from './project-standing-watches-storage';
 import type { AcceptedPromptDelivery, AcceptPromptDeliveryInput } from './prompt-delivery';
 import * as promptDelivery from './prompt-delivery';
 import { cancelUnissuedSessionPrompts } from './prompt-delivery-cancellation';
+import { labelInitialAttachmentDelivery } from './prompt-delivery-transcript';
 import {
   type ProviderLimitAttentionResult,
   syncProviderLimitAttention,
@@ -928,6 +929,30 @@ export class ProjectData extends DurableObject<Env> {
       await this.recalculateAlarm();
     }
     return stats;
+  }
+
+  async recordInitialAttachmentDelivery(
+    sessionId: string,
+    workspaceId: string,
+    deliveryState: 'failed' | 'queued'
+  ): Promise<void> {
+    await this.withArchiveTranscriptLock(() => {
+      const messageId = labelInitialAttachmentDelivery(
+        this.sql,
+        sessionId,
+        workspaceId,
+        deliveryState
+      );
+      if (messageId)
+        this.broadcastEvent(
+          'mailbox.delivery_updated',
+          {
+            promptMessageId: messageId,
+            deliveryState,
+          },
+          sessionId
+        );
+    });
   }
 
   async persistMessage(
