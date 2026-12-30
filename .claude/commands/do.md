@@ -247,6 +247,8 @@ into the PR before merge. Keep the original recording after docs, tests or notes
 Secret Scan verifies the intervening history. Keep screenshot checks.
 No owner viewing pause is required.
 
+For a millisecond collision agents cannot arrange live, see [rule 30](../rules/30-never-ship-broken-features.md#a-millisecond-collision-that-cannot-be-arranged-live). Keep the live run and video.
+
 ### 6a. Standard verification for staging
 
 Staging deploys go through each installation's **installation service**; there is no GitHub
