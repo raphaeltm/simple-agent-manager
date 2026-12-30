@@ -4,6 +4,7 @@ package machine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -481,15 +482,78 @@ func TestAWaitingNoteNeverStandsBeforeTheEndOfContainers(t *testing.T) {
 	if project, err := os.ReadFile(d.note(first)); err != nil || !strings.Contains(string(project), composeProject("A")) {
 		t.Errorf("the chat's containers were not asked to end: %q %v", project, err)
 	}
-	// SAM asks again for the deletion before the next try is due: Docker was asked for this run already.
+	// Docker does not run here, so it did not finish: the next retry asks again.
+	if note, _ := readNote(l.layout.clearing(first)); !note.RanAgain {
+		t.Fatal("Docker did not finish, and the note no longer says the chat ran again")
+	}
 	if err := os.Remove(d.note(first)); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Remove(t.Context(), "A"); err == nil || !exists(d.note(first)) {
+		t.Fatalf("the retry says %v; Docker asked again %v", err, exists(d.note(first)))
+	}
+	// Once Docker has nothing of the chat (here: Docker is off), the run is done, and later retries do
+	// not ask again.
+	if err := errors.Join(os.Remove(d.note(first)), os.Remove(d.settingsFile())); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.Remove(t.Context(), "A"); err == nil {
 		t.Fatal("the deletion went before the next try")
 	}
-	if exists(d.note(first)) {
-		t.Error("Docker was asked again at a retry with no run in between")
+	if note, _ := readNote(l.layout.clearing(first)); note.RanAgain {
+		t.Error("the note still says the chat ran again once Docker had nothing of it")
+	}
+	if err := writeJSONFile(d.settingsFile(), dockerSettings{4, 4, 60}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Remove(t.Context(), "A"); err == nil || exists(d.note(first)) {
+		t.Errorf("a retry with no run in between asked Docker again (%v)", err)
+	}
+}
+
+// A note that cannot be read does not keep a woken chat's containers running.
+func TestAnUnreadableNoteStillEndsContainers(t *testing.T) {
+	l, w := onAMacWithLaunchd(t)
+	d := macDocker{l.layout}
+	if err := writeJSONFile(d.settingsFile(), dockerSettings{4, 4, 60}); err != nil {
+		t.Fatal(err)
+	}
+	first := newChat(t, l, "A")
+	w.set(func() { w.mounts[firstUserID+first] = []mounted{{point: "/private/tmp/m", from: "/dev/disk5s1"}} })
+	if err := l.RemoveKeepingFiles(t.Context(), "A"); err == nil {
+		t.Fatal("a sleep with a mount left went")
+	}
+	if got := newChat(t, l, "A"); got != first {
+		t.Fatalf("the chat woke on %d", got)
+	}
+	if err := errors.Join(os.Remove(d.note(first)), os.WriteFile(l.layout.clearing(first), []byte("{not json"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Remove(t.Context(), "A"); err == nil || !exists(d.note(first)) {
+		t.Errorf("the deletion says %v; containers asked to end %v", err, exists(d.note(first)))
+	}
+}
+
+// A try that ends what the chat ran clears the mark that it ran again.
+func TestATryClearsTheMarkThatTheChatRanAgain(t *testing.T) {
+	l, w := onAMacWithLaunchd(t)
+	first := newChat(t, l, "A")
+	w.set(func() { w.mounts[firstUserID+first] = []mounted{{point: "/private/tmp/m", from: "/dev/disk5s1"}} })
+	if err := l.RemoveKeepingFiles(t.Context(), "A"); err == nil {
+		t.Fatal("a sleep with a mount left went")
+	}
+	if got := newChat(t, l, "A"); got != first {
+		t.Fatalf("the chat woke on %d", got)
+	}
+	if note, _ := readNote(l.layout.clearing(first)); !note.RanAgain {
+		t.Fatal("the wake did not mark that the chat ran again")
+	}
+	timePasses(t, l.layout, first, clearRetryMax)
+	if err := l.Remove(t.Context(), "A"); err == nil {
+		t.Fatal("a deletion with a mount left went")
+	}
+	if note, _ := readNote(l.layout.clearing(first)); note.RanAgain {
+		t.Error("the try's release did not clear the mark")
 	}
 }
 
@@ -597,6 +661,61 @@ func TestAClearNumberBehindAHeldOneIsReachedByTheNextChat(t *testing.T) {
 	}
 	if _, ok := readNote(l.layout.clearing(0)); !ok {
 		t.Error("held 0 is no longer noted")
+	}
+}
+
+// A held number tried longest ago, above a free one, never hides a clear noted number below the free
+// one: only noted numbers below the lowest free number take turns.
+func TestAHeldNumberAboveAFreeOneDoesNotHideAClearOneBelow(t *testing.T) {
+	l, w := onAMacWithLaunchd(t)
+	for _, id := range []string{"A", "B", "C"} {
+		newChat(t, l, id)
+	}
+	// 2 is held first, so its last try is the oldest; then 0 is held; 1 goes clear.
+	for _, c := range []struct {
+		number int
+		id     string
+	}{{2, "C"}, {0, "A"}} {
+		w.record(t, c.number)
+		w.set(func() { w.off[firstUserID+c.number] = []string{"com.example a"} })
+		if err := endChat(t, l, c.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := endChat(t, l, "B"); err != nil || l.layout.noted(1) {
+		t.Fatalf("1 did not go clear: %v", err)
+	}
+	w.set(func() { w.off[firstUserID+0] = nil; w.on[firstUserID+0]++ }) // 0 is clear now
+	timePasses(t, l.layout, 0, clearRetryMax)
+	timePasses(t, l.layout, 2, 2*clearRetryMax)
+	if got := newChat(t, l, "D"); got != 0 || l.layout.noted(0) {
+		t.Errorf("the next chat got %d, want the clear noted 0 below free 1", got)
+	}
+}
+
+// A due noted number that claim refuses for another reason (here: Docker may still hold something of
+// it) is never the one that takes its turn, and never goes to a chat.
+func TestADueNumberClaimRefusesDoesNotTakeTheTurn(t *testing.T) {
+	l, w := onAMacWithLaunchd(t)
+	for _, id := range []string{"A", "B", "C"} {
+		newChat(t, l, id)
+	}
+	for number, id := range []string{"A", "B"} {
+		w.record(t, number)
+		w.set(func() { w.off[firstUserID+number] = []string{"com.example a"} })
+		if err := endChat(t, l, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.set(func() { w.off[firstUserID+0], w.off[firstUserID+1] = nil, nil })
+	timePasses(t, l.layout, 0, 2*clearRetryMax) // 0 tried longest ago
+	timePasses(t, l.layout, 1, clearRetryMax)
+	d := macDocker{l.layout}
+	if err := errors.Join(writeJSONFile(d.settingsFile(), dockerSettings{4, 4, 60}), os.MkdirAll(d.unfinished(), 0o700), os.WriteFile(d.note(0), []byte("chat-x\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if got := newChat(t, l, "D"); got != 1 {
+		t.Errorf("the next chat got %d, want 1 (0 is held by Docker)", got)
 	}
 }
 

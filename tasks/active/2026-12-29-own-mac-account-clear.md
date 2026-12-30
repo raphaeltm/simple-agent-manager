@@ -43,8 +43,8 @@ CREATOR ...` with names or uids. Checked on the test Mac on 2026-12-29.
    created, mount) retires it (`state/retired/<n>`), once every try for
    `SAM_ACCOUNT_CLEAR_RETIRE_AFTER` (default 1 h, 1 s to 24 h), on release or before a new chat,
    found one, counted from the first that did (`LeftSince`; a wake restarts it). An entry on SAM's
-   folders and launchd's turned-off list only hold it (superseded by dc53f6218, ed73966a4,
-   b567fd518 and the round-2 fixes). What another account could have put there (an object given to it, mail, a file
+   folders and launchd's turned-off list only hold it. (This item was rewritten after dc53f6218,
+   ed73966a4, b567fd518 and the review rounds changed it.) What another account could have put there (an object given to it, mail, a file
    in the shared folders: `planted`) is cleared but only holds the number. A check that could
    not look, or a failed step, keeps it waiting. `machine accounts` prints all three.
 3. Spacing: SAM's slot loop calls Remove every 15 s for a deleting chat, and the control plane

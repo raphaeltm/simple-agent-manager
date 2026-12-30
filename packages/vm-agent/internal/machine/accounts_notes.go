@@ -122,11 +122,11 @@ func (l Layout) dueLongestUntried(taken map[int]bool, refused func(int) bool, no
 	pick, oldest := -1, time.Time{}
 	for _, entry := range entries {
 		number, err := strconv.Atoi(entry.Name())
-		if err != nil || number < 0 || number >= accountLimit || taken[number] || refused(number) {
+		if err != nil || number < 0 || number >= accountLimit || taken[number] {
 			continue
 		}
 		note, waiting := l.waiting(number, now)
-		if waiting {
+		if waiting || refused(number) {
 			continue
 		}
 		if pick < 0 || note.LastTry.Before(oldest) || (note.LastTry.Equal(oldest) && number < pick) {

@@ -162,9 +162,9 @@ var numbering sync.Mutex
 // link to its folder, and the link goes last (deleteSlotDir). So a stop halfway keeps no number.
 // A number that waits for its next try, that a walk for the files of released numbers may still
 // delete files of (covers), or that this start tried already (tried), is not free.
-// withNoted: of the numbers with a waiting note whose next try is due, the one whose last try is the
-// oldest may be given (dueLongestUntried), so numbers kept back take turns and one held for good never
-// hides a clear one behind it; hadNote says whether the number given has one.
+// withNoted: of the numbers below the lowest free one with no note whose waiting note is due, the one
+// whose last try is the oldest is given (dueLongestUntried), so numbers kept back take turns and one
+// held for good never hides a clear one behind it; hadNote says whether the number given has one.
 func (a accountLauncher) claim(slotDir string, tried map[int]bool, withNoted bool) (number int, hadNote bool, err error) {
 	numbering.Lock()
 	defer numbering.Unlock()
@@ -176,14 +176,18 @@ func (a accountLauncher) claim(slotDir string, tried map[int]bool, withNoted boo
 	refused := func(number int) bool {
 		return tried[number] || macDocker{a.layout}.mayHold(number) || a.layout.isRetired(number) || files.covers(number) || foreign(number)
 	}
-	pick := -1
-	if withNoted {
-		pick = a.layout.dueLongestUntried(taken, refused, now)
-	}
+	// The lowest free number with no note; with withNoted, a due noted number below it may go instead.
 	number = freeNumber(taken, func(number int) bool {
-		_, waiting := a.layout.waiting(number, now)
-		return refused(number) || waiting || (number != pick && a.layout.noted(number))
+		return refused(number) || a.layout.noted(number)
 	})
+	if withNoted {
+		below := func(n int) bool {
+			return refused(n) || (number >= 0 && n >= number) || !samToolsBlockFree(n)
+		}
+		if pick := a.layout.dueLongestUntried(taken, below, now); pick >= 0 {
+			number = pick
+		}
+	}
 	if number < 0 {
 		return 0, false, a.noRoom(len(taken))
 	}
@@ -566,18 +570,25 @@ func (a accountLauncher) remove(ctx context.Context, workspaceID string, keep bo
 // endWhatRuns ends the processes and containers of a chat whose number waits for its next check. A
 // release ended them already unless the chat ran again since. The kill runs when the user has a
 // process, and first, as in release, so that none starts a container after they went. Containers go
-// when the chat ran again since the note (RanAgain): a woken chat's may run with no process of its
-// user, and Docker is asked once per run, not at every retry.
+// when the chat ran again since the note (RanAgain), a process of it ran, or the note cannot be read:
+// a woken chat's may run with no process of its user. RanAgain is cleared once the kill and Docker
+// both finished, so Docker is asked once per run, not at every retry.
 func (a accountLauncher) endWhatRuns(ctx context.Context, workspaceID string, number int) error {
 	var err error
+	running := false
 	if found, listErr := userProcesses(firstUserID + number); listErr != nil || len(found) > 0 {
-		err = a.kill(ctx, number)
+		running, err = true, a.kill(ctx, number)
 	}
 	note, ok := readNote(a.layout.clearing(number))
-	if !ok || !note.RanAgain {
+	if ok && !note.RanAgain && !running {
 		return err
 	}
-	macDocker{a.layout}.endContainers(ctx, number, workspaceID)
+	// The chat ran again, something of it ran, or the note cannot be read.
+	d := macDocker{a.layout}
+	d.endContainers(ctx, number, workspaceID)
+	if !ok || !note.RanAgain || err != nil || d.mayHold(number) {
+		return err // asked again at the next retry while a kill failed or Docker did not finish
+	}
 	note.RanAgain = false
 	if writeErr := writeNote(a.layout.clearing(number), note); writeErr != nil {
 		slog.Warn("machine: a workspace account's note is not updated after its containers were ended", "user", accountName(number), "error", writeErr)
