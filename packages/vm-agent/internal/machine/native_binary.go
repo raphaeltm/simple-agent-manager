@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 
 	"github.com/opencontainers/selinux/go-selinux"
@@ -15,6 +16,12 @@ import (
 func (l Layout) containerBinary() string {
 	return filepath.Join(l.Root, "container-bin", "vm-agent")
 }
+
+func (l Layout) warmBinary() string { return filepath.Join(l.Root, "container-bin", "vm-agent-warm") }
+
+// Only warming waits for another installer. It must not hold up native rollback
+// or ordinary chat starts while npm or an agent download is slow.
+var warmingExecutable sync.Mutex
 
 // checkExecutablePath refuses links and paths writable by somebody other than
 // this service (root on an installed machine). Root-owned sticky ancestors such
@@ -59,19 +66,44 @@ func checkExecutablePathKind(path string, missing, directory bool) error {
 func (l Layout) withContainerBinary(ctx context.Context, source string, consume func() error) error {
 	hardening.Lock()
 	defer hardening.Unlock()
+	if err := l.prepareExecutableCopy(ctx, source, l.containerBinary()); err != nil {
+		return err
+	}
+	// Docker resolves the source for relabeling and binding in separate steps.
+	// Do not let another launch replace the pathname between those steps. The
+	// detached ordinary run is bounded by containerStartTimeout.
+	return consume()
+}
+
+func (l Layout) withWarmBinary(ctx context.Context, consume func() error) error {
+	warmingExecutable.Lock()
+	defer warmingExecutable.Unlock()
+	err := func() error {
+		hardening.Lock()
+		defer hardening.Unlock()
+		return l.prepareExecutableCopy(ctx, l.Binary(), l.warmBinary())
+	}()
+	if err != nil {
+		return err
+	}
+	// A distinct source and its own lock keep the bind stable without keeping
+	// the native/ordinary lock during the foreground installer (warmTimeout).
+	return consume()
+}
+
+// Caller holds hardening; a warm caller also holds warmingExecutable. No path
+// ever takes these locks in the opposite order.
+func (l Layout) prepareExecutableCopy(ctx context.Context, source, target string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if source != l.Binary() {
 		return errors.New("workspace executable is not SAM's installed program")
 	}
 	if err := nativeExecutableLabel(ctx, source, l.Binary()); err != nil {
 		return err
 	}
-	if err := copyContainerExecutable(source, l.containerBinary()); err != nil {
-		return err
-	}
-	// Docker resolves the source for relabeling and binding in separate steps.
-	// Do not let another launch replace the pathname between those steps. The
-	// ordinary run is bounded by containerStartTimeout; warm by warmTimeout.
-	return consume()
+	return copyContainerExecutable(source, target)
 }
 
 func copyContainerExecutable(source, target string) error {

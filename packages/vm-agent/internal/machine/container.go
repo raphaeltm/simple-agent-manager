@@ -401,10 +401,10 @@ func (l Layout) prepareDocker(ctx context.Context) error {
 func (c containerLauncher) warmShared(ctx context.Context, controlPlaneURL string) error {
 	ctx, cancel := context.WithTimeout(ctx, warmTimeout)
 	defer cancel()
-	if err := unlessMissing(command(ctx, "docker", "rm", "--force", warmContainer)); err != nil {
-		return err
-	}
-	return c.layout.withContainerBinary(ctx, c.layout.Binary(), func() error {
+	return c.layout.withWarmBinary(ctx, func() error {
+		if err := unlessMissing(command(ctx, "docker", "rm", "--force", warmContainer)); err != nil {
+			return err
+		}
 		return command(ctx, "docker", c.warmArgs(controlPlaneURL)...)
 	})
 }
@@ -414,7 +414,7 @@ func (c containerLauncher) warmArgs(controlPlaneURL string) []string {
 	args := []string{"run", "--rm", "--name", warmContainer, "--label", machineLabel, "--log-driver", "none",
 		// Root, so that the agents belong to root and no workspace can change them.
 		"--user", "0:0", dockerDropCapabilities, "ALL", dockerSecurityOption, "no-new-privileges", dockerProcessLimit, slotProcessLimit,
-		"--volume", l.containerBinary() + ":" + l.Binary() + ":ro", "--volume", l.Node() + ":" + l.Node() + ":ro",
+		"--volume", l.warmBinary() + ":" + l.Binary() + ":ro", "--volume", l.Node() + ":" + l.Node() + ":ro",
 		"--volume", l.Agents() + ":" + l.Agents(), "--volume", acp.SharedCodexRuntimeRoot + ":" + acp.SharedCodexRuntimeRoot,
 		"--env", "HOME=/tmp/home", "--env", "NPM_CONFIG_PREFIX=" + l.Agents(), "--env", "NPM_CONFIG_CACHE=/tmp/npm",
 		"--env", "PATH=" + filepath.Join(l.Agents(), "bin") + ":" + filepath.Join(l.Node(), "bin") + ":/usr/local/bin:/usr/bin:/bin"}

@@ -18,17 +18,17 @@ Fedora's policy lookup interface: https://fedoraproject.org/wiki/SELinux/matchpa
 
 Verification depth was escalated to bounded TLA+ after Go review identified a
 copy/relabel/bind interleaving. Copy/replacement share the existing `hardening`
-mutex, held through Docker consumption. Fresh-file creation and rename remain
+mutex, held through detached ordinary Docker consumption. Warming has a distinct copy and its own mutex; it holds the native lock only during preparation, so downloads cannot block chats or rollback. Fresh-file creation and rename remain
 atomic filesystem primitives; no new distributed authority is added.
 
 Maintained model: `internal/machine/testdata/NativeExecutableCopy.{tla,cfg}`.
-TLC 2026.12.27.014309, one worker: 34 generated / 26 distinct states, depth 8;
+TLC 2026.12.27.014309, one worker: 698 generated / 338 distinct states, depth 14;
 `SafeBind` and eventual `Complete` pass with weak fairness for the finite actions.
-Two launches (ordinary and warm), one native update and one copy per launch are
+Four launches (two ordinary and two warm), two distinct copy paths, one native update and one copy per launch are
 modeled. Kernel behavior, process death, filesystem durability and time bounds
 are omitted and remain implementation/live test obligations. The early-unlock
-control (`HoldThroughBind = FALSE`) violates `SafeBind` at depth 5: prepare slot,
-relabel slot, publish warm copy, bind slot. This does not verify the implementation.
+control (`HoldThroughBind = FALSE`) violates `SafeBind` at depth 5: prepare slot A,
+relabel slot A, publish slot B copy, bind slot A. This does not verify the implementation.
 
 Reproduce with `java -cp <tla2tools.jar> tlc2.TLC -workers 1 -config
 packages/vm-agent/internal/machine/testdata/NativeExecutableCopy.cfg

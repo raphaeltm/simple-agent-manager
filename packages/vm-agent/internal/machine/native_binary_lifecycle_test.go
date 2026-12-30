@@ -35,10 +35,18 @@ func TestEveryNativeLifecycleRefusesLabelFailure(t *testing.T) {
 			refused := errors.New("native label policy unavailable")
 			calls := 0
 			saved := nativeExecutableLabel
-			nativeExecutableLabel = func(_ context.Context, _, final string) error {
+			nativeExecutableLabel = func(_ context.Context, object, final string) error {
 				calls++
 				if final != l.Binary() {
 					t.Errorf("policy looked up for staging path: %s", final)
+				}
+				want := map[string]string{"upgrade": next, "rollback": l.previousBinary(), "startup": l.Binary()}[operation]
+				if operation == "install" {
+					if object == l.Binary() || filepath.Dir(object) != filepath.Dir(l.Binary()) {
+						t.Error("install was not guarded before native publication")
+					}
+				} else if object != want {
+					t.Errorf("%s guarded %s instead of %s", operation, object, want)
 				}
 				return refused
 			}

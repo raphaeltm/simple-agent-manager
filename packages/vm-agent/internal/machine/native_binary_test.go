@@ -31,6 +31,9 @@ func TestContainersNeverRelabelTheNativeExecutable(t *testing.T) {
 				}
 				if len(parts) >= 3 && parts[1] == l.Binary() {
 					want := filepath.Join(l.Root, "container-bin", "vm-agent")
+					if name == "warm" {
+						want = l.warmBinary()
+					}
 					if parts[0] != want || parts[2] != map[bool]string{false: "ro", true: "ro,z"}[enabled] {
 						t.Errorf("%s executable mount: %s", name, mount)
 					}
@@ -354,5 +357,66 @@ func TestCopyPathIsLockedUntilDockerHasConsumedIt(t *testing.T) {
 	}
 	if err := <-second; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSlowWarmDoesNotBlockChatsOrNativeReplacement(t *testing.T) {
+	l, source := executableFixture(t)
+	entered, release, warmDone := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		warmDone <- l.withWarmBinary(t.Context(), func() error { close(entered); <-release; return nil })
+	}()
+	select {
+	case <-entered:
+	case err := <-warmDone:
+		t.Fatalf("warm copy failed: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("warm did not reach installer")
+	}
+	defer func() {
+		close(release)
+		if err := <-warmDone; err != nil {
+			t.Error(err)
+		}
+	}()
+	if warmingExecutable.TryLock() {
+		warmingExecutable.Unlock()
+		t.Fatal("another warm can replace the source while the installer consumes it")
+	}
+	if !hardening.TryLock() {
+		t.Fatal("slow warm blocks chats and native rollback")
+	}
+	hardening.Unlock()
+	warmInode, _ := os.Stat(l.warmBinary())
+	chatDone := make(chan error, 1)
+	go func() { chatDone <- l.withContainerBinary(t.Context(), source, func() error { return nil }) }()
+	select {
+	case err := <-chatDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ordinary launch waited for warm completion")
+	}
+	next := l.Binary() + ".next"
+	if err := os.WriteFile(next, []byte("new native executable"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	updateDone := make(chan error, 1)
+	go func() { updateDone <- l.replaceBinary(next, "next") }()
+	select {
+	case err := <-updateDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("native replacement waited for warm completion")
+	}
+	after, _ := os.Stat(l.warmBinary())
+	if !os.SameFile(warmInode, after) {
+		t.Fatal("warm source changed while Docker consumed it")
+	}
+	if raw, _ := os.ReadFile(l.warmBinary()); string(raw) != "old executable" {
+		t.Fatal("warm copy bytes changed")
 	}
 }
