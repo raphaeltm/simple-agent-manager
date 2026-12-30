@@ -139,6 +139,7 @@ export type AdminSettingName =
   | 'operations.nodeProviderDeletionRequestTimeoutMs'
   | 'operations.nodeProviderDeletionConfirmMaxMs'
   | 'operations.nodeProvisioningAttemptDeadlineMs'
+  | 'operations.instantUnloadDelayMs'
   | 'operations.nodeLifetimeForceSleepAfterMs'
   | 'operations.mcpTokenExchangeReplayWindowSeconds'
   | 'operations.mcpTokenRenewalLeadSeconds'
