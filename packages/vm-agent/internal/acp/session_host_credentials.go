@@ -117,10 +117,13 @@ func (h *SessionHost) fetchAgentKeyOnce(ctx context.Context, agentType string) (
 		InferenceConfig      *inferenceConfig `json:"inferenceConfig,omitempty"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		if ctx.Err() != nil || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			return nil, ErrAgentCredentialUnavailable
+		var syntaxErr *json.SyntaxError
+		var typeErr *json.UnmarshalTypeError
+		if ctx.Err() == nil && (errors.As(err, &syntaxErr) || errors.As(err, &typeErr)) {
+			return nil, fmt.Errorf("failed to decode response: %w", err)
 		}
-		return nil, fmt.Errorf("failed to decode response: %w", err)
+		// Body read errors, including connection resets after HTTP 200, are temporary.
+		return nil, ErrAgentCredentialUnavailable
 	}
 
 	// Allow empty APIKey when inferenceConfig is present (platform AI proxy path).

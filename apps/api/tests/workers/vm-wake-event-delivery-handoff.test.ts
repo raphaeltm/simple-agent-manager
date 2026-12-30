@@ -63,7 +63,12 @@ import {
   withAgentMessageChannels,
   withProjectDataEnv,
 } from './helpers/agent-message-channels';
-import { seedSignedInUser, seedWorkspace } from './helpers/seed-d1';
+import {
+  seedSignedInUser,
+  seedTrigger,
+  seedTriggerExecution,
+  seedWorkspace,
+} from './helpers/seed-d1';
 
 const config = resolveDurableExecutionConfig({});
 const RUNTIME_IDENTITY = 'replacement-runtime';
@@ -355,6 +360,7 @@ function installReplacementVm(
     },
     prompts: () => calls.filter((call) => /\/agent-sessions\/[^/]+\/prompt$/.test(call.path)),
     starts: () => calls.filter((call) => /\/agent-sessions\/[^/]+\/start$/.test(call.path)),
+    restores: () => calls.filter((call) => /\/agent-sessions\/[^/]+\/restore$/.test(call.path)),
     stops: () => calls.filter((call) => call.path === `/workspaces/${workspaceId}/stop`),
   };
 }
@@ -491,11 +497,15 @@ async function wakeToHeldRestore(
   return { alarm, vm, workspaceId };
 }
 
-async function withEventWakes(run: (f: Fixture) => Promise<void>): Promise<void> {
+async function withEventWakes(
+  run: (f: Fixture) => Promise<void>,
+  withHumanPrompts = false
+): Promise<void> {
+  const promptFlags = withHumanPrompts ? { DURABLE_PROMPT_DELIVERY_ENABLED: 'true' } : {};
   await withAgentMessageChannels(async () => {
     const f = await sleepingConversationWokenByAgentDm();
-    await withProjectDataEnv(f.stub, EVENT_WAKE_FLAGS, () => run(f));
-  });
+    await withProjectDataEnv(f.stub, { ...EVENT_WAKE_FLAGS, ...promptFlags }, () => run(f));
+  }, promptFlags);
 }
 
 async function withHumanFollowup(run: (f: DeliveryFixture) => Promise<void>): Promise<void> {
@@ -1229,11 +1239,10 @@ describe('VM wake handoff with its own queued event delivery', () => {
       await first.alarm;
       expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
       const previousAttempt = (await runnerState(f.b.taskId))!.config.recoveryAttemptId;
-      // A retained runner can contain a previous positive refusal. A newly authorized claim
-      // replaces that failure intent, while replay of its own attempt must keep the intent.
+      // A newly authorized claim replaces the prior attempt's durable cleanup intent.
       await runInDurableObject(taskRunner(f.b.taskId), async (instance) => {
         const state = (await instance.ctx.storage.get<TaskRunnerState>('state'))!;
-        state.wakeFailureAuthorityRevoked = true;
+        state.wakeFailureEvictionGenerationRevoked = true;
         state.wakeFailureMessage = 'Session recovery authority was revoked';
         await instance.ctx.storage.put('state', state);
       });
@@ -1245,7 +1254,7 @@ describe('VM wake handoff with its own queued event delivery', () => {
       next.vm.releaseRestore();
       await next.alarm;
       expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
-      expect((await runnerState(f.b.taskId))!.wakeFailureAuthorityRevoked).toBeUndefined();
+      expect((await runnerState(f.b.taskId))!.wakeFailureEvictionGenerationRevoked).toBeUndefined();
       expect(await inboxRow(f)).toMatchObject({ delivery_state: 'retry_wait' });
       expect(next.vm.prompts()).toHaveLength(0);
     });
@@ -1294,9 +1303,8 @@ describe('VM wake handoff with its own queued event delivery', () => {
       vm.releaseRestore();
       await alarm;
       expect(changedOwner).toBe(true);
-      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'failed' });
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
       expect(await runnerState(f.b.taskId)).toMatchObject({
-        wakeFailureAuthorityRevoked: true,
         completed: true,
       });
       expect(await snapshotClaim(f.b.sessionId)).toMatchObject({ recovery_status: 'failed' });
@@ -1716,6 +1724,164 @@ describe('VM wake handoff with its own queued event delivery', () => {
     });
   });
 
+  it('wakes from an unrelated subscription after an automatic wake is revoked', async () => {
+    await withEventWakes(async (f) => {
+      const triggerId = `trigger-${f.b.taskId}`;
+      const executionId = `execution-${f.b.taskId}`;
+      await seedTrigger(triggerId, f.projectId, f.memberId);
+      await seedTriggerExecution(executionId, triggerId, f.projectId, { taskId: f.b.taskId });
+      const second = await createProjectEventSubscription(wakeEnv(), f.projectId, {
+        owner: { type: 'agent', id: f.b.agentSessionId },
+        ownerTaskId: f.b.taskId,
+        idempotencyKey: 'unrelated-ci-after-revocation',
+        filter: {
+          version: 1,
+          source: 'github',
+          eventType: 'check_suite.completed',
+          subjectType: 'pull_request',
+          subjectId: '42',
+        },
+        deliveryPreference: {
+          requested: 'existing_session_prompt',
+          resolved: 'queued_for_prompt_delivery',
+          target: { sessionId: f.b.sessionId, taskId: f.b.taskId, agentId: f.b.agentSessionId },
+        },
+        reason: 'Unrelated CI subscription',
+        expiresAt: null,
+      });
+      const readSave = () =>
+        env.DATABASE.prepare(
+          'SELECT id, manifest_r2_key, runtime_contract_json FROM session_snapshots WHERE chat_session_id = ?'
+        )
+          .bind(f.b.sessionId)
+          .first();
+      const saved = await readSave();
+      const first = await wakeToHeldRestore(f);
+      await sqlRows(
+        f.stub,
+        "UPDATE project_event_subscriptions SET lifecycle_state = 'cancelled' WHERE id = ?",
+        f.subscriptionId
+      );
+      first.vm.releaseRestore();
+      await first.alarm;
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
+      expect(await readSave()).toEqual(saved);
+      expect(
+        await env.DATABASE.prepare(
+          "SELECT id FROM task_status_events WHERE task_id = ? AND to_status = 'failed'"
+        )
+          .bind(f.b.taskId)
+          .all()
+      ).toMatchObject({ results: [] });
+      expect(
+        await env.DATABASE.prepare(
+          'SELECT status, error_message, completed_at FROM trigger_executions WHERE id = ?'
+        )
+          .bind(executionId)
+          .first()
+      ).toEqual({ status: 'running', error_message: null, completed_at: null });
+      expect(first.vm.stops()).toHaveLength(1);
+      expect(first.vm.prompts()).toEqual([]);
+      await runDueDelivery(f, Date.now() + config.retryMaxMs);
+      expect(await inboxRow(f)).toMatchObject({ delivery_state: 'failed' });
+      await admitProjectEvent(wakeEnv(), f.projectId, {
+        source: 'github',
+        eventType: 'check_suite.completed',
+        subject: { type: 'pull_request', id: '42' },
+        severity: 'info',
+        deliveryKey: 'unrelated-ci-after-revocation',
+        payloadFingerprint: 'sha256:unrelated-ci',
+        metadata: { conclusion: 'success' },
+        display: { title: 'Unrelated CI completed' },
+        occurredAt: Date.now(),
+        receivedAt: Date.now(),
+      });
+      await materializeWakes(f.stub, f.projectId);
+      const rows = await inboxRows(f.stub);
+      const fresh = rows.find((row) => row.id !== f.deliveryId);
+      expect(fresh).toBeDefined();
+      const nextFixture = { ...f, subscriptionId: second.subscription.id, deliveryId: fresh!.id };
+      const next = await wakeToHeldRestore(nextFixture, true, { workspaceId: `w3-${f.b.taskId}` });
+      next.vm.releaseRestore();
+      await next.alarm;
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'in_progress' });
+      expect(await runDueDelivery(nextFixture, Date.now() + config.retryMaxMs)).toMatchObject({
+        kind: 'accepted',
+      });
+      expect(next.vm.restores()).toHaveLength(1);
+      expect(await readSave()).toEqual(saved);
+      expect(next.vm.prompts()).toHaveLength(1);
+      expect(await runDueDelivery(nextFixture, Date.now() + config.retryMaxMs)).toBeNull();
+      expect(
+        await sqlRows(
+          f.stub,
+          'SELECT lifecycle_state FROM project_event_subscriptions WHERE id = ?',
+          f.subscriptionId
+        )
+      ).toEqual([{ lifecycle_state: 'cancelled' }]);
+    });
+  });
+
+  it('restores a revoked automatic wake save when the person sends a new message', async () => {
+    await withEventWakes(async (f) => {
+      const readSave = () =>
+        env.DATABASE.prepare(
+          'SELECT id, manifest_r2_key, runtime_contract_json FROM session_snapshots WHERE chat_session_id = ?'
+        )
+          .bind(f.b.sessionId)
+          .first();
+      const saved = await readSave();
+      const first = await wakeToHeldRestore(f);
+      await sqlRows(
+        f.stub,
+        "UPDATE project_event_subscriptions SET lifecycle_state = 'cancelled' WHERE id = ?",
+        f.subscriptionId
+      );
+      first.vm.releaseRestore();
+      await first.alarm;
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
+      expect(first.vm.stops()).toHaveLength(1);
+      expect(first.vm.prompts()).toEqual([]);
+      expect(await readSave()).toEqual(saved);
+      await runDueDelivery(f, Date.now() + config.retryMaxMs);
+      expect(await inboxRow(f)).toMatchObject({ delivery_state: 'failed' });
+
+      const cookie = await seedSignedInUser(f.memberId);
+      const sessionUrl = `https://api.test.example.com/api/projects/${f.projectId}/sessions/${f.b.sessionId}`;
+      expect((await SELF.fetch(sessionUrl, { headers: { Cookie: cookie } })).status).toBe(200);
+      const humanContent = 'Continue my saved conversation after the automatic wake was cancelled.';
+      const response = await SELF.fetch(sessionUrl + '/prompt', {
+        method: 'POST',
+        headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: humanContent }),
+      });
+      expect(response.status).toBe(202);
+      const accepted = await response.json<{ deliveryId: string; messageId: string }>();
+      const human = {
+        ...f,
+        subscriptionId: undefined,
+        deliveryId: accepted.deliveryId,
+        originalMessageId: accepted.messageId,
+        humanContent,
+      };
+      const next = await wakeToHeldRestore(human, true, { workspaceId: `w3-${f.b.taskId}` });
+      next.vm.releaseRestore();
+      await next.alarm;
+      expect(next.vm.restores()).toHaveLength(1);
+      expect(await readSave()).toEqual(saved);
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'in_progress' });
+      expect(await runDueDelivery(human, Date.now() + config.retryMaxMs)).toMatchObject({
+        kind: 'accepted',
+      });
+      expect(next.vm.prompts()).toHaveLength(1);
+      expect(next.vm.prompts()[0]?.body?.prompt).toBe(humanContent);
+      expect(await inboxRow(human)).toMatchObject({ delivery_state: 'acked' });
+      expect(
+        await sqlRows(f.stub, 'SELECT id FROM chat_messages WHERE id = ?', accepted.messageId)
+      ).toHaveLength(1);
+    }, true);
+  });
+
   it.each(['direct', 'cleanup replay'] as const)(
     'still aborts the handoff when the event subscription is genuinely revoked (%s)',
     async (mode) => {
@@ -1731,7 +1897,7 @@ describe('VM wake handoff with its own queued event delivery', () => {
         if (mode === 'cleanup replay') {
           await env.DATABASE.prepare(
             `CREATE TRIGGER reject_test_authority_failure
-          BEFORE UPDATE OF status ON tasks WHEN NEW.status = 'failed'
+          BEFORE UPDATE OF status ON tasks WHEN NEW.status = 'sleeping'
           BEGIN SELECT RAISE(ABORT, 'controlled authority cleanup interruption'); END`
           ).run();
         }
@@ -1742,7 +1908,6 @@ describe('VM wake handoff with its own queued event delivery', () => {
             expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'delegated' });
             expect(await runnerState(f.b.taskId)).toMatchObject({
               wakeFailureMessage: 'Session recovery authority was revoked',
-              wakeFailureAuthorityRevoked: true,
             });
           } finally {
             await env.DATABASE.prepare('DROP TRIGGER reject_test_authority_failure').run();
@@ -1764,16 +1929,17 @@ describe('VM wake handoff with its own queued event delivery', () => {
             projectEventSubscriptionId: f.subscriptionId,
           })
         );
-        expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'failed' });
+        expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
         const failure = await env.DATABASE.prepare(
           `SELECT reason FROM task_status_events
-          WHERE task_id = ? AND to_status = 'failed' ORDER BY created_at DESC LIMIT 1`
+          WHERE task_id = ? AND to_status = 'sleeping' ORDER BY created_at DESC LIMIT 1`
         )
           .bind(f.b.taskId)
           .first<{ reason: string }>();
-        expect(failure?.reason).toBe('Session recovery authority was revoked');
+        expect(failure?.reason).toBe(
+          'Wake attempt failed; saved conversation retained: Session recovery authority was revoked'
+        );
         expect(await runnerState(f.b.taskId)).toMatchObject({
-          wakeFailureAuthorityRevoked: true,
           completed: true,
         });
         expect(vm.stops()).toHaveLength(1);

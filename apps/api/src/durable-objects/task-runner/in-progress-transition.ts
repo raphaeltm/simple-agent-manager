@@ -192,8 +192,7 @@ export async function transitionToInProgress(
       await rc.ctx.storage.put('state', state);
       return;
     }
-    // A lost handoff CAS is positive supersession evidence, not a temporary I/O failure.
-    state.wakeFailureAuthorityRevoked = true;
+    // Stop this handoff. The exact snapshot claim decides whether the stable chat can sleep.
     await failTask(state, 'Task orchestration was superseded before agent handoff completed.', rc);
     return;
   }

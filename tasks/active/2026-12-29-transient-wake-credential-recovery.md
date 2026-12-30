@@ -113,17 +113,13 @@ The added wake-takeover/restart-record regression passes with the race detector
 (1.546s), proving the wake turn closes its remembered first-turn record.
 
 CI reconciliation found two older Workers fixtures that treated restore completion as
-handoff completion, and one permanent eviction refusal that became eligible to
-re-sleep while the retained markers remained. The refusal now uses the existing
-named authority error (with its original message) and persists a no-re-sleep intent
-with failure cleanup. A fresh authorized claim resets that intent; replay of the
-same claim keeps it. Real SQL controls abort the failed-task write, evict the DO,
-and verify replay still stops the revoked wake. Checkpoint preparation returns409
-until the committed handoff, then a new real checkpoint succeeds. The final affected
-wake suite passes98 cases and eight eviction SQL controls; API lint/typecheck pass.
-A final handoff compare-and-set refusal also records positive supersession; a real
-SQL interleaving proves it stops the old wake. All six added authority guard
-mutations fail their intended assertions and are restored (34 total mutations).
+handoff completion. Checkpoint preparation returns409 until the committed handoff,
+then a new real checkpoint succeeds. An explicit source restart uses the existing
+named eviction-generation refusal (with its original message) to stop its recovery
+and queued continuation. Later review narrowed its durable terminal intent to that
+specific check; subscription refusal preserves the nonterminal conversation as
+specified below. The earlier six blanket-refusal flag mutations are historical and
+are not current proof. The original28 ownership/atomicity mutations remain valid.
 
 ## Actual-main integration checkpoint (2026-12-30)
 
@@ -149,3 +145,44 @@ only by the local test on the real migrated SQL schema. Record both live flows a
 cleanup; delete owned workspaces, VM and project in the same reservation. The
 longer fault experiment is skipped. Final coordinator clearance after the Mac
 releases staging2, live proof, CI and merge remain outstanding.
+
+## Attempt refusal correction (2026-12-30)
+
+Review found that a blanket authority-refused flag terminalized the stable task,
+revoking unrelated later automatic wakes through their nonterminal-source guard.
+A real-SQL two-subscription regression fails on the previous candidate: A is
+cancelled during restore, then B cannot wake its chat. Replace that broad flag with a condition only for an explicitly restarted eviction
+generation, and retain the existing exact-claim/nonterminal-task/unexpired-save
+resleep CAS for other attempt refusals. All positive authority checks remain unchanged: the refused attempt stops, its VM is cleaned up
+and its old prompt never runs. Genuine task cancellation, snapshot expiry and a
+newer claim retain their own terminal or ownership outcomes.
+
+The regression also asserts the original save survives, no failed task status event
+is written, the trigger execution is unchanged, and B is delivered once. A signed-in
+session GET and prompt POST cover human continuation. Cleanup replay, final handoff
+CAS loss and eviction-generation controls now distinguish attempt outcome from the
+stable conversation. The bounded model extension passes at caps2/3 (1,344/2,187 distinct states), with a blanket-terminal counterexample and reachable independent-event success plus genuine global refusals.
+
+Main-baseline verification of the queued eviction-continuation case passes: an
+explicit source restart ends its task failed and drops the stale continuation.
+Keep that narrow outcome through `wakeFailureEvictionGenerationRevoked`, set only
+by the typed `eviction_generation` refusal, and test durable cleanup replay. No
+new continuation protocol or shared admission predicate is needed.
+
+CodeRabbit found two additional concrete gaps: the manifest validator read only
+the old gateway file after its split, and credential body-read connection errors
+were permanent. The validator now reads the constants and model assignments;
+its real command fails before the edit and passes after. HTTP200 connection-reset
+and closed-pipe tests fail before the decode classification fix; syntax/type
+errors retain immediate permanent failure. The separate final Instant exhaustion
+limitation remains explicitly accepted and tracked in the existing lifecycle task.
+
+Correction validation: final wake/eviction suites69/69 pass; the other68 affected
+SQL integration cases pass. One new replay assertion initially expected the generic
+rather than the specific eviction-refusal message; corrected before the final69-case
+run. API lint/typecheck and root build18/18 pass. Schedule recovery19/19, Instant
+runtime contract9/9 and manifest alignment for all7 agents pass. All seven new
+correction mutations fail behavioral assertions, then the source is restored; the
+original28 guard/atomicity checks remain separate. Both local reviewers report no
+blockers. Final affected Go checks and exact-commit Darwin/vet are recorded before
+push. Staging, incremental reviews, CI and merge are still pending.

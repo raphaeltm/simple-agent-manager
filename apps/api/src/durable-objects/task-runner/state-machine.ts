@@ -88,10 +88,12 @@ export async function failTask(
     return;
   }
 
+  // Refusing this wake does not withdraw unrelated future wakes. Preserve a
+  // restorable chat only through the exact current claim and nonterminal-task CAS.
   if (
     state.config.resumeSnapshotChatSessionId &&
     state.config.recoveryAttemptId &&
-    !state.wakeFailureAuthorityRevoked &&
+    !state.wakeFailureEvictionGenerationRevoked &&
     (await returnFailedWakeToSleep(rc.env.DATABASE, {
       taskId: state.taskId,
       projectId: state.projectId,

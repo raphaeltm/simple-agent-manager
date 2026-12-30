@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/workspace/vm-agent/internal/callbackretry"
@@ -142,6 +146,51 @@ func TestCredentialFetchPermanentResponsesAreNotRetried(t *testing.T) {
 			}
 			if calls.Load() != 1 || ctx.Err() != nil {
 				t.Fatalf("permanent response retried or waited for deadline: calls=%d ctx=%v", calls.Load(), ctx.Err())
+			}
+		})
+	}
+}
+
+func TestCredentialFetchRetriesResponseBodyReadErrors(t *testing.T) {
+	for _, readErr := range []error{syscall.ECONNRESET, io.ErrClosedPipe} {
+		t.Run(readErr.Error(), func(t *testing.T) {
+			var calls atomic.Int32
+			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				body := io.NopCloser(strings.NewReader(`{"apiKey":"test-key"}`))
+				if calls.Add(1) <= 2 {
+					body = io.NopCloser(iotest.ErrReader(readErr))
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: body, Request: r}, nil
+			})}
+			host := NewSessionHost(SessionHostConfig{GatewayConfig: GatewayConfig{
+				ControlPlaneURL: "https://control.test", WorkspaceID: "workspace", HTTPClient: client,
+				AgentCredentialRetry: callbackretry.Config{InitialDelay: time.Millisecond, MaxDelay: time.Millisecond, MaxElapsed: time.Second, MaxAttempts: 4},
+			}})
+			defer host.Stop()
+			credential, err := host.fetchAgentKey(context.Background(), "openai-codex")
+			if err != nil || credential == nil || credential.credential != "test-key" || calls.Load() != 3 {
+				t.Fatalf("body read error did not retry: calls=%d credential=%v err=%v", calls.Load(), credential != nil, err)
+			}
+		})
+	}
+}
+
+func TestCredentialFetchMalformedJSONIsPermanent(t *testing.T) {
+	for _, body := range []string{`not json`, `{"apiKey":123}`} {
+		t.Run(body, func(t *testing.T) {
+			var calls atomic.Int32
+			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				calls.Add(1)
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+			})}
+			host := NewSessionHost(SessionHostConfig{GatewayConfig: GatewayConfig{
+				ControlPlaneURL: "https://control.test", WorkspaceID: "workspace", HTTPClient: client,
+				AgentCredentialRetry: callbackretry.Config{InitialDelay: time.Millisecond, MaxDelay: time.Millisecond, MaxElapsed: time.Second, MaxAttempts: 4},
+			}})
+			defer host.Stop()
+			_, err := host.fetchAgentKey(context.Background(), "openai-codex")
+			if err == nil || errors.Is(err, ErrAgentCredentialUnavailable) || calls.Load() != 1 {
+				t.Fatalf("malformed JSON was retried: calls=%d err=%v", calls.Load(), err)
 			}
 		})
 	}

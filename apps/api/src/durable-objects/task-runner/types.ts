@@ -217,8 +217,8 @@ export interface TaskRunnerState {
   workspaceErrorMessage: string | null;
   /** Durable cleanup intent: resume failure cleanup, never replay provisioning. */
   wakeFailureMessage?: string;
-  /** A permanent authority refusal must survive cleanup replay without re-sleeping. */
-  wakeFailureAuthorityRevoked?: boolean;
+  /** Explicit source restart revokes the evicted generation and its queued continuation. */
+  wakeFailureEvictionGenerationRevoked?: boolean;
   createdAt: number;
   lastStepAt: number;
   /** Set when we started waiting for node provisioning — used for timeout detection */
