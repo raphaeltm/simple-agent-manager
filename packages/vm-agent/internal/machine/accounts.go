@@ -186,6 +186,10 @@ func (a accountLauncher) claim(slotDir string, tried map[int]bool, withNoted boo
 		}
 		if pick := a.layout.dueLongestUntried(taken, below, now); pick >= 0 {
 			number = pick
+		} else if number < 0 {
+			// Every number is noted or refused, and each due one has ports held: one of those goes,
+			// as freeNumber gives out a held block last, so no program can refuse every new chat.
+			number = a.layout.dueLongestUntried(taken, refused, now)
 		}
 	}
 	if number < 0 {
@@ -570,9 +574,10 @@ func (a accountLauncher) remove(ctx context.Context, workspaceID string, keep bo
 // endWhatRuns ends the processes and containers of a chat whose number waits for its next check. A
 // release ended them already unless the chat ran again since. The kill runs when the user has a
 // process, and first, as in release, so that none starts a container after they went. Containers go
-// when the chat ran again since the note (RanAgain), a process of it ran, or the note cannot be read:
-// a woken chat's may run with no process of its user. RanAgain is cleared once the kill and Docker
-// both finished, so Docker is asked once per run, not at every retry.
+// when the chat ran again since the note (RanAgain), a process of it ran, Docker did not finish an
+// earlier ask (its note for the number), or the note cannot be read: a woken chat's may run with no
+// process of its user, and a try's release clears RanAgain whatever Docker did. RanAgain is cleared
+// once the kill and Docker both finished, so Docker is asked once per run, not at every retry.
 func (a accountLauncher) endWhatRuns(ctx context.Context, workspaceID string, number int) error {
 	var err error
 	running := false
@@ -580,11 +585,12 @@ func (a accountLauncher) endWhatRuns(ctx context.Context, workspaceID string, nu
 		running, err = true, a.kill(ctx, number)
 	}
 	note, ok := readNote(a.layout.clearing(number))
-	if ok && !note.RanAgain && !running {
+	d := macDocker{a.layout}
+	if ok && !note.RanAgain && !running && !d.mayHold(number) {
 		return err
 	}
-	// The chat ran again, something of it ran, or the note cannot be read.
-	d := macDocker{a.layout}
+	// The chat ran again, something of it ran, Docker did not finish an earlier ask, or the note
+	// cannot be read.
 	d.endContainers(ctx, number, workspaceID)
 	if !ok || !note.RanAgain || err != nil || d.mayHold(number) {
 		return err // asked again at the next retry while a kill failed or Docker did not finish

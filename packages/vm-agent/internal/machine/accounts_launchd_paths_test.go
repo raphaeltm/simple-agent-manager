@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -778,5 +779,76 @@ func TestTheLaunchdListLimitHasADefaultAndLimits(t *testing.T) {
 	}
 	if launchdListLimit != 1<<20 {
 		t.Errorf("the service reads %d bytes", launchdListLimit)
+	}
+}
+
+// A try's release clears the mark that the chat ran again even when Docker did not finish: the next
+// retry still asks Docker, because its own note for the number says it did not.
+func TestARetryAsksDockerAgainWhileItsAskIsUnfinished(t *testing.T) {
+	l, w := onAMacWithLaunchd(t)
+	d := macDocker{l.layout}
+	if err := writeJSONFile(d.settingsFile(), dockerSettings{4, 4, 60}); err != nil {
+		t.Fatal(err)
+	}
+	first := newChat(t, l, "A")
+	w.set(func() { w.mounts[firstUserID+first] = []mounted{{point: "/private/tmp/m", from: "/dev/disk5s1"}} })
+	if err := l.RemoveKeepingFiles(t.Context(), "A"); err == nil {
+		t.Fatal("a sleep with a mount left went")
+	}
+	if got := newChat(t, l, "A"); got != first {
+		t.Fatalf("the chat woke on %d", got)
+	}
+	timePasses(t, l.layout, first, clearRetryMax)
+	// The due try: its release asks Docker, which does not run here, so it does not finish.
+	if err := l.Remove(t.Context(), "A"); err == nil {
+		t.Fatal("a deletion with a mount left went")
+	}
+	if note, _ := readNote(l.layout.clearing(first)); note.RanAgain || !d.mayHold(first) {
+		t.Fatalf("after the try: ran again %v, Docker unfinished %v; want false, true", note.RanAgain, d.mayHold(first))
+	}
+	if err := os.Remove(d.note(first)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(d.unfinished(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(d.note(first), []byte("other\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Remove(t.Context(), "A"); err == nil {
+		t.Fatal("the retry went before the next try")
+	}
+	if project, _ := os.ReadFile(d.note(first)); !strings.Contains(string(project), composeProject("A")) {
+		t.Errorf("the retry did not ask Docker again while its ask was unfinished: %q", project)
+	}
+}
+
+// When every number is noted or refused and the only due one has a port of its block held, that one
+// still goes to a new chat, as freeNumber gives a held block out last: a program holding ports cannot
+// refuse every new chat.
+func TestAHeldBlockOnTheOnlyDueNumberStillGoesOut(t *testing.T) {
+	l, w := onAMacWithLaunchd(t)
+	first := newChat(t, l, "A")
+	w.record(t, first)
+	w.set(func() { w.off[firstUserID+first] = []string{"com.example a"} })
+	if err := endChat(t, l, "A"); err != nil {
+		t.Fatal(err)
+	}
+	w.set(func() { w.off[firstUserID+first] = nil; w.on[firstUserID+first]++ })
+	timePasses(t, l.layout, first, clearRetryMax)
+	for number := range accountLimit {
+		if number != first {
+			if err := writeNote(l.layout.retired(number), accountNote{Since: time.Now(), Reason: "test"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	held, err := net.Listen("tcp4", loopbackPort(samToolsPortsOf(first)[0]))
+	if err != nil {
+		t.Skipf("a port of block %d is in use on this host: %v", first, err)
+	}
+	t.Cleanup(func() { _ = held.Close() })
+	if got := newChat(t, l, "B"); got != first {
+		t.Errorf("the chat got %d, want %d with its block held", got, first)
 	}
 }
