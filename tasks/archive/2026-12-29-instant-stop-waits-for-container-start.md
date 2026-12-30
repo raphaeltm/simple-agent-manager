@@ -56,6 +56,8 @@ container that the stop was about to remove.
 - The alarm of an ended chat stores the end and sets no further alarm (`alarm`), because an alarm
   would load the object again.
 - The end of a container does not replace the error of a launch that failed (`persistRuntimeEnded`).
+- When the unload ends a request whose caller still waits, the caller does not call the object of the
+  ended chat again to note the end of its work (`markVmAgentContainerActiveWorkEnded`).
 
 A recovery that nobody ends runs as before, and so does the alarm of every chat that did not end.
 
