@@ -179,12 +179,16 @@ observe `203/EXEC`, then reinstall from a freshly downloaded verified binary wit
 no new join code. Verify installed-policy label, running service, renewed heartbeat
 and the same SAM machine identity, followed by another reply in its original chat.
 The coordinator requested the complete guide procedure before staging so the
-recorded run tests those same instructions. The candidate guide now includes the
-trusted-directory inspection, stopping the failed service, independently pinned
-HTTPS download and checksum, version check, and installation with `--url` and no
-join code. Security and Go review caught and resolved trusted-parent validation
-and checksum readability under a restrictive sudo umask. The helper uses the same
-commands with additional automated identity, policy and fresh-AVC assertions.
+recorded run tests those same instructions. The coordinator then identified a
+smaller existing path: stop the service and run the installation's normal
+`install.sh` with the nonsecret `recovery` placeholder. This retains architecture
+detection, the deployed release and the machine-lock compatibility check; the
+hand-picked binary procedure omitted that wrapper check and depended on an
+undocumented checksum handoff. Security and Go reviewers approved reusing the
+existing installer without changing it. The guide requires the installation to
+contain this fix and the saved registration to remain intact. The helper runs
+those same commands and independently checks candidate digest/release, unchanged
+identity and machine lock, native policy, stable service and a fresh enforcing AVC.
 The guide Bash parses; website build, formatting and inspected desktop/phone
 captures pass. This does not claim that recovery has run successfully.
 

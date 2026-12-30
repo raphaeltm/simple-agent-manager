@@ -64,59 +64,28 @@ SAM does not install a broader policy or disable label checks.
 
 Use this on an already registered Linux machine when `sam-machine.service` fails with
 `203/EXEC` because SELinux denies execution of SAM's binary. Keep SELinux enforcing.
-The installer restores SAM's executable label from the machine's installed policy.
-It reuses the saved registration: **no join code is needed**. Do not remove
-`/opt/sam/state` or add a second machine in SAM.
+First update your SAM installation to a release containing this fix. The normal
+installer downloads that installation's current agent for your processor, checks
+that it understands the machine's lock, and restores SAM's executable label using
+the machine's installed policy.
 
-Ask your installation's administrator for its HTTPS API address, an immutable agent
-release containing this fix, and the verified SHA-256 for your machine's architecture.
-The release is a 40-character identifier, not the public SAM version tag; the checksum
-must come from the administrator's verified release, independently of this download.
-Use `amd64` for Intel/AMD or `arm64` for ARM. Replace the example values below first.
-First check the temporary download directory and each parent:
+Keep the saved registration in `/opt/sam/state` intact. If it is missing or cannot
+be read, stop and ask the machine administrator to diagnose it. Do not delete the
+state or add a second machine in SAM. With the saved registration, **no real join
+code is needed**: `recovery` below is only a nonsecret placeholder and is not sent
+to enroll the machine again.
 
-```bash
-sudo namei -l /usr/local/bin
-```
-
-Every row, including `/`, must be a real directory owned by `root`, with no write
-permission for its group or other users. A symbolic link is not suitable. If any
-row fails that check, stop and have the machine administrator provide a safe real
-directory; do not download as root there or change parent permissions yourself.
-The commands below assume this check passed. Run the block in Bash; it stops at
-the first failed command.
+Run these commands on the machine, replacing `https://api.example.com` with your
+installation's HTTPS API address:
 
 ```bash
-(
-  set -eu
-  SAM_URL='https://sam.example.com'
-  SAM_RELEASE='REPLACE_WITH_VERIFIED_AGENT_RELEASE'
-  SAM_SHA256='REPLACE_WITH_VERIFIED_SHA256'
-  SAM_ARCH='amd64'
-
-  sudo systemctl stop sam-machine.service
-  sudo test ! -e /usr/local/bin/sam-recovery-proof
-  sudo test ! -L /usr/local/bin/sam-recovery-proof
-  sudo curl --disable --proto '=https' --proto-redir '=https' \
-    --fail --show-error --location \
-    "$SAM_URL/api/agent/download?os=linux&arch=$SAM_ARCH&release=$SAM_RELEASE" \
-    --output /usr/local/bin/sam-recovery-proof
-  printf '%s  %s\n' "$SAM_SHA256" /usr/local/bin/sam-recovery-proof \
-    | sudo sha256sum --check
-  sudo chmod 0755 /usr/local/bin/sam-recovery-proof
-  test "$(/usr/local/bin/sam-recovery-proof machine version)" = "$SAM_RELEASE"
-  sudo env -u SAM_JOIN_CODE /usr/local/bin/sam-recovery-proof \
-    machine install --url "$SAM_URL"
-  sudo systemctl is-active sam-machine.service
-  sudo rm -- /usr/local/bin/sam-recovery-proof
-)
+sudo systemctl stop sam-machine.service
+{ echo SAM_JOIN_CODE=recovery; curl -fsSL https://api.example.com/api/machines/install.sh; } | sudo sh
 ```
 
 Stopping the failed service first cancels its automatic restarts, so the installer
-can repair the existing installation. If the temporary download path already exists,
-stop and have the administrator inspect it before trying again. If a download or
-checksum check fails, leave that file unexecuted and ask the administrator to check
-the release and checksum. Do not bypass the check.
+can repair the existing installation. If the download or installation reports an
+error, fix that cause before trying again.
 
 Then open the existing machine in SAM. It should come online under the same name,
 without a second machine appearing. Send a new message in the chat you had open on
