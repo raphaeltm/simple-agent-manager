@@ -25,5 +25,12 @@ original receipt and each Git transition. No new state or concurrent writer.
       neighbor, docs with embedded code, and intervening edits. Remove guards
       one at a time to confirm failures.
 - [x] Sync rules 02 and 13, full references, /do, PR template and staging-video.md.
-- [ ] Validate the instruction budget, local checks and independent reviews.
-      Record staging and CI evidence in the PR before merge.
+- [x] Validate the instruction budget, local checks and independent reviews.
+
+Lint, typecheck, build and the agent instruction budget passed. Running one
+package at a time after an installer timeout gave 33,161 passes and 9 skips.
+All 74 focused checks passed, including a separate media run. Removing each
+of 12 guards in isolation failed a test. Code-only security review prompted
+coverage for Mermaid and Starlight directives. Draft CI caught a missing
+Satteri dependency record. The corrected record and all 12 dependency check
+tests passed locally. PR #3410 tracks the remaining staging and CI evidence.
