@@ -667,3 +667,55 @@ func TestAStartWhoseAgentFailsLeavesNoTurnOnRecord(t *testing.T) {
 	waitUntil(t, func() bool { return vm.listed(s, "session") == "error" }, "the failed start")
 	waitUntil(t, func() bool { return vm.record(s, "session").TurnStartedAt == 0 }, "the first turn to end on record")
 }
+
+// The queued start's delivery is claimed and finished elsewhere while the start selects its agent
+// (a submit of the same message won). The start's own claim then finds nothing to claim: the turn
+// was that submit's and has ended, so the start leaves no turn on record for a restart to continue.
+func TestAQueuedStartWhoseMessageWasTakenElsewhereLeavesNoTurnOnRecord(t *testing.T) {
+	vm := newRentedVM(t)
+	inner := vm.control.Config.Handler
+	entered, gate := make(chan struct{}, 8), make(chan struct{})
+	open := sync.OnceFunc(func() { close(gate) })
+	wrapped := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/agent-key") {
+			entered <- struct{}{}
+			<-gate
+		}
+		inner.ServeHTTP(w, r)
+	}))
+	t.Cleanup(wrapped.Close)
+	t.Cleanup(open)
+	vm.control = wrapped
+	s := vm.startAgent("success")
+	queuedStartChat(t, s)
+	if started := nodeManagementPOST(t, s, s.handleStartAgentSession, "ws", "session", "/", queuedStart()); started.Code != http.StatusAccepted {
+		t.Fatalf("start: %d %s", started.Code, started.Body)
+	}
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no selection")
+	}
+	if _, claimed, err := s.store.ClaimPromptDelivery("ws", "session", "queued", s.executionRuntimeID); err != nil || !claimed {
+		t.Fatalf("claim: %v %v", claimed, err)
+	}
+	if err := s.store.CompletePromptDelivery("ws", "session", "queued", s.executionRuntimeID, "end_turn", ""); err != nil {
+		t.Fatal(err)
+	}
+	open()
+	waitUntil(t, func() bool {
+		s.queuedStartsMu.Lock()
+		defer s.queuedStartsMu.Unlock()
+		return len(s.queuedStarts) == 0
+	}, "start to finish")
+	receipt, err := s.store.GetPromptDelivery("ws", "session", "queued", s.executionRuntimeID)
+	if err != nil || receipt.State != persistence.PromptReceiptCompleted {
+		t.Fatalf("receipt %+v %v", receipt, err)
+	}
+	if turn := vm.record(s, "session").TurnStartedAt; turn != 0 {
+		t.Fatalf("turn left on record: %d (status %s)", turn, vm.listed(s, "session"))
+	}
+	if got := vm.listed(s, "session"); got != "ready" {
+		t.Fatalf("status %s", got)
+	}
+}

@@ -337,10 +337,12 @@ export async function answerAttention(
     throw cause instanceof Error ? markRejectedBeforeEffects(cause) : cause;
   }
 
-  // Every transport/response error after this boundary is outcome-unknown, except a 409: the
-  // VM agent answers that only before it dispatches anything (busy, not ready, or its turn could
-  // not be saved; `handleSendPrompt`), so the answer did not run and its claim is released for
-  // the person to send it again. Otherwise preserve the claim so an approval is never replayed.
+  // Every transport/response error after this boundary is outcome-unknown, except the VM agent's
+  // own refusals: a 409 (busy, not ready, or its turn could not be saved) and the 404 "no active
+  // agent session found" both come before it dispatches anything (`handleSendPrompt`), so the
+  // answer did not run and its claim is released for the person to send it again. SAM does not
+  // resend an attention answer itself. Otherwise preserve the claim so an approval is never
+  // replayed.
   // The marker ID is also propagated as the stable downstream message ID for persistence-level
   // deduplication.
   try {
@@ -360,12 +362,19 @@ export async function answerAttention(
   return { resolved: true, alreadyResolved: false, answer };
 }
 
-/** The VM agent's 409 (a `NodeAgentHttpError`): it refused the prompt before dispatching it. */
+/**
+ * The VM agent refused the prompt before dispatching it (a `NodeAgentHttpError`): its 409, or its
+ * 404 for a chat with no session host yet (after a restart, before the host reopens). Any other
+ * 404 (a proxy or tunnel miss) is not recognised and keeps the claim.
+ */
 function isAgentRefusalBeforeDispatch(cause: unknown): cause is Error {
+  if (!(cause instanceof Error) || cause.name !== 'NodeAgentHttpError') return false;
+  const { statusCode, responseBody } = cause as { statusCode?: unknown; responseBody?: unknown };
+  if (statusCode === 409) return true;
   return (
-    cause instanceof Error &&
-    cause.name === 'NodeAgentHttpError' &&
-    (cause as { statusCode?: unknown }).statusCode === 409
+    statusCode === 404 &&
+    typeof responseBody === 'string' &&
+    responseBody.toLowerCase().includes('no active agent session found')
   );
 }
 

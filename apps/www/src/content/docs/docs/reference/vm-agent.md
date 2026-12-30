@@ -546,9 +546,10 @@ usual spacing (the `turn_not_saved` branch in `apps/api/src/services/vm-prompt-d
 If that refusal's answer is lost, SAM reads the receipt: a receipt still `accepted` was never
 claimed, so the agent never ran the message, and SAM sends it again (`UnclaimedReceiptSchema` in
 `apps/api/src/services/vm-prompt-delivery-adapter-schemas.ts`). An attention answer that is refused
-is released, so the person can send it again (`apps/api/src/routes/chat-attention.ts`). Other
-messages without a delivery id, such as a subtask message, get the refusal back and are not sent
-again by SAM. A stop or cancel that ends the prompt while its turn is being saved wins, and the turn
+is released, so the person can send it again, and so is one that finds no agent yet (`404`;
+`apps/api/src/routes/chat-attention.ts`). A subtask message that is refused is put in the subtask
+chat's mailbox and delivered from there (`send-message-to-subtask.ts` in
+`apps/api/src/durable-objects/sam-session/tools/`). A stop or cancel that ends the prompt while its turn is being saved wins, and the turn
 is not saved (`admitOnRecord` in `internal/acp/session_host_attempt.go`). SAM's own housekeeping
 question is not saved this way.
 
@@ -560,7 +561,9 @@ carries a queued message on a wake answers `202` at once and starts the agent; t
 when the agent takes it, before the receipt is claimed, and a failed save leaves the message open
 for SAM to send again. Until the agent takes it, SAM's own send of that message is refused as not
 ready, and afterwards it is answered as a duplicate. A repeat of the same queued start while the
-first is still running is answered `202` without starting a second agent (`beginQueuedStart`). A
+first is still running is answered `202` without starting a second agent (`beginQueuedStart`), and a
+start in another shape that arrives while the agent is still being selected leaves the outcome to
+the start already selecting it instead of reporting a failed start (`SelectAgent`'s result). A
 chat that is not kept across restarts has no file to save to; a chat whose file could not be written
 when it began is kept, and its file is written with the turn or the message is refused.
 

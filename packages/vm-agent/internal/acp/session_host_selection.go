@@ -10,8 +10,12 @@ import (
 // SelectAgent handles agent selection requests from a browser.
 // It fetches credentials, installs the binary, starts the process,
 // and initializes the ACP session.
-func (h *SessionHost) SelectAgent(ctx context.Context, agentType string) {
-	_ = h.selectAgent(ctx, agentType, false, "", "")
+// SelectAgent starts agentType on this host. It reports whether this call ran the selection: false
+// means another selection of the same agent already owns the start (or the agent already runs, or
+// the host is stopping), so the host's status afterwards is not this call's outcome.
+func (h *SessionHost) SelectAgent(ctx context.Context, agentType string) bool {
+	ran, _ := h.selectAgentRan(ctx, agentType, false, "", "")
+	return ran
 }
 
 // RestoreAgent restores an exact prior ACP session. Unlike normal interactive
@@ -31,13 +35,23 @@ func (h *SessionHost) RestoreAgent(ctx context.Context, agentType string, expect
 }
 
 func (h *SessionHost) selectAgent(ctx context.Context, agentType string, requireLoadSession bool, expectedSessionID, resumeAttemptID string) error {
+	_, err := h.selectAgentRan(ctx, agentType, requireLoadSession, expectedSessionID, resumeAttemptID)
+	return err
+}
+
+// selectAgentRan is selectAgent, also reporting whether this call began the selection.
+func (h *SessionHost) selectAgentRan(ctx context.Context, agentType string, requireLoadSession bool, expectedSessionID, resumeAttemptID string) (bool, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return false, err
 	}
 	previous, started := h.beginAgentSelection(agentType, resumeAttemptID)
 	if !started {
-		return h.validateExistingAgentSelection(requireLoadSession, expectedSessionID)
+		return false, h.validateExistingAgentSelection(requireLoadSession, expectedSessionID)
 	}
+	return true, h.runAgentSelection(ctx, agentType, requireLoadSession, expectedSessionID, previous)
+}
+
+func (h *SessionHost) runAgentSelection(ctx context.Context, agentType string, requireLoadSession bool, expectedSessionID string, previous previousAgentSelection) error {
 
 	// Release the in-progress guard once the selection resolves (success or
 	// failure), so a later legitimate selection is not blocked as a duplicate.

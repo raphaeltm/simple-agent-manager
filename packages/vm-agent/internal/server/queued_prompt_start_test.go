@@ -24,9 +24,13 @@ func TestQueuedPromptStartMakesTheLaterDeliveryADuplicate(t *testing.T) {
 		queued     bool
 		wantCode   int
 		wantStatus string
+		padded     bool
 	}{
-		{"start carries the queued message", true, http.StatusOK, "duplicate"},
-		{"plain versioned start (control)", false, http.StatusConflict, "conflict"},
+		{"start carries the queued message", true, http.StatusOK, "duplicate", false},
+		// SAM sends the message as stored; the prompt path trims it before fingerprinting, so the
+		// start must too, or a message ending in a newline is refused as a conflict.
+		{"queued message with surrounding whitespace", true, http.StatusOK, "duplicate", true},
+		{"plain versioned start (control)", false, http.StatusConflict, "conflict", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			modelPrompts := make(chan json.RawMessage, 4)
@@ -39,7 +43,10 @@ func TestQueuedPromptStartMakesTheLaterDeliveryADuplicate(t *testing.T) {
 			// A failed restore: the wake starts a fresh agent.
 			restoreWakePromptFixture(t, s, false)
 
-			const message = "Did CI pass? Fix it if not."
+			message := "Did CI pass? Fix it if not."
+			if tc.padded {
+				message = "  " + message + "\n"
+			}
 			start := map[string]any{
 				"protocolVersion": 1, "deliveryId": "follow-up", "messageId": "message-1",
 				"agentType": "openai-codex", "initialPrompt": message, "settingsResolved": true,
@@ -56,7 +63,7 @@ func TestQueuedPromptStartMakesTheLaterDeliveryADuplicate(t *testing.T) {
 			// Liveness: the fresh agent's first turn is the queued message, with the recovery text.
 			select {
 			case raw := <-modelPrompts:
-				if !strings.Contains(string(raw), message) || !strings.Contains(string(raw), "persisted transcript") {
+				if !strings.Contains(string(raw), strings.TrimSpace(message)) || !strings.Contains(string(raw), "persisted transcript") {
 					t.Fatalf("first turn lost the message or the recovery text: %s", raw)
 				}
 			case <-time.After(5 * time.Second):
@@ -242,5 +249,83 @@ func TestAQueuedStartSentAgainWhileItsAgentStartsIsOneStart(t *testing.T) {
 	}
 	if response := start(); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"duplicate"`) {
 		t.Fatalf("a repeat after the message was taken = %d %s, want 200 duplicate", response.Code, response.Body)
+	}
+}
+
+// A start of the same chat in another shape (here SAM's plain start, sent when its capability
+// lookup failed on a resend) arrives while the queued start is still selecting the agent. It did
+// not select the agent itself, so it must not read the host's "starting" as its own failure: no
+// failed start is reported and the queued start goes on to answer.
+func TestAStartInAnotherShapeWhileTheAgentStartsIsNotAFailedStart(t *testing.T) {
+	modelPrompts := make(chan json.RawMessage, 4)
+	releaseModel := make(chan struct{})
+	close(releaseModel)
+	f := newWakePromptFixture(t, false, modelPrompts, releaseModel)
+	s := f.server
+	restoreWakePromptFixture(t, s, false)
+	entered, gate := make(chan struct{}, 4), make(chan struct{})
+	openGate := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(openGate)
+	hold := func() {
+		entered <- struct{}{}
+		<-gate
+	}
+	f.onAgentKey.Store(&hold)
+
+	const message = "Did CI pass? Fix it if not."
+	queued := nodeManagementPOST(t, s, s.handleStartAgentSession, "workspace-1", "agent-1",
+		"/workspaces/workspace-1/agent-sessions/agent-1/start", map[string]any{
+			"protocolVersion": 1, "deliveryId": "follow-up", "messageId": "message-1", "queuedPrompt": true,
+			"agentType": "openai-codex", "initialPrompt": message, "settingsResolved": true,
+			"injectedInstructions": "Resume this conversation from the persisted transcript.",
+		})
+	if queued.Code != http.StatusAccepted {
+		t.Fatalf("queued start=%d %s", queued.Code, queued.Body)
+	}
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the start never began selecting its agent")
+	}
+	s.sessionHostMu.Lock()
+	host := s.sessionHosts["workspace-1:agent-1"]
+	s.sessionHostMu.Unlock()
+	if status := host.Status(); status != acp.HostStarting {
+		t.Fatalf("the held start left the host %s, want starting", status)
+	}
+	plain := nodeManagementPOST(t, s, s.handleStartAgentSession, "workspace-1", "agent-1",
+		"/workspaces/workspace-1/agent-sessions/agent-1/start", map[string]any{
+			"agentType": "openai-codex", "initialPrompt": "Continue from the transcript.", "settingsResolved": true,
+		})
+	if plain.Code != http.StatusAccepted {
+		t.Fatalf("plain start=%d %s", plain.Code, plain.Body)
+	}
+	// Let the plain start reach its agent selection and return from it while the first still holds
+	// it. The plain start leaves no observable mark on that path once fixed, so this waits; with the
+	// guard removed the test failed 5 of 5 runs, and passed 8 of 8 with it.
+	time.Sleep(200 * time.Millisecond)
+	openGate()
+
+	select {
+	case raw := <-modelPrompts:
+		if !strings.Contains(string(raw), message) {
+			t.Fatalf("the first turn lost the queued message: %s", raw)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the queued message never reached the agent")
+	}
+	waitUntil(t, func() bool {
+		receipt, err := s.store.GetPromptDelivery("workspace-1", "agent-1", "follow-up", s.executionRuntimeID)
+		return err == nil && receipt.CompletedAt != nil && host.Status() == acp.HostReady
+	}, "the queued turn to end")
+	if len(entered) != 0 {
+		t.Error("the agent was selected a second time")
+	}
+	s.eventMu.Lock()
+	defer s.eventMu.Unlock()
+	for _, event := range s.nodeEvents {
+		if event.Type == "agent_session.start_failed" {
+			t.Errorf("a start that went well was reported failed: %+v", event)
+		}
 	}
 }

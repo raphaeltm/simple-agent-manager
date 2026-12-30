@@ -197,7 +197,7 @@ func (s *Server) selectAgentForInitialPrompt(host *acp.SessionHost, input agentI
 		if input.queuedDeliveryID == "" {
 			s.rememberTurnStarted(sessionID) // a restart from here on loses the first message as well
 		}
-		host.SelectAgent(ctx, agentType)
+		ran := host.SelectAgent(ctx, agentType)
 
 		// A queued wake message may already be using the agent we just selected.
 		// Its accepted prompt consumed the next-prompt instructions. It is not a startup failure.
@@ -208,6 +208,18 @@ func (s *Server) selectAgentForInitialPrompt(host *acp.SessionHost, input agentI
 		if selected == acp.HostPrompting {
 			if observer != nil {
 				observer("error", errors.New("agent is already processing another prompt"))
+			}
+			return false
+		}
+
+		if !ran && selected == acp.HostStarting {
+			// Another start of this chat is still selecting the same agent (a start sent again in
+			// another shape, or for another delivery). That start owns the outcome and the turn on
+			// record; this one did not fail and must not end its turn or report a failed task.
+			slog.Info("Agent start left to the start already selecting the agent",
+				"workspace", workspaceID, "session", sessionID)
+			if observer != nil {
+				observer("error", errors.New("another start is already starting the agent"))
 			}
 			return false
 		}

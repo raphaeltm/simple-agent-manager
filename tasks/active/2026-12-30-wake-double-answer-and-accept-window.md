@@ -76,7 +76,13 @@ Follow-up to #3391 (merged as 0a52527e8), which keeps chats on rented VMs going 
       duplicate whose turn already completed; an attention answer refused by the agent (`409`) is released
       for the person to send again; error detail on the capability lookup; stale comments and docs
 - [x] Remaining design windows filed: `tasks/backlog/2026-12-30-start-admission-windows.md`
-- [ ] Fresh review of the round 2 fix commit
+- [x] Fresh review of the round 2 fix commit 93795b15a (go, cloudflare, task-completion): no CRITICAL or
+      HIGH; validator PASS
+- [x] Round 3 fixes: a start in another shape that arrives while the agent is still being selected leaves
+      the outcome to that selection (`SelectAgent` reports whether it ran); an attention answer that finds
+      no agent yet (`404`) is released; tests for the taken-elsewhere claim clear, a padded queued message,
+      and a non-409 failure keeping its claim; docs on subtask messages corrected
+- [ ] Fresh review of the round 3 fix commit
 - [ ] Staging verification with video
 - [ ] CodeRabbit request
 
@@ -96,7 +102,9 @@ Follow-up to #3391 (merged as 0a52527e8), which keeps chats on rented VMs going 
       (`TestAStartThatLosesTheAgentLeavesAnAdmittedPromptsTurn`); a queued start puts no turn on record while
       its agent starts; a queued start whose save fails leaves the message open.
 - [x] The runner marks the chat working for a duplicate only while its turn runs (unit and worker tests).
-- [x] A refused attention answer is released (`chat-prompt-cancel.test.ts`).
+- [x] A refused attention answer is released, one that may have run is kept (`chat-prompt-cancel.test.ts`).
+- [x] A start in another shape during selection is not a failed start
+      (`TestAStartInAnotherShapeWhileTheAgentStartsIsNotAFailedStart`).
 - [x] The refusal reaches SAM's real adapter and delivery runner in a fixed order (refused, then retried and
       accepted): no turn is stopped, the retry is a fresh submit, one accepted delivery
       (`durable-prompt-delivery.test.ts`; body checked against the shared fixture on both sides).

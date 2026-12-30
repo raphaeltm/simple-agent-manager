@@ -3,7 +3,8 @@
 ## Problem
 
 Review of PR #3405 (wake double answer and accept window) noted three narrow cases around a chat
-start's admission that predate that PR and are not changed by it:
+start's admission that it does not close. Cases 1 and 2 predate that PR; case 3 comes from the
+admission step it adds:
 
 1. Access changes while a start is running.
 2. A wake's reported outcome after its queued message was admitted.
