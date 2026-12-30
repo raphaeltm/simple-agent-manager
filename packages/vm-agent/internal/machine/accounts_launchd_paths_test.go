@@ -983,3 +983,35 @@ func TestTheLastPickStillRefusesWhatClaimRefuses(t *testing.T) {
 		t.Errorf("the chat got %d, which Docker may still hold", at.UserID-firstUserID)
 	}
 }
+
+// A deletion waits for the walk only while its release asks for one, and only up to the list's bound,
+// counted from when its number began to wait if that was earlier.
+func TestADeletionWaitsForTheWalkUpToTheListsBound(t *testing.T) {
+	l, _ := onAMacWithLaunchd(t)
+	was := files
+	t.Cleanup(func() { files = was })
+	files = newFileSweeper()
+	first := newChat(t, l, "A")
+	now := time.Now()
+	if l.waitsOnWalk("A", now) {
+		t.Error("no release asks for the walk, and the deletion waits for it")
+	}
+	files.wanting[first] = now.Add(-time.Minute)
+	if !l.waitsOnWalk("A", now) {
+		t.Error("the release asks for the walk, and the deletion does not wait for it")
+	}
+	files.wanting[first] = now.Add(-inventoryTimeout - time.Minute)
+	if l.waitsOnWalk("A", now) {
+		t.Error("the deletion waits for the walk past the list's bound")
+	}
+	files.wanting[first] = now.Add(-time.Minute)
+	if err := writeNote(l.layout.clearing(first), accountNote{Since: now.Add(-inventoryTimeout - time.Minute), Reason: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if l.waitsOnWalk("A", now) {
+		t.Error("a number that has waited past the bound, and asked for the walk since, still holds the clean-up back")
+	}
+	if l.waitsOnWalk("nobody", now) {
+		t.Error("a workspace with no number waits for the walk")
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1381,4 +1382,43 @@ func TestAnInterruptedCallIsMadeAgain(t *testing.T) {
 			t.Errorf("a folder interrupted at every try: %v, want the number waiting on it", err)
 		}
 	})
+}
+
+// A folder of /private/var/folders whose owner cannot be read is walked rather than left out unseen:
+// an interrupted look is made again, and another failure keeps it as a root, which the walk then
+// reports. One that is gone, or belongs to a user that is not a chat's, is left out.
+func TestATempFolderWhoseOwnerCannotBeReadIsStillWalked(t *testing.T) {
+	base := t.TempDir()
+	for _, name := range []string{"chat", "blocked", "gone", "other"} {
+		if err := os.MkdirAll(filepath.Join(base, "aa", name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wasPattern, wasStat := chatsTempPattern, walkFstatat
+	t.Cleanup(func() { chatsTempPattern, walkFstatat = wasPattern, wasStat })
+	chatsTempPattern = filepath.Join(base, "*", "*")
+	interrupted := false
+	walkFstatat = func(dir int, name string, st *unix.Stat_t, flags int) error {
+		switch filepath.Base(name) {
+		case "chat":
+			if !interrupted {
+				interrupted = true
+				return unix.EINTR
+			}
+			*st = unix.Stat_t{Mode: unix.S_IFDIR | 0o700, Uid: firstUserID + 3}
+			return nil
+		case "blocked":
+			return unix.EACCES
+		case "gone":
+			return unix.ENOENT
+		}
+		return unix.Fstatat(dir, name, st, flags)
+	}
+	got := map[string]bool{}
+	for _, root := range chatsTempFolders() {
+		got[filepath.Base(root)] = true
+	}
+	if want := map[string]bool{"chat": true, "blocked": true}; !maps.Equal(got, want) || !interrupted {
+		t.Errorf("roots %v (interrupted %v), want %v", got, interrupted, want)
+	}
 }

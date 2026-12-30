@@ -241,12 +241,19 @@ func (m *slotManager) tidy(ctx context.Context, rules keptRules) {
 			m.measure(ctx, slot)
 		}
 	}
-	// A discard that does not end at once, such as one whose files wait for the walk of the shared
-	// places, frees nothing yet. No other sleeping chat is given up for the disk until it has ended,
-	// in this tidy or a later one: they free nothing either while that walk holds them up.
+	// A discard whose files wait for the walk of the shared places frees nothing yet, and neither
+	// would another while that walk holds it up: no other sleeping chat is given up for the disk until
+	// it has ended, in this tidy or a later one, up to the walk's own bound (walkWaiter). A discard
+	// that waits for anything else is that number's own, and the next sleeping chat goes instead.
 	for _, step := range []func(*Slot) bool{
 		func(slot *Slot) bool { m.dropCaches(ctx, slot); return true },
-		func(slot *Slot) bool { return !m.discarding() && m.discard(ctx, slot, "the disk is nearly full") },
+		func(slot *Slot) bool {
+			if m.discarding() {
+				return false
+			}
+			m.discard(ctx, slot, "the disk is nearly full")
+			return true
+		},
 	} {
 		for _, slot := range m.allSleeping() {
 			if ctx.Err() != nil || !m.crowded(rules.DiskPercent) || !step(slot) {
@@ -256,16 +263,30 @@ func (m *slotManager) tidy(ctx context.Context, rules keptRules) {
 	}
 }
 
-// discarding says whether kept files are being deleted and that has not ended yet.
+// walkWaiter is a launcher whose removal of a slot can wait for a walk shared by every slot, the
+// Mac's walk for files of released accounts.
+type walkWaiter interface {
+	// waitsOnWalk says whether the removal of the workspace waits for that walk, and has for less
+	// than the walk's bound.
+	waitsOnWalk(workspaceID string, now time.Time) bool
+}
+
+// discarding says whether kept files are being deleted, and that waits for the walk.
 func (m *slotManager) discarding() bool {
+	walker, ok := m.launcher.(walkWaiter)
+	if !ok {
+		return false
+	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, slot := range m.slots {
+	var deleting []string
+	for id, slot := range m.slots {
 		if slot.Deleting && !slot.KeptAt.IsZero() {
-			return true
+			deleting = append(deleting, id)
 		}
 	}
-	return false
+	m.mu.Unlock()
+	now := time.Now()
+	return slices.ContainsFunc(deleting, func(id string) bool { return walker.waitsOnWalk(id, now) })
 }
 
 func (m *slotManager) crowded(limit float64) bool {

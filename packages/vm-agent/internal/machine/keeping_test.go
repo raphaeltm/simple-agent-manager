@@ -395,9 +395,9 @@ func TestAFullDiskTakesCachesFirstThenTheLongestAsleep(t *testing.T) {
 	}
 }
 
-// A discard that does not end, such as one whose files wait for the walk of the shared places, frees
-// nothing yet: the clean-up stops there instead of giving up every other sleeping chat as well.
-func TestAFullDiskStopsAtADiscardThatDidNotEnd(t *testing.T) {
+// A discard whose files wait for the walk of the shared places frees nothing yet: the clean-up stops
+// there instead of giving up every other sleeping chat as well.
+func TestAFullDiskStopsAtADiscardThatWaitsForTheWalk(t *testing.T) {
 	l := &stubLauncher{}
 	r := newRig(t, l)
 	for i, id := range []string{"A", "B", "C"} {
@@ -407,7 +407,7 @@ func TestAFullDiskStopsAtADiscardThatDidNotEnd(t *testing.T) {
 		}
 	}
 	l.mu.Lock()
-	l.removeFails = 1
+	l.removeFails, l.walkWaits = 1, map[string]bool{"A": true}
 	l.mu.Unlock()
 	r.slots.diskPercent = func() (float64, error) { return 99, nil }
 	r.slots.tidy(context.Background(), keptRules{Days: 7, DiskPercent: 80})
@@ -421,6 +421,32 @@ func TestAFullDiskStopsAtADiscardThatDidNotEnd(t *testing.T) {
 	for _, id := range []string{"B", "C"} {
 		if r.slots.sleeping(id) == nil || !r.has(id, "") {
 			t.Errorf("%s was given up by a later tidy while a discard had not ended", id)
+		}
+	}
+}
+
+// A discard that waits for anything else than the walk, such as a mount the clear cannot undo, is
+// that number's own: the clean-up goes on to the next sleeping chat.
+func TestAFullDiskGoesPastADiscardThatWaitsForSomethingElse(t *testing.T) {
+	l := &stubLauncher{}
+	r := newRig(t, l)
+	for i, id := range []string{"A", "B", "C"} {
+		r.asleep(t, id)
+		if err := r.slots.change(id, func(s *Slot) { s.KeptAt = s.KeptAt.Add(time.Duration(i-10) * time.Hour) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.mu.Lock()
+	l.removeFails = 1
+	l.mu.Unlock()
+	r.slots.diskPercent = func() (float64, error) { return 99, nil }
+	r.slots.tidy(context.Background(), keptRules{Days: 7, DiskPercent: 80})
+	if !r.has("A", "") {
+		t.Error("A's discard failed, and its files went anyway")
+	}
+	for _, id := range []string{"B", "C"} {
+		if r.slots.sleeping(id) != nil || r.has(id, "") {
+			t.Errorf("%s was kept on a full disk behind a discard that does not wait for the walk", id)
 		}
 	}
 }

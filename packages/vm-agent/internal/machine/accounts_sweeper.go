@@ -85,13 +85,26 @@ var sweepSkipped = []string{
 
 // sweepRoots lists where a release looks for the files of its user: the places open to every user,
 // the folders of all chats, which their chats can open to others, and the folders macOS keeps in
-// /private/var/folders for SAM's users. Tests replace it.
+// /private/var/folders for SAM's users. One whose owner cannot be read for another reason than that
+// it is gone is walked too, so the walk says it could not look rather than leave it out unseen.
+// Tests replace it.
 var sweepRoots = func(a accountLauncher) []string {
-	roots := slices.Concat(sharedFolders, []string{a.layout.Chats()})
-	temp, _ := filepath.Glob("/private/var/folders/*/*")
+	return slices.Concat(sharedFolders, []string{a.layout.Chats()}, chatsTempFolders())
+}
+
+// chatsTempPattern finds the folders macOS keeps for each user in /private/var/folders; tests point
+// it elsewhere.
+var chatsTempPattern = "/private/var/folders/*/*"
+
+func chatsTempFolders() []string {
+	var roots []string
+	temp, _ := filepath.Glob(chatsTempPattern)
 	for _, path := range temp {
 		var st unix.Stat_t
-		if unix.Lstat(path, &st) == nil && isDir(&st) && st.Uid >= firstUserID && st.Uid <= firstUserID+accountLimit {
+		err := fstatatWalk(unix.AT_FDCWD, path, &st, unix.AT_SYMLINK_NOFOLLOW)
+		switch {
+		case errors.Is(err, unix.ENOENT):
+		case err != nil || isDir(&st) && st.Uid >= firstUserID && st.Uid <= firstUserID+accountLimit:
 			roots = append(roots, path)
 		}
 	}
@@ -329,6 +342,13 @@ func (s *fileSweeper) covers(number int) bool {
 	defer s.mu.Unlock()
 	_, wanted := s.wanting[number]
 	return wanted || (s.pass != nil && !s.pass.ended() && slices.Contains(s.pass.numbers, number))
+}
+
+// wantedSince says since when a release of the number has asked for the walk, or zero if none does.
+func (s *fileSweeper) wantedSince(number int) time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.wanting[number]
 }
 
 // forget takes a number out of every later walk; its release no longer waits for one.
