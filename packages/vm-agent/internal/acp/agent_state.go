@@ -28,13 +28,6 @@ type agentStateCheck struct {
 	folder  string
 }
 
-func (r preparedPromptRequest) checkStateBeforeRetry(ctx context.Context, attempt int) *agentStateError {
-	if attempt <= 1 {
-		return nil
-	}
-	return r.stateCheck.check(ctx, "prompt")
-}
-
 // Node is already a requirement of Claude's ACP adapter on every substrate.
 // Probe the actual filesystem as that process's user, without reading files,
 // changing existing modes, or parsing OS-specific stderr. Temporary entries are

@@ -56,6 +56,7 @@ func (h *SessionHost) startAgentWithSessionMode(ctx context.Context, agentType s
 	}
 
 	h.process = process
+	h.stateProbeExitedProcess = nil
 	h.secretExecContainerID = startup.containerID
 	h.attachACPConnection(process, agentType)
 	go h.monitorStderr(process)

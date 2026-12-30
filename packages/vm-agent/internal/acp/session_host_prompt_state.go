@@ -165,6 +165,11 @@ func (h *SessionHost) watchPromptTimeout(
 func (h *SessionHost) finishPromptTimeout(attempt *promptAttempt, viewerID string, reqID json.RawMessage, message string) {
 	h.evictionDecisionMu.Lock()
 	defer h.evictionDecisionMu.Unlock()
+	h.finishPromptTimeoutLocked(attempt, viewerID, reqID, message)
+}
+
+// Caller owns evictionDecisionMu.
+func (h *SessionHost) finishPromptTimeoutLocked(attempt *promptAttempt, viewerID string, reqID json.RawMessage, message string) {
 	if attempt == nil || attempt.isTerminal() {
 		return
 	}
@@ -221,7 +226,7 @@ func (h *SessionHost) triggerPromptForceStopIfStuckLocked(attempt *promptAttempt
 	attempt.completeWith(h, fatalErrorStopReason, errors.New(reason), func() {
 		h.mu.Lock()
 		agentType := h.agentType
-		if h.status == HostPrompting {
+		if h.status == HostPrompting || (h.status == HostStarting && attempt.guardedCancel.Load()) {
 			h.setStatusLocked(HostError)
 			h.statusErr = reason
 		}

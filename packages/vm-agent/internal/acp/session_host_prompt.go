@@ -71,7 +71,20 @@ func (h *SessionHost) AcceptPrompt(
 	if viewerID == "control-plane" || viewerID == "server" {
 		messageID = promptReq.messageID
 	}
-	attempt, ok := h.beginPromptForDeliveryWithMessageID(promptCtx, promptCancel, deliveryID, messageID, observer)
+	// Readiness and this prepared connection must still hold when the slot is
+	// reserved. A competing runtime transition can invalidate the earlier read.
+	h.mu.RLock()
+	current := h.status == HostReady && h.acpConn == promptReq.acpConn && h.sessionID == promptReq.sessionID
+	var attempt *promptAttempt
+	if current {
+		attempt, ok = h.beginPromptForDeliveryWithMessageID(promptCtx, promptCancel, deliveryID, messageID, observer)
+	}
+	h.mu.RUnlock()
+	if !current {
+		promptCancel()
+		h.sendJSONRPCErrorToViewer(viewerID, reqID, -32603, "Agent is not ready for prompts")
+		return nil, false
+	}
 	if !ok {
 		promptCancel()
 		h.sendJSONRPCErrorToViewer(viewerID, reqID, -32603, "Prompt already in progress")
@@ -122,6 +135,7 @@ func (p *AcceptedPrompt) Run() {
 	// clear live fields before Prompt returns "peer disconnected". This snapshot
 	// lets finishPromptWithError still begin LoadSession recovery.
 	recovery := h.captureCrashRecoveryPrerequisites()
+	info := promptStartInfo{startedAt: p.attempt.startedAt, timeout: p.timeout, viewerID: p.viewerID, recovery: recovery}
 	if !h.isPromptActive(p.attempt.id) {
 		return
 	}
@@ -142,9 +156,7 @@ func (p *AcceptedPrompt) Run() {
 	defer close(promptDone)
 	var resp acpsdk.PromptResponse
 	var err error
-	if stateErr := p.request.stateCheck.check(p.ctx, "prompt"); stateErr != nil {
-		err = stateErr
-	}
+	err = h.checkPromptAgentState(p.ctx, p.request, p.attempt, p.reqID, info)
 	if !h.isPromptActive(p.attempt.id) {
 		return
 	}
@@ -164,7 +176,7 @@ func (p *AcceptedPrompt) Run() {
 	if err == nil {
 		// A filesystem refusal never invokes ACP, so keep its restore warning pending.
 		p.attachPendingPromptNote()
-		resp, err = h.promptWithTransientRetry(p.ctx, p.request, p.attempt.startedAt, credentialAttribution{CredentialReference: p.attempt.credentialReference, CredentialGeneration: p.attempt.credentialGeneration})
+		resp, err = h.promptWithTransientRetry(p.ctx, p.request, p.attempt, p.reqID, info, credentialAttribution{CredentialReference: p.attempt.credentialReference, CredentialGeneration: p.attempt.credentialGeneration})
 	}
 
 	if !h.isPromptActive(p.attempt.id) {
@@ -176,18 +188,15 @@ func (p *AcceptedPrompt) Run() {
 		// completed only after strict same-session LoadSession succeeds or fails.
 		return
 	}
-	h.finishPrompt(p.attempt, p.ctx, p.reqID, promptStartInfo{
-		startedAt: p.attempt.startedAt,
-		timeout:   p.timeout,
-		viewerID:  p.viewerID,
-		recovery:  recovery,
-	}, resp, err, cancelRequested)
+	h.finishPrompt(p.attempt, p.ctx, p.reqID, info, resp, err, cancelRequested)
 }
 
 func (h *SessionHost) promptWithTransientRetry(
 	promptCtx context.Context,
 	promptReq preparedPromptRequest,
-	startedAt time.Time,
+	owner *promptAttempt,
+	reqID json.RawMessage,
+	info promptStartInfo,
 	accepted ...credentialAttribution,
 ) (acpsdk.PromptResponse, error) {
 	// Retrying is limited to hard Prompt() errors before an ACP response is
@@ -213,9 +222,10 @@ func (h *SessionHost) promptWithTransientRetry(
 	var resp acpsdk.PromptResponse
 	var err error
 	for attempt := 1; attempt <= totalAttempts; attempt++ {
-		// Run checked the first attempt before consuming any pending startup note.
-		if stateErr := promptReq.checkStateBeforeRetry(promptCtx, attempt); stateErr != nil {
-			return resp, stateErr
+		if attempt > 1 {
+			if stateErr := h.checkPromptAgentState(promptCtx, promptReq, owner, reqID, info); stateErr != nil {
+				return resp, stateErr
+			}
 		}
 		resp, err = promptReq.acpConn.Prompt(promptCtx, acpsdk.PromptRequest{
 			SessionId: promptReq.sessionID,
@@ -230,14 +240,14 @@ func (h *SessionHost) promptWithTransientRetry(
 		if isCrashPromptError(err) {
 			return resp, err
 		}
-		if stateErr := promptReq.stateCheck.check(promptCtx, "prompt"); stateErr != nil {
+		if stateErr := h.checkPromptAgentState(promptCtx, promptReq, owner, reqID, info); stateErr != nil {
 			return resp, stateErr
 		}
 		if !h.shouldRetryPromptError(promptCtx, err, attempt, totalAttempts, accepted...) {
 			return resp, err
 		}
 
-		h.reportPromptRetry(promptReq.sessionID, attempt, totalAttempts, delay, startedAt, err)
+		h.reportPromptRetry(promptReq.sessionID, attempt, totalAttempts, delay, info.startedAt, err)
 		if sleepErr := h.sleepBeforePromptRetry(promptCtx, delay); sleepErr != nil {
 			return resp, sleepErr
 		}

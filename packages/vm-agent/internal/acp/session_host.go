@@ -163,6 +163,7 @@ type SessionHost struct {
 	// Agent state (guarded by mu)
 	mu                       sync.RWMutex
 	process                  agentProcess
+	stateProbeExitedProcess  agentProcess // mu: genuine Wait proof, scoped to this process
 	secretExecContainerID    string
 	secretWorkMu             sync.Mutex
 	secretWork               map[string]secretExecutionWork
@@ -396,6 +397,7 @@ type SessionHost struct {
 	crashSessionID          string
 	crashPromptReqID        json.RawMessage
 	crashPromptViewerID     string
+	crashPromptUnsent       bool
 
 	// Stderr collection
 	stderrMu  sync.Mutex
@@ -731,6 +733,7 @@ func (h *SessionHost) stopCurrentAgentLocked() {
 		_ = h.process.Stop()
 		h.process = nil
 	}
+	h.stateProbeExitedProcess = nil
 	h.acpConn = nil
 	h.setSessionIDLocked("")
 	h.agentSupportsLoadSession = false

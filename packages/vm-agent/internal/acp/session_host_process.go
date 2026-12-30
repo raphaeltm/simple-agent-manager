@@ -27,6 +27,7 @@ func (h *SessionHost) monitorProcessExit(process agentProcess, agentType string,
 	// Exit proof remains valid after lifecycle detachment/replacement. Clear
 	// only this process's fence before the current-process checks below.
 	h.releaseGuardedCancelForExitedProcess(process)
+	stateProbeExit := h.interruptAgentStateProbeForExit(process, intentionalStop)
 
 	time.Sleep(100 * time.Millisecond)
 	stderrOutput := redactAgentDiagnosticText(h.getAndClearStderr())
@@ -34,7 +35,7 @@ func (h *SessionHost) monitorProcessExit(process agentProcess, agentType string,
 	exitInfo := agentExitInfo(err)
 	slog.Info("Agent process exited", "agentType", agentType, "uptime", uptime.Round(time.Millisecond), "exitInfo", exitInfo, "stderrBytes", len(stderrOutput))
 
-	exit := processExitObservation{stderr: stderrOutput, uptime: uptime, exitInfo: exitInfo, intentionalStop: intentionalStop}
+	exit := processExitObservation{stderr: stderrOutput, uptime: uptime, exitInfo: exitInfo, intentionalStop: intentionalStop, stateProbeExit: stateProbeExit}
 	h.dispatchProcessExit(process, agentType, cred, settings, exit)
 }
 
@@ -49,6 +50,7 @@ func (h *SessionHost) dispatchProcessExit(process agentProcess, agentType string
 	}) {
 		return
 	}
+	exit.resumeSession = h.settleAgentStateProbeOwnerLocked(process, exit.stateProbeExit)
 	h.handleProcessExit(process, agentType, cred, settings, exit)
 }
 
@@ -58,6 +60,8 @@ type processExitObservation struct {
 	stderr          string
 	uptime          time.Duration
 	exitInfo        string
+	stateProbeExit  *agentStateProbeExit
+	resumeSession   bool
 }
 
 // handleProcessExit decides what an observed agent exit means: restart, crash-recovery
@@ -104,6 +108,14 @@ func (h *SessionHost) handleProcessExit(process agentProcess, agentType string, 
 		slog.Info("Agent process monitor: session stopped, skipping restart")
 		return
 	}
+	// Cancellation/recovery can advance while rapid-exit reporting runs. Decide
+	// with the current owner after reacquiring the lifecycle lock.
+	rollover = h.checkpointRollover
+	if rollover != nil {
+		rolloverForced = rollover.forced
+	}
+	crashRecovery = h.crashRecoverySnapshotLocked()
+	recoveryNotify = process.RecoveryNotify()
 	if rollover != nil && rollover.terminal.Load() {
 		h.clearCurrentAgentSessionLocked()
 		if h.statusErr == "" {
@@ -119,11 +131,18 @@ func (h *SessionHost) handleProcessExit(process agentProcess, agentType string, 
 	}
 	h.promptMu.Lock()
 	promptActive := h.promptInFlight
+	activeAttempt := h.promptAttempt
+	completedExitOwner := !intentionalStop && h.status == HostStarting && activeAttempt != nil && h.stateProbeExitedProcess == process &&
+		activeAttempt.guardedCancel.Load() && activeAttempt.isTerminal()
 	h.promptMu.Unlock()
-	if promptActive && !crashRecovery.inProgress && !intentionalStop && rollover == nil {
+	resumeSession := completedExitOwner || (exit.resumeSession && exit.stateProbeExit != nil && exit.stateProbeExit.attempt == activeAttempt)
+	if promptActive && !crashRecovery.inProgress && !intentionalStop && rollover == nil && !resumeSession {
 		h.clearCurrentAgentSessionLocked()
 		h.setStatusLocked(HostError)
 		errMsg := fmt.Sprintf("Agent process exited during an active prompt (%s)", exitInfo)
+		if exit.stateProbeExit != nil && exit.stateProbeExit.attempt == activeAttempt && exit.stateProbeExit.budgetExpired {
+			errMsg = "state_probe_interruption_timeout: phase=prompt"
+		}
 		h.statusErr = errMsg
 		h.mu.Unlock()
 		h.completeActivePromptFailure(errMsg)
@@ -198,7 +217,7 @@ func (h *SessionHost) handleProcessExit(process agentProcess, agentType string, 
 	loadSessionID := ""
 	if rollover != nil {
 		loadSessionID = rollover.sessionID
-	} else if intentionalStop || crashRecovery.inProgress {
+	} else if intentionalStop || crashRecovery.inProgress || resumeSession {
 		loadSessionID = previousAcpSessionID
 		// Fall back to the captured crash-recovery session ID only during an
 		// active crash-recovery episode. The captured ID is meaningful for
@@ -330,6 +349,7 @@ func (h *SessionHost) clearCurrentAgentSessionLocked() {
 	h.clearHarnessWork()
 	h.samTools.ai.Store(nil) // a restart opens its own route; without one nothing may keep spending
 	h.process = nil
+	h.stateProbeExitedProcess = nil
 	h.acpConn = nil
 	h.setSessionIDLocked("")
 	h.agentSupportsLoadSession = false

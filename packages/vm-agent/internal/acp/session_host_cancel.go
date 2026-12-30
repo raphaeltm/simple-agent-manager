@@ -132,6 +132,11 @@ func (h *SessionHost) startCancelGraceTimer(d time.Duration) (<-chan time.Time, 
 func (h *SessionHost) finishPromptCancelled(attempt *promptAttempt, reqID json.RawMessage, info promptStartInfo) {
 	h.evictionDecisionMu.Lock()
 	defer h.evictionDecisionMu.Unlock()
+	h.finishPromptCancelledLocked(attempt, reqID, info)
+}
+
+// Caller owns evictionDecisionMu.
+func (h *SessionHost) finishPromptCancelledLocked(attempt *promptAttempt, reqID json.RawMessage, info promptStartInfo) {
 	if h.parkPromptCrashForEviction("prompt_cancelled", func() { h.finishPromptCancelled(attempt, reqID, info) }, attempt) {
 		return
 	}
