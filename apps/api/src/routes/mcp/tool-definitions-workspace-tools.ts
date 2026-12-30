@@ -151,7 +151,7 @@ export const WORKSPACE_TOOLS = [
   {
     name: 'report_environment_issue',
     description:
-      'Report a structured environment issue to the observability dashboard. Use when you encounter workspace problems (network, credentials, disk, performance).',
+      'Store an environment report in the admin error dashboard (no automatic incident triage). Use for workspace problems (network, credentials, disk, performance). Returns reported only after storage is verified, otherwise report_failed. Description and diagnostics are redacted and bounded; omit secrets.',
     inputSchema: {
       type: 'object' as const,
       properties: {

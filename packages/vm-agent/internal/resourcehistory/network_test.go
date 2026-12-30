@@ -78,7 +78,7 @@ func TestWorkspaceNetworkUpload(t *testing.T) {
 		t.Fatal(err)
 	}
 	docker := filepath.Join(root, "docker-cli")
-	writeFile(t, docker, "#!/bin/sh\necho \"$mode 42 $sandbox\"\n")
+	writeFile(t, docker, "#!/bin/sh\necho \"$mode 42\"\n")
 	if err := os.Chmod(docker, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestMissingDockerInspectionDoesNotDisableNetworkPermanently(t *testing.T) {
 	c := New(Config{CgroupRoot: root, ProcRoot: root, SpoolDir: t.TempDir(),
 		ContainerID: func(context.Context) (string, error) { return id, nil }})
 	c.sample(t.Context())
-	writeFile(t, docker, "#!/bin/sh\necho \"bridge 42 $sandbox\"\n")
+	writeFile(t, docker, "#!/bin/sh\necho \"bridge 42\"\n")
 	if err := os.Chmod(docker, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -191,5 +191,37 @@ func TestMissingDockerInspectionDoesNotDisableNetworkPermanently(t *testing.T) {
 	c.sample(t.Context())
 	if sent := c.samples[1].NetworkSentBytes; sent == nil || *sent != 3 {
 		t.Fatalf("no network after Docker recovered: %+v", c.samples)
+	}
+}
+
+// On a node whose workspaces run on the Docker user's daemon, the SandboxKey Docker reports lives
+// in RootlessKit's mount namespace and is absent on the VM. The workspace's traffic must still be
+// measured, through its first process's namespace.
+func TestWorkspaceNetworkIsMeasuredWithoutTheSandboxPath(t *testing.T) {
+	const id = "0123456789abcdef"
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "docker", id, "cpu.stat"), "usage_usec 125000\n")
+	writeFile(t, filepath.Join(root, "docker", id, "memory.current"), "65\n")
+	writeFile(t, filepath.Join(root, "self/ns/net"), "host")
+	writeFile(t, filepath.Join(root, "42/ns/net"), "workspace")
+	docker := filepath.Join(root, "docker-cli")
+	// The daemon answers the way RootlessKit's does: a sandbox path that does not exist here.
+	writeFile(t, docker, "#!/bin/sh\ncase \"$*\" in *SandboxKey*) echo \"bridge 42 /run/user/1001/docker/netns/abc\" ;; *) echo \"bridge 42\" ;; esac\n")
+	if err := os.Chmod(docker, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SAM_DOCKER_CLI_PATH", docker)
+	now := time.Now()
+	c := New(Config{CgroupRoot: root, ProcRoot: root, SpoolDir: t.TempDir(), Now: func() time.Time { return now },
+		ContainerID: func(context.Context) (string, error) { return id, nil }})
+	dev := filepath.Join(root, "42/net/dev")
+	writeFile(t, dev, interfaceLine("eth0", 10, 15))
+	c.sample(t.Context())
+	now = now.Add(time.Second)
+	writeFile(t, dev, interfaceLine("eth0", 14, 18))
+	c.sample(t.Context())
+	if len(c.samples) != 2 || c.samples[1].NetworkReceivedBytes == nil || *c.samples[1].NetworkReceivedBytes != 4 ||
+		c.samples[1].NetworkSentBytes == nil || *c.samples[1].NetworkSentBytes != 3 {
+		t.Fatalf("workspace traffic not measured: %+v", c.samples)
 	}
 }

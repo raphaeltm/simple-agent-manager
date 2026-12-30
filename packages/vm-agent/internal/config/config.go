@@ -1,10 +1,15 @@
 package config
 
-import "time"
+import (
+	"github.com/workspace/vm-agent/internal/callbackretry"
+	"time"
+)
 
 // Config holds all configuration values for the VM Agent.
 type Config struct {
-	RuntimeAssetsRetry RuntimeAssetsRetryConfig // RUNTIME_ASSETS_* bounded read retries
+	RuntimeAssetsRetry            RuntimeAssetsRetryConfig // RUNTIME_ASSETS_* bounded read retries
+	AgentCredentialRetry          callbackretry.Config
+	AgentCredentialRequestTimeout time.Duration
 
 	// Node role: "workspace" (default), "deployment", or "standalone"
 	Role string
@@ -15,6 +20,8 @@ type Config struct {
 	AllowedOrigins []string
 	// Tunnel is the loopback ingress listener for Cloudflare Tunnel nodes (disabled by default).
 	Tunnel TunnelConfig
+	// Docker says which Docker daemon this node's workspaces run on (root's by default).
+	Docker DockerConfig
 
 	// Control plane settings
 	ControlPlaneURL string
@@ -287,6 +294,7 @@ type Config struct {
 	McpTokenRenewalSettlingWindow time.Duration
 	// Local SAM tools proxy (sam_tools_proxy.go).
 	SamToolsProxyEnabled               bool
+	SamAIProxyLocalEnabled             bool
 	SamToolsProxyResponseHeaderTimeout time.Duration
 	SamToolsProxyReadHeaderTimeout     time.Duration
 	SamToolsProxyMaxIdleConnsPerHost   int

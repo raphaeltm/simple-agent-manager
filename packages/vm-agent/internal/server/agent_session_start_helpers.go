@@ -145,18 +145,30 @@ func (s *Server) selectAgentForInitialPrompt(host *acp.SessionHost, input agentI
 		slog.Info("Agent already running, skipping SelectAgent",
 			"workspace", workspaceID, "session", sessionID)
 	} else {
+		s.rememberTurnStarted(sessionID) // a restart from here on loses the first message as well
 		host.SelectAgent(ctx, agentType)
 
 		// A queued wake message may already be using the agent we just selected.
 		// Its accepted prompt consumed the next-prompt instructions. It is not a startup failure.
-		if host.Status() == acp.HostPrompting {
+		// That prompt's own turn end (OnTurnEnded) clears the turn remembered above.
+		// Read the status once: a wake admitted between two reads would turn ready into
+		// prompting and be taken for a failed start, ending its turn on record.
+		selected := host.Status()
+		if selected == acp.HostPrompting {
 			if observer != nil {
 				observer("error", errors.New("agent is already processing another prompt"))
 			}
 			return false
 		}
 
-		if host.Status() != acp.HostReady {
+		if selected != acp.HostReady {
+			if s.agentsAreEnding() && s.isRemembered(sessionID) {
+				// The restart cut the start short; the next agent continues the first turn. A chat
+				// with no record (not kept, or not saved) ends with this agent, so it fails as before.
+				slog.Info("Agent start cut short by a restart", "workspace", workspaceID, "session", sessionID)
+				return false
+			}
+			s.rememberTurnEnded(sessionID, false)
 			s.reportInitialAgentStartFailure(host, input, observer, freshWorkspace)
 			return false
 		}
@@ -177,6 +189,9 @@ func (s *Server) reportInitialAgentStartFailure(host *acp.SessionHost, input age
 	// Fire the completion callback with error so the control plane
 	// can transition the task to failed.
 	promptErr := fmt.Errorf("%s: agent status is %s", errMsg, host.Status())
+	if stateErr := host.StateDirectoryFailure(); stateErr != nil {
+		promptErr = stateErr
+	}
 	if cb := host.OnPromptCompleteCallback(); cb != nil {
 		// Initial startup failure must reach bounded snapshot/sleep even in conversation mode.
 		// Agent history says nothing about filesystem work from terminals or other tools.

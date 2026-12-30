@@ -52,6 +52,12 @@ export interface ActivityUpdate {
   runtimeWorkProgressAt?: number | null;
   /** Whether the loaded adapter can steer. Absent (older agents) keeps the stored value. */
   steeringSupported?: boolean;
+  /**
+   * When the VM agent began bringing the chat back after its own restart: set only from its
+   * restart report. Kept while the activity stays `recovering` (the restored agent's own start
+   * reports `recovering` again, without it) and cleared by any other activity.
+   */
+  agentRestartStartedAt?: number | null;
   now?: number;
   /** Which end produced this value. Defaults to the VM agent's own report. */
   source?: SessionActivitySource;
@@ -114,9 +120,9 @@ export function upsertActivityState(
        activity_source, activity_reason, activity_probe_attempts,
        runtime_work_state, runtime_work_count, runtime_work_source,
        runtime_work_updated_at, runtime_work_progress_at, work_at, reported_prompt_started_at,
-       steering_supported
+       steering_supported, agent_restart_started_at
      )
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	     ON CONFLICT(session_id) DO UPDATE SET
 	       activity_source = excluded.activity_source,
 	       activity_reason = excluded.activity_reason,
@@ -141,6 +147,16 @@ export function upsertActivityState(
        agent_type = COALESCE(excluded.agent_type, session_state.agent_type),
        restart_count = COALESCE(excluded.restart_count, session_state.restart_count),
        steering_supported = COALESCE(excluded.steering_supported, session_state.steering_supported),
+       -- A restart lasts while the chat is recovering; a newer restart report replaces its start.
+       -- A start that was not a restart (a wake, a first start) arrives after some other activity
+       -- and carries none, so it reads NULL; control-plane writers never write recovering, so a
+       -- value they leave is cleared here.
+       agent_restart_started_at = CASE
+         WHEN excluded.activity <> 'recovering' THEN NULL
+         WHEN session_state.activity = 'recovering'
+           THEN COALESCE(excluded.agent_restart_started_at, session_state.agent_restart_started_at)
+         ELSE excluded.agent_restart_started_at
+       END,
 		   status_error = excluded.status_error,
 		   runtime_work_state = CASE
 		     WHEN ? = 1 AND (session_state.runtime_work_progress_at IS NULL OR excluded.runtime_work_progress_at >= session_state.runtime_work_progress_at)
@@ -201,6 +217,7 @@ export function upsertActivityState(
     activityAt,
     reportedPromptStartedAt,
     update.steeringSupported === undefined ? null : update.steeringSupported ? 1 : 0,
+    update.activity === 'recovering' ? (update.agentRestartStartedAt ?? null) : null,
     ...Array(5).fill(hasRuntimeWorkUpdate ? 1 : 0),
     sameTurnRereport ? 1 : 0
   );

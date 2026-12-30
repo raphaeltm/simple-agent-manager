@@ -220,7 +220,8 @@ export function useChatWebSocket(options: UseChatWebSocketOptions): UseChatWebSo
               handlers.current.onAgentActivity?.(
                 p.activity,
                 p.promptStartedAt ?? null,
-                typeof p.steeringSupported === 'boolean' ? p.steeringSupported : undefined
+                typeof p.steeringSupported === 'boolean' ? p.steeringSupported : undefined,
+                typeof p.agentRestartStartedAt === 'number' ? p.agentRestartStartedAt : null
               );
             }
           } else if (data.type === 'mailbox.delivery_updated') {

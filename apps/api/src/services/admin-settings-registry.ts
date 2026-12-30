@@ -1,5 +1,6 @@
 import type { AdminSettingDefinition } from './admin-setting-definitions';
 import { ACCOUNT_LINKING_SETTINGS } from './admin-settings-account-linking-definitions';
+import { AGENT_RESTART_SETTINGS } from './admin-settings-agent-restart-definitions';
 import { APP_ROUTE_DNS_SETTINGS } from './admin-settings-app-route-dns-definitions';
 import { APPROVED_COMMAND_SETTINGS } from './admin-settings-approved-commands-definitions';
 import { CORE_SETTINGS } from './admin-settings-core-definitions';
@@ -26,6 +27,7 @@ import { PROJECT_EVENT_SETTINGS } from './admin-settings-project-event-definitio
 import { SESSION_SNAPSHOT_SETTINGS } from './admin-settings-session-snapshot-definitions';
 import { TASK_RUNNER_PLACEMENT_SETTINGS } from './admin-settings-task-runner-placement-definitions';
 import { TWO_FACTOR_SETTINGS } from './admin-settings-two-factor-definitions';
+import { VM_DOCKER_SETTINGS } from './admin-settings-vm-docker-definitions';
 import { AI_PROXY_SETTINGS } from './ai-proxy-settings';
 import { REPOSITORY_SETTINGS } from './artifacts/settings';
 import { llmEndpointSettingDefinitions } from './llm-endpoint-settings';
@@ -61,6 +63,7 @@ const definitions = [
   ...MACHINE_SETTINGS,
   ...SESSION_SNAPSHOT_SETTINGS,
   ...DEVCONTAINER_CACHE_SETTINGS,
+  ...VM_DOCKER_SETTINGS,
   ...APP_ROUTE_DNS_SETTINGS,
   ...DEPLOYMENT_NODE_EXISTENCE_SETTINGS,
   ...FEATURE_SETTINGS,
@@ -70,6 +73,7 @@ const definitions = [
   ...ORCHESTRATOR_SETTINGS,
   ...TASK_RUNNER_PLACEMENT_SETTINGS,
   ...KEPT_SAVE_SETTINGS,
+  ...AGENT_RESTART_SETTINGS,
   ...LIFECYCLE_LATENCY_SETTINGS,
   ...OPERATIONS_TELEMETRY_SETTINGS,
   ...OUTBOUND_SETTINGS,

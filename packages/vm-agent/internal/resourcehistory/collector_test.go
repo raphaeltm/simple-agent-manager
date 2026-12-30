@@ -247,6 +247,45 @@ func TestResolveCgroupPathFindsNestedSystemdScopeWithShortContainerID(t *testing
 	}
 }
 
+// A user-owned Docker daemon puts container scopes under the user's systemd manager. The bounded
+// walk visits system.slice first, so on a busy host it can stop before user.slice; the direct
+// candidate must still find the scope.
+func TestResolveCgroupPathFindsUserDaemonScopeBehindABusySystemSlice(t *testing.T) {
+	root := t.TempDir()
+	fullID := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	busy := filepath.Join(root, "system.slice")
+	if err := os.MkdirAll(busy, 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	for i := 0; i < 5100; i++ {
+		if err := os.WriteFile(filepath.Join(busy, "f"+strconv.Itoa(i)), nil, 0o600); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+	}
+	path := filepath.Join(root, "user.slice", "user-1001.slice", "user@1001.service", "user.slice", "docker-"+fullID+".scope")
+	writeFile(t, filepath.Join(path, "cpu.stat"), "usage_usec 42\n")
+	writeFile(t, filepath.Join(path, "memory.current"), "4096\n")
+
+	for _, id := range []string{fullID, fullID[:12]} {
+		resolved, err := ResolveCgroupPath(context.Background(), root, t.TempDir(), id)
+		if err != nil {
+			t.Fatalf("ResolveCgroupPath(%s): %v", id, err)
+		}
+		if resolved != path {
+			t.Fatalf("resolved path for %s = %q, want %q", id, resolved, path)
+		}
+	}
+}
+
+// Control: an ID that is not hex is never used as a glob pattern.
+func TestUserDaemonCgroupCandidatesIgnoreNonHexIDs(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "user.slice", "user-1.slice", "user@1.service", "user.slice", "docker-abc.scope", "cpu.stat"), "usage_usec 1\n")
+	if got := userDaemonCgroupPathCandidates(root, "*", "*"); len(got) != 0 {
+		t.Fatalf("candidates for a pattern ID = %v, want none", got)
+	}
+}
+
 func TestCollectorRediscoverCgroupAfterCachedPathDisappears(t *testing.T) {
 	root := t.TempDir()
 	containerID := "abcdef1234567890"

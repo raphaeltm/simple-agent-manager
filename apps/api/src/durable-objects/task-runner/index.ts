@@ -255,6 +255,7 @@ export class TaskRunner extends DurableObject<Env> {
         lastD1Step: null,
         // Failure replay belongs to the previous attempt, not this fresh claim.
         wakeFailureMessage: undefined,
+        wakeFailureEvictionGenerationRevoked: undefined,
         // A new wake is a new placement episode; replay of the same attempt returned above.
         rejectedAutoProvisionedNodeId: undefined,
         workspacePlacementRejections: 0,
@@ -506,6 +507,14 @@ export class TaskRunner extends DurableObject<Env> {
           backoffMs: backoff,
         });
       } else {
+        // An explicit restart of the evicted source retires its continuation too.
+        // Subscription refusal only stops this wake; unrelated subscriptions remain usable.
+        if (
+          err instanceof SessionRecoveryAuthorityRevokedError &&
+          err.check === 'eviction_generation'
+        ) {
+          state.wakeFailureEvictionGenerationRevoked = true;
+        }
         // Permanent failure or retry budget exhausted
         await failTask(state, errorMessage, rc);
       }

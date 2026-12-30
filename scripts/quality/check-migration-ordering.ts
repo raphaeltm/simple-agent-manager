@@ -185,6 +185,11 @@ const LEGACY_ALLOWED_DUPLICATE_FILES = new Map<string, Map<string, Set<string>>>
         '0282',
         new Set(['0282_machine_enrollments.sql', '0282_session_snapshot_sleep_question.sql']),
       ],
+      // PR #3338's node Docker mode columns were applied to staging2 (sam2-staging2) as
+      // d1_migrations id 310 on 2026-12-28 at 11:09:12 UTC, before #3347 claimed prefix
+      // 0286 on main (staging2 id 312). Wrangler tracks exact filenames, so renumbering
+      // would replay ALTER TABLE nodes ADD COLUMN docker_mode against staging2.
+      ['0286', new Set(['0286_node_docker_mode.sql', '0286_session_snapshot_capture_budget.sql'])],
     ]),
   ],
 ]);
