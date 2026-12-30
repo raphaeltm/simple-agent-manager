@@ -87,6 +87,9 @@ export function expireDuePromptDeliveries(
   return {
     expired: expired.length,
     failed: failed.length,
-    expiredWakeFailures: expiredWakeFailures.filter((row) => definitelyExpired.has(row.deliveryId)),
+    // Awake chats get truthful unconfirmed copy; sleeping possible sends never raise a failed wake.
+    expiredWakeFailures: expiredWakeFailures.filter(
+      (row) => row.awake || definitelyExpired.has(row.deliveryId)
+    ),
   };
 }

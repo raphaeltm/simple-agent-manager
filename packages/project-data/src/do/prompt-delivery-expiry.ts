@@ -14,8 +14,8 @@ export interface ExpiredWakeDelivery {
   /** The chat was not asleep: a person's message never reached its agent, and no wake failed. */
   awake: boolean;
   /**
-   * The message was being handed to the VM when it expired (`submitting`, or a claim from before
-   * phases existed): the agent may have started it, so nobody should be told to send it again.
+   * The message was being handed to the VM, or a receipt retry still cannot confirm it
+   * (`submitting`, or a legacy phase): the agent may have started it.
    */
   maybeStarted: boolean;
 }
@@ -52,6 +52,7 @@ export function listExpiringWakeDeliveries(sql: SqlStorage, now: number): Expire
       senderType: String(row.sender_type),
       awake: row.session_status === 'active',
       maybeStarted:
-        row.delivery_state === 'delivering' && row.prompt_delivery_phase !== 'preparing',
+        (row.delivery_state === 'delivering' || row.delivery_state === 'retry_wait') &&
+        row.prompt_delivery_phase !== 'preparing',
     }));
 }

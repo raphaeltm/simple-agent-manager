@@ -1409,14 +1409,28 @@ describe('ProjectData durable prompt delivery', () => {
     };
     processPromptDeliveryAlarm(sql, {}, alarmHooks);
     await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
-    expect(broadcastEvent).toHaveBeenCalledExactlyOnceWith(
-      'mailbox.delivery_updated',
-      expect.objectContaining({
-        promptMessageId: accepted.transcriptMessageId,
-        deliveryState: 'ambiguous',
-      }),
-      'chat-1'
-    );
+    expect(
+      broadcastEvent.mock.calls.filter(([type]) => type === 'mailbox.delivery_updated')
+    ).toEqual([
+      [
+        'mailbox.delivery_updated',
+        expect.objectContaining({
+          promptMessageId: accepted.transcriptMessageId,
+          deliveryState: 'ambiguous',
+        }),
+        'chat-1',
+      ],
+    ]);
+    expect(broadcastEvent.mock.calls.filter(([type]) => type === 'message.new')).toEqual([
+      [
+        'message.new',
+        expect.objectContaining({
+          role: 'system',
+          content: expect.stringContaining('SAM could not confirm in time'),
+        }),
+        'chat-1',
+      ],
+    ]);
     finish({
       kind: 'accepted',
       acpSessionId: 'acp-1',
@@ -1432,9 +1446,13 @@ describe('ProjectData durable prompt delivery', () => {
     expect(adapter.reconcile).not.toHaveBeenCalled();
   });
 
-  it.each(['delivering', 'retry_wait'] as const)(
-    'expires %s possible sends as unconfirmed while preparation is definite',
-    (state) => {
+  it.each(
+    (['delivering', 'retry_wait'] as const).flatMap((state) =>
+      (['active', 'sleeping'] as const).map((sessionStatus) => ({ state, sessionStatus }))
+    )
+  )(
+    'expires $state possible sends truthfully in $sessionStatus chats',
+    ({ state, sessionStatus }) => {
       for (const phase of ['preparing', 'submitting', null]) {
         const id = `ttl-${state}-${phase}`;
         const accepted = accept(id, 100);
@@ -1449,9 +1467,16 @@ describe('ProjectData durable prompt delivery', () => {
         if (phase === null)
           sql.exec('UPDATE session_inbox SET attempt_started_at=NULL WHERE id=?', id);
         const retired = vi.fn();
-        sql.exec("UPDATE chat_sessions SET status='sleeping' WHERE id='chat-1'");
+        sql.exec("UPDATE chat_sessions SET status=? WHERE id='chat-1'", sessionStatus);
         const expired = expireDuePromptDeliveries(sql, config, 10_100, retired);
-        expect(expired.expiredWakeFailures).toHaveLength(phase === 'preparing' ? 1 : 0);
+        expect(expired.expiredWakeFailures).toHaveLength(
+          sessionStatus === 'active' || phase === 'preparing' ? 1 : 0
+        );
+        if (sessionStatus === 'active')
+          expect(expired.expiredWakeFailures[0]).toMatchObject({
+            awake: true,
+            maybeStarted: phase !== 'preparing',
+          });
         sql.exec("UPDATE chat_sessions SET status='active' WHERE id='chat-1'");
         const expected = phase === 'preparing' ? 'expired' : 'ambiguous';
         expect(mailbox.getMessage(sql, id)).toMatchObject({
