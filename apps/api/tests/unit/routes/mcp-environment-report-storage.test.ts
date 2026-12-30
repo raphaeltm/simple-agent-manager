@@ -7,10 +7,10 @@ import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
 import { log } from '../../../src/lib/logger';
 import { ENVIRONMENT_REPORT_ID_PREFIX } from '../../../src/services/environment-report-identity';
+import { redactEnvironmentReportData } from '../../../src/services/environment-report-redaction';
 import {
   purgeExpiredErrors,
   queryErrors,
-  redactSensitiveData,
 } from '../../../src/services/observability';
 import { runPlatformFeedbackTriage } from '../../../src/services/platform-feedback-triage';
 import {
@@ -298,7 +298,7 @@ describe('environment reports through the real MCP route and shipped observabili
   it('bounds sanitization work for long harmless hyphenated input', () => {
     const text = 'alpha-'.repeat(20_000);
     const started = performance.now();
-    expect(redactSensitiveData(text)).toBe(text);
+    expect(redactEnvironmentReportData(text)).toBe(text);
     // A generous CPU allowance catches quadratic identifier restarts on 120 KB.
     // This is a local algorithm guard, not a claim about Worker request wall time.
     expect(performance.now() - started).toBeLessThan(2_000);

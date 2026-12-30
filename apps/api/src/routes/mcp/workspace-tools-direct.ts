@@ -16,7 +16,7 @@ import { log } from '../../lib/logger';
 import { parsePositiveInt } from '../../lib/route-helpers';
 import { listAgentActivityTasks } from '../../services/agent-activity';
 import { ENVIRONMENT_REPORT_ID_PREFIX } from '../../services/environment-report-identity';
-import { redactSensitiveData } from '../../services/observability';
+import { redactEnvironmentReportData } from '../../services/environment-report-redaction';
 import {
   DEFAULT_MAX_CONTEXT_LENGTH,
   DEFAULT_MAX_MESSAGE_LENGTH,
@@ -326,7 +326,7 @@ export async function handleReportEnvironmentIssue(
       'OBSERVABILITY_ERROR_CONTEXT_MAX_LENGTH',
       DEFAULT_MAX_CONTEXT_LENGTH
     );
-    const safeCategory = truncate(redactSensitiveData(category), messageLimit);
+    const safeCategory = truncate(redactEnvironmentReportData(category), messageLimit);
     const context = {
       severity,
       category: safeCategory,
@@ -351,7 +351,7 @@ export async function handleReportEnvironmentIssue(
         ? undefined
         : JSON.parse(
             serializeBoundedContext(
-              { data: redactSensitiveData(params.diagnosticData) },
+              { data: redactEnvironmentReportData(params.diagnosticData) },
               diagnosticLimit
             )
           );
@@ -382,7 +382,7 @@ export async function handleReportEnvironmentIssue(
           id: `${ENVIRONMENT_REPORT_ID_PREFIX}${crypto.randomUUID()}`,
           source: 'api',
           level,
-          message: `[Environment report: ${severity}] [${safeCategory}] ${redactSensitiveData(description)}`,
+          message: `[Environment report: ${severity}] [${safeCategory}] ${redactEnvironmentReportData(description)}`,
           context: storedContext,
           userId: tokenData.userId,
           workspaceId: tokenData.workspaceId,

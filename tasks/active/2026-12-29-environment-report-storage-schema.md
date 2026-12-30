@@ -36,7 +36,9 @@ agent arguments nor browser errors can set an API report identity.
 
 `persistErrorBatchStrict` verifies the canonical row after writing it. A missing binding,
 thrown write, or silently ignored insert cannot produce `reported`. Redaction precedes
-bounding; diagnostic truncation cannot discard attribution. An impossibly small metadata
+bounding. Stronger opaque-credential/key/URI scrubbing is report-only, composed with
+the unchanged canonical helper; fork history and incident signatures retain their
+established behavior. Diagnostic truncation cannot discard attribution. An impossibly small metadata
 budget returns `report_failed` rather than acknowledging a metadata-free sentinel.
 
 ## Downstream reader inventory
@@ -87,7 +89,7 @@ selection shrinks and retains its existing candidate cap.
 
 - Baseline root lint: 22 packages passed (one existing web hook warning); baseline root
   typecheck: 36 tasks passed.
-- Focused regression set: 5 test files, 363 tests passed before the final readback-fault control, including the route, legacy MCP
+- Focused regression set: 6 test files, 369 tests passed, including the route, legacy MCP
   validation, triage, persistence and retention suites. Main-database fixtures substitute
   schema-derived tables without defaults; observability uses the complete shipped SQL.
   The ordinary-error control verifies actual triage-row admission, not external model work.
@@ -95,7 +97,7 @@ selection shrinks and retains its existing candidate cap.
   Includes storage exception secrecy, a committed write with failed verification,
   and a secret crossing the oversized diagnostic preview boundary.
 - Final API lint/typecheck and root build (18 tasks) passed. Local specialist reviews
-  passed; full monorepo tests are running with serial packages and two Vitest workers
+  passed, including the scope correction; full monorepo tests are running with serial packages and two Vitest workers
   after unchanged web timing failures under concurrent load. No tests skipped or
   timeouts raised; incidental issue tracked in the adjacent backlog task.
 
@@ -119,3 +121,14 @@ Each of these twenty surgical mutations produced the intended assertion failure 
 collection intact. Every source file was restored. The redundant explicit binding check
 was removed permanently: the strict helper's failure already reaches the truthful catch,
 and the missing-binding control passes through that production path.
+
+## Review scope correction
+
+The first draft widened shared secret redaction. Coordinator review found this could
+truncate later fork-history prose after an unmatched credential-like quote/brace and
+change existing diagnostic/triage signatures. Five added controls failed on that draft
+(two history, two signature, one ordinary metadata/prose case). Both shared helper files
+were restored exactly to main. The stronger scanner, suffix classifier and URI rule now
+live in the report-only helper; all 39 route cases and five scope controls passed.
+Security/platform re-review passed. All twenty relocated guard mutations again failed
+the intended assertions and were restored.
