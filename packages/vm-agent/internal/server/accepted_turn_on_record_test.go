@@ -91,13 +91,39 @@ func followUp(delivery string, housekeeping bool) map[string]any {
 		"protocolVersion": vmExecutionProtocolVersion, "housekeeping": housekeeping}
 }
 
-// readyChat starts a chat and waits until its first turn has finished.
+// readyChat starts a chat and waits until its first turn has finished. An empty turn on record is
+// not enough: an own machine never puts a turn on record, so the turn's end is read from what SAM
+// was told and from the host itself.
 func readyChat(t *testing.T, vm *rentedVM, s *Server) {
 	t.Helper()
 	vm.startChat(s, "session")
 	waitUntil(t, func() bool {
-		return vm.listed(s, "session") == "ready" && vm.record(s, "session").Conversation != "" && vm.record(s, "session").TurnStartedAt == 0
+		return vm.listed(s, "session") == "ready" && vm.record(s, "session").Conversation != "" &&
+			vm.record(s, "session").TurnStartedAt == 0 && vm.toldTurnEnded() && !hostPrompting(s, "session")
 	}, "the finished first turn")
+}
+
+// toldTurnEnded reports whether SAM has been told a turn started and then ended, without
+// consuming what it was told.
+func (vm *rentedVM) toldTurnEnded() bool {
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
+	prompting := false
+	for _, activity := range vm.activities {
+		if activity == "prompting" {
+			prompting = true
+		} else if prompting && activity == "idle" {
+			return true
+		}
+	}
+	return false
+}
+
+func hostPrompting(s *Server, id string) bool {
+	s.sessionHostMu.Lock()
+	host := s.sessionHosts["ws:"+id]
+	s.sessionHostMu.Unlock()
+	return host == nil || host.IsPrompting()
 }
 
 // restartFrom starts the next agent on a copy of the disk and returns the turn it reported cut off.
