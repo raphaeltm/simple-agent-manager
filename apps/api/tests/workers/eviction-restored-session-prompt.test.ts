@@ -13,7 +13,7 @@
 import { resolveDurableExecutionConfig } from '@simple-agent-manager/project-data/internal/do/durable-execution-config';
 import { upsertActivityState } from '@simple-agent-manager/project-data/internal/do/session-state';
 import { buildVmPromptDeliveryCapabilitiesPath } from '@simple-agent-manager/shared';
-import { env, runInDurableObject, SELF } from 'cloudflare:test';
+import { env, evictDurableObject, runInDurableObject, SELF } from 'cloudflare:test';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -598,31 +598,62 @@ describe('a continuation that outlives its wake', () => {
     expect(await taskRow(f.taskId)).toMatchObject({ status: 'cancelled' });
   });
 
-  it('is dropped when the eviction fence refuses the handoff after it was queued', async () => {
-    const f = await agentOnVm('task');
-    const wake = await evictToHeldHandoff(f);
-    // An explicit Restart of the evicted workspace moves its generation on before the handoff
-    // commits. Recovery has already completed the snapshot claim, so the eviction fence
-    // (`assertRecoveryAuthority`) fails the task rather than putting the chat back to sleep.
-    await env.DATABASE.prepare('UPDATE workspaces SET eviction_generation = ? WHERE id = ?')
-      .bind('generation-2', f.workspaceId)
-      .run();
+  it.each(['direct', 'cleanup replay'] as const)(
+    'is dropped when the eviction fence refuses the handoff after it was queued (%s)',
+    async (mode) => {
+      const f = await agentOnVm('task');
+      const wake = await evictToHeldHandoff(f);
+      // An explicit Restart of the evicted workspace moves its generation on before the handoff
+      // commits. Recovery has already completed the snapshot claim, so the eviction fence
+      // (`assertRecoveryAuthority`) fails this explicitly superseded eviction recovery and its continuation.
+      await env.DATABASE.prepare('UPDATE workspaces SET eviction_generation = ? WHERE id = ?')
+        .bind('generation-2', f.workspaceId)
+        .run();
 
-    wake.hold.release();
-    await wake.alarm;
-    expect(await taskRow(f.taskId)).toMatchObject({ status: 'failed' });
+      if (mode === 'cleanup replay') {
+        await env.DATABASE.prepare(
+          `CREATE TRIGGER reject_test_eviction_failure
+        BEFORE UPDATE OF status ON tasks WHEN NEW.status = 'failed'
+        BEGIN SELECT RAISE(ABORT, 'controlled eviction cleanup interruption'); END`
+        ).run();
+      }
+      wake.hold.release();
+      if (mode === 'cleanup replay') {
+        try {
+          await expect(wake.alarm).rejects.toThrow('controlled eviction cleanup interruption');
+          expect(
+            await runInDurableObject(taskRunner(f.taskId), (instance) =>
+              instance.ctx.storage.get<TaskRunnerState>('state')
+            )
+          ).toMatchObject({
+            wakeFailureEvictionGenerationRevoked: true,
+            wakeFailureMessage: 'Eviction generation changed before replacement allocation',
+          });
+        } finally {
+          await env.DATABASE.prepare('DROP TRIGGER reject_test_eviction_failure').run();
+        }
+        await evictDurableObject(taskRunner(f.taskId));
+        await runInDurableObject(taskRunner(f.taskId), (instance) => {
+          pauseAlarms(instance.ctx.storage);
+          return instance.alarm();
+        });
+      } else {
+        await wake.alarm;
+      }
+      expect(await taskRow(f.taskId)).toMatchObject({ status: 'failed' });
 
-    expect(await runDueDelivery(f, Date.now() + config.retryMaxMs)).toMatchObject({
-      kind: 'failed',
-      reason: 'terminal_target',
-    });
-    expect(await continuationRows(f)).toEqual([
-      expect.objectContaining({ delivery_state: 'failed' }),
-    ]);
-    expect(wake.vm.prompts()).toEqual([]);
-    expect(await wakeFailures(f)).toEqual([]);
-    expect(await taskRow(f.taskId)).toMatchObject({ status: 'failed' });
-  });
+      expect(await runDueDelivery(f, Date.now() + config.retryMaxMs)).toMatchObject({
+        kind: 'failed',
+        reason: 'terminal_target',
+      });
+      expect(await continuationRows(f)).toEqual([
+        expect.objectContaining({ delivery_state: 'failed' }),
+      ]);
+      expect(wake.vm.prompts()).toEqual([]);
+      expect(await wakeFailures(f)).toEqual([]);
+      expect(await taskRow(f.taskId)).toMatchObject({ status: 'failed' });
+    }
+  );
 });
 
 describe('a restored task woken by a queued message', () => {

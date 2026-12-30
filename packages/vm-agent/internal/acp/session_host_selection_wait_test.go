@@ -95,8 +95,9 @@ func TestARetryOfAFailedSelectionRunsWhileAnotherAgentTypeIsStillSelecting(t *te
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"apiKey":"test-api-key","credentialKind":"api-key"}`))
 		case "openai-codex":
+			// A permanent refusal: a 5xx answer would be retried inside fetchAgentKey.
 			codexFetches.Add(1)
-			w.WriteHeader(http.StatusInternalServerError)
+			w.WriteHeader(http.StatusForbidden)
 		default:
 			w.WriteHeader(http.StatusBadRequest)
 		}
@@ -118,14 +119,14 @@ func TestARetryOfAFailedSelectionRunsWhileAnotherAgentTypeIsStillSelecting(t *te
 		t.Fatal("the claude selection never reached its credential fetch")
 	}
 
-	if ran := host.SelectAgent(context.Background(), "openai-codex"); !ran {
+	if ran, _ := host.SelectAgent(context.Background(), "openai-codex"); !ran {
 		t.Fatal("the first codex selection did not run")
 	}
 	if got := host.Status(); got != HostError {
 		t.Fatalf("host status after the failed codex selection = %q, want %q", got, HostError)
 	}
 	// The retry, while the claude selection still holds its credential fetch open.
-	if ran := host.SelectAgent(context.Background(), "openai-codex"); !ran {
+	if ran, _ := host.SelectAgent(context.Background(), "openai-codex"); !ran {
 		t.Fatal("the codex retry was skipped as a duplicate of a selection that had already failed")
 	}
 	if got := codexFetches.Load(); got != 2 {

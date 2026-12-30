@@ -197,7 +197,7 @@ func (s *Server) selectAgentForInitialPrompt(host *acp.SessionHost, input agentI
 		if input.queuedDeliveryID == "" {
 			s.rememberTurnStarted(sessionID) // a restart from here on loses the first message as well
 		}
-		if !host.SelectAgent(ctx, agentType) {
+		if ran, _ := host.SelectAgent(ctx, agentType); !ran {
 			// Another selection was already starting the agent: another start, the browser, a restart
 			// resume or a restore. Its "starting" is not this start's failure, and it may not send this
 			// start's prompt. Wait for it to resolve, then carry on from the status it left.

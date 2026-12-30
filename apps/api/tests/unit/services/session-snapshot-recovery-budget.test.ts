@@ -27,6 +27,7 @@ import {
   claimSessionSnapshotRecovery,
   hasRestorableSleepingSessionSnapshot,
 } from '../../../src/services/session-snapshot-recovery-lifecycle';
+import { sessionSnapshotWakeCommitStatement } from '../../../src/services/session-snapshot-wake-commit';
 import {
   completeSessionSnapshotRecovery,
   failSessionSnapshotRecovery,
@@ -319,7 +320,7 @@ describe('sibling resets clear the decay anchor', () => {
    * session that has ever woken successfully — the opposite failure to the
    * incident, and for exactly the population most likely to need the cap.
    */
-  it('completeSessionSnapshotRecovery clears it alongside the count', async () => {
+  it('only the committed handoff clears the decay anchor alongside the count', async () => {
     seedSleepingSnapshot({ recoveryAttempts: 2, recoveryFailedAt: minutesAgo(60) });
     await wake('task-wake');
     await reportFailure('task-wake');
@@ -330,6 +331,31 @@ describe('sibling resets clear the decay anchor', () => {
     expect(readSnapshot().recovery_failed_at).not.toBeNull();
 
     await completeSessionSnapshotRecovery(db(), CHAT_SESSION_ID, 'task-wake', WORKSPACE_ID);
+
+    expect(readSnapshot().recovery_attempts).toBe(1);
+    expect(readSnapshot().recovery_failed_at).not.toBeNull();
+    const snapshot = await db().select().from(schema.sessionSnapshots).get();
+    expect(snapshot?.sleepingAt).not.toBeNull();
+    await db().insert(schema.tasks).values({
+      id: 'task-wake',
+      projectId: PROJECT_ID,
+      userId: USER_ID,
+      title: 'wake',
+      status: 'in_progress',
+      chatSessionId: CHAT_SESSION_ID,
+      workspaceId: WORKSPACE_ID,
+      startedAt: NOW.toISOString(),
+      createdAt: NOW.toISOString(),
+      updatedAt: NOW.toISOString(),
+    });
+    await sessionSnapshotWakeCommitStatement(makeEnv().DATABASE, {
+      taskId: 'task-wake',
+      projectId: PROJECT_ID,
+      chatSessionId: CHAT_SESSION_ID,
+      workspaceId: WORKSPACE_ID,
+      recoveryAttemptId: snapshot?.recoveryAttemptId ?? null,
+      startedAt: NOW.toISOString(),
+    }).run();
 
     const row = readSnapshot();
     expect(row.recovery_attempts).toBe(0);

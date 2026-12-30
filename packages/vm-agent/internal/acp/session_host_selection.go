@@ -8,13 +8,14 @@ import (
 )
 
 // SelectAgent starts agentType on this host: it fetches credentials, installs the binary, starts
-// the process and initializes the ACP session. It reports whether this call ran the selection.
-// False means it did not: another selection of the same agent was already in progress (see
-// WaitForAgentSelection), the agent already runs, ctx was cancelled, or the host is stopping or
-// fenced. The host's status afterwards is then not this call's outcome.
-func (h *SessionHost) SelectAgent(ctx context.Context, agentType string) bool {
-	ran, _ := h.selectAgentRan(ctx, agentType, false, "", "")
-	return ran
+// the process and initializes the ACP session. ran reports whether this call ran the selection;
+// err is the selection's failure (ErrAgentCredentialUnavailable when the control plane could not
+// answer). ran false means it did not run: another selection of the same agent was already in
+// progress (see WaitForAgentSelection), the agent already runs, ctx was cancelled, or the host is
+// stopping or fenced. The host's status afterwards is then not this call's outcome, and err is nil
+// unless ctx was cancelled.
+func (h *SessionHost) SelectAgent(ctx context.Context, agentType string) (ran bool, err error) {
+	return h.selectAgentRan(ctx, agentType, false, "", "")
 }
 
 // WaitForAgentSelection returns once no agent selection is in progress on this host, or when ctx
@@ -98,7 +99,7 @@ func (h *SessionHost) runAgentSelection(ctx context.Context, agentType string, r
 		if errors.Is(err, errAgentCredentialMissing) {
 			message = "model_provider_credential_missing"
 			err = errAgentCredentialMissing
-		} else {
+		} else if !errors.Is(err, ErrAgentCredentialUnavailable) {
 			err = errors.New("agent credential lookup failed")
 		}
 		h.failAgentSelection(agentType, "agent_key_fetch", message, err)
