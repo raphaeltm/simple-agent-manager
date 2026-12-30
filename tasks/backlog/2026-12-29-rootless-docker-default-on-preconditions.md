@@ -60,6 +60,10 @@ uncommitted file.
 - [ ] Network helper chosen from a measured comparison (`slirp4netns` was chosen from the GCP MTU
       finding, not from measurements)
 - [ ] The node reboot check above passes
+- [ ] One live run on a switch-on node with a build that contains a31755cfc (runtime files written
+      as the container user): the project's runtime files land in HOME owned by the agent's user,
+      including when finding the container user through `devcontainer read-configuration` fails
+      and the agent falls back to the image's metadata. Merging #3409 showed this in code only
 - [ ] Before any in-place agent update on a switch-on node: the daemon restart above shown live
 - [ ] Slice 2 merged: the devcontainer CLI and its host-side hooks run as the Docker user
 - [ ] An `initializeCommand` can write in the repository on a switch-on node (option B, idea
@@ -108,10 +112,10 @@ turning it on rather than blockers for that merge. Security details are on idea
 - [ ] LOW (two items): hardening of the Docker user's group checks and of the permissions set on
       the cache's parent folder (security-auditor, details on the idea). Reason: defence in depth
       before the switch is on by default
-- [ ] LOW: `architecture/security.md` says the files the CLI reads are made "readable, not
+- [x] LOW: `architecture/security.md` says the files the CLI reads are made "readable, not
       writable" by the Docker user's group, but the restored image's empty `index.json.lock` is
       group-writable (`grantLockFileToDevcontainerUser`). Reason: the docs must say what the code
-      does
+      does. Corrected in #3409 itself: `security.md` now names that one group-writable file
 - [ ] LOW: `guides/admin-settings.md` says the other repositories "build as before"; that was not
       shown for a repository that sets `updateRemoteUserUID` on a switch-on node. Reason: an
       unverified claim in user docs
