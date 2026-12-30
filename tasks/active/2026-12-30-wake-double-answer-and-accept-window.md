@@ -135,6 +135,20 @@ Follow-up to #3391 (merged as 0a52527e8), which keeps chats on rented VMs going 
       no CRITICAL or HIGH; its MEDIUM test gap fixed (`TestFreshHarnessRestoreCredentialOutageAnswersTemporaryFailure`,
       red with the error ignored), its MEDIUM on `main` filed
       (`tasks/backlog/2026-12-30-superseded-selection-still-launches.md`), LOW 3 and 5 fixed, LOW 4 left.
+- [x] Merge of `main` a31755cfc (writable Claude state and bounded failures) and 519b36c61: the text merge
+      was clean but did not compile. `main`'s readiness re-check in `AcceptPrompt` now returns the third value of
+      `AcceptPromptRecorded`, with no record error (the record step never ran). Meaning checked: the re-check runs
+      before the reservation and the record step; `main`'s new exits from `Run` (retired runtime as `not_sent`,
+      filesystem refusal, cancel before invocation) each complete the attempt, so a turn put on record is ended;
+      lock order has no cycle; `stateFailure` is cleared only after both duplicate-selection skips. vet clean on
+      linux and darwin, with and without `integration`. Guard deletion repeated for the record step, a completion
+      before the record, `UnlessPromptHeld`, the per-type selection guard and the restore outage: each red.
+      go-specialist: no CRITICAL, HIGH or MEDIUM. Its LOWs on `main` filed
+      (`tasks/backlog/2026-12-30-prompt-receipt-claimed-after-completion.md`,
+      `tasks/backlog/2026-12-30-prompt-not-sent-has-no-chat-surface.md`); the slow-disk status stall left.
+      Idle report and message batches: `messagereport/` and `session_host_reporting.go` are unchanged; a Claude
+      turn now runs a filesystem probe after the `prompting` report, and after a non-crash `Prompt` error before
+      `idle`. Codex has no probe, so its turn-end order is as in the a98bcb872 control.
 - [ ] CodeRabbit request
 
 ## Acceptance criteria and tests
