@@ -3,8 +3,8 @@
 ## Problem
 
 Extend the own-machine Docker Update button to Fedora using dnf5, preserving the owner’s
-repositories, signature policy, excludes and version locks. Build on the unmerged own-machine
-update branch; merge only after its squash merge, with only Fedora commits atop current main.
+repositories, signature policy, excludes and version locks. The parent own-machine update and
+lock changes are merged; keep only Fedora updater work relative to current main.
 
 ## Research
 
@@ -120,9 +120,8 @@ dispatch paths. The only conflict was those neighboring struct fields.
   confirmation mutex and defeat bounded output draining. Removed the forwarding rather than adding
   an asynchronous sink. Dnf's native logs remain local; guide and shared failure guidance now point
   there. Go re-review and race tests pass. No installation timeout was introduced.
-- Coordinator proposes a disposable GitHub runner with a Fedora Cloud VM for the live own-machine
-  test; prepare this without platform credentials or rental. Parent merge and smoke-user factor
-  release remain prerequisites. No rented server or external test VM has been created yet.
+- The initial GitHub-runner fixture proposal was not used. Live proof uses one explicitly authorized
+  disposable Fedora Cloud server, deleted the same UTC day, and never weakens second-factor aging.
 - Integrated parent `47a703a63`, preserving its factor/session checks and corrected chat-resumption
   documentation. Fedora now shares the parent's preparation deadline across inventory, history and
   both confirmations, and uses the canonical bounded Docker health probe after installation. New
@@ -142,3 +141,28 @@ dispatch paths. The only conflict was those neighboring struct fields.
 - https://dnf5.readthedocs.io/en/latest/commands/versionlock.8.html
 - https://dnf5.readthedocs.io/en/latest/commands/history.8.html
 - https://packages.fedoraproject.org/pkgs/moby-engine/
+
+## Current-main refresh after the SELinux prerequisite
+
+- The original `b3134b63d` live proof on 2026-12-29 used native Fedora 44/dnf5 5.4.10.0.
+  The actual Update button, genuine aged TOTP and machine passkey upgraded Docker 29.3.0 →
+  29.10.2. Only `docker-cli`, `moby-engine` and `moby-filesystem` changed; the machine lock
+  remained on. An unsigned request changed nothing. The Library video was explicitly partial:
+  the chat failed to start under enforcing SELinux, so full updater/chat acceptance was not met.
+- Prerequisite #3363 merged on 2026-12-30 as `1969e5da496c1e7b4bb10b8e335e2fbabc90f9cb`.
+  Its exact-head native enforcing Fedora whole-host suite, four precise privileged-start refusals,
+  real own-machine chat, image build and independently checked Compose published page passed.
+  Ubuntu's whole real-Docker control also passed. All source reviews, current-head CI and the
+  downloaded/reviewed annotated MP4 passed before merge. The sole rented server was deleted at
+  06:01:52 UTC with aggregate task-labelled instances remaining zero; fixtures and sign-in session
+  were removed and staging released. This prerequisite proof does not replace this updater's
+  button/update/same-chat acceptance.
+- Refreshed #3333 onto that current main without rewriting public history. Only two documentation
+  conflicts needed resolution: preserve the new Mac Docker controls and lifecycle text alongside
+  Fedora's fixed dnf5 commands, version-lock/signature policy and native-log guidance. Updater Go
+  code auto-merged; no independent API, update lifecycle or migration change was added.
+- Remaining: fresh combined-head tests and Go/security integration reviews, full CI, and one
+  parent-coordinated real older-Docker update while a chat is open, including its return afterward,
+  genuine aged second factor, machine-lock signature and unchanged-package refusal. The old partial
+  video and the prerequisite's successful chat are not counted as that final proof. No new rental
+  is authorized by this task note.
