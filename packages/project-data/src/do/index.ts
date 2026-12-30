@@ -12,6 +12,7 @@ import type { RunNudgeWindow, RunReceiptFactsInput } from '@simple-agent-manager
 import {
   type AcpSessionEventActorType,
   type AcpSessionStatus,
+  type AgentMailboxMessage,
   type CheckpointEpisodeTransitionInput,
   type CreateCheckpointEpisodeInput,
   type IdeaUpdateNote,
@@ -60,6 +61,7 @@ import type * as commentContracts from './comment-contracts';
 import * as comments from './comments';
 import { stopTimedOutConversationWorkspaces } from './conversation-timeout';
 import * as durability from './durability-foundation';
+import { freshStartQueuedPrompt } from './fresh-start-queued-prompt';
 import * as groupedFtsCleanup from './grouped-fts-cleanup';
 import * as groupedFtsWallRecovery from './grouped-fts-wall-recovery';
 import * as ideaUpdates from './idea-updates';
@@ -1062,6 +1064,11 @@ export class ProjectData extends DurableObject<Env> {
     return this.withArchiveTranscriptLock(() =>
       durability.acceptPromptDelivery(this.sql, this.env, this.durabilityHooks(), input)
     );
+  }
+
+  /** The person's queued message a wake's fresh agent start carries (`fresh-start-queued-prompt.ts`). */
+  async getFreshStartQueuedPrompt(targetSessionId: string): Promise<AgentMailboxMessage | null> {
+    return freshStartQueuedPrompt(this.sql, targetSessionId);
   }
 
   async registerTaskWait(input: taskWaits.RegisterTaskWaitInput) {

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { configureProjectDataPort } from '@simple-agent-manager/project-data';
 import {
   acceptPromptDelivery as acceptPromptDeliveryWithHooks,
@@ -2020,6 +2022,175 @@ describe('ProjectData durable prompt delivery', () => {
       deliveryState: 'retry_wait',
       nextAttemptAt: 10_000 + config.retryBaseMs,
     });
+  });
+
+  it('sends a refused prompt again when the VM could not record its turn, stopping nothing', async () => {
+    // The VM's exact refusal (shared fixture `notSavedPrompt`, written by `writeTurnNotSavedResponse`
+    // in packages/vm-agent): no turn is running and the receipt is open, with acceptedAt set. Order
+    // is fixed: the first submit is refused, the retry is accepted. The row comes back as a fresh
+    // submit with no receipt read; an urgent class must not stop a turn that does not exist, and
+    // keeps its ordinary backoff rather than being re-nudged at a VM that cannot save.
+    const fixture = JSON.parse(
+      readFileSync(
+        new URL(
+          '../../../../../tests/fixtures/durable-execution-protocol-v1.json',
+          import.meta.url
+        ),
+        'utf8'
+      )
+    ) as { notSavedPrompt: { receipt: Record<string, unknown> } & Record<string, unknown> };
+    preparationMocks.capabilities.mockResolvedValue(capabilities);
+    preparationMocks.send
+      .mockRejectedValueOnce(
+        new NodeAgentHttpError(
+          409,
+          JSON.stringify({
+            ...fixture.notSavedPrompt,
+            sessionId: 'acp-1',
+            receipt: {
+              ...fixture.notSavedPrompt.receipt,
+              deliveryId: 'delivery-1',
+              runtimeIdentity: 'runtime-1',
+            },
+          })
+        )
+      )
+      .mockImplementationOnce(async () =>
+        acceptedPromptResponse('acp-1', 'delivery-1', 'runtime-1', Date.now())
+      );
+
+    await expect(runBusyClaim('interrupt')).resolves.toMatchObject({
+      kind: 'retry',
+      reason: 'not_ready',
+    });
+    expect(preparationMocks.cancel).not.toHaveBeenCalled();
+    expect(hooks.nudgeDeliveries).not.toHaveBeenCalled();
+    expect(mailbox.getMessage(sql, 'delivery-1')).toMatchObject({
+      deliveryState: 'retry_wait',
+      terminalReason: null,
+      acceptedAt: null,
+      nextAttemptAt: 10_000 + config.retryBaseMs,
+    });
+
+    await vi.advanceTimersByTimeAsync(config.retryMaxMs);
+    const retry = claimDuePromptDeliveries(sql, config)[0]!;
+    expect(retry.mode).toBe('submit');
+    const env = busyEnv();
+    await expect(
+      runPromptDeliveryClaim(
+        sql,
+        env,
+        config,
+        retry,
+        new DefaultVmPromptDeliveryAdapter(env),
+        hooks
+      )
+    ).resolves.toMatchObject({ kind: 'accepted' });
+    expect(preparationMocks.send).toHaveBeenCalledTimes(2);
+    expect(preparationMocks.cancel).not.toHaveBeenCalled();
+    expect(
+      preparationMocks.capabilities.mock.calls.some((call) =>
+        JSON.stringify(call).includes('receipt')
+      )
+    ).toBe(false);
+    expect(mailbox.getMessage(sql, 'delivery-1')).toMatchObject({ terminalReason: null });
+    expect(mailbox.getMessage(sql, 'delivery-1')?.acceptedAt).not.toBeNull();
+  });
+
+  it.each([
+    { state: 'completed' as const, activity: 'idle' },
+    // Control: a turn still running is the chat's current turn.
+    { state: 'in_flight' as const, activity: 'prompting' },
+  ])(
+    'marks the chat working for a duplicate only while its turn runs ($state)',
+    async ({ state, activity }) => {
+      // Order is fixed, as on a wake whose fresh agent took the queued message at admission: the
+      // agent answered and reported idle before the runner's retry heard "duplicate".
+      seedBusyTargetSession();
+      sessionState.upsertActivityState(sql, 'acp-1', {
+        activity: 'idle',
+        observedAt: 9_500,
+        source: 'vm_report',
+      });
+      expect(sessionState.getSessionState(sql, 'acp-1')).toMatchObject({ activity: 'idle' });
+      preparationMocks.capabilities.mockResolvedValue(capabilities);
+      preparationMocks.send.mockImplementationOnce(async () => ({
+        status: 'duplicate',
+        sessionId: 'acp-1',
+        receipt: {
+          deliveryId: 'delivery-1',
+          state,
+          runtimeIdentity: 'runtime-1',
+          acceptedAt: 9_000,
+          completedAt: state === 'completed' ? 9_400 : null,
+        },
+      }));
+
+      await expect(runBusyClaim('deliver')).resolves.toMatchObject({ kind: 'accepted' });
+      expect(mailbox.getMessage(sql, 'delivery-1')?.acceptedAt).not.toBeNull();
+      expect(sessionState.getSessionState(sql, 'acp-1')).toMatchObject({ activity });
+    }
+  );
+
+  it('sends a prompt again when the refusal was lost and the receipt shows it was never taken', async () => {
+    // Order is fixed: the refusal's reply is lost (the transport fails after the VM refused), so the
+    // adapter reads the receipt. The VM's stored record for a prompt it never took is the shared
+    // fixture `unclaimedReceipt` (still accepted, no runtime identity), produced by its real store
+    // in TestUnclaimedPromptReceiptMatchesSharedProtocolFixture. That record decides: the row goes
+    // back to a fresh submit, nothing is stopped, and the second send is accepted once.
+    const fixture = JSON.parse(
+      readFileSync(
+        new URL(
+          '../../../../../tests/fixtures/durable-execution-protocol-v1.json',
+          import.meta.url
+        ),
+        'utf8'
+      )
+    ) as { unclaimedReceipt: Record<string, unknown> };
+    preparationMocks.capabilities.mockImplementation(async (...args: unknown[]) =>
+      String(args[2]).includes('/prompt-receipts/')
+        ? { ...fixture.unclaimedReceipt, deliveryId: 'delivery-1' }
+        : capabilities
+    );
+    preparationMocks.send
+      .mockRejectedValueOnce(new Error('connection reset'))
+      .mockImplementationOnce(async () =>
+        acceptedPromptResponse('acp-1', 'delivery-1', 'runtime-1', Date.now())
+      );
+
+    await expect(runBusyClaim('interrupt')).resolves.toMatchObject({
+      kind: 'retry',
+      reason: 'receipt_not_found',
+    });
+    expect(preparationMocks.cancel).not.toHaveBeenCalled();
+    expect(mailbox.getMessage(sql, 'delivery-1')).toMatchObject({
+      deliveryState: 'retry_wait',
+      terminalReason: null,
+      acceptedAt: null,
+    });
+
+    await vi.advanceTimersByTimeAsync(config.retryMaxMs);
+    const retry = claimDuePromptDeliveries(sql, config)[0]!;
+    expect(retry.mode).toBe('submit');
+    const env = busyEnv();
+    await expect(
+      runPromptDeliveryClaim(
+        sql,
+        env,
+        config,
+        retry,
+        new DefaultVmPromptDeliveryAdapter(env),
+        hooks
+      )
+    ).resolves.toMatchObject({ kind: 'accepted' });
+    expect(preparationMocks.send).toHaveBeenCalledTimes(2);
+    expect(preparationMocks.cancel).not.toHaveBeenCalled();
+    expect(
+      preparationMocks.capabilities.mock.calls.filter((call) =>
+        String(call[2]).includes('/prompt-receipts/')
+      )
+    ).toHaveLength(1);
+    expect(mailbox.getMessage(sql, 'delivery-1')?.acceptedAt).not.toBeNull();
   });
 
   it('keeps the urgent delivery retryable when the cancel transport fails', async () => {

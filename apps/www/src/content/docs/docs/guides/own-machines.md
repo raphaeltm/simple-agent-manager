@@ -34,9 +34,64 @@ before you add one that holds something private.
 
 When Docker uses SELinux, SAM labels only its own folders that it shares with chats. It keeps
 SELinux on and leaves the labels of your home and other files alone.
+Starting chats with Docker SELinux additionally requires SAM's executable to have real
+parent directories protected from replacement by other users. New installations validate
+their destination on every machine.
+The installer secures SAM's own files and folders, but leaves existing parents such as
+`/opt` alone. If a chat reports that an executable path is writable by other users, its
+error names the file or folder to fix. Have the machine administrator remove group and
+world write access from that path.
+If the reported path is a symbolic link, have the administrator install SAM through real
+directories instead. SAM does not change existing parent permissions or links.
+With Docker SELinux off, chats keep their existing read-only native executable mount.
+With Docker SELinux on, chats and agent installation use a separate executable copy, so container labels cannot stop
+SAM's native background service or its update unit from starting. SAM repairs its own executable
+using your installed SELinux policy during installation, startup, upgrades and rollback.
+Startup and rollback log a failed repair and keep their original behavior. A poisoned fallback
+whose label cannot be repaired may still need administrator recovery.
+Native agent updates also require a safe executable path and working installed SELinux policy
+tools whenever the host uses SELinux, even if Docker does not. A refused version is tried again
+after six hours; the administrator must fix the reported path or policy lookup before updates
+can resume. Existing chats with Docker SELinux off keep working.
+If an older SAM release already left its service unable to execute, follow
+[Recover a service that cannot start](#recover-a-service-that-cannot-start). A service that
+cannot start cannot repair itself.
 Keep Docker's built-in seccomp profile. SAM refuses to start a chat with SELinux if that profile
 is missing or replaced. Each chat and its Docker helper keep their own private SELinux categories;
 SAM does not install a broader policy or disable label checks.
+
+### Recover a service that cannot start
+
+Use this on an already registered Linux machine when `sam-machine.service` fails with
+`203/EXEC` because SELinux denies execution of SAM's binary. Keep SELinux enforcing.
+First update your SAM installation to a release containing this fix. The normal
+installer downloads that installation's current agent for your processor, checks
+that it understands the machine's lock, and restores SAM's executable label using
+the machine's installed policy.
+
+Keep the saved registration in `/opt/sam/state` intact. If it is missing or cannot
+be read, stop and ask the machine administrator to diagnose it. Do not delete the
+state or add a second machine in SAM. With the saved registration, **no real join
+code is needed**: `recovery` below is only a nonsecret placeholder and is not sent
+to enroll the machine again.
+
+Run these commands on the machine, replacing `https://api.example.com` with your
+installation's HTTPS API address:
+
+```bash
+sudo systemctl stop sam-machine.service
+{ echo SAM_JOIN_CODE=recovery; curl -fsSL https://api.example.com/api/machines/install.sh; } | sudo sh
+```
+
+Stopping the failed service first cancels its automatic restarts, so the installer
+can repair the existing installation. If the download or installation reports an
+error, fix that cause before trying again.
+
+Then open the existing machine in SAM. It should come online under the same name,
+without a second machine appearing. Send a new message in the chat you had open on
+it and check that it replies. If installation reports an unsafe parent path or
+missing policy tool, have the machine administrator fix that cause and repeat the
+recovery; SAM leaves existing parent directories alone.
 
 ### Prepare a Mac
 
@@ -358,10 +413,11 @@ a warning, and chats still run there.
 
 ![The Your tools section of a Mac. Docker is off, with a Turn on Docker button. macOS 26.7.4 has an update to 26.7.5 that needs a restart, and FileVault is off. Xcode 27.2 is installed and Apple publishes 27.3. Under each of those two is a How to update line to expand.](/images/docs/own-machine-tools-mac.png)
 
-SAM can update **Docker on Ubuntu, Debian** and other systems that use `apt`, if you installed it from
-Docker's own packages or from the system's. Choose **Update Docker** on the machine's page. On a Mac, the page has
-a button that [turns Docker on or off](#docker-on-a-mac), and SAM keeps that Docker up to date itself. Everything
-else you update on the machine itself, and the page says how.
+SAM can update **Docker on Ubuntu, Debian and Fedora**, and other systems that use `apt` or `dnf5`, if
+you installed it from Docker's own packages or from the system's, including Fedora's Moby packages.
+Choose **Update Docker** on the machine's page. Machines that use `dnf4`, and Docker installed by other
+means, still need updating by hand. On a Mac, the page has a button that [turns Docker on or off](#docker-on-a-mac),
+and SAM keeps that Docker up to date itself. Everything else you update on the machine itself, and the page says how.
 
 ### macOS and Xcode: check here, update on the Mac
 
@@ -417,12 +473,19 @@ Only you can do this. Agents cannot, and neither can an API token on its own: ev
 factor. An administrator can [turn these updates off](/docs/guides/admin-settings/#peoples-own-machines) or
 change how long the waits are.
 
+On Fedora, any versionlock rule for an installed Docker package stops the update, including a version range
+or an excluded release. SAM leaves the rule alone. It also stops if the lock listing is unfamiliar or uses
+bracket patterns or escapes that SAM cannot check safely. After dnf finishes, SAM checks that every planned
+Docker package version was actually installed; a transaction run in dnf's test mode does not count as an update.
+
 **What this protects against, and what not.** The updates are built into SAM's program on the machine, and SAM
 can only name one of them. Nobody can use the button to run something else. Someone who gets into your
 account needs your second factor too, and one that they add themselves does not work for a day or longer. It does not protect the machine from the
 people who run your SAM installation: they could change that program itself.
 
-If an update fails on Linux, its log is on the machine:
+If an update fails on Linux, check the machine's package-manager logs. On Fedora, dnf5 keeps
+them in `/var/log/dnf5.log`. SAM's update service journal also records lifecycle
+details:
 
 ```bash
 sudo journalctl -u sam-tool-update -u sam-machine

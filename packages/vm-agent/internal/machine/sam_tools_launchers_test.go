@@ -52,7 +52,7 @@ exit 0
 // another process), and when a later step fails. A start that succeeds leaves them open.
 func TestAFailedStartClosesTheListenersItOpened(t *testing.T) {
 	self, other := os.Getpid(), os.Getppid()
-	layout := Layout{Root: t.TempDir()}
+	layout, _ := executableFixture(t)
 	for _, c := range []struct {
 		name        string
 		then        int

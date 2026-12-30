@@ -36,6 +36,8 @@ vi.mock('../../../src/services/node-agent', () => ({
 }));
 vi.mock('../../../src/services/project-data', () => ({
   acceptPromptDelivery: boundary.acceptPromptDelivery,
+  // Nothing queued: the wake keeps its recovery prompt (fresh-start-queued-prompt.ts).
+  getFreshStartQueuedPrompt: vi.fn(async () => null),
   createAcpSession: vi.fn(async () => ({ id: 'acp-session-2' })),
   getAcpSession: vi.fn(async () => null),
   persistMessage: vi.fn(async () => undefined),

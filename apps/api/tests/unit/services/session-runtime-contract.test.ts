@@ -52,6 +52,8 @@ vi.mock('../../../src/services/project-data', () => ({
   persistMessage: vi.fn<(...args: unknown[]) => Promise<undefined>>(async () => undefined),
   transitionAcpSession: vi.fn<(...args: unknown[]) => Promise<undefined>>(async () => undefined),
   prepareAcpSessionForFreshStart: vi.fn(async () => ({ id: 'acp-1' })),
+  // No person's message is queued: a fresh start keeps the wake's own prompt.
+  getFreshStartQueuedPrompt: vi.fn(async () => null),
 }));
 
 const { startSamAwareAgentSession } = await import('../../../src/services/agent-session-bootstrap');
