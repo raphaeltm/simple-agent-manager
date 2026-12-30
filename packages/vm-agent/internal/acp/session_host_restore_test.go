@@ -16,6 +16,7 @@ import (
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
+	"github.com/workspace/vm-agent/internal/callbackretry"
 )
 
 // fakeACPServer serves a configurable ACP handshake for RestoreAgent tests. It
@@ -288,6 +289,7 @@ func TestSessionHost_RestoreAgent_RetainsRestoreIdentityAfterTransientFailure(t 
 	keySrv := newAgentKeyServer(t, 1) // first agent-key call fails, second succeeds
 	acp := newFakeACPServer(true, false)
 	host := newRestoreTestHost(t, keySrv.URL, acp, nil)
+	host.config.AgentCredentialRetry = callbackretry.Config{MaxAttempts: 1}
 	defer host.Stop()
 
 	if err := host.RestoreAgent(context.Background(), "claude-code"); err == nil {
