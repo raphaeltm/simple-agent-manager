@@ -25,6 +25,7 @@ func (h *SessionHost) startAgentForCrashRecovery(ctx context.Context, agentType 
 }
 
 func (h *SessionHost) startAgentWithSessionMode(ctx context.Context, agentType string, cred *agentCredential, settings *agentSettingsPayload, previousAcpSessionID string, requireLoadSession bool) error {
+	h.stateFailure.Store(nil)
 	if h.preservationFenced {
 		return fmt.Errorf("agent startup is fenced for workspace preservation")
 	}
@@ -45,6 +46,9 @@ func (h *SessionHost) startAgentWithSessionMode(ctx context.Context, agentType s
 	if err := h.writeAgentStartupConfig(ctx, agentType, startup.cred, startup); err != nil {
 		return err
 	}
+	if err := h.prepareAgentStateCheck(ctx, agentType, startup); err != nil {
+		return err
+	}
 
 	process, err := h.startAgentProcess(startup)
 	if err != nil {
@@ -52,6 +56,8 @@ func (h *SessionHost) startAgentWithSessionMode(ctx context.Context, agentType s
 	}
 
 	h.process = process
+	h.stateProbeExitedProcess = nil
+	h.stateProbeExitIntentional = false
 	h.secretExecContainerID = startup.containerID
 	h.attachACPConnection(process, agentType)
 	go h.monitorStderr(process)

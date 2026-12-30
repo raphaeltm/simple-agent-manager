@@ -103,36 +103,55 @@ func TestOptionalMachineNoteWaitsPastACommandButStartupInstructionsDoNot(t *test
 	}
 }
 
-// Hold the existing session-state read in Run after consumption, before HostPrompting.
-func TestDuplicateStartupNoteCannotRearmBetweenConsumptionAndStatus(t *testing.T) {
+type blockingPromptNoteReporter struct {
+	*mockMessageReporter
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (r *blockingPromptNoteReporter) Enqueue(message MessageReportEntry) error {
+	if message.Content == "machine warning" {
+		close(r.entered)
+		<-r.release
+	}
+	return r.mockMessageReporter.Enqueue(message)
+}
+
+// Hold the existing startup-note mirror after consumption, before ACP invocation.
+func TestDuplicateStartupNoteCannotRearmBetweenConsumptionAndInvocation(t *testing.T) {
 	host, peer := newPromptRetryTestHost(t, promptRetryScript{responses: []promptRetryResponse{{}, {}}})
+	reporter := &blockingPromptNoteReporter{mockMessageReporter: host.config.MessageReporter.(*mockMessageReporter), entered: make(chan struct{}), release: make(chan struct{})}
+	host.config.MessageReporter = reporter
+	defer func() {
+		select {
+		case <-reporter.release:
+		default:
+			close(reporter.release)
+		}
+	}()
 	host.SetNextPromptNote("machine warning", true)
 	accepted, ok := host.AcceptPrompt(context.Background(), json.RawMessage(`1`), promptRetryParams(), "control-plane", false, "first", nil)
 	if !ok {
 		t.Fatal("first prompt not admitted")
 	}
-	host.mu.Lock()
 	done := make(chan struct{})
 	go func() { defer close(done); accepted.Run() }()
-	deadline := time.Now().Add(time.Second)
-	for host.nextPromptNote.Load() != nil && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if host.nextPromptNote.Load() != nil {
-		host.mu.Unlock()
-		t.Fatal("Run did not consume the note")
+	select {
+	case <-reporter.entered:
+	case <-time.After(time.Second):
+		t.Fatal("Run did not reach the startup-note mirror")
 	}
 	setup := make(chan struct{})
 	go func() { host.SetNextPromptNote("duplicate startup warning", true); close(setup) }()
 	select {
 	case <-setup:
 	case <-time.After(time.Second):
-		host.mu.Unlock()
+		close(reporter.release)
 		<-setup
 		<-done
 		t.Fatal("startup setter must use prompt admission, independent of status publication")
 	}
-	host.mu.Unlock()
+	close(reporter.release)
 	<-done
 	host.HandlePrompt(context.Background(), json.RawMessage(`2`), promptRetryParams(), "control-plane", false)
 	prompts := nativeNotePrompts(peer)
