@@ -8,6 +8,7 @@ import {
   expireDuePromptDeliveries,
   markPromptDeliverySubmitting,
 } from '@simple-agent-manager/project-data/internal/do/prompt-delivery';
+import { renewPromptAttachmentLease } from '@simple-agent-manager/project-data/internal/do/prompt-delivery-lease';
 import type { PromptDeliverySource } from '@simple-agent-manager/shared';
 import { env, runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
@@ -48,7 +49,7 @@ async function createDelivery(
 
 describe('prompt preparation checkpoints in Workers SQLite', () => {
   it.each(['submitting', null])(
-    'bounds lost %s reconciliations without starting another prompt',
+    'keeps lost %s receipt reconciliations available until TTL without replay',
     async (phase) => {
       const { stub, original, now } = await createDelivery();
       await runInDurableObject(stub, (_instance, state) => {
@@ -67,9 +68,14 @@ describe('prompt preparation checkpoints in Workers SQLite', () => {
           expect(claim?.mode).toBe('reconcile');
           expect(markPromptDeliverySubmitting(sql, claim!, capabilities)).toBe(false);
         }
-        expect(
-          claimDuePromptDeliveries(sql, config, now + config.receiptTimeoutMs * config.maxAttempts)
-        ).toEqual([]);
+        const [last] = claimDuePromptDeliveries(
+          sql,
+          config,
+          now + config.receiptTimeoutMs * config.maxAttempts
+        );
+        expect(last?.mode).toBe('reconcile');
+        expect(markPromptDeliverySubmitting(sql, last!, capabilities)).toBe(false);
+        expireDuePromptDeliveries(sql, config, now + config.ttlMs);
         expect(
           sql
             .exec(
@@ -79,8 +85,8 @@ describe('prompt preparation checkpoints in Workers SQLite', () => {
             .one()
         ).toMatchObject({
           delivery_state: 'ambiguous',
-          delivery_attempts: config.maxAttempts,
-          terminal_reason: 'max_attempts_exceeded',
+          delivery_attempts: config.maxAttempts + 1,
+          terminal_reason: 'ttl_expired',
         });
         expect(
           sql
@@ -91,43 +97,51 @@ describe('prompt preparation checkpoints in Workers SQLite', () => {
             .one().tool_metadata
         ).toContain('"deliveryState":"ambiguous"');
         expect(
-          claimDuePromptDeliveries(
-            sql,
-            config,
-            now + config.receiptTimeoutMs * (config.maxAttempts + 1)
-          )
+          claimDuePromptDeliveries(sql, config, now + config.ttlMs + config.receiptTimeoutMs)
         ).toEqual([]);
       });
     }
   );
   it('counts attempts abandoned without a result and visibly fails at the cap', async () => {
-    const { stub, original, now } = await createDelivery();
+    const { stub, original, now } = await createDelivery('user_followup', {
+      attachments: [
+        {
+          uploadId: 'lost-file',
+          filename: 'synthetic.bin',
+          size: 50 * 1024 * 1024,
+          contentType: 'application/octet-stream',
+        },
+      ],
+    });
     await runInDurableObject(stub, (_instance, state) => {
       const sql = state.storage.sql;
       let previous = original;
+      const lease = config.attachmentTransferTimeoutMs + config.backgroundTimeoutMs;
+      expect(
+        renewPromptAttachmentLease(sql, previous.message.id, previous.attemptId, config, now)
+      ).toBe(true);
       for (let attempt = 2; attempt <= config.maxAttempts; attempt++) {
-        const [claim] = claimDuePromptDeliveries(
-          sql,
-          config,
-          now + config.receiptTimeoutMs * (attempt - 1)
-        );
+        const [claim] = claimDuePromptDeliveries(sql, config, now + lease * (attempt - 1));
         expect(claim?.message.deliveryAttempts).toBe(attempt);
         expect(markPromptDeliverySubmitting(sql, previous, capabilities)).toBe(false);
         previous = claim!;
+        expect(
+          renewPromptAttachmentLease(
+            sql,
+            previous.message.id,
+            previous.attemptId,
+            config,
+            now + lease * (attempt - 1)
+          )
+        ).toBe(true);
       }
       // The final attempt still owns its full lease.
-      expireDuePromptDeliveries(
-        sql,
-        config,
-        now + config.receiptTimeoutMs * config.maxAttempts - 1
-      );
+      expireDuePromptDeliveries(sql, config, now + lease * config.maxAttempts - 1);
       expect(
         sql.exec('SELECT delivery_state FROM session_inbox WHERE id=?', 'delivery-1').one()
           .delivery_state
       ).toBe('delivering');
-      expect(
-        claimDuePromptDeliveries(sql, config, now + config.receiptTimeoutMs * config.maxAttempts)
-      ).toEqual([]);
+      expect(claimDuePromptDeliveries(sql, config, now + lease * config.maxAttempts)).toEqual([]);
       expect(
         sql
           .exec(
@@ -150,13 +164,9 @@ describe('prompt preparation checkpoints in Workers SQLite', () => {
           .one().tool_metadata
       ).toContain('"deliveryState":"failed"');
       expect(markPromptDeliverySubmitting(sql, previous, capabilities)).toBe(false);
-      expect(
-        claimDuePromptDeliveries(
-          sql,
-          config,
-          now + config.receiptTimeoutMs * (config.maxAttempts + 1)
-        )
-      ).toEqual([]);
+      expect(claimDuePromptDeliveries(sql, config, now + lease * (config.maxAttempts + 1))).toEqual(
+        []
+      );
     });
   });
 

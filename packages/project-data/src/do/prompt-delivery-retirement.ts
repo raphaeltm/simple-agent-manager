@@ -1,4 +1,5 @@
 import type { DurableExecutionConfig } from './durable-execution-config';
+import { CURRENT_ATTACHMENT_TRANSFER_ATTEMPTS_SQL } from './prompt-attachment-budget';
 import { type ExpiredWakeDelivery, listExpiringWakeDeliveries } from './prompt-delivery-expiry';
 import { PROMPT_DELIVERY_LEASE_DEADLINE_SQL } from './prompt-delivery-lease';
 import { labelPromptDeliveryStateOnTranscript } from './prompt-delivery-transcript';
@@ -51,18 +52,17 @@ export function expireDuePromptDeliveries(
     .toArray();
   const failed = exhausted.filter((row) => row.delivery_state === 'failed');
   const ambiguous = exhausted.filter((row) => row.delivery_state === 'ambiguous');
-  // Only preparation proves no prompt could have started. A possible-send claim exhausts
-  // as ambiguous: never claim failure or blindly replay a prompt whose receipt is unknown.
+  // Only repeated actual file work spends this budget. Ordinary waits and possible sends
+  // retain the existing reclaim/receipt path until TTL, regardless of their shared ordinal.
   const abandoned = sql
     .exec(
-      `UPDATE session_inbox SET delivery_state = CASE WHEN prompt_delivery_phase = 'preparing' THEN 'failed' ELSE 'ambiguous' END,
+      `UPDATE session_inbox SET delivery_state = 'failed',
        terminal_reason = 'max_attempts_exceeded',
-       last_error = CASE WHEN prompt_delivery_phase = 'preparing'
-         THEN 'File or prompt preparation ended without recording a result'
-         ELSE 'Prompt receipt could not be confirmed after maximum attempts' END,
+       last_error = 'File preparation ended without recording a result',
        next_attempt_at = NULL
      WHERE delivery_state = 'delivering'
-       AND delivery_attempts >= ? AND attempt_started_at IS NOT NULL
+       AND prompt_delivery_phase = 'preparing'
+       AND ${CURRENT_ATTACHMENT_TRANSFER_ATTEMPTS_SQL} >= ? AND attempt_started_at IS NOT NULL
        AND ${PROMPT_DELIVERY_LEASE_DEADLINE_SQL} <= ? RETURNING id, delivery_state`,
       config.maxAttempts,
       config.receiptTimeoutMs,

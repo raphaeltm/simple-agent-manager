@@ -63,7 +63,8 @@ export async function transferPromptAttachments(
   env: Env,
   claim: PromptDeliveryClaim,
   target: VmPromptDeliveryTarget,
-  beforeTransfer: () => Promise<void>
+  beforeTransfer: () => Promise<void>,
+  afterTransfer?: () => void | Promise<void>
 ): Promise<void> {
   if (claim.message.sourceKind !== 'user_followup' && claim.message.sourceKind !== 'inbox_reply')
     return;
@@ -72,6 +73,8 @@ export async function transferPromptAttachments(
   const attachments = v.parse(v.array(TaskAttachmentSchema), raw);
   if (attachments.length === 0) return;
   const uploaderUserId = attachmentUploader(claim, target);
+  // Count this file attempt before any R2 work can fail or lose the Worker.
+  await beforeTransfer();
   const validation = await validateAttachments(env, uploaderUserId, attachments);
   if (!validation.valid) throw new Error(validation.errors.join('; '));
   // Only into the shared chat's own workspace: the token is for that workspace and its owner.
@@ -85,4 +88,5 @@ export async function transferPromptAttachments(
     retainStaged: true,
     beforeTransfer,
   });
+  await afterTransfer?.();
 }

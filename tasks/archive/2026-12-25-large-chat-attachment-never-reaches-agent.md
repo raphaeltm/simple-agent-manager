@@ -190,3 +190,46 @@ synthetic workspace, VM and project before releasing the reservation. Required D
 arm64 build and vet pass; vet also exposed two existing test portability errors, fixed by
 confining the Linux bind-mount test to a Linux file and using an untyped block-size fixture.
 The focused Linux fixture tests and independent Go review pass.
+
+## Review follow-up: preserve readiness and receipt recovery
+
+The coordinator reproduced a regression in the shared attempt cap before this follow-up:
+four ordinary no-file/readiness/accepted-receipt/provider-checkpoint cases pass on main but
+fail on the initial candidate. Those paths now retain main's TTL-bounded retries and receipt
+reconciliation. Only actual human follow-up/inbox file preparation spends a separate private
+budget, persisted before R2 work, once per current claim. Recorded transfer failures and lost
+file attempts both spend it. Whole-batch success resets it. A positively recorded precondition
+deferral refunds only its current slot, atomically with the retry result; earlier lost slots
+remain spent. Stale or repeated callbacks cannot increment, reset or refund a successor.
+Exhaustion is a permanent attachment error, distinct from stale claim ownership.
+
+The reserved inbox metadata key is stripped at acceptance by `mailbox.enqueueMessage`, at
+transcript construction by `promptDeliveryToolMetadata`, and by both modern and legacy inbox
+parsers. It never enters the browser/agent message metadata. An idempotent resend does not
+reset the internal value. Missing/malformed counters start at zero without making the row
+unreadable. There is no migration or extra request hop.
+
+Before implementing this follow-up, bounded TLC checked separate file accounting, clean
+deferrals, success reset, accepted receipts and TTL: file safety307 distinct states, no-file
+safety107, and crash-only liveness8. Broken shared-budget and lost-count models fail their
+intended safety/liveness assertions. Real runner tests drive readiness writers before file
+failures, suspended attempts, receipt acceptance and provider checkpoint recovery. Workers
+SQLite checks include the real50MiB follow-up route. Final validation and live staging are
+still pending; local proof is not a staging throughput measurement.
+
+All18 new guard removals compile and fail behavioral assertions, then restore. The
+sanitized supplement includes the model, configurations, mutation script and outcomes:
+[distinct file-budget proof](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MB2EN13CVMZB2HW4WG50NF3X).
+
+Publication compatibility: atomic replacement of an existing symlink replaces the link
+itself with the completed regular file; it does not write through the link to its referent.
+The referent remains unchanged. This behavior applies to new receivers only; older deployed
+agents keep their previous receiver semantics until their node is replaced.
+
+Failure timing has an existing provider-limit exception. An ordinary message's outer
+deadline is one hour plus alarm latency. A deliberately held sleeping chat instead keeps
+human messages until `max(hold.deadlineAt, hold.nextRetryAt + ttlMs)` while waiting; once
+blocked, it keeps them until snapshot expiry capped at8days from applying the hold (or the
+ordinary TTL when snapshot expiry is unknown). The hold is visible separately, and this PR
+preserves those deadlines. The325/400-second one-file estimates begin at actual file work,
+exclude precondition waits/R2 overhead, and are not an end-to-end guarantee for held chats.

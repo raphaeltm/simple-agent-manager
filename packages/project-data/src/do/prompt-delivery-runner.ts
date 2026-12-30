@@ -24,6 +24,10 @@ import {
   invalidProjectEventWakeDeliveryTargetResult,
 } from './project-events-wake-delivery';
 import {
+  currentAttachmentTransferAttempts,
+  finishAttachmentTransfer,
+} from './prompt-attachment-budget';
+import {
   applyPromptDeliveryResult,
   markPromptDeliverySubmitting,
   type PromptDeliveryClaim,
@@ -257,6 +261,8 @@ export async function runPromptDeliveryClaim(
       beforeSideEffect: validateDeliveryTarget,
       beforeAttachmentTransfer: () =>
         renewPromptAttachmentLease(sql, claim.message.id, claim.attemptId, config),
+      afterAttachmentTransfer: () =>
+        finishAttachmentTransfer(sql, claim.message.id, claim.attemptId),
       beforeSubmit: (capabilities: VmPromptDeliveryCapabilities) =>
         markPromptDeliverySubmitting(
           sql,
@@ -319,7 +325,7 @@ export async function runPromptDeliveryClaim(
   if (
     result.kind === 'retry' &&
     result.reason === 'attachment_transfer' &&
-    claim.message.deliveryAttempts >= config.maxAttempts
+    currentAttachmentTransferAttempts(sql, claim.message.id, claim.attemptId) >= config.maxAttempts
   ) {
     result = { ...result, kind: 'failed', reason: 'attachment_transfer' };
   }

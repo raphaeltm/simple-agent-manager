@@ -1,6 +1,7 @@
 import { type AgentMailboxMessage, ATTACHMENT_DEFAULTS } from '@simple-agent-manager/shared';
 
 import type { DurableExecutionConfig } from './durable-execution-config';
+import { beginOrRenewAttachmentTransfer } from './prompt-attachment-budget';
 
 /**
  * next_attempt_at is next-claim eligibility, including while preparing files. Older claims
@@ -27,7 +28,7 @@ export function promptPreparationLeaseMs(
   );
 }
 
-/** Renew only the current preparation claim, after R2 validation/read and before upload. */
+/** Begin one actual file attempt before R2; subsequent calls renew after R2 and before upload. */
 export function renewPromptAttachmentLease(
   sql: SqlStorage,
   deliveryId: string,
@@ -38,15 +39,5 @@ export function renewPromptAttachmentLease(
   const budget =
     config.backgroundTimeoutMs +
     (config.attachmentTransferTimeoutMs ?? ATTACHMENT_DEFAULTS.TRANSFER_TIMEOUT_MS);
-  return (
-    sql.exec(
-      `UPDATE session_inbox
-    SET next_attempt_at = MAX(COALESCE(next_attempt_at, 0), ?)
-    WHERE id = ? AND delivery_state = 'delivering'
-      AND attempt_id = ? AND prompt_delivery_phase = 'preparing'`,
-      now + budget,
-      deliveryId,
-      attemptId
-    ).rowsWritten > 0
-  );
+  return beginOrRenewAttachmentTransfer(sql, deliveryId, attemptId, config, now + budget);
 }

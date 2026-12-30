@@ -16,12 +16,12 @@ import { createModuleLogger } from '../lib/logger';
 import { commitContainerWake } from './container-wake-commit';
 import { rejectInboxReplyPermission } from './inbox/reject-reply-permission';
 import { NodeAgentHttpError, sendPromptToAgentOnNode } from './node-agent';
-import { transferPromptAttachments } from './prompt-attachments';
 import { SubmitResponseSchema } from './vm-prompt-delivery-adapter-schemas';
 import {
   checkpointVmPromptSubmission,
   prepareVmPromptDelivery,
   PromptDeliveryGuardError,
+  transferPreparedPromptAttachments,
 } from './vm-prompt-delivery-preparation';
 import {
   errorMessage,
@@ -171,18 +171,7 @@ export class DefaultVmPromptDeliveryAdapter implements VmPromptDeliveryAdapter {
     // File transfer has its own bounded transport timeout. Do not squeeze it
     // into the short capability/readiness probe deadline.
     try {
-      await transferPromptAttachments(this.env, input.claim, target, async () => {
-        const denied = await runSideEffectGuard(input);
-        if (denied) throw new PromptDeliveryGuardError(denied);
-        if (input.beforeAttachmentTransfer && !input.beforeAttachmentTransfer())
-          throw new PromptDeliveryGuardError({
-            kind: 'retry',
-            reason: 'not_ready',
-            error: 'Prompt delivery attempt changed during file preparation',
-            runtimeIdentity: target.runtimeIdentity,
-            capabilities,
-          });
-      });
+      await transferPreparedPromptAttachments(this.env, input, target, capabilities);
     } catch (error) {
       if (error instanceof PromptDeliveryGuardError) return error.result;
       return {

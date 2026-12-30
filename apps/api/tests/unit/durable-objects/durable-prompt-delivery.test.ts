@@ -136,7 +136,8 @@ describe('ProjectData durable prompt delivery', () => {
   function accept(
     deliveryId = 'delivery-1',
     ttlMs = config.ttlMs,
-    sourceKind: PromptDeliverySource = 'user_followup'
+    sourceKind: PromptDeliverySource = 'user_followup',
+    metadata?: Record<string, unknown>
   ) {
     return acceptPromptDelivery(
       sql,
@@ -151,6 +152,7 @@ describe('ProjectData durable prompt delivery', () => {
         messageClass: 'deliver',
         sourceKind,
         ttlMs,
+        metadata,
       },
       Date.now()
     );
@@ -1568,13 +1570,25 @@ describe('ProjectData durable prompt delivery', () => {
   });
 
   it('fails the last recorded attachment error without laundering its attempt budget', async () => {
-    accept();
-    const submit = vi.fn<VmPromptDeliveryAdapter['submit']>().mockResolvedValue({
-      kind: 'retry',
-      reason: 'attachment_transfer',
-      error: 'Synthetic transfer deadline',
-      runtimeIdentity: null,
-      capabilities: null,
+    accept('delivery-1', config.ttlMs, 'user_followup', {
+      attachments: [
+        {
+          uploadId: 'recorded-file',
+          filename: 'synthetic.bin',
+          size: 4,
+          contentType: 'application/octet-stream',
+        },
+      ],
+    });
+    const submit = vi.fn<VmPromptDeliveryAdapter['submit']>().mockImplementation(async (input) => {
+      expect(input.beforeAttachmentTransfer?.()).toBe(true);
+      return {
+        kind: 'retry',
+        reason: 'attachment_transfer',
+        error: 'Synthetic transfer deadline',
+        runtimeIdentity: null,
+        capabilities: null,
+      };
     });
     const adapter = { submit, reconcile: vi.fn() };
     for (let attempt = 1; attempt <= config.maxAttempts; attempt++) {
@@ -1692,14 +1706,44 @@ describe('ProjectData durable prompt delivery', () => {
   });
 
   it.each([false, true])(
-    'the real alarm broadcasts an exhausted no-result claim once (possibleSend=%s)',
+    'the real alarm broadcasts exhausted files or expired possible sends once (possibleSend=%s)',
     async (possibleSend) => {
-      const accepted = accept();
-      let claim = claimDuePromptDeliveries(sql, config, Date.now())[0]!;
+      const actualConfig = possibleSend
+        ? config
+        : { ...config, receiptTimeoutMs: 1_000, attachmentTransferTimeoutMs: 1_000 };
+      const accepted = accept(
+        'delivery-1',
+        config.ttlMs,
+        'user_followup',
+        possibleSend
+          ? undefined
+          : {
+              attachments: [
+                {
+                  uploadId: 'alarm-file',
+                  filename: 'synthetic.bin',
+                  size: 4,
+                  contentType: 'application/octet-stream',
+                },
+              ],
+            }
+      );
+      const lease = possibleSend
+        ? config.receiptTimeoutMs
+        : actualConfig.backgroundTimeoutMs + 1_000;
+      let claim = claimDuePromptDeliveries(sql, actualConfig, Date.now())[0]!;
       if (possibleSend) expect(markPromptDeliverySubmitting(sql, claim, capabilities)).toBe(true);
+      else
+        expect(
+          renewPromptAttachmentLease(sql, claim.message.id, claim.attemptId, actualConfig)
+        ).toBe(true);
       for (let attempt = 2; attempt <= config.maxAttempts; attempt++) {
-        vi.setSystemTime(10_000 + config.receiptTimeoutMs * (attempt - 1));
-        claim = claimDuePromptDeliveries(sql, config, Date.now())[0]!;
+        vi.setSystemTime(10_000 + lease * (attempt - 1));
+        claim = claimDuePromptDeliveries(sql, actualConfig, Date.now())[0]!;
+        if (!possibleSend)
+          expect(
+            renewPromptAttachmentLease(sql, claim.message.id, claim.attemptId, actualConfig)
+          ).toBe(true);
       }
       const waitUntil = vi.fn((promise: Promise<unknown>) => void promise.catch(() => undefined));
       const broadcastEvent = vi.fn();
@@ -1715,12 +1759,15 @@ describe('ProjectData durable prompt delivery', () => {
       };
       const alarmEnv = {
         PROMPT_DELIVERY_MAX_ATTEMPTS: String(config.maxAttempts),
-        PROMPT_DELIVERY_RECEIPT_TIMEOUT_MS: String(config.receiptTimeoutMs),
+        PROMPT_DELIVERY_RECEIPT_TIMEOUT_MS: String(actualConfig.receiptTimeoutMs),
+        ATTACHMENT_TRANSFER_TIMEOUT_MS: String(actualConfig.attachmentTransferTimeoutMs ?? 60_000),
       };
-      vi.setSystemTime(10_000 + config.receiptTimeoutMs * config.maxAttempts);
+      vi.setSystemTime(
+        possibleSend ? accepted.message.expiresAt! : 10_000 + lease * config.maxAttempts
+      );
       processPromptDeliveryAlarm(sql, alarmEnv, alarmHooks);
       await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
-      expect(broadcastEvent).toHaveBeenCalledExactlyOnceWith(
+      expect(broadcastEvent).toHaveBeenCalledWith(
         'mailbox.delivery_updated',
         expect.objectContaining({
           promptMessageId: accepted.transcriptMessageId,
@@ -1728,6 +1775,9 @@ describe('ProjectData durable prompt delivery', () => {
         }),
         'chat-1'
       );
+      expect(
+        broadcastEvent.mock.calls.filter(([type]) => type === 'mailbox.delivery_updated')
+      ).toHaveLength(1);
       expect(mailbox.getMessage(sql, 'delivery-1')?.deliveryAttempts).toBe(config.maxAttempts);
       broadcastEvent.mockClear();
       processPromptDeliveryAlarm(sql, alarmEnv, alarmHooks);
