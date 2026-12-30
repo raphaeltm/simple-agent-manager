@@ -15,7 +15,6 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { MAX_VERDICT_WAIT_SECONDS } from './check-sonarcloud-head';
 import { loadWorkflow } from './ci-job-simulator';
 import {
   comment,
@@ -28,6 +27,7 @@ import {
   sonarRun,
   T0,
 } from './sonarcloud-gate-test-helpers';
+import { MAX_VERDICT_WAIT_SECONDS } from './sonarcloud-verdict-wait';
 
 function shippedSwitches(): Record<string, string> {
   const step = loadWorkflow().jobs.sonarcloud!.steps!.find(

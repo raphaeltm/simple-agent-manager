@@ -1267,7 +1267,7 @@ jobs:
       - devcontainer-volume-mount
     if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft }}
     # The step may wait for SonarCloud's verdict until at most 30 minutes after this run was
-    # created (MAX_VERDICT_WAIT_SECONDS in check-sonarcloud-head.ts), plus about a minute of
+    # created (MAX_VERDICT_WAIT_SECONDS in sonarcloud-verdict-wait.ts), plus about a minute of
     # setup; sonarcloud-shipped-mode.test.ts keeps this above that ceiling.
     timeout-minutes: 40
     runs-on: ubuntu-latest

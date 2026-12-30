@@ -111,7 +111,7 @@ Boundary guidance and sanctioned Valibot patterns are in
 ## SonarCloud on PR head
 
 `pnpm quality:sonarcloud-head` (`check-sonarcloud-head.ts`; classification and verdict in
-`sonarcloud-head-gate.ts`, the exception in `sonarcloud-exception.ts`, API clients in
+`sonarcloud-head-gate.ts`, the verdict wait in `sonarcloud-verdict-wait.ts`, the exception in `sonarcloud-exception.ts`, API clients in
 `sonarcloud-clients.ts`) is the CI job `SonarCloud on PR head`. SonarCloud runs as Automatic
 Analysis, a GitHub App (`sonarqubecloud`, app id 12526) that posts the check run `SonarCloud Code
 Analysis`; no workflow produced it before, so a red or absent result never failed CI. The job runs

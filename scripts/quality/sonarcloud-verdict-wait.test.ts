@@ -11,11 +11,6 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  DEFAULT_VERDICT_WAIT_SECONDS,
-  MAX_VERDICT_WAIT_SECONDS,
-  MIN_VERDICT_POLL_SECONDS,
-} from './check-sonarcloud-head';
-import {
   comment,
   failedRun,
   MINUTE,
@@ -25,6 +20,11 @@ import {
   sonarRun,
   T0,
 } from './sonarcloud-gate-test-helpers';
+import {
+  DEFAULT_VERDICT_WAIT_SECONDS,
+  MAX_VERDICT_WAIT_SECONDS,
+  MIN_VERDICT_POLL_SECONDS,
+} from './sonarcloud-verdict-wait';
 
 /** The switches ci.yml ships: a red result blocks, a missing one only warns. */
 const SHIPPED = { SONARCLOUD_GATE_ON_FAILURE: 'block', SONARCLOUD_GATE_ON_MISSING: 'report' };

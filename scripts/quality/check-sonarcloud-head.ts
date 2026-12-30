@@ -18,7 +18,7 @@
  * workflow run was created, then decides as before. The clock is the run's creation time
  * from the API, never a commit date (a rebased or old commit would spend the wait at
  * once); a re-run keeps the original creation time, so its wait is already spent. The
- * wait is clamped to `MAX_VERDICT_WAIT_SECONDS` in code, so a bad setting cannot hold a
+ * wait is clamped to `MAX_VERDICT_WAIT_SECONDS` (`sonarcloud-verdict-wait.ts`), so a bad setting cannot hold a
  * runner longer. Without a workflow run id (a manual run from a checkout) it does not wait.
  *
  * Default wait: over the last 100 merged PR heads (merged 2026-12-25..30), SonarCloud
@@ -72,14 +72,16 @@ import {
   parseGateMode,
   type SonarState,
 } from './sonarcloud-head-gate';
+import {
+  noVerdictYet,
+  positiveInt,
+  verdictDeadline,
+  verdictPollSeconds,
+  verdictWaitSeconds,
+  waitForVerdict,
+} from './sonarcloud-verdict-wait';
 
 export const DEFAULT_START_WAIT_SECONDS = 20 * 60;
-/** Measured default for the verdict wait; see the file header. */
-export const DEFAULT_VERDICT_WAIT_SECONDS = 25 * 60;
-/** Hard ceiling: no setting holds the runner longer than this after the run was created. */
-export const MAX_VERDICT_WAIT_SECONDS = 30 * 60;
-/** Floor and default for the poll interval while waiting for a verdict. */
-export const MIN_VERDICT_POLL_SECONDS = 30;
 export const DEFAULT_EXCEPTION_BOTS = 'simple-agent-manager';
 export const DEFAULT_MIN_REASON_CHARS = 40;
 export const DEFAULT_JOB_NAME = 'SonarCloud on PR head';
@@ -104,18 +106,6 @@ export interface GateOutcome {
   decision: GateDecision | null;
   state: SonarState | null;
   exception: ExceptionEvaluation | null;
-}
-
-function positiveInt(value: string | undefined, fallback: number): number {
-  const parsed = Number.parseInt(value ?? '', 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-}
-
-/** A wait the setting asks for, clamped to [0, MAX_VERDICT_WAIT_SECONDS]; 0 is allowed. */
-function verdictWaitSeconds(value: string | undefined): number {
-  const parsed = Number.parseInt(value ?? '', 10);
-  const asked = Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_VERDICT_WAIT_SECONDS;
-  return Math.min(asked, MAX_VERDICT_WAIT_SECONDS);
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
@@ -282,11 +272,7 @@ export async function runSonarcloudGate(runtime: GateRuntime): Promise<GateOutco
     const timeoutMs = positiveInt(env.SONARCLOUD_API_TIMEOUT_MS, DEFAULT_API_TIMEOUT_MS);
     const runId = env.GITHUB_RUN_ID?.trim() || undefined;
     const verdictWaitMs = verdictWaitSeconds(env.SONARCLOUD_GATE_VERDICT_WAIT_SECONDS) * 1000;
-    const pollMs =
-      Math.max(
-        MIN_VERDICT_POLL_SECONDS,
-        positiveInt(env.SONARCLOUD_GATE_VERDICT_POLL_SECONDS, MIN_VERDICT_POLL_SECONDS)
-      ) * 1000;
+    const pollMs = verdictPollSeconds(env.SONARCLOUD_GATE_VERDICT_POLL_SECONDS) * 1000;
 
     const github = new GitHubReader({
       token: required(env, 'GITHUB_TOKEN'),
@@ -321,7 +307,6 @@ export async function runSonarcloudGate(runtime: GateRuntime): Promise<GateOutco
         headSha,
         identity
       );
-    const noVerdictYet = (s: SonarState) => s.kind === 'pending' || s.kind === 'missing';
     let state = await readState();
     // This workflow run's creation: the verdict wait's clock, and the start window's
     // fallback when SonarCloud has no suite. Read at most once.
@@ -331,29 +316,8 @@ export async function runSonarcloudGate(runtime: GateRuntime): Promise<GateOutco
       return runCreated;
     };
     if (noVerdictYet(state) && runId) {
-      const created = await runCreatedAt(runId);
-      const deadline = Date.parse(created) + verdictWaitMs;
-      // A degraded clock must not silently turn the wait off (rule 74): fail closed.
-      if (Number.isNaN(deadline)) {
-        throw new Error(`the workflow run's creation time "${created}" is not a date`);
-      }
-      while (noVerdictYet(state) && now() < deadline) {
-        const pause = Math.min(pollMs, deadline - now());
-        log(
-          `SonarCloud ${state.kind === 'pending' ? 'is still analysing this commit' : 'has not posted a result on this commit'}; reading again in ${Math.ceil(pause / 1000)} s (waiting at most until ${new Date(deadline).toISOString()}).`
-        );
-        await sleep(pause);
-        try {
-          state = await readState();
-        } catch (error) {
-          // A brief API outage mid-wait keeps waiting; only a read that fails at the deadline
-          // decides (it fails closed), so a result posted during the outage is not missed.
-          if (now() >= deadline) throw error;
-          log(
-            `Reading SonarCloud's result failed (${error instanceof Error ? error.message : String(error)}); still waiting.`
-          );
-        }
-      }
+      const deadline = verdictDeadline(await runCreatedAt(runId), verdictWaitMs);
+      state = await waitForVerdict(state, { readState, deadline, pollMs, now, sleep, log });
     }
     // When SonarCloud's chance to run began: the later of the push and the PR's creation
     // (a head pushed long before its PR was opened is analysed when the PR opens). The
