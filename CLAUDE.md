@@ -234,7 +234,7 @@ Agents support three **provider modes** (stored as `providerMode` in `agent_sett
 
 - **`user-api-key`** (default): User's own API key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, etc.) injected at workspace boot. No platform proxy involved.
 - **`oauth`**: OAuth token from the provider's subscription plan (e.g., Claude Max/Pro via `claude setup-token`). Injected as `CLAUDE_CODE_OAUTH_TOKEN`.
-- **`sam`**: Platform-managed AI proxy. The workspace receives a `__platform_proxy__` sentinel as its API key and routes all LLM traffic through the SAM AI proxy (`/ai/v1/*`), which handles billing, usage tracking, rate limiting, and budget enforcement via Cloudflare AI Gateway.
+- **`sam`**: Platform-managed AI proxy. The agent-key callback answers `__platform_proxy__` and all LLM traffic goes through the AI proxy (`/ai/v1/*`, `/ai/anthropic/*`); on rented VMs the agent holds only a local address and a stand-in key. The proxy handles billing, usage, rate limits and budgets via Cloudflare AI Gateway.
 
 Users select their provider mode per-agent in Settings → Agent Settings. The `sam` mode requires explicit opt-in — it is never auto-selected.
 
