@@ -102,15 +102,23 @@ func (m *slotManager) keepHandedOverWorkspaceToken(workspaceID, token string) (i
 		}
 	}
 	status, reason, found := http.StatusOK, "", false
+	previous, replaced := "", false
 	err := m.change(workspaceID, func(s *Slot) {
 		found = true
 		var replace bool
 		if status, reason, replace = handOverDecision(workspaceID, s, token); replace {
+			previous, replaced = s.CallbackToken, true
 			s.CallbackToken = token
 		}
 	})
 	switch {
 	case err != nil:
+		// change keeps its update in memory when the write fails, and the file still holds the previous
+		// copy. Put that copy back, or the pre-check above would answer the retry as a repeat with 200 and
+		// the credential would never reach the record.
+		if replaced {
+			m.restoreUnrecordedToken(workspaceID, token, previous)
+		}
 		m.reportSamTools(workspaceID, "workspace_token_not_kept", "A handed-over workspace credential could not be recorded: "+err.Error())
 		return http.StatusInternalServerError, samtools.MachineTokenNotKept
 	case !found:
@@ -119,6 +127,16 @@ func (m *slotManager) keepHandedOverWorkspaceToken(workspaceID, token string) (i
 		m.workspaceTokenCurrent(workspaceID)
 	}
 	return status, reason
+}
+
+// restoreUnrecordedToken puts back the copy a failed write left on disk, unless the record changed
+// again since.
+func (m *slotManager) restoreUnrecordedToken(workspaceID, unrecorded, previous string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s := m.slots[workspaceID]; s != nil && s.CallbackToken == unrecorded {
+		s.CallbackToken = previous
+	}
 }
 
 // workspaceTokenCurrent resolves an open workspaceTokenExpired report: the slot's agent handed over

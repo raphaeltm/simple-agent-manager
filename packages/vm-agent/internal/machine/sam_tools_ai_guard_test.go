@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -231,6 +232,45 @@ func TestMacRepeatOfACurrentCredentialResolvesTheExpiredReport(t *testing.T) {
 	eventually(t, "the report is resolved", func() bool { return len(r.reports(t, workspaceTokenExpired)) == 2 })
 	if got := r.sends(t, grant); got != "Bearer "+fresh {
 		t.Fatal("the current credential is not used")
+	}
+}
+
+// A credential the record could not take is refused with a status the slot's agent retries, and the
+// retry writes it: it is not answered as a repeat of a credential that was never recorded.
+func TestMacUnrecordedCredentialIsWrittenByTheRetry(t *testing.T) {
+	r := newAIRig(t)
+	grant := r.modelRoute(t, "S1")
+	kept := r.sam.callback(t, "WS1", "gen-current", time.Hour)
+	if err := r.slots.change("WS1", func(s *Slot) { s.CallbackToken = kept }); err != nil {
+		t.Fatal(err)
+	}
+	renewed := r.sam.callback(t, "WS1", "gen-current", 2*time.Hour)
+	dir := filepath.Dir(r.slots.layout.SlotFile("WS1"))
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if got := r.handOver(t, renewed); got != samtools.MachineTokenNotKept {
+		t.Fatalf("a hand-over whose record write failed was answered %q", got)
+	}
+	if got := r.sends(t, grant); got != "Bearer "+kept {
+		t.Fatal("the route uses a credential the record does not hold")
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.handOver(t, renewed); got != "" {
+		t.Fatalf("the retry was refused: %s", got)
+	}
+	var onDisk Slot
+	if raw, err := os.ReadFile(r.slots.layout.SlotFile("WS1")); err != nil || json.Unmarshal(raw, &onDisk) != nil {
+		t.Fatalf("read the record: %v", err)
+	}
+	if onDisk.CallbackToken != renewed {
+		t.Fatal("the retry was answered without writing the record")
+	}
+	if got := r.sends(t, grant); got != "Bearer "+renewed {
+		t.Fatal("the recorded credential is not used")
 	}
 }
 
