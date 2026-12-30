@@ -35,7 +35,9 @@ type containerProof struct {
 
 func TestContainersOnRealDocker(t *testing.T) {
 	p := newContainerProof(t)
+	p.checkNativeSystemdExecution()
 	p.startSlots()
+	p.checkNativeSystemdExecution()
 	p.checkCgroupConfinement()
 	p.checkWorkspaceConfinement()
 	p.checkPeerDockerPaths()
@@ -55,6 +57,7 @@ func TestContainersOnRealDocker(t *testing.T) {
 		t.Fatal("the recreated peer dev server did not answer")
 	}
 	p.checkSleepWake()
+	p.checkNativeUpgradeRollback()
 }
 
 func requireLiveSELinuxMode(t *testing.T) {
@@ -113,6 +116,9 @@ func newContainerProof(t *testing.T) *containerProof {
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
+	}
+	if err := nativeExecutableLabel(ctx, layout.Binary(), layout.Binary()); err != nil {
+		t.Fatal(err)
 	}
 	if err := layout.prepareDocker(ctx); err != nil {
 		t.Fatal(err)
@@ -249,6 +255,7 @@ func (p *containerProof) checkIsolation() {
 	if err := l.Warm(ctx, "http://127.0.0.1:9"); err != nil && strings.Contains(err.Error(), "claude-code:") {
 		t.Errorf("shared agents: %v", err)
 	}
+	p.checkNativeSystemdExecution()
 	for name, check := range map[string]struct{ script, want string }{
 		"has the shared agent at once":   {"claude --version >/dev/null && dirname $(command -v claude)", filepath.Join(layout.Agents(), "bin")},
 		"cannot change the shared agent": {"touch " + filepath.Join(layout.Agents(), "x") + " 2>/dev/null || echo refused", "refused"},

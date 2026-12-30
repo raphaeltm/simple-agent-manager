@@ -104,7 +104,7 @@ func assertSELinuxMount(t *testing.T, layout Layout, name, mount string) {
 		t.Fatalf("shared label missing: %s", mount)
 	}
 	source := parts[0]
-	allowed := []string{layout.Binary(), layout.Node(), layout.Agents(), layout.Run(), layout.Docker(), layout.SlotDir("01WS"), filepath.Join(layout.Docker(), "cli-plugins"), "/opt/sam-codex-c2"}
+	allowed := []string{layout.containerBinary(), layout.Node(), layout.Agents(), layout.Run(), layout.Docker(), layout.SlotDir("01WS"), filepath.Join(layout.Docker(), "cli-plugins"), "/opt/sam-codex-c2"}
 	if !slices.Contains(allowed, source) {
 		t.Errorf("relabels an unlisted source: %s", source)
 	}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // Test the actual argument builders for both execution paths: merely testing a
@@ -332,7 +333,13 @@ func TestCopyPathIsLockedUntilDockerHasConsumedIt(t *testing.T) {
 			return nil
 		})
 	}()
-	<-entered
+	select {
+	case <-entered:
+	case err := <-finished:
+		t.Fatalf("copy did not reach Docker consumption: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("copy did not reach Docker consumption")
+	}
 	if hardening.TryLock() {
 		hardening.Unlock()
 		close(release)

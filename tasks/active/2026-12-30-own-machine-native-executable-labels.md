@@ -16,9 +16,25 @@ guest path. Retain all confinement options. Native repair uses the installed
 policy's final-path context, never a hardcoded type or a policy modification.
 Fedora's policy lookup interface: https://fedoraproject.org/wiki/SELinux/matchpathcon
 
-Verification depth: transition table and behavioral tests. Copy/replacement share
-the existing `hardening` mutex; fresh-file creation and rename are unchanged atomic
-filesystem primitives. No new distributed claim or competing authority is added.
+Verification depth was escalated to bounded TLA+ after Go review identified a
+copy/relabel/bind interleaving. Copy/replacement share the existing `hardening`
+mutex, held through Docker consumption. Fresh-file creation and rename remain
+atomic filesystem primitives; no new distributed authority is added.
+
+Maintained model: `internal/machine/testdata/NativeExecutableCopy.{tla,cfg}`.
+TLC 2026.12.27.014309, one worker: 34 generated / 26 distinct states, depth 8;
+`SafeBind` and eventual `Complete` pass with weak fairness for the finite actions.
+Two launches (ordinary and warm), one native update and one copy per launch are
+modeled. Kernel behavior, process death, filesystem durability and time bounds
+are omitted and remain implementation/live test obligations. The early-unlock
+control (`HoldThroughBind = FALSE`) violates `SafeBind` at depth 5: prepare slot,
+relabel slot, publish warm copy, bind slot. This does not verify the implementation.
+
+Reproduce with `java -cp <tla2tools.jar> tlc2.TLC -workers 1 -config
+packages/vm-agent/internal/machine/testdata/NativeExecutableCopy.cfg
+packages/vm-agent/internal/machine/testdata/NativeExecutableCopy.tla` from the
+repository root. Run the negative control from a scratch config with only the
+boolean changed; keep generated traces out of the repository.
 
 | Event | Preconditions | Durable effect and result |
 | --- | --- | --- |
@@ -34,10 +50,10 @@ startup code cannot repair a program the kernel refuses to execute.
 
 ## Checklist
 
-- [ ] Reproduce both ordinary and warm native-binary bind regressions in tests.
-- [ ] Copy to a fresh trusted executable inode and bind onto unchanged guest path.
-- [ ] Repair native labels at startup, install, upgrade and rollback.
-- [ ] Refuse unsafe source/destination paths and label failures.
+- [x] Reproduce both ordinary and warm native-binary bind regressions in tests.
+- [x] Copy to a fresh trusted executable inode and bind onto unchanged guest path.
+- [x] Repair native labels at startup, install, upgrade and rollback.
+- [x] Refuse unsafe source/destination paths and label failures.
 - [ ] Prove guards with discriminating negative controls; run machine/race tests.
 - [ ] Independent Go, security, test, documentation and completion reviews.
 - [ ] Draft focused prerequisite PR, then full CI and trusted CodeRabbit request.
