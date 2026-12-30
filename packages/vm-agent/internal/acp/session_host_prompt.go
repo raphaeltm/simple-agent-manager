@@ -209,10 +209,8 @@ func (h *SessionHost) promptWithTransientRetry(
 	var err error
 	for attempt := 1; attempt <= totalAttempts; attempt++ {
 		// Run checked the first attempt before consuming any pending startup note.
-		if attempt > 1 {
-			if stateErr := promptReq.stateCheck.check(promptCtx, "prompt"); stateErr != nil {
-				return resp, stateErr
-			}
+		if stateErr := promptReq.checkStateBeforeRetry(promptCtx, attempt); stateErr != nil {
+			return resp, stateErr
 		}
 		resp, err = promptReq.acpConn.Prompt(promptCtx, acpsdk.PromptRequest{
 			SessionId: promptReq.sessionID,

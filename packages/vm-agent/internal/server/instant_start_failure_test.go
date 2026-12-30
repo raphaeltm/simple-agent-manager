@@ -47,17 +47,7 @@ func TestInstantRejectedACPProcess(t *testing.T) {
 				response["error"] = map[string]any{"code": -32000, "message": "Authentication required"}
 			}
 		} else if req.Method == "session/prompt" {
-			if appendInstantTestPrompt(req.Params) != nil {
-				os.Exit(4)
-			}
-			if folder := os.Getenv("SAM_TEST_STATE_DENY_ON_PROMPT"); folder != "" {
-				if os.Chmod(folder, 0o500) != nil {
-					os.Exit(5)
-				}
-				response["error"] = map[string]any{"code": -32603, "message": "synthetic private-content-canary"}
-			} else {
-				response["result"] = map[string]any{"stopReason": "end_turn"}
-			}
+			setInstantTestPromptResponse(req.Params, response)
 		} else {
 			response["result"] = map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{}}
 		}
@@ -65,6 +55,20 @@ func TestInstantRejectedACPProcess(t *testing.T) {
 			os.Exit(2)
 		}
 	}
+}
+
+func setInstantTestPromptResponse(params json.RawMessage, response map[string]any) {
+	if appendInstantTestPrompt(params) != nil {
+		os.Exit(4)
+	}
+	if folder := os.Getenv("SAM_TEST_STATE_DENY_ON_PROMPT"); folder != "" {
+		if os.Chmod(folder, 0o500) != nil {
+			os.Exit(5)
+		}
+		response["error"] = map[string]any{"code": -32603, "message": "synthetic private-content-canary"}
+		return
+	}
+	response["result"] = map[string]any{"stopReason": "end_turn"}
 }
 
 // appendInstantTestPrompt records what the agent process received, one JSON line per prompt.
