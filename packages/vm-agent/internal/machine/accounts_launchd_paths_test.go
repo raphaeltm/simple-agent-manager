@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // launchdWorld stands in for launchd and the Mac's tools for the real janitor. As on the Mac, asking
@@ -28,6 +29,13 @@ type launchdWorld struct {
 	on         map[int]int // entries turned on
 	unreadable map[int]bool
 	mounts     map[int][]mounted
+	ipcs       int // how many times the Mac's System V objects were listed
+}
+
+func (w *launchdWorld) ipcsCalls() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.ipcs
 }
 
 func newLaunchdWorld(t *testing.T) *launchdWorld {
@@ -50,6 +58,7 @@ func newLaunchdWorld(t *testing.T) *launchdWorld {
 			}
 			return "", none
 		case tool == "/usr/bin/ipcs":
+			w.ipcs++
 			return "IPC status from <running system>\n", nil
 		case tool == "/bin/launchctl" && len(args) == 2 && args[0] == "print-disabled":
 			id, _ := strconv.Atoi(strings.TrimPrefix(args[1], "user/"))
@@ -240,8 +249,11 @@ func TestLaunchdsRecordKeepsTheNumberBackAndRetiresNothing(t *testing.T) {
 			func(w *launchdWorld, id int) { w.off[id] = nil; w.on[id]++ }, "still has jobs turned off in launchd"},
 		{"a list SAM cannot read", func(w *launchdWorld, id int) { w.unreadable[id] = true },
 			func(w *launchdWorld, id int) { w.unreadable[id] = false }, "a list of turned-off jobs SAM cannot read"},
-		{"more entries than SAM reads", func(w *launchdWorld, id int) { w.on[id] = launchdEnableLimit + 1 },
-			func(w *launchdWorld, id int) { w.on[id] = 1 }, "more than the " + strconv.Itoa(launchdEnableLimit) + " SAM reads"},
+		{"more jobs turned off than SAM turns on", func(w *launchdWorld, id int) {
+			for i := range launchdEnableLimit + 1 {
+				w.off[id] = append(w.off[id], "com.example.off"+strconv.Itoa(i))
+			}
+		}, func(w *launchdWorld, id int) { w.on[id] += len(w.off[id]); w.off[id] = nil }, "more than the " + strconv.Itoa(launchdEnableLimit) + " SAM turns on again"},
 	}
 	for _, c := range causes {
 		t.Run("release, "+c.name, func(t *testing.T) {
@@ -297,8 +309,8 @@ func TestLaunchdsRecordKeepsTheNumberBackAndRetiresNothing(t *testing.T) {
 	}
 }
 
-// The control: what the user made outside launchd still retires the number, at once before a new chat
-// and past the bound on release.
+// The control: what the user made outside launchd still retires the number past the bound from when
+// it was first found, before a new chat as on release.
 func TestALeftoverOutsideLaunchdStillRetires(t *testing.T) {
 	mount := []mounted{{point: "/private/tmp/m", from: "/dev/disk5s1"}}
 	t.Run("claim", func(t *testing.T) {
@@ -308,8 +320,15 @@ func TestALeftoverOutsideLaunchdStillRetires(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.set(func() { w.mounts[firstUserID+first] = mount })
-		if got := newChat(t, l, "B"); got == first || !l.layout.isRetired(first) {
-			t.Errorf("a mount of the user: the next chat got %d, retired %v", got, l.layout.isRetired(first))
+		if got := newChat(t, l, "B"); got == first || l.layout.isRetired(first) {
+			t.Fatalf("a mount of the user: the next chat got %d, retired %v; want the number waiting", got, l.layout.isRetired(first))
+		}
+		if err := endChat(t, l, "B"); err != nil {
+			t.Fatal(err)
+		}
+		timePasses(t, l.layout, first, clearRetireAfter)
+		if got := newChat(t, l, "C"); got == first || !l.layout.isRetired(first) {
+			t.Errorf("past the bound: the next chat got %d, retired %v", got, l.layout.isRetired(first))
 		}
 	})
 	t.Run("release", func(t *testing.T) {
@@ -324,4 +343,193 @@ func TestALeftoverOutsideLaunchdStillRetires(t *testing.T) {
 			t.Errorf("past the bound: %v, retired %v", err, l.layout.isRetired(first))
 		}
 	})
+}
+
+// Before a new chat, something seen once is not final: a process still listed at the first look and gone
+// at the next due try retires nothing, and the number goes back into use.
+func TestWhatTheClaimSeesOnceAndIsGoneAtTheNextTryRetiresNothing(t *testing.T) {
+	l, w := onAMacWithLaunchd(t)
+	first := newChat(t, l, "A")
+	if err := endChat(t, l, "A"); err != nil {
+		t.Fatal(err)
+	}
+	w.set(func() { w.missed[firstUserID+first] = true })
+	if got := newChat(t, l, "B"); got == first || l.layout.isRetired(first) {
+		t.Fatalf("the chat got %d, retired %v", got, l.layout.isRetired(first))
+	}
+	w.set(func() { w.missed[firstUserID+first] = false })
+	timePasses(t, l.layout, first, clearRetryMax)
+	if got := newChat(t, l, "C"); got != first || l.layout.isRetired(first) || exists(l.layout.clearing(first)) {
+		t.Errorf("once gone the chat got %d (want %d), retired %v", got, first, l.layout.isRetired(first))
+	}
+}
+
+// launchd is asked last: what it holds lets the chat go only when every other check found nothing.
+func TestALaunchdHoldWithAMountLeftKeepsTheChat(t *testing.T) {
+	l, w := onAMacWithLaunchd(t)
+	first := newChat(t, l, "A")
+	id := firstUserID + first
+	w.record(t, first)
+	w.set(func() {
+		w.off[id] = []string{"com.example a"}
+		w.mounts[id] = []mounted{{point: "/private/tmp/m", from: "/dev/disk5s1"}}
+	})
+	if err := l.Remove(t.Context(), "A"); err == nil || !strings.Contains(err.Error(), "mounted") {
+		t.Fatalf("a chat with a mount left went: %v", err)
+	}
+	timePasses(t, l.layout, first, clearRetireAfter)
+	if err := l.Remove(t.Context(), "A"); err != nil || !l.layout.isRetired(first) {
+		t.Errorf("past the bound the mount did not retire the number: %v, retired %v", err, l.layout.isRetired(first))
+	}
+}
+
+// A note that waits delays the next check, never the end of what runs: a chat that woke while its
+// number waited, then is deleted or sleeps again, has its processes ended at once.
+func TestAWaitingNoteNeverStandsBeforeTheKill(t *testing.T) {
+	for _, keep := range []bool{false, true} {
+		t.Run(map[bool]string{false: "delete", true: "sleep"}[keep], func(t *testing.T) {
+			l, w := onAMacWithLaunchd(t)
+			first := newChat(t, l, "A")
+			id := firstUserID + first
+			w.set(func() { w.mounts[id] = []mounted{{point: "/private/tmp/m", from: "/dev/disk5s1"}} })
+			if err := l.RemoveKeepingFiles(t.Context(), "A"); err == nil {
+				t.Fatal("a sleep with a mount left went")
+			}
+			if _, waiting := l.layout.waiting(first, time.Now()); !waiting {
+				t.Fatal("no waiting note")
+			}
+			// The chat wakes on its number and runs again.
+			if got := newChat(t, l, "A"); got != first {
+				t.Fatalf("the chat woke on %d", got)
+			}
+			w.set(func() { w.domain[id] = true })
+			cleared := w.ipcsCalls()
+			err := l.RemoveKeepingFiles(t.Context(), "A")
+			if !keep {
+				err = l.Remove(t.Context(), "A")
+			}
+			if err == nil || !strings.Contains(err.Error(), "is not clear yet") {
+				t.Fatalf("the stop says %v, want not clear yet", err)
+			}
+			if w.domain[id] {
+				t.Error("the chat's processes still run while its number waits")
+			}
+			if w.ipcsCalls() != cleared {
+				t.Error("the clear and check ran again before the next try was due")
+			}
+		})
+	}
+}
+
+// A chat that sleeps keeps its number, so launchd's record keeps nothing back: no note, and the
+// release when the chat ends looks again.
+func TestASleepHeldOnlyByLaunchdLeavesNoNote(t *testing.T) {
+	l, w := onAMacWithLaunchd(t)
+	first := newChat(t, l, "A")
+	id := firstUserID + first
+	w.record(t, first)
+	w.set(func() { w.off[id] = []string{"com.example a"} })
+	if err := l.RemoveKeepingFiles(t.Context(), "A"); err != nil || exists(l.layout.clearing(first)) {
+		t.Fatalf("the sleep says %v, note %v", err, exists(l.layout.clearing(first)))
+	}
+	if got := newChat(t, l, "A"); got != first {
+		t.Fatalf("the chat woke on %d", got)
+	}
+	w.set(func() { w.domain[id] = true })
+	if err := endChat(t, l, "A"); err != nil || w.domain[id] {
+		t.Fatalf("the deletion says %v, processes left %v", err, w.domain[id])
+	}
+	if note, ok := readNote(l.layout.clearing(first)); !ok || !strings.Contains(note.Reason, "still has jobs turned off") {
+		t.Errorf("after the deletion the number is %+v (%v), want held by launchd", note, ok)
+	}
+}
+
+// Numbers kept back below free ones do not use up a new chat's attempts.
+func TestNumbersKeptBackDoNotKeepANewChatFromFreeOnes(t *testing.T) {
+	l, w := onAMacWithLaunchd(t)
+	for _, id := range []string{"A", "B", "C"} {
+		newChat(t, l, id)
+	}
+	for number, id := range []string{"A", "B", "C"} {
+		w.record(t, number)
+		w.set(func() { w.off[firstUserID+number] = []string{"com.example a"} })
+		if err := endChat(t, l, id); err != nil {
+			t.Fatal(err)
+		}
+		timePasses(t, l.layout, number, clearRetryMax) // each one's next try is due
+	}
+	if got := newChat(t, l, "D"); got != claimAttempts {
+		t.Errorf("the chat got %d, want %d", got, claimAttempts)
+	}
+	tried := 0
+	for number := range claimAttempts {
+		if note, _ := readNote(l.layout.clearing(number)); note.Attempts > 1 {
+			tried++
+		}
+	}
+	if tried != 1 {
+		t.Errorf("%d numbers kept back were tried, want 1", tried)
+	}
+}
+
+// launchd's list is read up to launchdListLimit bytes: a longer one holds the number with its own
+// reason, which says how to get it back.
+func TestALaunchdListLongerThanSAMReadsHoldsTheNumber(t *testing.T) {
+	was := launchdListLimit
+	t.Cleanup(func() { launchdListLimit = was })
+	launchdListLimit = minLaunchdListLimit
+	for _, c := range []struct {
+		name string
+		on   int
+		held bool
+	}{
+		{"just under, nothing turned off", 100, false},
+		{"over", 200, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newLaunchdWorld(t)
+			w.record(t, 3)
+			w.set(func() { w.on[5203] = c.on })
+			out, _ := hostOutput(t.Context(), "/bin/launchctl", "print-disabled", "user/5203")
+			if (len(out) > launchdListLimit) != c.held {
+				t.Fatalf("the list is %d bytes against %d: the case does not test the limit", len(out), launchdListLimit)
+			}
+			if err := turnOnAgain(t.Context(), "5203"); err != nil {
+				t.Fatal(err)
+			}
+			err := turnedOffLeft(t.Context(), accountName(3), "5203")
+			if c.held != onlyHeldByLaunchd(err) || (c.held && !strings.Contains(err.Error(), "longer than the") || !c.held && err != nil) {
+				t.Fatalf("the check says %v", err)
+			}
+			if c.held && (!strings.Contains(err.Error(), "restart the Mac") || !strings.Contains(err.Error(), "disabled.5203.plist")) {
+				t.Errorf("the reason gives no way back: %v", err)
+			}
+		})
+	}
+}
+
+// limitedOutput keeps at most the limit, says whether all of it fit, and lets the command end.
+func TestLimitedOutputKeepsTheLimitAndSaysWhetherAllFit(t *testing.T) {
+	for _, c := range []struct {
+		size  int
+		whole bool
+	}{{4096, true}, {4097, false}, {1 << 20, false}} {
+		out, whole, err := limitedOutput(t.Context(), 4096, "/bin/sh", "-c", "head -c "+strconv.Itoa(c.size)+" /dev/zero | tr '\\0' x")
+		if err != nil || whole != c.whole || len(out) != min(c.size, 4096) {
+			t.Errorf("%d bytes: %d kept, whole %v, %v", c.size, len(out), whole, err)
+		}
+	}
+}
+
+func TestTheLaunchdListLimitHasADefaultAndLimits(t *testing.T) {
+	for value, want := range map[string]int{
+		"": 1 << 20, "4096": 4096, "67108864": 64 << 20, "4095": 1 << 20, "67108865": 1 << 20, "big": 1 << 20,
+	} {
+		if got := countSetting(launchdListLimitEnv, value, defaultLaunchdListLimit, minLaunchdListLimit, maxLaunchdListLimit); got != want {
+			t.Errorf("%q gives %d, want %d", value, got, want)
+		}
+	}
+	if launchdListLimit != 1<<20 {
+		t.Errorf("the service reads %d bytes", launchdListLimit)
+	}
 }

@@ -32,7 +32,7 @@ func TestLaunchdsListOfTurnedOffJobsIsReadExactly(t *testing.T) {
 		{"nothing", "", nil, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			off, _, err := parseTurnedOff(c.out)
+			off, err := parseTurnedOff(c.out)
 			if (err != nil) != c.unread || !slices.Equal(off, c.off) {
 				t.Errorf("read %q (%v), want %q, unreadable %v", off, err, c.off, c.unread)
 			}
@@ -57,7 +57,7 @@ func TestLaunchdsListIsReadAsHostOutputHandsItOn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			off, _, err := parseTurnedOff(out)
+			off, err := parseTurnedOff(out)
 			if err != nil || !slices.Equal(off, c.off) {
 				t.Errorf("read %q (%v) from %q, want %q", off, err, out, c.off)
 			}
@@ -261,19 +261,19 @@ func TestAskingLaunchdAboutAUserLeavesItNoDomain(t *testing.T) {
 	}
 }
 
-// launchd's record of a user keeps every job named in it, turned on or not, for the next chat on the
-// number: the clear reads it whole, so the whole record is bounded, not only the jobs turned off.
-func TestARecordWithMoreJobsThanTheLimitHoldsTheNumberThoughAllAreOn(t *testing.T) {
+// The limit is on the jobs turned off, which the clear would turn on: a record that names many jobs
+// turned on, as one where an administrator turned on what a chat turned off, holds nothing back.
+func TestARecordWithManyJobsTurnedOnHoldsNothingBack(t *testing.T) {
 	l := &launchctlOf{enabled: strings.Fields(strings.Repeat("com.example.on ", launchdEnableLimit+1)), off: []string{"com.example.off"}}
 	l.use(t)
 	if err := turnOnAgain(t.Context(), "5203"); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(l.off, "com.example.off") {
-		t.Error("the clear turned jobs on in a record over the limit")
+	if slices.Contains(l.off, "com.example.off") {
+		t.Error("the clear did not turn on the one job turned off")
 	}
-	if err := turnedOffLeft(t.Context(), accountName(3), "5203"); !onlyHeldByLaunchd(err) || !strings.Contains(err.Error(), "jobs, more than the") {
-		t.Errorf("the check says %v, want the record over the limit held", err)
+	if err := turnedOffLeft(t.Context(), accountName(3), "5203"); err != nil {
+		t.Errorf("the check says %v, want clear", err)
 	}
 }
 
@@ -324,7 +324,7 @@ func TestMoreJobsTurnedOffThanTheLimitHoldTheNumberWithItsOwnReason(t *testing.T
 		t.Errorf("turned on %d jobs past the limit", len(l.enabled))
 	}
 	err := turnedOffLeft(t.Context(), accountName(3), "5203")
-	if !onlyHeldByLaunchd(err) || !strings.Contains(err.Error(), "100000 jobs") || !strings.Contains(err.Error(), "more than the "+strconv.Itoa(launchdEnableLimit)) {
+	if !onlyHeldByLaunchd(err) || !strings.Contains(err.Error(), "turned off 100000 jobs") || !strings.Contains(err.Error(), "more than the "+strconv.Itoa(launchdEnableLimit)) {
 		t.Errorf("the check says %v", err)
 	}
 }

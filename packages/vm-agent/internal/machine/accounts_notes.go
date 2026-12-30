@@ -105,6 +105,12 @@ func (l Layout) waiting(number int, now time.Time) (accountNote, bool) {
 	return note, now.Before(note.nextTry())
 }
 
+// noted says whether a number has a waiting note, due or not. One that cannot be looked at counts.
+func (l Layout) noted(number int) bool {
+	_, err := os.Lstat(l.clearing(number))
+	return !errors.Is(err, os.ErrNotExist)
+}
+
 func (l Layout) clearing(number int) string {
 	return filepath.Join(l.State(), "clearing", strconv.Itoa(number))
 }
@@ -177,7 +183,19 @@ func (l Layout) settle(number int, failed error, now time.Time) error {
 		return l.retire(number, fmt.Errorf("not clear since %s: %w", note.Since.UTC().Format(time.RFC3339), failed), now)
 	}
 	slog.Warn("machine: a workspace account is not clear yet, and its number waits", "user", accountName(number), "state", note.State, "since", note.Since, "attempts", note.Attempts, "nextTry", note.nextTry(), "error", failed)
-	return errors.Join(failed, writeNote(pending, note))
+	return errors.Join(failed, notWritten(writeNote(pending, note)))
+}
+
+// noteNotWritten: SAM could not write down that a number is not clear, or retired.
+type noteNotWritten struct{ error }
+
+func (n noteNotWritten) Unwrap() error { return n.error }
+
+func notWritten(err error) error {
+	if err == nil {
+		return nil
+	}
+	return noteNotWritten{err}
 }
 
 // retire takes a number out of use for good, and says why in the service's log and in the note. Its
@@ -185,7 +203,7 @@ func (l Layout) settle(number int, failed error, now time.Time) error {
 func (l Layout) retire(number int, why error, now time.Time) error {
 	slog.Error("machine: a workspace account could not be cleared and goes to no other workspace", "user", accountName(number), "error", why)
 	if err := writeNote(l.retired(number), accountNote{Since: now, Reason: why.Error()}); err != nil {
-		return errors.Join(why, err)
+		return errors.Join(why, noteNotWritten{err})
 	}
 	files.drop(number)
 	if err := os.Remove(l.clearing(number)); err != nil && !errors.Is(err, os.ErrNotExist) {

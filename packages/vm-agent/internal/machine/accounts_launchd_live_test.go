@@ -21,7 +21,7 @@ func TestLaunchdsListOfTurnedOffJobsOnARealMac(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	id := strconv.Itoa(os.Getuid())
-	off, _, _, err := turnedOff(ctx, id)
+	off, _, err := turnedOff(ctx, id)
 	if err != nil {
 		t.Fatalf("the list of user %s cannot be read: %v", id, err)
 	}

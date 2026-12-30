@@ -25,6 +25,11 @@ func stubTheKernel() func() {
 		}
 	}
 	janitor = &plantedJanitor{}
+	// launchd's list comes from the tests' hostOutput, with the real limit on what is read.
+	launchdList = func(ctx context.Context, id string) (string, bool, error) {
+		out, err := hostOutput(ctx, "/bin/launchctl", "print-disabled", "user/"+id)
+		return out, len(out) <= launchdListLimit, err
+	}
 	bootOut = func(context.Context, int) error { return nil }
 	processUsers = func() ([]int, error) { return nil, nil }
 	userProcesses = func(int) ([]process, error) { return nil, nil }

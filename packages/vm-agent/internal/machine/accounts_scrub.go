@@ -239,9 +239,6 @@ func (macJanitor) leftovers(ctx context.Context, a accountLauncher, number int, 
 		// make them either: someone did, over ssh. Say who can remove them.
 		return leftover{fmt.Sprintf("jobs of %s are still there, such as %q: remove them as an administrator over ssh", name, found[0])}
 	}
-	if err := turnedOffLeft(ctx, name, strconv.Itoa(id)); err != nil {
-		return err
-	}
 	listing, err := hostOutput(ctx, "/usr/bin/ipcs", "-a")
 	if err != nil {
 		return err
@@ -267,10 +264,15 @@ func (macJanitor) leftovers(ctx context.Context, a accountLauncher, number int, 
 			return fmt.Errorf("%s may still open %s: SAM could not take its entry away", name, path)
 		}
 	}
-	if !withFiles {
-		return nil
+	if withFiles {
+		if err := sharedLeft(ctx, strconv.Itoa(id)); err != nil {
+			return err
+		}
 	}
-	return sharedLeft(ctx, strconv.Itoa(id))
+	// launchd last: what it holds keeps the number back but lets the chat go (onlyHeldByLaunchd), so
+	// every other check must have found nothing first. Asking it comes after the count of processes too:
+	// it makes the user a domain, with a process in it, until the bootout that follows.
+	return turnedOffLeft(ctx, name, strconv.Itoa(id))
 }
 
 // sharedLeft says whether the user still has a file in the places open to every user. The user's own
@@ -310,23 +312,33 @@ const claimAttempts = 3
 
 // claimCleared gives a new chat a free number, and clears it once more before the chat has it: the
 // last chat with the number was cleared when it ended, and this proves that nothing came back since.
-// A number with something left is retired; one that is not clear for another reason waits for its
-// next try. Either way the chat tries the next number.
+// A number that is not clear waits for its next try, as after a release, and the chat tries the next
+// number.
+//
+// A number with a note (one that waited, and whose next try is due) is tried at most once per chat and
+// does not count as an attempt: numbers kept back, such as by launchd, must not keep a chat from the
+// free numbers above them.
 func (a accountLauncher) claimCleared(slotDir string) (int, error) {
 	var failed error
 	tried := map[int]bool{}
-	for range claimAttempts {
-		number, err := a.claim(slotDir, tried)
+	noted := false
+	for attempts := 0; attempts < claimAttempts; {
+		number, hadNote, err := a.claim(slotDir, tried, !noted)
 		if err != nil {
 			return 0, errors.Join(failed, err)
 		}
 		tried[number] = true
+		if hadNote {
+			noted = true
+		} else {
+			attempts++
+		}
 		if err = a.checkClaimed(slotDir, number); err == nil {
 			return number, nil
 		}
 		failed = errors.Join(failed, err)
 		if exists(slotDir) {
-			break // a number that could not be retired keeps the link
+			break // a number whose note could not be written keeps the link
 		}
 	}
 	return 0, fmt.Errorf("this Mac could not clear an account for the workspace: %w", failed)
@@ -335,23 +347,24 @@ func (a accountLauncher) claimCleared(slotDir string) (int, error) {
 // checkClaimed clears and checks a number that claim just gave to slotDir. claim's note says the check
 // is under way, so that a service that stops in the middle checks again before the chat starts
 // (Prepare).
-// When the check fails the link goes, unless the number could not be retired: then it stays taken.
+// When the check fails the link goes, unless the number's note could not be written: then it stays
+// taken.
 func (a accountLauncher) checkClaimed(slotDir string, number int) error {
 	ctx, cancel := context.WithTimeout(context.Background(), containerRemoveTimeout)
-	err := a.clearForNew(ctx, number)
+	checked := a.clearForNew(ctx, number)
 	cancel()
-	now := time.Now()
-	switch {
-	case isLeftover(err):
-		if retireErr := a.layout.retire(number, err, now); retireErr != nil {
-			return errors.Join(err, retireErr) // the link keeps the number
-		}
-	default:
-		// Clear: the number's waiting note goes. Not clear: it waits for its next try.
-		err = a.layout.settle(number, err, now)
+	// As on release: clear, the number's waiting note goes; not clear, it waits for its next try, and
+	// only something the user made that is still there clearRetireAfter after it was first seen retires
+	// it. Something seen once may be gone at the next look, such as a process that was still exiting.
+	err := a.layout.settle(number, checked, time.Now())
+	if err == nil {
+		err = checked // retired: settle lets a release go then, but this chat does not get the number
 	}
 	if removeErr := os.Remove(a.layout.checking(number)); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 		err = errors.Join(err, removeErr) // the note would check again, and wipe a chat that runs
+	}
+	if errors.As(err, new(noteNotWritten)) {
+		return err // the link keeps the number, which no note marks
 	}
 	if err != nil {
 		return errors.Join(err, a.layout.unclaim(slotDir))

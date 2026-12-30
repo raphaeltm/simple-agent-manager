@@ -290,7 +290,7 @@ func TestANumberWhoseEntryStaysGoesToNoOtherChat(t *testing.T) {
 	if err := slots.remove(t.Context(), "WS1"); err == nil {
 		t.Error("the chat counts as deleted")
 	}
-	if number, err := l.claim(l.layout.SlotDir("WS2"), nil); err != nil || number != 1 {
+	if number, _, err := l.claim(l.layout.SlotDir("WS2"), nil, true); err != nil || number != 1 {
 		t.Errorf("the next chat got number %d (%v)", number, err)
 	}
 	r.lists.stuck = false
@@ -298,7 +298,7 @@ func TestANumberWhoseEntryStaysGoesToNoOtherChat(t *testing.T) {
 	if err := slots.remove(t.Context(), "WS1"); err != nil {
 		t.Fatal(err)
 	}
-	if number, err := l.claim(l.layout.SlotDir("WS3"), nil); err != nil || number != 0 {
+	if number, _, err := l.claim(l.layout.SlotDir("WS3"), nil, true); err != nil || number != 0 {
 		t.Errorf("after that, the next chat got number %d (%v)", number, err)
 	}
 }

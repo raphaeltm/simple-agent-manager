@@ -198,10 +198,21 @@ func TestANumberThatCannotBeClearedGoesToNoOtherChat(t *testing.T) {
 	if second == first {
 		t.Fatalf("a new chat got number %d, which still has %v", first, j.planted[first])
 	}
-	if !layout.isRetired(first) {
-		t.Fatal("the number that could not be cleared was not retired")
+	// As after a release, the number waits, and is retired only once it is still not clear past the
+	// bound from when it was first found.
+	note, ok := readNote(layout.clearing(first))
+	if layout.isRetired(first) || !ok || note.State != stateFound || !strings.Contains(note.Reason, "a process is still there") {
+		t.Fatalf("the number is %+v (%v), retired %v, want waiting with why", note, ok, layout.isRetired(first))
 	}
-	note, ok := readNote(layout.retired(first))
+	if err := os.Remove(layout.SlotDir("B")); err != nil {
+		t.Fatal(err)
+	}
+	timePasses(t, layout, first, clearRetireAfter)
+	if got := newChat(t, a, "B"); got == first || !layout.isRetired(first) {
+		t.Fatalf("past the bound the chat got %d, retired %v", got, layout.isRetired(first))
+	}
+	second, _ = a.number(layout.SlotDir("B"))
+	note, ok = readNote(layout.retired(first))
 	if !ok || !strings.Contains(note.Reason, "a process is still there") {
 		t.Errorf("the note says %+v (%v), not why", note, ok)
 	}
@@ -233,8 +244,8 @@ func TestAChatThatFindsNoClearNumberDoesNotStart(t *testing.T) {
 		t.Errorf("the chat kept a link: %v", err)
 	}
 	for number := range claimAttempts {
-		if !layout.isRetired(number) {
-			t.Errorf("number %d was not retired", number)
+		if _, waiting := layout.waiting(number, time.Now()); layout.isRetired(number) || !waiting {
+			t.Errorf("number %d: retired %v, waiting %v; want waiting", number, layout.isRetired(number), waiting)
 		}
 	}
 }
@@ -483,7 +494,7 @@ func TestAServiceThatStoppedDuringTheCheckChecksAgain(t *testing.T) {
 	j := withJanitor(t)
 	layout, a := chatsLayout(t)
 	// The service claimed number 0 for chat A, which wrote that it checks it, and stopped.
-	if _, err := a.claim(layout.SlotDir("A"), nil); err != nil {
+	if _, _, err := a.claim(layout.SlotDir("A"), nil, true); err != nil {
 		t.Fatal(err)
 	}
 	if !exists(layout.checking(0)) {
@@ -492,8 +503,8 @@ func TestAServiceThatStoppedDuringTheCheckChecksAgain(t *testing.T) {
 	j.plant(0, "a job for cron")
 	j.stuck[0] = true
 	got := newChat(t, a, "A")
-	if got == 0 || !layout.isRetired(0) {
-		t.Errorf("the chat got number %d; retired %v", got, layout.isRetired(0))
+	if _, waiting := layout.waiting(0, time.Now()); got == 0 || !waiting {
+		t.Errorf("the chat got number %d; 0 waiting %v", got, waiting)
 	}
 	// Once its check passed, the chat wakes without another.
 	j.cleared = nil
@@ -505,7 +516,7 @@ func TestAServiceThatStoppedDuringTheCheckChecksAgain(t *testing.T) {
 	}
 }
 
-func TestANumberThatCannotBeRetiredStaysTaken(t *testing.T) {
+func TestANumberWhoseNoteCannotBeWrittenStaysTaken(t *testing.T) {
 	j := withJanitor(t)
 	layout, a := chatsLayout(t)
 	j.plant(0, "a process")
@@ -513,44 +524,44 @@ func TestANumberThatCannotBeRetiredStaysTaken(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root writes into any folder")
 	}
-	// No note can be written where retired numbers go.
-	retired := filepath.Dir(layout.retired(0))
-	if err := errors.Join(os.MkdirAll(layout.State(), 0o700), os.Mkdir(retired, 0o500)); err != nil {
+	// No note can be written where waiting numbers go.
+	clearing := filepath.Dir(layout.clearing(0))
+	if err := errors.Join(os.MkdirAll(layout.State(), 0o700), os.Mkdir(clearing, 0o500)); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(retired, 0o700) })
+	t.Cleanup(func() { _ = os.Chmod(clearing, 0o700) })
 	if _, err := a.Prepare(layout.SlotDir("A")); err == nil {
 		t.Fatal("the chat started")
 	}
 	if target, err := os.Readlink(layout.SlotDir("A")); err != nil || filepath.Base(target) != "0" {
-		t.Errorf("the number that could be neither cleared nor retired is not held: %q %v", target, err)
+		t.Errorf("the number that could be neither cleared nor noted is not held: %q %v", target, err)
 	}
 }
 
-func TestARecheckThatCannotRetireKeepsTheNumberAndSaysWhy(t *testing.T) {
+func TestARecheckThatCannotNoteKeepsTheNumberAndSaysWhy(t *testing.T) {
 	j := withJanitor(t)
 	layout, a := chatsLayout(t)
 	if os.Geteuid() == 0 {
 		t.Skip("root writes into any folder")
 	}
 	// The service stopped while it checked number 0 for chat A; on the recheck the number has a
-	// leftover, and no note can be written where retired numbers go.
-	if _, err := a.claim(layout.SlotDir("A"), nil); err != nil {
+	// leftover, and no note can be written where waiting numbers go.
+	if _, _, err := a.claim(layout.SlotDir("A"), nil, true); err != nil {
 		t.Fatal(err)
 	}
 	j.plant(0, "a process")
 	j.stuck[0] = true
-	retired := filepath.Dir(layout.retired(0))
-	if err := os.Mkdir(retired, 0o500); err != nil {
+	clearing := filepath.Dir(layout.clearing(0))
+	if err := os.Mkdir(clearing, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(retired, 0o700) })
+	t.Cleanup(func() { _ = os.Chmod(clearing, 0o700) })
 	_, err := a.Prepare(layout.SlotDir("A"))
 	if err == nil || !strings.Contains(err.Error(), "a process is still there") || strings.Contains(err.Error(), "file exists") {
 		t.Errorf("the start says %v", err)
 	}
 	if target, err := os.Readlink(layout.SlotDir("A")); err != nil || filepath.Base(target) != "0" {
-		t.Errorf("the number that could not be retired is not held: %q %v", target, err)
+		t.Errorf("the number that could not be noted is not held: %q %v", target, err)
 	}
 }
 

@@ -451,7 +451,9 @@ func (w *sweepWalk) enter(ctx context.Context, parent int, path, name string, es
 		return gotIn, err
 	}
 	if len(w.skipped) > skipped && w.skipped[len(w.skipped)-1] == path {
-		return true, nil // left out: macOS keeps it from the walk, and no chat's user can write in it
+		// Left out: macOS keeps it from the walk, and either no chat's user can write in it, or only its
+		// own chat's user can reach it (protectedIn).
+		return true, nil
 	}
 	w.leave(parent, path, name, es, len(w.deep) > queued)
 	w.went = false // a folder walked already that moved since: what was in it was looked at

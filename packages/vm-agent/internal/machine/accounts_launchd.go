@@ -11,12 +11,14 @@ package machine
 // SAM cannot read holds only the number of a chat that turned jobs off, never every number of a Mac.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -30,6 +32,31 @@ const (
 	launchdEnableLimitEnv     = "SAM_ACCOUNT_CLEAR_LAUNCHD_LIMIT"
 	maxLaunchdEnableLimit     = 10000
 )
+
+const (
+	// defaultLaunchdListLimit bounds what SAM reads of launchd's list of a user's turned-off jobs, about
+	// 15,000 entries: an honest record names a handful, but a chat can add entries without end, turned
+	// on or off, and every later check reads the whole list. A longer list holds the number.
+	defaultLaunchdListLimit = 1 << 20
+	launchdListLimitEnv     = "SAM_ACCOUNT_CLEAR_LAUNCHD_LIST_BYTES"
+	minLaunchdListLimit     = 4 << 10
+	maxLaunchdListLimit     = 64 << 20
+)
+
+var launchdListLimit = countSetting(launchdListLimitEnv, os.Getenv(launchdListLimitEnv), defaultLaunchdListLimit, minLaunchdListLimit, maxLaunchdListLimit)
+
+// launchdList is what launchctl print-disabled prints for the user, at most launchdListLimit bytes of
+// it; whole says it all fit. Tests replace it.
+var launchdList = func(ctx context.Context, id string) (out string, whole bool, err error) {
+	return limitedOutput(ctx, launchdListLimit, "/bin/launchctl", "print-disabled", "user/"+id)
+}
+
+// listTooLong: launchd's list of the user's turned-off jobs is longer than SAM reads.
+type listTooLong struct{}
+
+func (listTooLong) Error() string {
+	return "launchd's list of the turned-off jobs is longer than SAM reads"
+}
 
 var launchdEnableLimit = countSetting(launchdEnableLimitEnv, os.Getenv(launchdEnableLimitEnv), defaultLaunchdEnableLimit, 1, maxLaunchdEnableLimit)
 
@@ -73,27 +100,29 @@ type unreadableList struct{ error }
 
 func (u unreadableList) Unwrap() error { return u.error }
 
-// turnedOff lists the jobs launchd keeps turned off for the user, and how many jobs launchd's record of
-// the user names. A user launchd keeps no record of has none, and launchd is not asked. Where this
+// turnedOff lists the jobs launchd keeps turned off for the user. A user launchd keeps no record of has none, and launchd is not asked. Where this
 // macOS keeps no such records, launchd is always asked. asked says whether launchd was: then it made
 // the user's domain (leaveNoDomain).
-func turnedOff(ctx context.Context, id string) (off []string, entries int, asked bool, err error) {
+func turnedOff(ctx context.Context, id string) (off []string, asked bool, err error) {
 	record, err := launchdRecord(id)
 	if err != nil || record == noRecord {
-		return nil, 0, false, err
+		return nil, false, err
 	}
-	out, err := hostOutput(ctx, "/bin/launchctl", "print-disabled", "user/"+id)
+	out, whole, err := launchdList(ctx, id)
 	if err != nil {
-		return nil, 0, true, fmt.Errorf("could not ask launchd which jobs of user %s are turned off: %w", id, err)
+		return nil, true, fmt.Errorf("could not ask launchd which jobs of user %s are turned off: %w", id, err)
 	}
-	if off, entries, err = parseTurnedOff(out); err != nil {
+	if !whole {
+		return nil, true, listTooLong{}
+	}
+	if off, err = parseTurnedOff(out); err != nil {
 		err = fmt.Errorf("%w: as an administrator over ssh, list them with launchctl print-disabled user/%s and turn each on with launchctl enable user/%s/<label>", err, id, id)
 		if record == recordSeen {
 			err = unreadableList{err}
 		}
-		return nil, 0, true, err
+		return nil, true, err
 	}
-	return off, entries, true, nil
+	return off, true, nil
 }
 
 // leaveNoDomain takes the user's domain from launchd again. Asked about a user, or told to turn on a job of
@@ -140,39 +169,39 @@ func launchdRecord(id string) (int, error) {
 	return recordSeen, nil
 }
 
-func parseTurnedOff(out string) (off []string, entries int, err error) {
+func parseTurnedOff(out string) (off []string, err error) {
 	// Only the white space before the heading and after the end goes: each line between keeps its own.
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	if len(lines) == 1 && lines[0] == turnedOffNone {
-		return nil, 0, nil
+		return nil, nil
 	}
 	if len(lines) < 2 || lines[0] != turnedOffOpen || lines[len(lines)-1] != turnedOffEnd {
-		return nil, 0, fmt.Errorf("launchd's list of the turned-off jobs is not as SAM reads it: %q", truncate(out))
+		return nil, fmt.Errorf("launchd's list of the turned-off jobs is not as SAM reads it: %q", truncate(out))
 	}
 	for _, line := range lines[1 : len(lines)-1] {
 		job := turnedOffLine.FindStringSubmatch(line)
 		if job == nil {
-			return nil, 0, fmt.Errorf("launchd's list of the turned-off jobs has a line SAM cannot read: %q", truncate(line))
+			return nil, fmt.Errorf("launchd's list of the turned-off jobs has a line SAM cannot read: %q", truncate(line))
 		}
 		if job[2] == "disabled" || job[2] == "true" {
 			off = append(off, job[1])
 		}
 	}
-	return off, len(lines) - 2, nil
+	return off, nil
 }
 
 // turnOnAgain turns on, through launchd, each job the user turned off, at most launchdEnableLimit of
 // them; the check holds the number for what is left. It stops when the try runs out of time, and the
 // next try goes on from launchd's list.
 func turnOnAgain(ctx context.Context, id string) (err error) {
-	off, entries, asked, err := turnedOff(ctx, id)
+	off, asked, err := turnedOff(ctx, id)
 	if asked {
 		defer func() { err = errors.Join(err, leaveNoDomain(ctx, id)) }()
 	}
-	if errors.As(err, new(unreadableList)) {
+	if errors.As(err, new(unreadableList)) || errors.As(err, new(listTooLong)) {
 		return nil // nothing SAM can turn on; the check holds the number
 	}
-	if err != nil || entries > launchdEnableLimit {
+	if err != nil || len(off) > launchdEnableLimit {
 		return err
 	}
 	for _, label := range off {
@@ -192,7 +221,7 @@ func turnOnAgain(ctx context.Context, id string) (err error) {
 // turnedOffLeft is what the check says of the user's turned-off jobs: held by launchd, or an error when
 // it could not look.
 func turnedOffLeft(ctx context.Context, name, id string) error {
-	off, entries, asked, err := turnedOff(ctx, id)
+	off, asked, err := turnedOff(ctx, id)
 	if asked {
 		if gone := leaveNoDomain(ctx, id); gone != nil {
 			return errors.Join(err, gone) // the check could not look
@@ -200,15 +229,18 @@ func turnedOffLeft(ctx context.Context, name, id string) error {
 	}
 	var unread unreadableList
 	switch {
+	case errors.As(err, new(listTooLong)):
+		// launchd keeps every entry until the Mac restarts, also once its record is removed, and writes
+		// them all back at the next change: turning jobs on does not shorten the list.
+		return heldByLaunchd{fmt.Sprintf("%s left launchd a list of turned-off jobs longer than the %d bytes SAM reads (%s): as an administrator over ssh, remove %s and restart the Mac", name, launchdListLimit, launchdListLimitEnv, filepath.Join(launchdRecords, "disabled."+id+".plist"))}
 	case errors.As(err, &unread):
 		return heldByLaunchd{fmt.Sprintf("%s left launchd a list of turned-off jobs SAM cannot read (%v)", name, unread.error)}
 	case err != nil:
 		return err
-	case entries > launchdEnableLimit:
+	case len(off) > launchdEnableLimit:
 		// Not "delete the record": launchd keeps the jobs turned off until the Mac restarts, and the
-		// check, finding no record, would let the next chat have them. The bound is on the whole
-		// record, whose entries stay for the next chat, turned on or not.
-		return heldByLaunchd{fmt.Sprintf("%s left launchd's record of it %d jobs, more than the %d SAM reads, %d of them turned off: as an administrator over ssh, list them with launchctl print-disabled user/%s and turn each on with launchctl enable user/%s/<label>", name, entries, launchdEnableLimit, len(off), id, id)}
+		// check, finding no record, would let the next chat have them. Turning them on clears this.
+		return heldByLaunchd{fmt.Sprintf("%s turned off %d jobs in launchd, more than the %d SAM turns on again: as an administrator over ssh, list them with launchctl print-disabled user/%s and turn each on with launchctl enable user/%s/<label>", name, len(off), launchdEnableLimit, id, id)}
 	case len(off) > 0:
 		return heldByLaunchd{fmt.Sprintf("%s still has jobs turned off in launchd after SAM turned on those it could, such as %q: turn them on with launchctl enable user/%s/<label> as an administrator over ssh", name, truncate(off[0]), id)}
 	}
@@ -216,7 +248,7 @@ func turnedOffLeft(ctx context.Context, name, id string) error {
 }
 
 // heldByLaunchd is what the user left in launchd's record of it that SAM could not undo: a list SAM
-// cannot read, more entries than it reads, or jobs still turned off after it turned on those it could.
+// cannot read, a list longer than it reads, more jobs turned off than it turns on, or jobs still turned off after it turned on those it could.
 // A chat can cause each on purpose, and SAM looks again at every try, so it keeps the number back
 // until an administrator clears it and never retires it. The chat's deletion goes on (remove).
 type heldByLaunchd struct{ what string }
@@ -250,4 +282,37 @@ func truncate(text string) string {
 		return text[:200] + "…"
 	}
 	return text
+}
+
+// limitedOutput runs a command and keeps at most limit bytes of what it prints; whole says it all fit.
+// The command runs to its end, and what is over the limit is read and dropped.
+func limitedOutput(ctx context.Context, limit int, name string, args ...string) (out string, whole bool, err error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	stdout, stderr := &cappedBuffer{limit: limit}, &cappedBuffer{limit: 4 << 10}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	if err := cmd.Run(); err != nil {
+		var ended *exec.ExitError
+		if errors.As(err, &ended) {
+			return "", false, fmt.Errorf("%s: %w: %s", name, err, strings.TrimSpace(stderr.buf.String()))
+		}
+		return "", false, fmt.Errorf("%s: %w", name, err)
+	}
+	return strings.TrimSpace(stdout.buf.String()), !stdout.over, nil
+}
+
+// cappedBuffer keeps the first limit bytes written to it, and notes that more came.
+type cappedBuffer struct {
+	buf   bytes.Buffer
+	limit int
+	over  bool
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	if room := c.limit - c.buf.Len(); len(p) > room {
+		c.buf.Write(p[:max(room, 0)])
+		c.over = true
+	} else {
+		c.buf.Write(p)
+	}
+	return len(p), nil
 }
