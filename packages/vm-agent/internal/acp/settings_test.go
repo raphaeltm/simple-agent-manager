@@ -25,7 +25,7 @@ func TestBuildCodexACPManagedConfigEnv(t *testing.T) {
 		{name: "JSON special characters", settings: &agentSettingsPayload{Model: `custom\"model\\variant`}, wantModel: `custom\"model\\variant`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			envVar, err := buildCodexACPManagedConfigEnv(tc.settings)
+			envVar, err := buildCodexACPManagedConfigEnv(tc.settings, codexLocalRoutes{})
 			if err != nil {
 				t.Fatalf("buildCodexACPManagedConfigEnv failed: %v", err)
 			}
