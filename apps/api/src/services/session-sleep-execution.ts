@@ -49,6 +49,7 @@ import {
   type SleepWorkspace,
   type SleepWorkspaceSessionResult,
 } from './session-sleep-teardown';
+import { WORKSPACE_CANNOT_SLEEP_FROM_STATUS_PREFIX } from './session-sleep-workspace';
 import { sanitizeSessionLifecycleMessage } from './session-snapshot-persistence';
 import {
   beginSessionSnapshotStopping,
@@ -226,7 +227,7 @@ export async function sleepWorkspaceSession(
     !['running', 'recovery', 'sleeping'].includes(workspace.status) &&
     !(workspace.status === 'stopped' && snapshot?.sleepStatus === 'stopping')
   ) {
-    throw new Error(`Workspace cannot sleep from status ${workspace.status}`);
+    throw new Error(`${WORKSPACE_CANNOT_SLEEP_FROM_STATUS_PREFIX}${workspace.status}`);
   }
 
   // After teardown a late callback may already have stopped the D1 agent row.

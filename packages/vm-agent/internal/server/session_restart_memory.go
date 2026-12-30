@@ -1,10 +1,9 @@
 package server
 
 import (
-	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -170,7 +169,13 @@ func (s *Server) rememberSessionStatus(workspaceID, sessionID string) {
 	defer s.rememberedSessionsMu.Unlock()
 	remembered, err := s.readRememberedSession(rememberedSessionName(sessionID))
 	if errors.Is(err, os.ErrNotExist) {
-		return // it never started
+		unsaved, kept := s.unsavedSessions[sessionID]
+		if !kept {
+			return // it never started
+		}
+		// A record that could not be written follows the chat's status as a written one does, so a
+		// later turn never writes a stopped chat back with its old status (recordAcceptedTurn).
+		remembered, err = unsaved, nil
 	}
 	if err != nil {
 		if session.Status == agentsessions.StatusStopped && !s.config.ResumeSessionsOnStart {
@@ -200,6 +205,78 @@ func (s *Server) rememberTurnStarted(sessionID string) {
 		remembered.TurnStartedAt = time.Now().UnixMilli()
 		return true
 	})
+}
+
+// recordAcceptedTurn puts a turn on record, and reads it back, before the agent tells SAM it took a
+// prompt. SAM counts that answer as delivered and does not send the message again, so a restart
+// between the answer and the turn's start would bring the chat back idle and the message would be
+// lost. An error means the turn is not on record and the prompt must be refused.
+//
+// Nothing is written where no turn is continued (an own machine, an Instant container), nor for a
+// chat that is not kept: it has no record and ends with this agent rather than coming back idle. A
+// chat whose record could not be written is kept, though: its record is written now, with the turn,
+// or the prompt is refused. Otherwise a later save could bring it back idle after a restart.
+func (s *Server) recordAcceptedTurn(sessionID string) error {
+	if !s.remembersSessions() || !s.fullRestartRecovery() {
+		return nil
+	}
+	if s.turnRecordingHook != nil {
+		s.turnRecordingHook()
+	}
+	s.rememberedSessionsMu.Lock()
+	defer s.rememberedSessionsMu.Unlock()
+	if s.agentsEnding.Load() {
+		return errors.New("this agent is shutting down")
+	}
+	name := rememberedSessionName(sessionID)
+	remembered, err := s.readRememberedSession(name)
+	unwritten := false
+	if errors.Is(err, os.ErrNotExist) {
+		unsaved, kept := s.unsavedSessions[sessionID]
+		if !kept {
+			return nil
+		}
+		remembered, err, unwritten = unsaved, nil, true
+	}
+	if err != nil {
+		return fmt.Errorf("chat record unreadable: %w", err)
+	}
+	prior := remembered
+	markedNow := remembered.TurnStartedAt == 0
+	if markedNow || unwritten {
+		if markedNow {
+			remembered.TurnStartedAt = time.Now().UnixMilli()
+		}
+		if err := s.writeRememberedSession(remembered); err != nil {
+			return fmt.Errorf("turn not saved: %w", err)
+		}
+	}
+	saved, err := s.readRememberedSession(name)
+	if err == nil && saved.TurnStartedAt == 0 {
+		err = errors.New("saved record holds no turn")
+	}
+	if err != nil {
+		return s.refuseUnconfirmedTurn(sessionID, prior, markedNow, err)
+	}
+	delete(s.unsavedSessions, sessionID)
+	return nil
+}
+
+// refuseUnconfirmedTurn refuses a prompt whose turn could not be read back after it was written. The
+// turn this admission put on disk is taken off again: the prompt is refused, so nothing will end that
+// turn, and a restart would report the refused prompt as cut-off work. The caller holds
+// rememberedSessionsMu.
+func (s *Server) refuseUnconfirmedTurn(sessionID string, prior rememberedSession, markedNow bool, cause error) error {
+	if !markedNow {
+		return fmt.Errorf("saved turn unreadable: %w", cause)
+	}
+	if err := s.writeRememberedSession(prior); err != nil {
+		slog.Error("restart memory: the turn of a refused prompt stays on record",
+			"sessionId", sessionID, "workspaceId", prior.WorkspaceID, "chatSessionId", prior.ChatSessionID,
+			"readError", cause, "rollbackError", err, "action", "refused")
+		return fmt.Errorf("saved turn unreadable: %w; its turn could not be taken off the record: %v", cause, err)
+	}
+	return fmt.Errorf("saved turn unreadable: %w", cause)
 }
 
 func (s *Server) rememberTurnEnded(sessionID string, completed bool) {
@@ -263,6 +340,11 @@ func (s *Server) forgetRememberedSessions(workspaceID string) {
 			s.removeRememberedSession(name)
 		}
 	}
+	for sessionID, unsaved := range s.unsavedSessions {
+		if unsaved.WorkspaceID == workspaceID {
+			delete(s.unsavedSessions, sessionID)
+		}
+	}
 }
 
 func (s *Server) rememberedSessionNames() []string {
@@ -271,24 +353,6 @@ func (s *Server) rememberedSessionNames() []string {
 		files[i] = filepath.Base(file)
 	}
 	return files
-}
-
-// removeRememberedSession removes a record and an unfinished write of it, which a crash between
-// writing and renaming leaves behind.
-func (s *Server) removeRememberedSession(name string) {
-	dir, err := os.OpenRoot(s.rememberedSessionsDir())
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			slog.Error("Chat settings not removed", "file", name, "error", err)
-		}
-		return
-	}
-	defer func() { _ = dir.Close() }()
-	for _, file := range []string{name, name + ".tmp"} {
-		if err := dir.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
-			slog.Error("Chat settings not removed", "file", file, "error", err)
-		}
-	}
 }
 
 // removeUnfinishedWrites removes what writes cut off by the end of the previous agent left behind.
@@ -310,76 +374,6 @@ func (s *Server) removeUnfinishedWrites() {
 			slog.Error("Unfinished chat settings not removed", "file", filepath.Base(file), "error", err)
 		}
 	}
-}
-
-func rememberedSessionName(sessionID string) string { return sessionID + ".json" }
-
-// urlCarriesCredential is true for an address with a user name, password or query, where keys are
-// often put; an address that cannot be read counts as one too.
-func urlCarriesCredential(address string) bool {
-	if address == "" {
-		return false
-	}
-	parsed, err := url.Parse(address)
-	return err != nil || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery
-}
-
-// readRememberedSession and saveRememberedSession go through os.Root: a session id reaches them from
-// a request, and a name that points outside the directory is refused.
-func (s *Server) readRememberedSession(name string) (rememberedSession, error) {
-	var remembered rememberedSession
-	dir, err := os.OpenRoot(s.rememberedSessionsDir())
-	if err != nil {
-		return remembered, err
-	}
-	defer dir.Close()
-	body, err := dir.ReadFile(name)
-	if err == nil {
-		err = json.Unmarshal(body, &remembered)
-	}
-	return remembered, err
-}
-
-// The caller holds rememberedSessionsMu. A chat that is gone is not saved again, and on a rented VM
-// neither is one that was stopped: it ended there, while an own machine keeps it to be resumed.
-func (s *Server) saveRememberedSession(remembered rememberedSession) {
-	if _, ok := s.agentSessions.Get(remembered.WorkspaceID, remembered.SessionID); !ok {
-		return
-	}
-	if remembered.Status == agentsessions.StatusStopped && !s.config.ResumeSessionsOnStart {
-		s.removeRememberedSession(rememberedSessionName(remembered.SessionID))
-		return
-	}
-	if urlCarriesCredential(remembered.Profile.OpencodeBaseURL) {
-		// The record holds no credential, so this chat cannot be kept. It ends with the agent, as
-		// every chat did before chats were kept.
-		s.removeRememberedSession(rememberedSessionName(remembered.SessionID))
-		slog.Warn("Chat will not come back after a restart: its model endpoint address carries a credential", "sessionId", remembered.SessionID)
-		return
-	}
-	if err := s.writeRememberedSession(remembered); err != nil {
-		slog.Warn("Chat will not come back after a restart: its settings were not saved", "sessionId", remembered.SessionID, "error", err)
-	}
-}
-
-func (s *Server) writeRememberedSession(remembered rememberedSession) error {
-	body, err := json.Marshal(remembered)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(s.rememberedSessionsDir(), 0o700); err != nil {
-		return err
-	}
-	dir, err := os.OpenRoot(s.rememberedSessionsDir())
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	name := rememberedSessionName(remembered.SessionID)
-	if err := dir.WriteFile(name+".tmp", body, 0o600); err != nil {
-		return err
-	}
-	return dir.Rename(name+".tmp", name)
 }
 
 // beginEndingAgents starts the clean shutdown of every workspace that goes on after this agent. Every

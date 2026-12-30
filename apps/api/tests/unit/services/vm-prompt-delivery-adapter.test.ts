@@ -69,6 +69,7 @@ const protocolFixture = JSON.parse(
   duplicatePrompt: Record<string, unknown>;
   newPrompt: Record<string, unknown>;
   notReadyPrompt: Record<string, unknown>;
+  notSavedPrompt: Record<string, unknown>;
   notFoundReceipt: Record<string, unknown>;
 };
 const promptProtocolCapabilities = {
@@ -524,12 +525,12 @@ describe('VM prompt delivery adapter', () => {
     }
   );
 
-  it('still confirms an accepted receipt using only no-wake reads', async () => {
+  it('still confirms a receipt the agent took using only no-wake reads', async () => {
     mocks.nodeAgentRequest
       .mockResolvedValueOnce(protocolFixture.capabilities)
       .mockResolvedValueOnce({
         deliveryId: 'delivery-1',
-        state: 'accepted',
+        state: 'in_flight',
         runtimeIdentity: 'runtime-vm-01',
         acceptedAt: 500,
         completedAt: null,
@@ -841,7 +842,7 @@ describe('VM prompt delivery adapter', () => {
       .mockResolvedValueOnce(protocolFixture.capabilities)
       .mockResolvedValueOnce({
         deliveryId: 'delivery-1',
-        state: 'accepted',
+        state: 'in_flight',
         runtimeIdentity: 'runtime-vm-01',
         acceptedAt: 500,
         completedAt: null,
@@ -959,7 +960,7 @@ describe('VM prompt delivery adapter', () => {
       .mockResolvedValueOnce(protocolFixture.capabilities)
       .mockResolvedValueOnce({
         deliveryId: 'delivery-1',
-        state: 'accepted',
+        state: 'in_flight',
         runtimeIdentity: 'runtime-vm-01',
         acceptedAt: 500,
         completedAt: null,
@@ -1130,6 +1131,41 @@ describe('VM prompt delivery adapter', () => {
           })
         )
       );
+    const adapter = new DefaultVmPromptDeliveryAdapter(envWithTarget());
+
+    const result = await adapter.reconcile(input(false));
+
+    expect(result).toMatchObject({ kind: 'ambiguous', reason: 'receipt_unavailable' });
+  });
+
+  it('sends again when the VM receipt shows the agent never took the prompt', async () => {
+    mocks.nodeAgentRequest
+      .mockResolvedValueOnce(protocolFixture.capabilities)
+      .mockResolvedValueOnce({ ...protocolFixture.unclaimedReceipt, deliveryId: 'delivery-1' });
+    const adapter = new DefaultVmPromptDeliveryAdapter(envWithTarget());
+
+    const result = await adapter.reconcile(input(false));
+
+    expect(result).toMatchObject({ kind: 'retry', reason: 'receipt_not_found' });
+    expect(mocks.sendPromptToAgentOnNode).not.toHaveBeenCalled();
+  });
+
+  it('sends again after a lost refusal leaves the receipt untaken', async () => {
+    mocks.sendPromptToAgentOnNode.mockRejectedValue(new Error('connection reset'));
+    mocks.nodeAgentRequest
+      .mockResolvedValueOnce(protocolFixture.capabilities)
+      .mockResolvedValueOnce({ ...protocolFixture.unclaimedReceipt, deliveryId: 'delivery-1' });
+    const adapter = new DefaultVmPromptDeliveryAdapter(envWithTarget());
+
+    const result = await adapter.submit(input(false));
+
+    expect(result).toMatchObject({ kind: 'retry', reason: 'receipt_not_found' });
+  });
+
+  it('does not send again on an untaken receipt for another delivery', async () => {
+    mocks.nodeAgentRequest
+      .mockResolvedValueOnce(protocolFixture.capabilities)
+      .mockResolvedValueOnce({ ...protocolFixture.unclaimedReceipt, deliveryId: 'delivery-other' });
     const adapter = new DefaultVmPromptDeliveryAdapter(envWithTarget());
 
     const result = await adapter.reconcile(input(false));
@@ -1334,6 +1370,41 @@ describe('VM prompt delivery adapter — urgent busy-turn stop hook', () => {
 
       expect(result).toMatchObject({ kind: 'retry', reason: 'busy' });
       expect(onBusyTurn).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('never stops a turn when the VM refused because it could not record the turn', async () => {
+    // The shared fixture is what the VM writes (`writeTurnNotSavedResponse`): no turn is running and
+    // the receipt is open, so it is a plain not-ready retry and nothing is stopped, for any class.
+    mocks.sendPromptToAgentOnNode.mockRejectedValue(
+      new mocks.NodeAgentHttpError(
+        409,
+        JSON.stringify({
+          ...protocolFixture.notSavedPrompt,
+          sessionId: 'acp-1',
+          receipt: {
+            ...(protocolFixture.notSavedPrompt.receipt as Record<string, unknown>),
+            deliveryId: 'delivery-1',
+          },
+        })
+      )
+    );
+    for (const messageClass of [
+      'interrupt',
+      'preempt_and_replan',
+      'shutdown_with_final_prompt',
+    ] as const) {
+      const onBusyTurn = vi.fn(async () => {});
+      const adapter = new DefaultVmPromptDeliveryAdapter(envWithTarget());
+
+      const result = await adapter.submit({ ...urgentInput(messageClass), onBusyTurn });
+
+      expect(result).toMatchObject({
+        kind: 'retry',
+        reason: 'not_ready',
+        error: 'Target VM could not record the turn and refused the prompt',
+      });
+      expect(onBusyTurn).not.toHaveBeenCalled();
     }
   });
 

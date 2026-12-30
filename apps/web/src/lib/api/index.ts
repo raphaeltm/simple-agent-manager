@@ -589,12 +589,14 @@ export {
   updateUserAiBudget,
 } from './usage';
 export { getWorkflowRun, listWorkflowRuns } from './workflows';
+export type { SleepingWorkspaceResult, StopWorkspaceResult } from './workspaces';
 export {
   createAgentSession,
   deleteWorkspace,
   getPortAccessUrl,
   getWorkspace,
   getWorkspaceConnectionToken,
+  isStopKeptChatSleeping,
   listAgentSessions,
   listAgentSessionsLive,
   listWorkspaceEvents,

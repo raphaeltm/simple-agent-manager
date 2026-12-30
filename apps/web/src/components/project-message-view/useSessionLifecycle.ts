@@ -46,7 +46,8 @@ export function useSessionLifecycle(
   sessionId: string,
   isProvisioning: boolean,
   _onSessionMutated?: () => void,
-  onCommentEvent?: (event: MessageCommentRealtimeEvent) => void
+  onCommentEvent?: (event: MessageCommentRealtimeEvent) => void,
+  endedWorkspaceId: string | null = null
 ): UseSessionLifecycleResult {
   const transcript = useSessionTranscript(projectId, sessionId);
   const {
@@ -77,7 +78,10 @@ export function useSessionLifecycle(
     uploadError,
   } = useSessionFileUpload({ projectId, sessionId });
 
-  const { workspace, node } = useSessionInfrastructure(ownedWorkspaceId(session));
+  const infrastructureWorkspaceId = ownedWorkspaceId(session);
+  const { workspace, node } = useSessionInfrastructure(
+    infrastructureWorkspaceId === endedWorkspaceId ? null : infrastructureWorkspaceId
+  );
   const draft = useSessionDraft(sessionId);
   const { text: followUp, setText: setFollowUp } = draft;
   const [sendingFollowUp, setSendingFollowUp] = useState(false);

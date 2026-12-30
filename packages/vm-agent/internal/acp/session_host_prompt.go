@@ -57,13 +57,32 @@ func (h *SessionHost) AcceptPrompt(
 	deliveryID string,
 	observer PromptTerminalObserver,
 ) (*AcceptedPrompt, bool) {
+	accepted, ok, _ := h.AcceptPromptRecorded(ctx, reqID, params, viewerID, trustedSource, deliveryID, observer, nil)
+	return accepted, ok
+}
+
+// AcceptPromptRecorded is AcceptPrompt with a step, record, that runs once the host is reserved and
+// before anything of the prompt is mirrored, kept or reported. The server saves the chat's turn there:
+// SAM counts an accepted delivery as delivered, so a restart after the answer must find the turn. If
+// record fails the host is released as if the prompt never came, and its error is returned so the
+// caller can refuse the delivery. A nil record is AcceptPrompt.
+func (h *SessionHost) AcceptPromptRecorded(
+	ctx context.Context,
+	reqID json.RawMessage,
+	params json.RawMessage,
+	viewerID string,
+	trustedSource bool,
+	deliveryID string,
+	observer PromptTerminalObserver,
+	record func() error,
+) (*AcceptedPrompt, bool, error) {
 	if h.Status() != HostReady {
 		h.sendJSONRPCErrorToViewer(viewerID, reqID, -32603, "Agent is not ready for prompts")
-		return nil, false
+		return nil, false, nil
 	}
 	promptReq, ok := h.preparePromptRequest(params, viewerID, reqID, trustedSource)
 	if !ok {
-		return nil, false
+		return nil, false, nil
 	}
 
 	promptCtx, promptCancel, promptTimeout := h.newPromptContext(ctx)
@@ -83,12 +102,18 @@ func (h *SessionHost) AcceptPrompt(
 	if !current {
 		promptCancel()
 		h.sendJSONRPCErrorToViewer(viewerID, reqID, -32603, "Agent is not ready for prompts")
-		return nil, false
+		return nil, false, nil
 	}
 	if !ok {
 		promptCancel()
 		h.sendJSONRPCErrorToViewer(viewerID, reqID, -32603, "Prompt already in progress")
-		return nil, false
+		return nil, false, nil
+	}
+	if record != nil {
+		if err := attempt.admitOnRecord(h, record); err != nil {
+			promptCancel()
+			return nil, false, err
+		}
 	}
 
 	// These side effects occur only after the serialization gate accepts the
@@ -108,7 +133,7 @@ func (h *SessionHost) AcceptPrompt(
 		timeout:       promptTimeout,
 		attempt:       attempt,
 		trustedSource: trustedSource,
-	}, true
+	}, true, nil
 }
 
 // MarkHousekeeping says that the prompt is SAM's own question about the session, not work on the
@@ -189,131 +214,6 @@ func (p *AcceptedPrompt) Run() {
 		return
 	}
 	h.finishPrompt(p.attempt, p.ctx, p.reqID, info, resp, err, cancelRequested)
-}
-
-func (h *SessionHost) promptWithTransientRetry(
-	promptCtx context.Context,
-	promptReq preparedPromptRequest,
-	owner *promptAttempt,
-	reqID json.RawMessage,
-	info promptStartInfo,
-	accepted ...credentialAttribution,
-) (acpsdk.PromptResponse, error) {
-	// Retrying is limited to hard Prompt() errors before an ACP response is
-	// accepted. User-message persistence and synthetic broadcasts happen once
-	// before this loop, so retries do not duplicate the user's prompt locally.
-	maxRetries := h.config.PromptRetryMaxRetries
-	if maxRetries < 0 {
-		maxRetries = 0
-	}
-	totalAttempts := maxRetries + 1
-	delay := h.config.PromptRetryInitialDelay
-	if delay <= 0 {
-		delay = DefaultPromptRetryInitialDelay
-	}
-	maxDelay := h.config.PromptRetryMaxDelay
-	if maxDelay <= 0 {
-		maxDelay = DefaultPromptRetryMaxDelay
-	}
-	if maxDelay < delay {
-		maxDelay = delay
-	}
-
-	var resp acpsdk.PromptResponse
-	var err error
-	for attempt := 1; attempt <= totalAttempts; attempt++ {
-		if attempt > 1 {
-			if stateErr := h.checkPromptAgentState(promptCtx, promptReq, owner, reqID, info, err); stateErr != nil {
-				h.finishRetiredProbe(stateErr, err, owner, reqID, info)
-				return resp, stateErr
-			}
-		}
-		resp, err = promptReq.acpConn.Prompt(promptCtx, acpsdk.PromptRequest{
-			SessionId: promptReq.sessionID,
-			Prompt:    promptReq.blocks,
-		})
-		if err == nil {
-			return resp, nil
-		}
-		// Register disconnect recovery immediately. A filesystem probe here can
-		// outlast the process monitor's exit grace and turn a recoverable crash
-		// into a terminal active-prompt failure. Recovery checks state at startup.
-		if isCrashPromptError(err) {
-			return resp, err
-		}
-		if stateErr := h.checkPromptAgentState(promptCtx, promptReq, owner, reqID, info, err); stateErr != nil {
-			h.finishRetiredProbe(stateErr, err, owner, reqID, info)
-			return resp, stateErr
-		}
-		if !h.shouldRetryPromptError(promptCtx, err, attempt, totalAttempts, accepted...) {
-			return resp, err
-		}
-
-		h.reportPromptRetry(promptReq.sessionID, attempt, totalAttempts, delay, info.startedAt, err)
-		if sleepErr := h.sleepBeforePromptRetry(promptCtx, delay); sleepErr != nil {
-			return resp, sleepErr
-		}
-		delay = nextPromptRetryDelay(delay, maxDelay)
-	}
-	return resp, err
-}
-
-func isTransientProviderPromptError(err error) bool {
-	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	signals := []string{
-		"api error: 529",
-		"http 529",
-		"status 529",
-		"status_code\":529",
-		"statuscode\":529",
-		"overloaded_error",
-		"overloaded",
-		"api error: 500",
-		"http 500",
-		"status 500",
-		"status_code\":500",
-		"statuscode\":500",
-		"api error: 502",
-		"http 502",
-		"status 502",
-		"status_code\":502",
-		"statuscode\":502",
-		"rate_limit_error",
-		"rate limit",
-		"rate-limit",
-		"too many requests",
-		"api error: 429",
-		"http 429",
-		"status 429",
-		"status_code\":429",
-		"statuscode\":429",
-		"api error: 503",
-		"http 503",
-		"status 503",
-		"status_code\":503",
-		"statuscode\":503",
-		"api error: 504",
-		"http 504",
-		"status 504",
-		"status_code\":504",
-		"statuscode\":504",
-		"service unavailable",
-		"bad gateway",
-		"gateway timeout",
-		"temporarily unavailable",
-		"temporarily_unavailable",
-		"temporary unavailable",
-		"temporary_unavailable",
-	}
-	for _, signal := range signals {
-		if strings.Contains(msg, signal) {
-			return true
-		}
-	}
-	return false
 }
 
 type preparedPromptRequest struct {

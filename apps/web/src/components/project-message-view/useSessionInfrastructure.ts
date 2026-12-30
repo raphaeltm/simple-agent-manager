@@ -2,6 +2,7 @@ import type { NodeResponse, WorkspaceResponse } from '@simple-agent-manager/shar
 import { type Dispatch, type SetStateAction, useEffect, useState } from 'react';
 
 import { getNode, getWorkspace } from '../../lib/api';
+import { ApiClientError } from '../../lib/api/client';
 
 const DEFAULT_INFRA_FETCH_RETRY_DELAYS_MS = [2_000, 5_000, 10_000];
 
@@ -37,8 +38,11 @@ function useRetryingInfrastructureResource<TResource>(
         const resource = await loadResource(id);
         if (cancelled) return;
         setResource(resource);
-      } catch {
+      } catch (error) {
         if (cancelled) return;
+        // A 404 means the record is gone (a workspace SAM removed after Stop kept its chat
+        // sleeping), so asking again cannot succeed. Retries are for failures that can pass.
+        if (error instanceof ApiClientError && error.status === 404) return;
         if (attempt < INFRA_FETCH_RETRY_DELAYS_MS.length) {
           retryTimer = setTimeout(
             () => attemptFetch(attempt + 1),

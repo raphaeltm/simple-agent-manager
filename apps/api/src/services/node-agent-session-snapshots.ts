@@ -67,6 +67,9 @@ function requestSessionSnapshot(
       requestTimeoutMs: input.background
         ? getNodeAgentBackgroundRequestTimeoutMs(env)
         : getSessionSnapshotRequestTimeoutMs(env),
+      // A save the machine never answered is reported by name; own-machine Stop turns it into
+      // "could not reach your machine" (`own-machine-workspace-stop.ts`). Restore is unchanged.
+      namesTransportFailure: action === 'hibernate',
       body: JSON.stringify(input),
     }
   );

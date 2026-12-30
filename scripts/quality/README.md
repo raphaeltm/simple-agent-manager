@@ -29,8 +29,8 @@ The `Durable Object Workers` shards split files by measured time
 download several runs' `workers-timings-*` artifacts and run
 `apps/api/tests/workers/support/update-shard-timings.ts` (usage in its header).
 
-PR Evidence fetches only the exact event base commit and compares its tree with the merge
-checkout (`scripts/ci/check-ui-compliance.mjs`). A missing base or failed diff is an error,
+PR Evidence fetches only the merge checkout's first parent (the base GitHub merged into) and
+compares its tree with the merge checkout (`scripts/ci/check-ui-compliance.mjs`). A missing base or failed diff is an error,
 including when a local parent diff would have succeeded. The required Secret Scan job runs
 `check-ci-skip-markers.ts`: it reads the live PR title/body and paginates all branch commits,
 rejecting CI skip directives before they can be inherited by a squash merge. API errors,
