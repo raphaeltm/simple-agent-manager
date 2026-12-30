@@ -391,6 +391,18 @@ describe('POST /api/workspaces/:id/stop on an own machine', () => {
     }
   );
 
+  /** The real save request (hibernate) down to its fetch; only the network under it is faked. */
+  async function realSaveRequest() {
+    const agent = await vi.importActual<typeof import('../../src/services/node-agent')>(
+      '../../src/services/node-agent'
+    );
+    const snapshots = await vi.importActual<
+      typeof import('../../src/services/node-agent-session-snapshots')
+    >('../../src/services/node-agent-session-snapshots');
+    mocks.nodeAgentRequest.mockImplementation(agent.nodeAgentRequest);
+    mocks.hibernateAgentSessionOnNode.mockImplementation(snapshots.hibernateAgentSessionOnNode);
+  }
+
   it.each([
     ['a network failure', () => new TypeError('fetch failed')],
     [
@@ -401,7 +413,8 @@ describe('POST /api/workspaces/:id/stop on an own machine', () => {
     'says it could not reach the machine when the save request after the pause gets %s, with a 503',
     async (_case, makeError) => {
       ownMachine();
-      mocks.hibernateAgentSessionOnNode.mockRejectedValue(makeError());
+      await realSaveRequest();
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(makeError());
       const response = await stop();
 
       expect(response.status).toBe(503);
@@ -409,10 +422,30 @@ describe('POST /api/workspaces/:id/stop on an own machine', () => {
         error: 'SERVICE_UNAVAILABLE',
         message: `SAM could not reach your machine to save the chat. Check that it is online and try again. ${DELETE_HINT}`,
       });
-      // The pause was answered; only the save request that followed it failed.
+      // The pause was answered; the save request that followed it is what failed.
       expect(mocks.cancelAgentSession).toHaveBeenCalled();
-      expect(mocks.hibernateAgentSessionOnNode).toHaveBeenCalledOnce();
+      expect(String(fetchSpy.mock.calls[0]?.[0])).toContain(
+        '/workspaces/workspace-1/agent-sessions/'
+      );
+      expect(String(fetchSpy.mock.calls[0]?.[0])).toMatch(/\/hibernate$/);
       expect(mocks.stopWorkspaceOnNode).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    ['a TypeError', () => new TypeError("Cannot read properties of undefined (reading 'size')")],
+    ['an error that mentions "fetch failed"', () => new Error('storage read: fetch failed')],
+  ])(
+    'a step that is not the machine failing with %s stays a server error',
+    async (_case, makeError) => {
+      ownMachine();
+      // The save itself succeeds; checking the saved files in storage fails.
+      mocks.r2Head.mockRejectedValue(makeError());
+      const response = await stop();
+
+      expect(mocks.hibernateAgentSessionOnNode).toHaveBeenCalledOnce();
+      expect(mocks.r2Head).toHaveBeenCalled();
+      expect(response.status).toBe(500);
     }
   );
 

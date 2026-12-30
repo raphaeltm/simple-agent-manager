@@ -109,11 +109,15 @@ Own Linux machines get the same change: they share the machine service, routes a
         stopped; `creating` / `error` / `stopping` / `stopped` → 409 with what to do, no node call
   - [x] unrelated fault → 500
   - [x] review fix: the save request after a successful pause that gets no HTTP answer (network
-        failure or abort) → 503 "could not reach your machine" with the hint, not 500. The DO
-        names it `NodeAgentFetchError` (`session-sleep-request.ts`, existing
-        `isNodeAgentTransportError`) so it survives the NodeLifecycle RPC; the chat Sleep route
+        failure or abort) → 503 "could not reach your machine" with the hint, not 500. Only that
+        request is named: `nodeAgentRequest` reports a fetch with no answer as
+        `NodeAgentFetchError` when the caller opts in (`namesTransportFailure`), and only the
+        save (`requestSessionSnapshot` for `hibernate`) opts in. Token signing before the request,
+        timeouts (`IoTimeoutError`) and every other step keep their own errors, so a TypeError or
+        a "fetch failed" message from anything else in the sleep stays a 500 (two controls, red on
+        `00e854d5d`, green now). The name survives the NodeLifecycle RPC; the chat Sleep route
         still answers 500 for it. Disabling the naming, or the 503 mapping, turns exactly the two
-        new cases red
+        503 cases red
   - [x] rented VM control: `{status:'stopping'}`, no save, node stop with the eviction generation
   - [x] proven discriminating: branch disabled → 10 of 11 red (all but the VM control); branch
         forced on every node → only the VM control red

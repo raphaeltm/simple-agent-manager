@@ -57,6 +57,12 @@ interface NodeAgentRequestOptions extends RequestInit {
   noWakeContainer?: boolean;
   /** The request makes the agent start a container: refuse a node whose Docker mode does not accept work. */
   startsContainer?: boolean;
+  /**
+   * Report a request that got no HTTP answer as `NodeAgentFetchError`, so callers can tell "the
+   * machine could not be reached" from a server fault. Only the request itself is covered, not the
+   * token signing before it; a timeout keeps its own `IoTimeoutError`.
+   */
+  namesTransportFailure?: boolean;
 }
 
 interface FetchNodeAgentControls {
@@ -116,8 +122,7 @@ export class NodeAgentFetchError extends Error {
   }
 }
 
-/** A request that never got an HTTP answer from the node agent (network failure, abort, timeout). */
-export function isNodeAgentTransportError(err: unknown): boolean {
+function isNodeAgentTransportError(err: unknown): boolean {
   if (err instanceof TypeError) return true;
   if (!(err instanceof Error)) return false;
   if (err.name === 'AbortError') return true;
@@ -200,6 +205,7 @@ export async function nodeAgentRequest(
     recoverContainerOnTimeout = true,
     noWakeContainer = false,
     startsContainer = false,
+    namesTransportFailure = false,
     ...requestOptions
   } = options;
   const { token } = await signNodeManagementToken(userId, nodeId, workspaceId, env);
@@ -227,20 +233,32 @@ export async function nodeAgentRequest(
   );
 
   const requestTimeoutMs = configuredRequestTimeoutMs ?? getNodeAgentRequestTimeoutMs(env);
-  const response = await fetchNodeAgent(
-    nodeId,
-    env,
-    url,
-    { ...requestOptions, headers },
-    requestTimeoutMs,
-    {
-      sourceTaskGuard,
-      beforeExternalMutation,
-      recoverContainerOnTimeout,
-      noWakeContainer,
-      startsContainer,
+  let response: Response;
+  try {
+    response = await fetchNodeAgent(
+      nodeId,
+      env,
+      url,
+      { ...requestOptions, headers },
+      requestTimeoutMs,
+      {
+        sourceTaskGuard,
+        beforeExternalMutation,
+        recoverContainerOnTimeout,
+        noWakeContainer,
+        startsContainer,
+      }
+    );
+  } catch (err) {
+    if (
+      !namesTransportFailure ||
+      err instanceof IoTimeoutError ||
+      !isNodeAgentTransportError(err)
+    ) {
+      throw err;
     }
-  );
+    throw new NodeAgentFetchError(err instanceof Error ? err.message : String(err));
+  }
 
   recordNodeRoutingMetric(
     {
