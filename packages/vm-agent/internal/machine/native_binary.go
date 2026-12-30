@@ -63,7 +63,7 @@ func checkExecutablePathKind(path string, missing, directory bool) error {
 		}
 		stickyRoot := wantDirectory && stat.Uid == 0 && info.Mode()&os.ModeSticky != 0
 		if info.Mode().Perm()&0o022 != 0 && !stickyRoot {
-			return errors.New("SAM executable path is writable by other users")
+			return fmt.Errorf("SAM executable path %q is writable by other users. The machine owner must remove group and world write access from this path", at)
 		}
 		if at == filepath.Dir(at) {
 			return nil

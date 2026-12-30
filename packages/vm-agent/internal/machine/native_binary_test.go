@@ -3,6 +3,7 @@ package machine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -98,7 +99,7 @@ func TestContainerExecutableIsACopyAndNeverTruncatesMountedInodes(t *testing.T) 
 }
 
 func TestContainerExecutableRefusesUnsafePaths(t *testing.T) {
-	for _, kind := range []string{"source symlink", "source writable", "source directory", "target symlink", "parent symlink", "parent writable"} {
+	for _, kind := range []string{"source symlink", "source writable", "source group writable", "source directory", "target symlink", "parent symlink", "parent writable", "parent group writable"} {
 		t.Run(kind, func(t *testing.T) {
 			l, source := executableFixture(t)
 			target := l.containerBinary()
@@ -119,6 +120,10 @@ func TestContainerExecutableRefusesUnsafePaths(t *testing.T) {
 				}
 			case "source writable":
 				if err := os.Chmod(source, 0o777); err != nil {
+					t.Fatal(err)
+				}
+			case "source group writable":
+				if err := os.Chmod(source, 0o775); err != nil {
 					t.Fatal(err)
 				}
 			case "source directory":
@@ -143,9 +148,23 @@ func TestContainerExecutableRefusesUnsafePaths(t *testing.T) {
 				if err := os.Chmod(filepath.Dir(target), 0o777); err != nil {
 					t.Fatal(err)
 				}
+			case "parent group writable":
+				if err := os.Chmod(filepath.Dir(target), 0o775); err != nil {
+					t.Fatal(err)
+				}
 			}
-			if err := copyContainerExecutable(source, target); err == nil {
+			err := copyContainerExecutable(source, target)
+			if err == nil {
 				t.Fatal("unsafe executable accepted")
+			}
+			if strings.Contains(kind, "writable") {
+				path := source
+				if strings.HasPrefix(kind, "parent") {
+					path = filepath.Dir(target)
+				}
+				if !strings.Contains(err.Error(), fmt.Sprintf("SAM executable path %q is writable", path)) || !strings.Contains(err.Error(), "machine owner must remove group and world write access") {
+					t.Fatalf("refusal does not identify the path and owner's recovery action: %v", err)
+				}
 			}
 			if raw, _ := os.ReadFile(safe); string(raw) != "owner data" {
 				t.Fatal("owner data changed")

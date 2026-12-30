@@ -71,9 +71,9 @@ published. Refresh controls for the startup serialization change before ready.
 - [x] Copy to a fresh trusted executable inode and bind onto unchanged guest path.
 - [x] Repair native labels at startup, install, upgrade and rollback.
 - [x] Refuse unsafe source/destination paths and label failures.
-- [ ] Prove guards with discriminating negative controls; run machine/race tests.
-- [ ] Independent Go, security, test, documentation and completion reviews.
-- [ ] Draft focused prerequisite PR, then full CI and trusted CodeRabbit request.
+- [x] Prove guards with discriminating negative controls; run machine/race tests.
+- [x] Independent Go, security, test, documentation and completion reviews.
+- [x] Draft focused prerequisite PR, then full CI and trusted CodeRabbit request.
 - [ ] Price and coordinate one bounded enforcing Fedora VM; verify real systemd
       execution before and after ordinary/warm containers, upgrade and rollback.
 - [ ] Verify ordinary chat/build/Compose and privileged-host refusal; record and
@@ -85,3 +85,24 @@ No live relabel workaround, SELinux disablement, policy weakening or owner-file
 changes are allowed. Parent coordinates owner-facing reporting. One routine
 bounded VM is covered by standing authorization; repeated/concurrent/long tests
 or material additional spend require escalation to the parent.
+
+## CI fixture correction
+
+The ready candidate's machine race suite and all API shards passed. The real
+Docker integration refused its directly built executable as writable by other
+users. A controlled local build under umask `0002` produces mode `0775`; Go's
+linker requests that mode. Unlike the fixture, the old and current production
+entrypoint sets umask `0022`, and `installSelf` explicitly applies mode `0755`.
+The fixture now applies that installed mode to its own executable and checks the
+trusted path before launching. It never changes host parent permissions or the
+production guard. Separate `0775` source and parent refusals retain coverage for
+group write access even when world write access is absent.
+
+An administrator-customized writable parent can also cause a real machine to
+refuse a chat. Installation checks its final executable path before enrollment;
+the existing workspace failure path records a later launch refusal. The error
+names the precise rejected path and asks its owner to remove group and world
+write access; tests assert both. Verify that message on the real chat screen.
+The guide states that requirement. SAM does not silently change existing parent folders.
+Fresh CI and enforcing-host proof remain required. No test VM was created for
+the failed CI candidate; its unused staging hold was released.

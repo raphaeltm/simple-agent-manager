@@ -34,6 +34,11 @@ before you add one that holds something private.
 
 When Docker uses SELinux, SAM labels only its own folders that it shares with chats. It keeps
 SELinux on and leaves the labels of your home and other files alone.
+SAM's executable needs parent directories protected from replacement by other users.
+The installer secures SAM's own files and folders, but leaves existing parents such as
+`/opt` alone. If a chat reports that an executable path is writable by other users, its
+error names the file or folder to fix. Have the machine administrator remove group and
+world write access from that path.
 Chats and agent installation use a separate executable copy, so container labels cannot stop
 SAM's native background service or its update unit from starting. SAM repairs its own executable
 using your installed SELinux policy during installation, startup, upgrades and rollback.

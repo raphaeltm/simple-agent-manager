@@ -117,6 +117,14 @@ func newContainerProof(t *testing.T) *containerProof {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
+	// Go's linker creates mode 0775, which stays group-writable under umask 0002.
+	// Match installSelf's mode without changing the host's directory permissions.
+	if err := os.Chmod(layout.Binary(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkExecutablePath(layout.Binary(), false); err != nil {
+		t.Fatalf("native executable fixture is not in a trusted path: %v", err)
+	}
 	if err := nativeExecutableLabel(ctx, layout.Binary(), layout.Binary()); err != nil {
 		t.Fatal(err)
 	}
