@@ -11,6 +11,8 @@
  * Issue keys here are synthetic. Never paste a real SonarCloud key: the secret scan reads
  * one as a generic API key.
  */
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
 import { loadWorkflow } from './ci-job-simulator';
@@ -21,6 +23,7 @@ import {
   type GitHubState,
   MINUTE,
   runGate,
+  runningRun,
   sonarRun,
   T0,
 } from './sonarcloud-gate-test-helpers';
@@ -66,6 +69,7 @@ describe('the gate as ci.yml ships it', () => {
     expect(result.exitCode).toBe(1);
     expect(result.decision?.verdict).toBe('block');
     expect(result.output).toContain('SonarCloud blocks this merge');
+    expect(result.output).toContain('quality gate failed');
   });
 
   it('passes a red head whose "finding incorrect" exception is accepted', async () => {
@@ -81,14 +85,43 @@ describe('the gate as ci.yml ships it', () => {
   });
 
   it.each([
-    ['an app account not on the allowed list', { login: 'coderabbitai', type: 'Bot' }],
-    ['a user with read permission only', { login: 'outsider', type: 'User' }],
-  ])('still fails when the same exception is written by %s', async (_name, author) => {
+    [
+      'an app account not on the allowed list',
+      { login: 'coderabbitai', type: 'Bot' },
+      'is an app account that is not allowed',
+    ],
+    [
+      'a user with read permission only',
+      { login: 'outsider', type: 'User' },
+      'has read permission',
+    ],
+  ])('still fails when the same exception is written by %s', async (_name, author, why) => {
     const result = await runGate(redWithException(author), shippedSwitches());
     expect(result.exitCode).toBe(1);
     expect(result.decision?.verdict).toBe('block');
-    // Liveness: the job read the comment and says why it did not count.
-    expect(result.output).toContain(author.login);
+    // The job read the comment and refused it for this reason, not another.
+    expect(result.exception?.ignored[0]?.login).toBe(author.login);
+    expect(result.exception?.ignored[0]?.why).toContain(why);
+  });
+
+  // Fail closed: under `block`, a head without a verdict yet, or one SonarCloud ended without
+  // a verdict, is not passed. An analysis still running may still end red (the 2026-12-29
+  // incident was a merge on a result nobody had seen). Each clears by re-running the job.
+  it.each([
+    ['still being analysed', runningRun(), 'still analysing'],
+    ['ended without a verdict (cancelled)', sonarRun({ conclusion: 'cancelled' }), 'not success'],
+  ])('fails the job on a head %s', async (_name, run, text) => {
+    const result = await runGate({ runs: [run] }, shippedSwitches());
+    expect(result.exitCode).toBe(1);
+    expect(result.decision?.verdict).toBe('block');
+    expect(result.output).toContain(text);
+    expect(result.output).toContain('gh run rerun 42 --job 4242');
+  });
+
+  it('fails the job when GitHub cannot say what SonarCloud reported', async () => {
+    const result = await runGate({ runs: [sonarRun()], failingRunCalls: 99 }, shippedSwitches());
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain('::error title=SonarCloud gate could not decide::');
   });
 
   it('clears a red head with no push: post the exception, then re-run the same job', async () => {
@@ -130,5 +163,28 @@ describe('the gate as ci.yml ships it', () => {
     const result = await runGate({ runs: [sonarRun()] }, shippedSwitches());
     expect(result.exitCode).toBe(0);
     expect(result.decision?.verdict).toBe('pass');
+  });
+
+  it('has nothing in ci.yml or package.json that turns the block back into a warning', () => {
+    const job = loadWorkflow().jobs.sonarcloud!;
+    expect(job).not.toHaveProperty('continue-on-error');
+    const steps = job.steps!.filter((s) => s.run === 'pnpm quality:sonarcloud-head');
+    expect(steps).toHaveLength(1);
+    expect(steps[0]!.if).toBeUndefined();
+    expect(steps[0]).not.toHaveProperty('continue-on-error');
+    // Only the two switches are literal SONARCLOUD_* settings; an added allowed app or a
+    // longer start window would change what the tests above prove.
+    const literals = Object.fromEntries(
+      Object.entries(steps[0]!.env ?? {}).filter(
+        ([key, value]) => key.startsWith('SONARCLOUD_') && !String(value).includes('${{')
+      )
+    );
+    expect(literals).toEqual(shippedSwitches());
+    const pkg = JSON.parse(
+      readFileSync(new URL('../../package.json', import.meta.url), 'utf8')
+    ) as { scripts: Record<string, string> };
+    expect(pkg.scripts['quality:sonarcloud-head']).toBe(
+      'tsx scripts/quality/check-sonarcloud-head.ts'
+    );
   });
 });

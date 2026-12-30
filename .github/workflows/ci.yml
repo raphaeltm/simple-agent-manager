@@ -1295,8 +1295,10 @@ jobs:
           SONARCLOUD_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SONARCLOUD_PR_NUMBER: ${{ github.event.pull_request.number }}
           SONARCLOUD_PR_CREATED_AT: ${{ github.event.pull_request.created_at }}
-          # `block` fails the merge gate; `report` only warns. A red result blocks unless
-          # an exception is accepted: every block in the measured last 100 merges was the
+          # `block` fails the merge gate; `report` only warns. ON_FAILURE also covers an
+          # analysis still running, a run with no verdict and an unreadable result (fail
+          # closed; each clears by re-running this job). A red result blocks unless an
+          # exception is accepted: every red in the measured last 100 merges was the
           # incident itself (a red result merged). A missing result only warns: SonarCloud
           # skips about a quarter of pushes (numbers in scripts/quality/README.md; idea
           # 01MB12PSTTZ6ZQ5RFVAN1V8SGY). sonarcloud-shipped-mode.test.ts pins both.
