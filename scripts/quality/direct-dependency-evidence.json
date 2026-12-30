@@ -226,6 +226,11 @@
       "homepageUrl": "https://github.com/postalsys/postal-mime",
       "necessity": "Parses inbound RFC 5322/MIME email for agent email triggers (packages/agent-email, reached from the API Worker email() handler); zero dependencies and the parser Cloudflare documents for Email Workers."
     },
+    "satteri": {
+      "registryUrl": "https://www.npmjs.com/package/satteri",
+      "homepageUrl": "https://github.com/bruits/satteri",
+      "necessity": "Secret Scan parses public Markdown and MDX without executing it to check whether a staging receipt can be reused. Matches the version already locked for Astro."
+    },
     "sharp": {
       "registryUrl": "https://www.npmjs.com/package/sharp",
       "necessity": "Downscales marketing feature screenshots and writes their WebP siblings (apps/www optimize:features)."
