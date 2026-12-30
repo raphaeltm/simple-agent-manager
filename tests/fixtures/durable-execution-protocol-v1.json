@@ -104,6 +104,13 @@
     "acceptedAt": 1786312800123,
     "completedAt": 1786312801123
   },
+  "unclaimedReceipt": {
+    "deliveryId": "delivery-01",
+    "state": "accepted",
+    "runtimeIdentity": "",
+    "acceptedAt": 1786312800123,
+    "completedAt": null
+  },
   "notFoundReceipt": {
     "deliveryId": "delivery-01",
     "state": "not_found",

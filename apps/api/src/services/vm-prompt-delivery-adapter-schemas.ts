@@ -75,6 +75,18 @@ export const ReceiptSchema = v.object({
   completedAt: v.nullable(v.number()),
 });
 
+/**
+ * A VM receipt still `accepted` was never claimed, and the VM claims a delivery immediately before
+ * its agent runs it (`ClaimPromptDelivery`). The prompt therefore never ran on any runtime, which is
+ * also why the receipt has no runtime identity yet. Sending it again is safe: whichever send claims
+ * the receipt first runs it, once.
+ */
+export const UnclaimedReceiptSchema = v.object({
+  deliveryId: v.string(),
+  state: v.literal('accepted'),
+  completedAt: v.null(),
+});
+
 export const SubmitResponseSchema = v.object({
   status: v.picklist(['accepted', 'duplicate', 'not_ready', 'conflict']),
   sessionId: v.string(),

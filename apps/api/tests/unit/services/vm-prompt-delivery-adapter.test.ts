@@ -523,12 +523,12 @@ describe('VM prompt delivery adapter', () => {
     }
   );
 
-  it('still confirms an accepted receipt using only no-wake reads', async () => {
+  it('still confirms a receipt the agent took using only no-wake reads', async () => {
     mocks.nodeAgentRequest
       .mockResolvedValueOnce(protocolFixture.capabilities)
       .mockResolvedValueOnce({
         deliveryId: 'delivery-1',
-        state: 'accepted',
+        state: 'in_flight',
         runtimeIdentity: 'runtime-vm-01',
         acceptedAt: 500,
         completedAt: null,
@@ -840,7 +840,7 @@ describe('VM prompt delivery adapter', () => {
       .mockResolvedValueOnce(protocolFixture.capabilities)
       .mockResolvedValueOnce({
         deliveryId: 'delivery-1',
-        state: 'accepted',
+        state: 'in_flight',
         runtimeIdentity: 'runtime-vm-01',
         acceptedAt: 500,
         completedAt: null,
@@ -958,7 +958,7 @@ describe('VM prompt delivery adapter', () => {
       .mockResolvedValueOnce(protocolFixture.capabilities)
       .mockResolvedValueOnce({
         deliveryId: 'delivery-1',
-        state: 'accepted',
+        state: 'in_flight',
         runtimeIdentity: 'runtime-vm-01',
         acceptedAt: 500,
         completedAt: null,
@@ -1129,6 +1129,41 @@ describe('VM prompt delivery adapter', () => {
           })
         )
       );
+    const adapter = new DefaultVmPromptDeliveryAdapter(envWithTarget());
+
+    const result = await adapter.reconcile(input(false));
+
+    expect(result).toMatchObject({ kind: 'ambiguous', reason: 'receipt_unavailable' });
+  });
+
+  it('sends again when the VM receipt shows the agent never took the prompt', async () => {
+    mocks.nodeAgentRequest
+      .mockResolvedValueOnce(protocolFixture.capabilities)
+      .mockResolvedValueOnce({ ...protocolFixture.unclaimedReceipt, deliveryId: 'delivery-1' });
+    const adapter = new DefaultVmPromptDeliveryAdapter(envWithTarget());
+
+    const result = await adapter.reconcile(input(false));
+
+    expect(result).toMatchObject({ kind: 'retry', reason: 'receipt_not_found' });
+    expect(mocks.sendPromptToAgentOnNode).not.toHaveBeenCalled();
+  });
+
+  it('sends again after a lost refusal leaves the receipt untaken', async () => {
+    mocks.sendPromptToAgentOnNode.mockRejectedValue(new Error('connection reset'));
+    mocks.nodeAgentRequest
+      .mockResolvedValueOnce(protocolFixture.capabilities)
+      .mockResolvedValueOnce({ ...protocolFixture.unclaimedReceipt, deliveryId: 'delivery-1' });
+    const adapter = new DefaultVmPromptDeliveryAdapter(envWithTarget());
+
+    const result = await adapter.submit(input(false));
+
+    expect(result).toMatchObject({ kind: 'retry', reason: 'receipt_not_found' });
+  });
+
+  it('does not send again on an untaken receipt for another delivery', async () => {
+    mocks.nodeAgentRequest
+      .mockResolvedValueOnce(protocolFixture.capabilities)
+      .mockResolvedValueOnce({ ...protocolFixture.unclaimedReceipt, deliveryId: 'delivery-other' });
     const adapter = new DefaultVmPromptDeliveryAdapter(envWithTarget());
 
     const result = await adapter.reconcile(input(false));

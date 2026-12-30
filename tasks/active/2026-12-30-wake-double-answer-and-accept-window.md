@@ -26,6 +26,11 @@ Follow-up to #3391 (merged as 0a52527e8), which keeps chats on rented VMs going 
   `CompletePromptDelivery` updates only in-flight receipts.
 - `Abort()` publishes an `error` completion that reaches the task error callback, so an admission that is
   refused before it starts needs a quiet release.
+- A plain 409 `not_ready` means "busy" to the adapter: for an urgent message it calls `onBusyTurn`, which
+  cancels the running turn, and the runner then re-nudges the delivery due at once
+  (`prompt-delivery-runner.ts`). A refusal because the turn could not be saved must not look like that, or a
+  VM that keeps failing to save is retried with no backoff. Reconcile mode applies only to a row still
+  `delivering` when claimed, so a `retry_wait` row is always sent again, never reconciled.
 
 ## Design
 
@@ -47,9 +52,14 @@ Follow-up to #3391 (merged as 0a52527e8), which keeps chats on rented VMs going 
 - [x] ProjectData: read-only queue-lane head (`fresh-start-queued-prompt.ts`), DO method, client
 - [x] API: VM fresh start and Instant fresh start carry the queued message; recovery text to injected instructions
 - [x] VM: `AcceptPromptRecorded`, `releaseUnadmitted`, `recordAcceptedTurn`; prompt delivery and both start paths
-- [x] Docs: `session-troubleshooting.md`
+- [x] Refusal carries `reason: "turn_not_saved"`; the adapter maps it to a `not_ready` retry with ordinary
+      backoff and no `onBusyTurn` (`vm-prompt-delivery-submit-conflict.ts`)
+- [x] Shared protocol fixture: `notSavedPrompt` and the `queuedPromptStart` capability
+- [x] Docs: `session-troubleshooting.md`, `reference/vm-agent.md`
 - [x] Tests (below), discrimination checked against pre-fix code
-- [ ] Verify #3378's v3 handoff assertions GREEN (review input only)
+- [x] Verify #3378's v3 handoff assertions (review input only): its failed-save case is green here and red
+      on the #3391 tree; completed and housekeeping pass; its after-marker case waits for a probe that exists
+      only on #3378's branch and fails the same way on both trees
 - [ ] Specialist review
 - [ ] Staging verification with video
 - [ ] CodeRabbit request
@@ -65,6 +75,9 @@ Follow-up to #3391 (merged as 0a52527e8), which keeps chats on rented VMs going 
 - [x] A failed save refuses the prompt, leaves the receipt Accepted and the host ready; the retry is taken.
 - [x] A repeated delivery is not answered positively before its turn is saved.
 - [x] Housekeeping prompts and own machines accept without a marker.
+- [x] The refusal reaches SAM's real adapter and delivery runner in a fixed order (refused, then retried and
+      accepted): no turn is stopped, the retry is a fresh submit, one accepted delivery
+      (`durable-prompt-delivery.test.ts`; body checked against the shared fixture on both sides).
 
 ## Notes
 

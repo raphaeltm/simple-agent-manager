@@ -1,6 +1,7 @@
 /**
  * Which queued message a wake's fresh agent start may carry (idea 01MB1T41694KACJRHEJ6ZA4E5B):
- * only the head of the chat's queue lane, from a person, non-urgent and unexpired.
+ * only the head of the chat's queue lane, from a person who may still wake the chat, non-urgent,
+ * unexpired, not yet sent and without attachments.
  * The end-to-end wake is in `eviction-restored-session-prompt.test.ts`.
  */
 import { resolveDurableExecutionConfig } from '@simple-agent-manager/project-data/internal/do/durable-execution-config';
@@ -12,7 +13,9 @@ const config = resolveDurableExecutionConfig({});
 
 async function chat(name: string) {
   const stub = projectStub(`fresh-start-queued-${name}-${crypto.randomUUID()}`);
-  const chatSessionId = await stub.createSession(null, 'Fresh start queue');
+  // Owned by the person who queues: production only queues a human follow-up from the owner or an
+  // active grantee, and the runner checks that again before sending.
+  const chatSessionId = await stub.createSession(null, 'Fresh start queue', null, 'user-1');
   const queue = (deliveryId: string, content: string, extra: Record<string, unknown> = {}) =>
     stub.acceptPromptDelivery({
       deliveryId,
@@ -75,6 +78,38 @@ describe("the queued message a wake's fresh start carries", () => {
     expect(await stub.getFreshStartQueuedPrompt(chatSessionId)).toBeNull();
     await queue('old', 'Did CI pass?');
     await sqlRows(stub, "UPDATE session_inbox SET expires_at = ? WHERE id = 'old'", Date.now() - 1);
+    expect(await stub.getFreshStartQueuedPrompt(chatSessionId)).toBeNull();
+  });
+
+  it.each([
+    ['being sent', 'delivering'],
+    ['waiting to be retried after a send', 'retry_wait'],
+  ])('is none while the head may already have been sent (%s)', async (_name, state) => {
+    // Past `preparing`, a submit may have reached a runtime; only the runner's reconcile can tell.
+    const { stub, chatSessionId, queue } = await chat('issued');
+    await queue('sent', 'Did CI pass?');
+    await queue('later', 'Also update the docs.');
+    await sqlRows(
+      stub,
+      "UPDATE session_inbox SET delivery_state = ?, prompt_delivery_phase = 'submitting', attempt_id = 'a1', attempt_started_at = ? WHERE id = 'sent'",
+      state,
+      Date.now()
+    );
+    expect(await stub.getFreshStartQueuedPrompt(chatSessionId)).toBeNull();
+  });
+
+  it('is none when the head carries attachments, which only the runner copies over', async () => {
+    const { stub, chatSessionId, queue } = await chat('attachments');
+    await queue('files', 'Look at this log.', {
+      metadata: { attachments: [{ uploadId: 'up-1', filename: 'ci.log', size: 10 }] },
+    });
+    expect(await stub.getFreshStartQueuedPrompt(chatSessionId)).toBeNull();
+  });
+
+  it('is none when the head was sent by someone who may no longer wake the chat', async () => {
+    const { stub, chatSessionId, queue } = await chat('access');
+    await queue('stranger', 'Did CI pass?', { senderId: 'user-2' });
+    await queue('owner', 'Also update the docs.');
     expect(await stub.getFreshStartQueuedPrompt(chatSessionId)).toBeNull();
   });
 

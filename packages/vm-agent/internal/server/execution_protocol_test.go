@@ -372,6 +372,30 @@ func TestPromptReceiptNotFoundHTTPResponseMatchesSharedProtocolFixture(t *testin
 	assertJSONContractEqual(t, json.RawMessage(recorder.Body.Bytes()), fixture.NotFoundReceipt)
 }
 
+// A receipt the agent never took is what a lost refusal leaves behind. SAM reads it as "not taken"
+// and sends again, so its stored shape (still accepted, no runtime identity) is part of the contract.
+func TestUnclaimedPromptReceiptMatchesSharedProtocolFixture(t *testing.T) {
+	fixture := loadDurableExecutionProtocolFixture(t)
+	store, err := persistence.Open(filepath.Join(t.TempDir(), "vm-agent.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if _, created, _, err := store.AcceptPromptDelivery("ws-01", "session-01", "delivery-01", 1, "hash"); err != nil || !created {
+		t.Fatalf("accept prompt delivery: created=%v err=%v", created, err)
+	}
+	receipt, err := store.GetPromptDelivery("ws-01", "session-01", "delivery-01", "runtime-vm-01")
+	if err != nil {
+		t.Fatalf("get prompt delivery: %v", err)
+	}
+	if receipt.AcceptedAt == nil {
+		t.Fatal("unclaimed receipt has no acceptedAt")
+	}
+	acceptedAt := int64(1_786_312_800_123) // the fixture's fixed clock
+	receipt.AcceptedAt = &acceptedAt
+	assertJSONContractEqual(t, receipt, fixture.UnclaimedReceipt)
+}
+
 func TestVersionedPromptConflictMatchesSharedProtocolFixture(t *testing.T) {
 	fixture := loadDurableExecutionProtocolFixture(t)
 	acceptedAt := int64(1_786_312_800_123)
@@ -411,6 +435,7 @@ type durableExecutionProtocolFixture struct {
 	ConflictPrompt   json.RawMessage `json:"conflictPrompt"`
 	AmbiguousReceipt json.RawMessage `json:"ambiguousReceipt"`
 	NotFoundReceipt  json.RawMessage `json:"notFoundReceipt"`
+	UnclaimedReceipt json.RawMessage `json:"unclaimedReceipt"`
 	InjectedSteer    json.RawMessage `json:"injectedSteer"`
 	NotConsumedSteer json.RawMessage `json:"notConsumedSteer"`
 	AmbiguousSteer   json.RawMessage `json:"ambiguousSteer"`

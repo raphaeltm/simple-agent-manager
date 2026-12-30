@@ -89,7 +89,11 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 		s.configureStartInteractions(host, workspaceID, sessionID, body.AcpInteractions)
 		host.SetNextPromptNote(body.InjectedInstructions, true)
 		observer := s.promptReceiptObserver(workspaceID, sessionID, body.DeliveryID)
-		go s.startAgentWithPromptObserved(host, agentInitialPrompt{workspaceID, sessionID, body.AgentType, body.InitialPrompt, "", body.MessageID}, observer, startFingerprint)
+		input := agentInitialPrompt{workspaceID, sessionID, body.AgentType, body.InitialPrompt, "", body.MessageID, ""}
+		if body.QueuedPrompt {
+			input.queuedDeliveryID = body.DeliveryID
+		}
+		go s.startAgentWithPromptObserved(host, input, observer, startFingerprint)
 		writeJSON(w, http.StatusAccepted, versionedPromptResponse{
 			Status: "accepted", SessionID: sessionID, Receipt: receipt,
 		})
@@ -157,19 +161,29 @@ func buildInitialPromptParamsWithMessageID(initialPrompt, injectedInstructions, 
 type agentInitialPrompt struct {
 	workspaceID, sessionID, agentType              string
 	initialPrompt, injectedInstructions, messageID string
+	// queuedDeliveryID is the queued message's delivery when the start carries it (queuedPrompt).
+	// Its receipt is claimed only when the prompt is admitted, after its turn is on record, so a
+	// start that fails or is overtaken leaves the delivery open for SAM to send again.
+	queuedDeliveryID string
 }
 
 // startAgentWithPrompt runs SelectAgent and then sends the initial prompt.
 // Called as a goroutine from handleStartAgentSession.
 func (s *Server) startAgentWithPrompt(host *acp.SessionHost, workspaceID, sessionID, agentType, initialPrompt, injectedInstructions string, fingerprints ...string) {
-	s.startAgentWithPromptObserved(host, agentInitialPrompt{workspaceID, sessionID, agentType, initialPrompt, injectedInstructions, ""}, nil, fingerprints...)
+	s.startAgentWithPromptObserved(host, agentInitialPrompt{workspaceID, sessionID, agentType, initialPrompt, injectedInstructions, "", ""}, nil, fingerprints...)
 }
 
 func (s *Server) startAgentWithPromptObserved(host *acp.SessionHost, input agentInitialPrompt, observer acp.PromptTerminalObserver, fingerprints ...string) {
 	workspaceID, sessionID, agentType := input.workspaceID, input.sessionID, input.agentType
 	initialPrompt, injectedInstructions, messageID := input.initialPrompt, input.injectedInstructions, input.messageID
 	ctx := context.Background()
-	if !s.selectAgentForInitialPrompt(host, input, observer) {
+	// Until a queued message is admitted nothing has taken it: a failure before that leaves its
+	// receipt open instead of completing it, so SAM's own delivery runs it later.
+	preAdmission := observer
+	if input.queuedDeliveryID != "" {
+		preAdmission = nil
+	}
+	if !s.selectAgentForInitialPrompt(host, input, preAdmission) {
 		return
 	}
 
@@ -191,8 +205,8 @@ func (s *Server) startAgentWithPromptObserved(host *acp.SessionHost, input agent
 	promptParams, err := buildInitialPromptParamsWithMessageID(initialPrompt, injectedInstructions, messageID)
 	if err != nil {
 		slog.Error("Failed to encode initial prompt", "workspace", workspaceID, "session", sessionID, "error", err)
-		if observer != nil {
-			observer("error", err)
+		if preAdmission != nil {
+			preAdmission("error", err)
 		}
 		if cb := host.OnPromptCompleteCallback(); cb != nil {
 			cb("error", err)
@@ -200,6 +214,10 @@ func (s *Server) startAgentWithPromptObserved(host *acp.SessionHost, input agent
 		return
 	}
 	syntheticReqID, _ := json.Marshal("server-initiated-1")
+	if input.queuedDeliveryID != "" {
+		s.admitQueuedInitialPrompt(ctx, host, input, syntheticReqID, promptParams, observer, fingerprints...)
+		return
+	}
 
 	// HandlePrompt blocks until the agent completes. The OnPromptComplete
 	// callback fires automatically, reporting task status without publishing repository changes.

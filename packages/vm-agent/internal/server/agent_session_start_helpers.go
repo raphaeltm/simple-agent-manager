@@ -131,6 +131,11 @@ func (s *Server) claimAgentSessionStart(w http.ResponseWriter, workspaceID, sess
 		})
 		return receipt, false
 	}
+	if body.QueuedPrompt {
+		// The queued message is taken when its prompt is admitted (admitQueuedInitialPrompt), not
+		// now: SAM's own delivery of it until then is refused as not ready, not answered as a duplicate.
+		return receipt, true
+	}
 	// As for a prompt (handleVersionedPromptDelivery), the first turn is on record before the receipt
 	// is claimed and SAM hears "accepted". A turn left on record by a failed claim below errs safe:
 	// a restart continues it rather than losing it.
@@ -174,7 +179,9 @@ func (s *Server) selectAgentForInitialPrompt(host *acp.SessionHost, input agentI
 		slog.Info("Agent already running, skipping SelectAgent",
 			"workspace", workspaceID, "session", sessionID)
 	} else {
-		s.rememberTurnStarted(sessionID) // a restart from here on loses the first message as well
+		if input.queuedDeliveryID == "" {
+			s.rememberTurnStarted(sessionID) // a restart from here on loses the first message as well
+		}
 		host.SelectAgent(ctx, agentType)
 
 		// A queued wake message may already be using the agent we just selected.
@@ -284,4 +291,35 @@ func (s *Server) registerAgentStartContext(w http.ResponseWriter, workspaceID, s
 		s.updateResourceHistoryAttribution(workspaceID, projectIDForTask, "", taskID)
 	}
 	return true
+}
+
+// admitQueuedInitialPrompt admits a start's queued message the way a delivered prompt is admitted
+// (handleVersionedPromptDelivery): its turn goes on record, then its receipt is claimed, and only
+// then does it run. If either step fails, or another prompt holds the agent, the prompt is let go
+// quietly and the receipt stays open, so SAM's own delivery of the message is taken instead.
+func (s *Server) admitQueuedInitialPrompt(ctx context.Context, host *acp.SessionHost, input agentInitialPrompt, reqID, params []byte, observer acp.PromptTerminalObserver, fingerprints ...string) {
+	workspaceID, sessionID, deliveryID := input.workspaceID, input.sessionID, input.queuedDeliveryID
+	takeDelivery := func() error {
+		if err := s.recordAcceptedTurn(sessionID); err != nil {
+			return err
+		}
+		_, claimed, err := s.store.ClaimPromptDelivery(workspaceID, sessionID, deliveryID, s.executionRuntimeID)
+		if err == nil && !claimed {
+			err = errors.New("delivery receipt was not claimable")
+		}
+		if err != nil {
+			s.rememberTurnEnded(sessionID, false) // the turn just put on record will not run
+		}
+		return err
+	}
+	accepted, ok, err := host.AcceptPromptRecorded(ctx, reqID, params, "server", true, deliveryID, observer, takeDelivery)
+	if err != nil || !ok {
+		slog.Info("Queued message left for its own delivery", "workspace", workspaceID,
+			"session", sessionID, "deliveryId", deliveryID, "admitted", ok, "error", err)
+		return
+	}
+	if len(fingerprints) > 0 {
+		s.rememberSessionStartFingerprint(workspaceID+":"+sessionID, fingerprints[0])
+	}
+	accepted.Run()
 }
