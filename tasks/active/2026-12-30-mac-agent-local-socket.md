@@ -47,9 +47,18 @@ Rented VMs, own Linux machines and Instant containers keep their loopback port.
 - [x] Deployed to the staging2 Mac on the combined tree with main (job finished 14:57:45Z)
 - [x] Live: socket and run folder modes and owner, no agent TCP port, another chat's account
       refused, helper uses the socket with no TCP fallback (tester, 15:05–15:08Z)
-- [ ] Live: a git operation through the helper and the refusal, recorded from a chat (needs a
-      working agent turn on staging2)
-- [ ] Live: broker port refusal probe
+- [ ] Live: a git operation started by the agent itself, recorded from a chat. Open: every agent
+      turn on staging2 returned an AI-credit error (402) from 15:22Z. In its place, the tester ran
+      `git credential fill` through the chat's own helper as a fresh chat's account (password
+      returned, value never shown) and `git fetch --dry-run` authenticated (15:44:10Z); the helper
+      run is the same program and socket the agent's git would call. Merge needs a working agent
+      turn or an explicit decision by Raphaël.
+- [x] Live: broker port refusal probe. From a sibling chat's account the owner's broker port, which
+      has a listener, gave no connection (dropped after about 2 s), as did the owner's agent port;
+      as the owner, its own broker port connected and its socket answered `/health` (tester,
+      reported 15:38Z). A drop rather than an immediate refusal shows the packet filter at work.
+- Tested build: the staging2 Mac ran agent build b91a0d17ab16, built from the tree of 19a1f23fd
+  (this branch at 88990ca4e merged with main). d11fd7c28 and later add only tests and Markdown.
 
 ## Acceptance Criteria
 
@@ -61,4 +70,6 @@ Rented VMs, own Linux machines and Instant containers keep their loopback port.
 - [x] An agent without a socket keeps working through its port
       (`TestTheHelperAnAgentWithoutASocketInstallsReachesItsPort`)
 - [x] Relayed requests are not trusted as local (`TestAgentSocketDoesNotTrustRelayedRequests`)
-- [ ] Recorded live run on staging2
+- [ ] Recorded live run on staging2. Recorded: a prompt reaching a socket chat's agent and its reply
+      (an AI-credit error) returning to the page, plus the tester's reported results for the socket,
+      the helper exchange and the refusals. Open part: an agent-initiated git operation (see above).
