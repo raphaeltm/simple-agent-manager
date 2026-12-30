@@ -788,8 +788,8 @@ func TestARetryLeavesAnAgentThatCameUpAlone(t *testing.T) {
 	if code := vm.prompt(after, "session", "live"); code != http.StatusAccepted {
 		t.Fatalf("prompt: %d", code)
 	}
-	// Prompting is published before turn persistence. Observe the actual saved
-	// marker before comparing it with the restart retry's later view.
+	// Observe the actual saved marker as well as prompting before comparing
+	// this turn with the restart retry's later view.
 	waitUntil(t, func() bool {
 		return host.PublishedStatus() == acp.HostPrompting && vm.record(after, "session").TurnStartedAt != 0
 	}, "the persisted live turn")
