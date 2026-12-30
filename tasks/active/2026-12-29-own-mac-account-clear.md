@@ -330,11 +330,25 @@ accounts` shows "files of the workspace are still looked for", the phase (walk o
       var/folders, mail: plant and remove ok; cron tabs/at jobs: chat cannot plant, service cannot
       remove; launchd turned-off record: chat makes it, service cannot delete, `launchctl enable` works;
       kept folders: chat cannot change mode, ACL, flags or xattrs
-- [ ] Live (real chat, fixed build): crontab per-minute, at, writing into tabs and jobs: refused;
-      ssh to its own account on localhost: refused (what refuses it)
-- [ ] Live: a chat turns off a made-up launchd job; after it ends the number is reusable and the next
-      chat on it sees nothing turned off
-- [ ] Live: number 0 becomes reusable, and a second chat on it starts and works
+- [x] Live 2026-12-30 00:43Z (ed73966a4, chat 01MB26CA5RA00AFDQG7GQKV7DY on number 0): crontab
+      rc=1 "Operation not permitted", at rc=1 (lockfile refused), writes into tabs and jobs refused,
+      both empty; ssh BatchMode to its own account on localhost rc=255 "Permission denied
+      (publickey,password,keyboard-interactive)"; launchctl print-disabled/disable/enable for 5202
+      (in use), 5204 (account, no chat), 5206 (no account): all refused, no domain, process or record
+      appeared for them (checked as root)
+- [x] Live 00:46-00:49Z: that chat turned off com.samtest.madeup; after it ended the number was clear,
+      and the next chat on 0 saw it `=> enabled`
+- [x] Live: number 0 came back from its old note without a hand edit and served two chats
+- [x] Live 00:47Z: three chats at once got 0, 1 and 3; the claims of 1 and 3 booted out launchd's
+      distnoted processes present before them (34443, 34469) and handed the numbers out; all three
+      released clean (no process, no entry, nothing waiting)
+- [x] 1 and 3 (retired by this branch's own bug at ca4deb911, two from my probes) brought back by hand
+      at 00:42Z with `rm /opt/sam/state/retired/<n>`, per the owner procedure; recorded before and after.
+      4 stays retired as the restart/update case
+- [ ] Live: a chat attaches a disk image; after it ends the forced unmount worked and the number is clear;
+      the chat can write in its macOS temp folder (DARWIN_USER_TEMP_DIR)
+- [ ] Live: number 4 stays retired across a service restart and an update, then is brought back by hand
+- [ ] Re-review (security-auditor, go-specialist) of b5a48f186..head
 - [x] Measure the walk and the list of the whole volume on the test Mac (table above)
 - [ ] Live: files with flags set, in the home and in a shared place, go with the release
 - [ ] Live: `machine accounts` shows the last walk and the count left out by macOS
@@ -356,4 +370,18 @@ accounts` shows "files of the workspace are still looked for", the phase (walk o
 A failed release keeps the number taken, so no fresh claim reaches it until the release
 succeeds or the number is retired. The check before a new chat is a second net for
 something left after a release that passed (for example a file written between the check
-and the next claim); it retires that number at once.
+and the next claim). Since b567fd518 it follows the release's policy: the number waits with a note,
+and retires only past `SAM_ACCOUNT_CLEAR_RETIRE_AFTER` from the first sighting (a process seen once
+while it exits retires nothing). A number that waited is tried at most once per new chat and does not
+count as one of its three attempts.
+
+## Held by launchd (ed73966a4, b567fd518)
+
+What a chat leaves in launchd's record of turned-off jobs that SAM cannot undo holds the number and
+never retires it: a list SAM cannot read, a list longer than `SAM_ACCOUNT_CLEAR_LAUNCHD_LIST_BYTES`
+(1 MiB, about 20,000 entries), more than 256 jobs turned off, or a job still off because its name is not
+plain (`^[A-Za-z0-9][A-Za-z0-9._@-]{0,254}$`). launchd is asked last; when it is the only finding the
+chat's deletion completes and the number waits (rechecked at each due try, at most 30 min apart). A
+sleeping chat keeps its number, so for it nothing is noted. Way back: turn the jobs on; for a list that
+is too long, remove the record and restart the Mac (launchd keeps entries in memory after the record
+and a bootout, tested 01:02Z). A waiting note never stands before the kill (`endWhatRuns`).

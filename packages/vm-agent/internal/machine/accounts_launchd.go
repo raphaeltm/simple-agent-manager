@@ -34,9 +34,10 @@ const (
 )
 
 const (
-	// defaultLaunchdListLimit bounds what SAM reads of launchd's list of a user's turned-off jobs, about
-	// 15,000 entries: an honest record names a handful, but a chat can add entries without end, turned
-	// on or off, and every later check reads the whole list. A longer list holds the number.
+	// defaultLaunchdListLimit bounds what SAM reads of launchd's list of a user's turned-off jobs: about
+	// 20,000 entries of 48 bytes, which launchctl prints in about 0.2 s (1,000 took 0.01 s on macOS
+	// 27.3). An honest record names a handful, but a chat can add entries without end, turned on or off,
+	// about 100 a second, and every later check reads the whole list. A longer list holds the number.
 	defaultLaunchdListLimit = 1 << 20
 	launchdListLimitEnv     = "SAM_ACCOUNT_CLEAR_LAUNCHD_LIST_BYTES"
 	minLaunchdListLimit     = 4 << 10

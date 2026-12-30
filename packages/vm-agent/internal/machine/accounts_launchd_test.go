@@ -310,10 +310,11 @@ func TestAJobThatStaysTurnedOffHoldsTheNumber(t *testing.T) {
 }
 
 // Past the limit, the clear turns nothing on and the check holds the number with its own reason, in
-// one listing: no loop of launchctl over a hundred thousand jobs.
+// one listing: no loop of launchctl over ten thousand jobs. Ten thousand entries still fit in the
+// bytes SAM reads; a longer list has its own reason (TestALaunchdListLongerThanSAMReadsHoldsTheNumber).
 func TestMoreJobsTurnedOffThanTheLimitHoldTheNumberWithItsOwnReason(t *testing.T) {
 	l := &launchctlOf{}
-	for i := range 100_000 {
+	for i := range 10_000 {
 		l.off = append(l.off, "com.example.job"+strconv.Itoa(i))
 	}
 	l.use(t)
@@ -324,7 +325,7 @@ func TestMoreJobsTurnedOffThanTheLimitHoldTheNumberWithItsOwnReason(t *testing.T
 		t.Errorf("turned on %d jobs past the limit", len(l.enabled))
 	}
 	err := turnedOffLeft(t.Context(), accountName(3), "5203")
-	if !onlyHeldByLaunchd(err) || !strings.Contains(err.Error(), "turned off 100000 jobs") || !strings.Contains(err.Error(), "more than the "+strconv.Itoa(launchdEnableLimit)) {
+	if !onlyHeldByLaunchd(err) || !strings.Contains(err.Error(), "turned off 10000 jobs") || !strings.Contains(err.Error(), "more than the "+strconv.Itoa(launchdEnableLimit)) {
 		t.Errorf("the check says %v", err)
 	}
 }
