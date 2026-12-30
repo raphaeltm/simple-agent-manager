@@ -255,6 +255,13 @@ folders such as `/tmp`: SAM removes those only when the chat is deleted. Not kep
 scheduled jobs (`cron` and `at`): going to sleep removes them, and they do not come back when the chat
 wakes.
 
+If a Mac chat stays on "stopping" when it goes to sleep, and you cannot write in it, SAM could not clear
+its account: something of it is left that SAM may not remove. Its files stay. The machine service tries
+again after 1, 2, 4, 8 and 16 minutes, then every 30 minutes, and the chat finishes going to sleep at the
+first try that works, and can wake. On the Mac, `sudo /opt/sam/bin/vm-agent machine accounts` says what
+is left. Once you have removed it, `sudo rm /opt/sam/state/clearing/<number>` makes the next try run at
+once.
+
 SAM also keeps a small backup of a sleeping chat. On a Mac the backup has nothing from the account's
 `Library` folder, where Xcode keeps simulators, build output and signing keys. If the machine is off or
 full when you write, the chat goes on from that backup on another machine of its pool. If the pool has no

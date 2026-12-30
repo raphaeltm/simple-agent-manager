@@ -245,6 +245,38 @@ func TestTwoWakesOfOneChatDoNotWaitForEachOther(t *testing.T) {
 	}
 }
 
+// A sleep whose clear fails, as on a Mac where something of the account is left, keeps the chat's files
+// and does not count as asleep; SAM asks again, and the next try that works finishes the sleep, so the
+// chat wakes with its files.
+func TestASleepWhoseClearFailsKeepsTheFilesAndFinishesOnTheNextTry(t *testing.T) {
+	l := &stubLauncher{}
+	r := newRig(t, l)
+	r.create(t, "WS1")
+	r.runs(t, "WS1")
+	r.put(t, "WS1", "work/unsaved.txt")
+	l.mu.Lock()
+	l.removeFails = 1
+	l.mu.Unlock()
+	body := deletion("WS1")
+	body["deletionMode"], body["preservationExpiresAt"] = "automatic", time.Now().Add(time.Hour).Format(time.RFC3339Nano)
+	w := call(r.http, "DELETE", "/workspaces/WS1/physical-deletion", r.sam.management(t, "NODE1", "WS1", "user1"), route("WS1"), body)
+	if strings.Contains(w.Body.String(), `"physicalDeleted":true`) || r.slots.sleeping("WS1") != nil {
+		t.Fatalf("a sleep whose clear failed counts as done: %d %s", w.Code, w.Body)
+	}
+	if !r.has("WS1", "work/unsaved.txt") {
+		t.Fatal("a failed clear at sleep lost the chat's files")
+	}
+	r.sleep(t, "WS1") // SAM asks again, and this try works
+	if r.slots.sleeping("WS1") == nil || !r.has("WS1", "work/unsaved.txt") {
+		t.Fatal("the next try did not finish the sleep with the files")
+	}
+	r.wake(t, "WS2", "WS1", "proj-WS1")
+	r.runs(t, "WS2")
+	if !r.has("WS2", "work/unsaved.txt") {
+		t.Error("the chat woke without its files")
+	}
+}
+
 func TestDeletingAChatThatIsGoingToSleep(t *testing.T) {
 	r := newRig(t, &stubLauncher{})
 	r.create(t, "WS1")

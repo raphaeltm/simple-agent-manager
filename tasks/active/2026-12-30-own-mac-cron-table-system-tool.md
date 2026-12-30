@@ -103,6 +103,13 @@ the number, which then needs an administrator, as every number did before this c
       (`release(keep=true)`), so `crontab -r` already runs on sleep and the table is not restored on
       wake. Test through `RemoveKeepingFiles` (sleep case in
       `TestACronTableTheServiceMayNotDeleteIsRemovedByTheSystemTool`); guide and `security.md` say so
+- [x] A clear at sleep that fails (coordinator, 2026-12-30): `RemoveKeepingFiles` returns the error,
+      so `slotManager.remove` returns before `keepFiles`. The chat's files stay; SAM keeps asking for
+      the stop, so the chat shows "stopping" and a wake is refused until a try ends clear (seen live on
+      the old build, tester, 16:00Z-16:05Z). The next try that works finishes the sleep, and the chat
+      wakes with its files: `TestASleepWhoseClearFailsKeepsTheFilesAndFinishesOnTheNextTry` (through
+      the HTTP deletion entry point; red when the removal error is ignored). Guide: what to do when a Mac
+      chat stays on "stopping"
 - [x] Second review round (go-specialist, security-auditor, test-engineer), no CRITICAL or HIGH:
       atrm runs as the account (`runAs`; the test fails if it runs as anyone else); no run starts
       after the bound; a failed batch does not stop the next; atrm failing is not a failed step;
