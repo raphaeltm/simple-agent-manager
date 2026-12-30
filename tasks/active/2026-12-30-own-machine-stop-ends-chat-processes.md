@@ -118,9 +118,23 @@ Own Linux machines get the same change: they share the machine service, routes a
 
 ## Web (coordinator question 4)
 
-No change. After Stop both pages set `stopping` at once and show `sleeping` on the next refresh
-(Node page polls every 10 s). A sleeping workspace card offers only Delete. A refusal reaches the
-person as the toast (Node page) or the error banner (Workspace page) with the route's message.
+The first cut changed nothing here. The live run on the Mac showed that was wrong: Stop deletes the
+workspace row before it answers, so the workspace page kept polling `GET /api/workspaces/:id`, got a
+404 and showed a spinner and then "Workspace not found".
+
+The fix keys on the Stop answer (`status: 'sleeping'` with a `chatSessionId`,
+`isStopKeptChatSleeping()` in `apps/web/src/lib/api/workspaces.ts`), not on the machine type. Both UI
+callers of the Stop endpoint use it:
+
+- [x] Workspace page (`useWorkspaceCore.handleStop`): opens the chat (`/projects/:id/chat/:sessionId`,
+      or the dashboard without a project) and does not read the workspace again; no poll runs while
+      Stop is in flight
+- [x] Node page (`handleStopWorkspace`): removes the card and says the chat is saved and sleeps
+- [x] Rendered tests: `tests/unit/pages/workspace/workspace-own-machine-stop.test.tsx` (4) and
+      `tests/unit/pages/node.test.tsx` (2 new); 3 and 1 of them go red without the fix, controls stay green
+- [x] Playwright audit `tests/playwright/own-machine-stop-audit.spec.ts` at 375 and 1280: no workspace
+      read and no console error after Stop, chat shown as sleeping; controls keep today's behaviour
+- [x] Docs: `own-machines.md` says what each page shows after Stop
 
 ## References
 

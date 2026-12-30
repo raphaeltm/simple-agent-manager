@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   listWorkspaces: vi.fn(),
   listNodeEvents: vi.fn(),
   stopNode: vi.fn(),
+  stopWorkspace: vi.fn(),
   deleteNode: vi.fn(),
   confirmNodeManualDeletion: vi.fn(),
   getNodeSystemInfo: vi.fn(),
@@ -52,6 +53,7 @@ vi.mock('../../../src/lib/api', async (importOriginal) => ({
   listWorkspaces: mocks.listWorkspaces,
   listNodeEvents: mocks.listNodeEvents,
   stopNode: mocks.stopNode,
+  stopWorkspace: mocks.stopWorkspace,
   deleteNode: mocks.deleteNode,
   confirmNodeManualDeletion: mocks.confirmNodeManualDeletion,
   getNodeSystemInfo: mocks.getNodeSystemInfo,
@@ -568,6 +570,43 @@ describe('Node page', () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Remove machine' }));
       await waitFor(() => expect(mocks.deleteNode).toHaveBeenCalledWith('node-1'));
     });
+  });
+
+  // On a person's own machine Stop saves the chat as sleeping and deletes the workspace before
+  // it answers; the card must leave the list rather than sit at "stopping" until the next load.
+  it('drops a workspace whose Stop kept the chat as sleeping, and says the chat was saved', async () => {
+    mocks.stopWorkspace.mockImplementation(async () => {
+      mocks.listWorkspaces.mockResolvedValue([]);
+      return {
+        status: 'sleeping',
+        workspaceId: 'ws-1',
+        chatSessionId: 'chat-1',
+        snapshotExpiresAt: '2026-01-08T00:00:00.000Z',
+      };
+    });
+    renderNode('/nodes/node-1');
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for Workspace 1' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Stop' }));
+
+    expect(
+      await screen.findByText('Chat saved. It sleeps until you send it a message.')
+    ).toBeInTheDocument();
+    expect(mocks.stopWorkspace).toHaveBeenCalledWith('ws-1');
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Actions for Workspace 1' })).toBeNull()
+    );
+    expect(screen.queryByText('Workspace stopping')).toBeNull();
+  });
+
+  it('control: an ordinary workspace Stop still shows the workspace stopping', async () => {
+    mocks.stopWorkspace.mockResolvedValue({ status: 'stopping' });
+    renderNode('/nodes/node-1');
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for Workspace 1' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Stop' }));
+
+    expect(await screen.findByText('Workspace stopping')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Actions for Workspace 1' })).toBeInTheDocument();
+    expect(screen.queryByText(/Chat saved/)).toBeNull();
   });
 
   it('optimistically shows node as stopping when stop is clicked', async () => {

@@ -1,0 +1,286 @@
+/**
+ * Visual and behavioural audit: Stop on a workspace whose chat runs on a person's own machine.
+ *
+ * The API saves the chat as sleeping and deletes the workspace before it answers
+ * `{ status: 'sleeping', chatSessionId }`. The workspace page must go to the chat and never read
+ * the deleted workspace again (no "Workspace not found"); the Node page must drop the card and
+ * say the chat was saved. An ordinary answer (`stopping`) keeps today's behaviour on both.
+ */
+import { expect, type Page, type Route, test } from '@playwright/test';
+
+import {
+  assertNoOverflow,
+  makeIdleSessionState,
+  makeMockProject,
+  makeMockUser,
+  screenshot,
+  setupSleepingChatMocks,
+} from './audit-helpers';
+import { machine, ownNode, setup } from './own-machines-fixtures';
+
+const WORKSPACE_ID = 'ws-own-stop-1';
+const PROJECT_ID = 'proj-own-stop-1';
+const CHAT_SESSION_ID = 'chat-own-stop-1';
+
+const LONG_NAME =
+  'Task: a chat on my own machine with a very long title that keeps going so the header, the sidebar and the node card all have to wrap or truncate cleanly';
+
+const MOCK_USER = makeMockUser({
+  email: 'own-stop@example.com',
+  name: 'Own Stop User',
+  sessionId: 'session-own-stop-1',
+  userId: 'user-1',
+});
+
+function workspace(overrides: Record<string, unknown> = {}) {
+  return {
+    id: WORKSPACE_ID,
+    name: 'ws-own-stop',
+    displayName: LONG_NAME,
+    repository: 'sam/own-machine-stop',
+    branch: 'main',
+    status: 'running',
+    nodeId: 'node-own',
+    projectId: PROJECT_ID,
+    userId: 'user-1',
+    vmSize: 'small',
+    vmLocation: 'own-machine',
+    url: 'http://localhost:4173',
+    chatSessionId: CHAT_SESSION_ID,
+    createdAt: '2026-12-30T07:28:00.000Z',
+    updatedAt: '2026-12-30T07:28:10.000Z',
+    ...overrides,
+  };
+}
+
+const SLEEPING_ANSWER = {
+  status: 'sleeping',
+  workspaceId: WORKSPACE_ID,
+  chatSessionId: CHAT_SESSION_ID,
+  snapshotExpiresAt: '2027-01-06T07:41:32.000Z',
+};
+
+type StopAnswer = 'sleeping' | 'stopping';
+
+function fulfill(route: Route, body: unknown, status = 200) {
+  return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+}
+
+interface Server {
+  deleted: boolean;
+  workspaceReadsAfterStop: number;
+}
+
+/**
+ * Workspace page mocks. The chat page after the redirect is served by the shared sleeping-chat
+ * mocks; the workspace routes are registered after them, so they win. After a sleeping Stop the
+ * workspace row is gone, as in production: any further read is a 404.
+ */
+async function setupWorkspacePage(page: Page, answer: StopAnswer): Promise<Server> {
+  const server: Server = { deleted: false, workspaceReadsAfterStop: 0 };
+  await page.addInitScript(() => {
+    window.localStorage.setItem('sam-onboarding-wizard-dismissed-user-1', 'true');
+  });
+  await setupSleepingChatMocks(page, {
+    user: MOCK_USER,
+    project: makeMockProject({ id: PROJECT_ID, userId: 'user-1' }),
+    session: {
+      id: CHAT_SESSION_ID,
+      projectId: PROJECT_ID,
+      taskId: 'task-own-stop-1',
+      topic: LONG_NAME,
+      status: 'sleeping',
+      workspaceId: null,
+      nodeId: null,
+      startedAt: Date.parse('2026-12-30T07:28:00Z'),
+      lastMessageAt: Date.parse('2026-12-30T07:29:00Z'),
+      createdAt: Date.parse('2026-12-30T07:28:00Z'),
+      updatedAt: Date.parse('2026-12-30T07:41:32Z'),
+      stoppedAt: null,
+      viewerAccess: 'owner',
+    },
+    messages: [
+      {
+        id: 'msg-1',
+        sessionId: CHAT_SESSION_ID,
+        role: 'user',
+        content: 'Hello from my own machine',
+        messageIndex: 0,
+        createdAt: '2026-12-30T07:28:00Z',
+      },
+      {
+        id: 'msg-2',
+        sessionId: CHAT_SESSION_ID,
+        role: 'assistant',
+        content: 'READY',
+        messageIndex: 1,
+        createdAt: '2026-12-30T07:29:00Z',
+      },
+    ],
+    state: makeIdleSessionState(),
+    // services/session-sleep-teardown.ts: an idle slept chat's task.
+    ownTask: {
+      id: 'task-own-stop-1',
+      status: 'sleeping',
+      executionStep: null,
+      errorMessage: null,
+      outputBranch: 'sam/own-machine-stop',
+      startedAt: '2026-12-30T07:28:00Z',
+      workspaceId: null,
+    },
+  });
+  await page.route('**/api/workspaces/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const method = route.request().method();
+    if (path === `/api/workspaces/${WORKSPACE_ID}/stop` && method === 'POST') {
+      if (answer === 'sleeping') {
+        server.deleted = true;
+        return fulfill(route, SLEEPING_ANSWER);
+      }
+      return fulfill(route, { status: 'stopping' });
+    }
+    if (path === `/api/workspaces/${WORKSPACE_ID}`) {
+      if (server.deleted) {
+        server.workspaceReadsAfterStop += 1;
+        return fulfill(route, { error: 'NOT_FOUND', message: 'Workspace not found' }, 404);
+      }
+      return fulfill(route, workspace());
+    }
+    if (path === `/api/workspaces/${WORKSPACE_ID}/agent-sessions`) return fulfill(route, []);
+    return fulfill(route, {});
+  });
+  await page.route('**/api/workspace-connection/token', (route) =>
+    fulfill(route, {
+      token: 'workspace-token',
+      expiresAt: new Date(Date.now() + 86400000).toISOString(),
+      workspaceUrl: workspace().url,
+    })
+  );
+  // Node detail is not under audit here; its unavailable state renders before the press.
+  await page.route('**/api/nodes/**', (route) => fulfill(route, { error: 'NOT_FOUND' }, 404));
+  await page.route(`**/workspaces/${WORKSPACE_ID}/**`, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.startsWith('/api/')) return route.fallback();
+    if (path.endsWith('/agent-sessions')) return fulfill(route, { sessions: [] });
+    if (path.endsWith('/events')) return fulfill(route, { events: [], nextCursor: null });
+    if (path.endsWith('/worktrees')) return fulfill(route, { worktrees: [] });
+    if (path.endsWith('/git/status'))
+      return fulfill(route, { staged: [], unstaged: [], untracked: [] });
+    return fulfill(route, {});
+  });
+  return server;
+}
+
+/** Presses the workspace Stop where it lives at this viewport (drawer on mobile). */
+async function pressWorkspaceStop(page: Page) {
+  if ((test.info().project.use.viewport?.width ?? 1280) < 768) {
+    await page.getByRole('button', { name: 'Open workspace menu' }).click();
+    await page
+      .getByRole('dialog', { name: 'Workspace menu' })
+      .getByRole('button', { name: 'Stop', exact: true })
+      .click();
+  } else {
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  }
+}
+
+test.describe('Own-machine Stop: workspace page', () => {
+  test('a sleeping answer opens the chat and never reads the deleted workspace', async ({
+    page,
+  }) => {
+    // Everything that goes wrong after the press: console errors and failed API responses.
+    let pressed = false;
+    const consoleErrors: string[] = [];
+    const failedResponses: string[] = [];
+    page.on('console', (m) => {
+      if (pressed && m.type() === 'error') consoleErrors.push(m.text());
+    });
+    page.on('response', (r) => {
+      const path = new URL(r.url()).pathname;
+      // Node reads are mocked as unavailable on purpose (see setupWorkspacePage).
+      if (
+        pressed &&
+        r.status() >= 400 &&
+        path.startsWith('/api/') &&
+        !path.startsWith('/api/nodes/')
+      )
+        failedResponses.push(`${r.status()} ${path}`);
+    });
+    const server = await setupWorkspacePage(page, 'sleeping');
+    await page.goto(`/workspaces/${WORKSPACE_ID}`);
+    await expect(page.getByText('Running').first()).toBeVisible({ timeout: 10_000 });
+    await screenshot(page, 'own-machine-stop-workspace-before');
+
+    pressed = true;
+    await pressWorkspaceStop(page);
+    await page.waitForURL(`**/projects/${PROJECT_ID}/chat/${CHAT_SESSION_ID}`, { timeout: 10_000 });
+    // Liveness: the chat rendered as sleeping, so the absence checks below are not a blank page.
+    await expect(page.getByPlaceholder('Send a message to wake the agent...')).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.getByText('Hello from my own machine')).toBeVisible();
+
+    await page.waitForTimeout(12_000); // more than two workspace poll intervals
+    expect(server.workspaceReadsAfterStop).toBe(0);
+    await expect(page.getByText('Workspace not found')).toHaveCount(0);
+    expect(failedResponses).toEqual([]);
+    // The mock server does not serve WebSockets or the skills list; those errors are the
+    // harness's. What must not appear is a read of the deleted workspace. The live staging run
+    // checks the whole console.
+    // A browser 404 line names no URL; failedResponses above checks every API read by URL.
+    expect(consoleErrors.filter((e) => /workspaces\/|Workspace not found/.test(e))).toEqual([]);
+    await assertNoOverflow(page);
+    await screenshot(page, 'own-machine-stop-chat-after');
+  });
+
+  test('control: an ordinary answer keeps the workspace page, stopping', async ({ page }) => {
+    await setupWorkspacePage(page, 'stopping');
+    await page.goto(`/workspaces/${WORKSPACE_ID}`);
+    await expect(page.getByText('Running').first()).toBeVisible({ timeout: 10_000 });
+    await pressWorkspaceStop(page);
+    await expect(page.getByText(/Stopping/).first()).toBeVisible({ timeout: 10_000 });
+    expect(new URL(page.url()).pathname).toBe(`/workspaces/${WORKSPACE_ID}`);
+    await assertNoOverflow(page);
+    await screenshot(page, 'own-machine-stop-workspace-ordinary');
+  });
+});
+
+test.describe('Own-machine Stop: node page', () => {
+  for (const answer of ['sleeping', 'stopping'] as const) {
+    test(`Stop from the workspace card: ${answer}`, async ({ page }) => {
+      await setup(page, { nodes: [ownNode()], machines: [machine()] });
+      let listed = [workspace({ nodeId: 'node-own' })];
+      // Registered after the fixture's catch-all, so it wins for these paths.
+      await page.route('**/api/workspaces**', (route) => {
+        const url = new URL(route.request().url());
+        if (url.pathname === `/api/workspaces/${WORKSPACE_ID}/stop`) {
+          if (answer === 'sleeping') {
+            listed = [];
+            return fulfill(route, SLEEPING_ANSWER);
+          }
+          listed = [workspace({ nodeId: 'node-own', status: 'stopping' })];
+          return fulfill(route, { status: 'stopping' });
+        }
+        return fulfill(route, listed);
+      });
+      await page.goto('/nodes/node-own');
+      const actions = page.getByRole('button', { name: `Actions for ${LONG_NAME}` });
+      await expect(actions).toBeVisible({ timeout: 10_000 });
+      await screenshot(page, `own-machine-stop-node-${answer}-before`);
+
+      await actions.click();
+      await page.getByRole('menuitem', { name: 'Stop' }).click();
+      if (answer === 'sleeping') {
+        await expect(
+          page.getByText('Chat saved. It sleeps until you send it a message.')
+        ).toBeVisible();
+        await expect(actions).toHaveCount(0);
+      } else {
+        await expect(page.getByText('Workspace stopping')).toBeVisible();
+        await expect(actions).toBeVisible();
+      }
+      await assertNoOverflow(page);
+      await screenshot(page, `own-machine-stop-node-${answer}-after`);
+    });
+  }
+});

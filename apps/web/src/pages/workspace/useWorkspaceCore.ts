@@ -5,6 +5,7 @@ import type {
   WorkspaceResponse,
 } from '@simple-agent-manager/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
 
 import { useBootLogStream } from '../../hooks/useBootLogStream';
 import { useTokenRefresh } from '../../hooks/useTokenRefresh';
@@ -13,6 +14,7 @@ import { useWorkspacePorts } from '../../hooks/useWorkspacePorts';
 import {
   getWorkspace,
   getWorkspaceConnectionToken,
+  isStopKeptChatSleeping,
   listAgentSessions,
   listAgentSessionsLive,
   listWorkspaceEvents,
@@ -65,6 +67,10 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
   // The polling interval reads current values via refs instead of depending on them.
   const loadWorkspaceStateRef = useRef<() => Promise<void>>(() => Promise.resolve());
   const workspaceStatusRef = useRef<string | undefined>(undefined);
+  // Set while a Stop request is in flight. On a person's own machine Stop deletes the workspace
+  // row before it answers, so a poll in that window would read a 404 and show it as an error.
+  const stopInFlightRef = useRef(false);
+  const navigate = useNavigate();
 
   const isRunning = isWorkspaceOperational(workspace?.status);
 
@@ -127,6 +133,9 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
       }
       setAgentSessions(sessionsData || []);
     } catch (err) {
+      // A read that lands while Stop is ending the workspace can see it already deleted; Stop's
+      // own answer decides what the page shows next.
+      if (stopInFlightRef.current) return;
       setError(err instanceof Error ? err.message : 'Failed to load workspace');
     } finally {
       setLoading(false);
@@ -169,6 +178,7 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
   // feedback loop here is preserved.
   useVisibilityAwarePoll(
     () => {
+      if (stopInFlightRef.current) return;
       const status = workspaceStatusRef.current;
       if (
         status === 'creating' ||
@@ -221,13 +231,30 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
   // Workspace actions
   const handleStop = async () => {
     if (!id) return;
+    const projectId = workspace?.projectId ?? null;
     try {
       setActionLoading(true);
-      await stopWorkspace(id);
+      stopInFlightRef.current = true;
+      const result = await stopWorkspace(id);
+      if (isStopKeptChatSleeping(result)) {
+        // The chat was saved as sleeping and its workspace has already ended, so this page has
+        // nothing left to show and must not poll the deleted row. Continue in the chat, which
+        // shows it as sleeping; the next message there wakes it.
+        workspaceStatusRef.current = 'sleeping';
+        setWorkspace((prev) => (prev ? { ...prev, status: 'sleeping' } : null));
+        navigate(
+          projectId
+            ? `/projects/${encodeURIComponent(projectId)}/chat/${encodeURIComponent(result.chatSessionId)}`
+            : '/dashboard',
+          { replace: true }
+        );
+        return;
+      }
       setWorkspace((prev) => (prev ? { ...prev, status: 'stopping' } : null));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to stop workspace');
     } finally {
+      stopInFlightRef.current = false;
       setActionLoading(false);
     }
   };
