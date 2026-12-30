@@ -789,6 +789,26 @@ describe('runner budget (jobs a ready PR starts)', () => {
     }
   });
 
+  it('each quality test family used as deploy-scripts proof starts the suite on its own', () => {
+    const suite = loadWorkflow().jobs['deploy-scripts']!;
+    expect(suite.steps?.some((step) => !step.if && step.run === 'pnpm quality:scripts:test')).toBe(
+      true
+    );
+    for (const test of [
+      'deploy-reusable-workflow',
+      'release-commit-selection',
+      'check-worker-bundle',
+      'claude-workflow',
+      'sync-wrangler-config',
+      'do-migration-compatibility',
+    ]) {
+      const filters = filtersFor([`scripts/quality/${test}.test.ts`]);
+      expect(simulate({ eventName: 'pull_request', filters }).get('deploy-scripts'), test).toBe(
+        'success'
+      );
+    }
+  });
+
   it('Claude workflow and contract changes select their regression suite', () => {
     for (const path of [
       '.github/workflows/claude.yml',

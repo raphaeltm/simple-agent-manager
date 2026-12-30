@@ -198,6 +198,9 @@ importers:
       prettier:
         specifier: 3.10.1
         version: 3.10.1
+      satteri:
+        specifier: 0.11.7
+        version: 0.11.7
       ts-morph:
         specifier: 28.0.0
         version: 28.0.0

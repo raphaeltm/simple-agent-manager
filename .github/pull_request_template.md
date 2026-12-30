@@ -26,7 +26,7 @@ Check Secret Scan on the ready PR before reserving. If it selects CI proof, link
 ### Staging Verification Evidence
 
 <!-- Describe what you tested on staging and what you observed. Include API responses, Playwright observations, or links to screenshots uploaded to the SAM project Library. Never commit screenshots or evidence files to the repository. -->
-<!-- For CI proof, link the current run and list the jobs Secret Scan selected. -->
+<!-- Link the current run and list every selected job, including quality suites or both site checks for public prose. Include these on receipt reuse too. -->
 
 ### Staging video
 
