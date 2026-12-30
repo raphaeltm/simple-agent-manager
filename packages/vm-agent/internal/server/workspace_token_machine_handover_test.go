@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -66,7 +67,7 @@ func heartbeat(t *testing.T, s *Server, b *machineBroker) {
 	b.mu.Lock()
 	before := b.heartbeats
 	b.mu.Unlock()
-	passes := s.machineToken.ended.Load()
+	passes := handOverPasses(s)
 	if !s.sendNodeHeartbeat() {
 		t.Fatal("the node heartbeat failed")
 	}
@@ -77,7 +78,34 @@ func heartbeat(t *testing.T, s *Server, b *machineBroker) {
 		t.Fatalf("the heartbeat did not reach the broker (%d before, %d after)", before, sent)
 	}
 	// The pass runs in its own goroutine; wait until it has returned, not for a fixed time.
-	waitForHandOver(t, "the heartbeat's pass to end", func() bool { return s.machineToken.ended.Load() > passes })
+	waitForHandOver(t, "the heartbeat's pass to end", func() bool { return handOverPasses(s) > passes })
+}
+
+// handOverPassCounts counts, per slot server, the hand-over passes that have returned, through the
+// handOverPassEnded seam. Tests in this file do not run in parallel.
+var handOverPassCounts sync.Map // *Server → *atomic.Int64
+
+func countHandOverPasses(t *testing.T, s *Server) {
+	t.Helper()
+	handOverPassCounts.Store(s, new(atomic.Int64))
+	ended := func(srv *Server) {
+		if count, ok := handOverPassCounts.Load(srv); ok {
+			count.(*atomic.Int64).Add(1)
+		}
+	}
+	handOverPassEnded.Store(&ended)
+	t.Cleanup(func() {
+		handOverPassEnded.Store(nil)
+		handOverPassCounts.Delete(s)
+	})
+}
+
+func handOverPasses(s *Server) int64 {
+	count, ok := handOverPassCounts.Load(s)
+	if !ok {
+		return 0
+	}
+	return count.(*atomic.Int64).Load()
 }
 
 func (b *machineBroker) received() []string {
@@ -125,6 +153,7 @@ func machineSlotServer(t *testing.T, broker *machineBroker, slotAIRoute bool) (*
 			"ws-1": {ID: "ws-1", CallbackToken: hibernateExpiredToken, WorkspaceDir: hibernateTestRepo(t), Status: "running"},
 		},
 	}
+	countHandOverPasses(t, s)
 	hibernate := func(body string) {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, "/workspaces/ws-1/agent-sessions/agent-1/hibernate", bytes.NewBufferString(body))

@@ -30,8 +30,12 @@ type machineTokenHandOver struct {
 	mu      sync.Mutex        // guards answer and client
 	answer  map[string]string // workspace ID → the credential the machine service last answered for for good
 	client  *http.Client
-	ended   atomic.Int64 // calls of handOverWorkspaceTokensToMachineOnce that have returned
 }
+
+// handOverPassEnded is called with the server each time handOverWorkspaceTokensToMachineOnce returns.
+// It is a test seam (the pass runs in its own goroutine after a heartbeat, so a test needs to know when
+// it has ended) and is nil in production.
+var handOverPassEnded atomic.Pointer[func(*Server)]
 
 // handsTokensToMachine: this agent is a slot of a machine service that carries the chats' AI route
 // (config.EnvSlotAIRoute). Rented VMs and Instant keep no second copy, so nothing is handed over there.
@@ -45,7 +49,11 @@ func (s *Server) handsTokensToMachine() bool {
 // handed over in the same pass; one taken on while another pass holds the lock, or after this pass
 // found nothing left but before it released the lock, waits for the next heartbeat's pass.
 func (s *Server) handOverWorkspaceTokensToMachineOnce() {
-	defer s.machineToken.ended.Add(1)
+	defer func() {
+		if ended := handOverPassEnded.Load(); ended != nil {
+			(*ended)(s)
+		}
+	}()
 	if !s.handsTokensToMachine() || !s.machineToken.running.TryLock() {
 		return
 	}
