@@ -318,11 +318,17 @@ const claimAttempts = 3
 // A number with a note (one that waited, and whose next try is due) is tried at most once per chat and
 // does not count as an attempt: numbers kept back, such as by launchd, must not keep a chat from the
 // free numbers above them.
-func (a accountLauncher) claimCleared(slotDir string) (int, error) {
+//
+// When ctx ends, such as when the workspace is deleted while it starts, the clear under way stops and
+// no further number is tried: the deletion waits for the slot's lock, which the start holds.
+func (a accountLauncher) claimCleared(ctx context.Context, slotDir string) (int, error) {
 	var failed error
 	tried := map[int]bool{}
 	noted := false
 	for attempts := 0; attempts < claimAttempts; {
+		if err := ctx.Err(); err != nil {
+			return 0, errors.Join(failed, fmt.Errorf("the workspace stopped starting before it had an account: %w", err))
+		}
 		number, hadNote, err := a.claim(slotDir, tried, !noted)
 		if err != nil {
 			return 0, errors.Join(failed, err)
@@ -333,7 +339,7 @@ func (a accountLauncher) claimCleared(slotDir string) (int, error) {
 		} else {
 			attempts++
 		}
-		if err = a.checkClaimed(slotDir, number); err == nil {
+		if err = a.checkClaimed(ctx, slotDir, number); err == nil {
 			return number, nil
 		}
 		failed = errors.Join(failed, err)
@@ -348,9 +354,9 @@ func (a accountLauncher) claimCleared(slotDir string) (int, error) {
 // is under way, so that a service that stops in the middle checks again before the chat starts
 // (Prepare).
 // When the check fails the link goes, unless the number's note could not be written: then it stays
-// taken.
-func (a accountLauncher) checkClaimed(slotDir string, number int) error {
-	ctx, cancel := context.WithTimeout(context.Background(), containerRemoveTimeout)
+// taken. A check that ctx stopped could not look, so the number waits; it never retires for that.
+func (a accountLauncher) checkClaimed(ctx context.Context, slotDir string, number int) error {
+	ctx, cancel := context.WithTimeout(ctx, containerRemoveTimeout)
 	checked := a.clearForNew(ctx, number)
 	cancel()
 	// As on release: clear, the number's waiting note goes; not clear, it waits for its next try. Only

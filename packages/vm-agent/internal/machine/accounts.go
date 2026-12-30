@@ -117,16 +117,16 @@ func (accountLauncher) number(slotDir string) (int, error) {
 	return number, nil
 }
 
-func (a accountLauncher) Prepare(slotDir string) (place, error) {
+func (a accountLauncher) Prepare(ctx context.Context, slotDir string) (place, error) {
 	number, err := a.number(slotDir)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		number, err = a.claimCleared(slotDir)
+		number, err = a.claimCleared(ctx, slotDir)
 	case err == nil && exists(a.layout.checking(number)):
 		// The service stopped while it checked the number for this chat, which never started. When the
 		// check gave the number up, the chat tries others; a number it could not retire stays linked.
-		if err = a.checkClaimed(slotDir, number); err != nil && !exists(slotDir) {
-			number, err = a.claimCleared(slotDir)
+		if err = a.checkClaimed(ctx, slotDir, number); err != nil && !exists(slotDir) {
+			number, err = a.claimCleared(ctx, slotDir)
 		}
 	case err == nil:
 		// The chat runs again on its number, such as after it woke: what a later try finds is its new
@@ -333,7 +333,7 @@ func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, er
 	}
 	ctx, cancel := context.WithTimeout(ctx, containerStartTimeout)
 	defer cancel()
-	at, err := a.Prepare(a.layout.SlotDir(spec.WorkspaceID))
+	at, err := a.Prepare(ctx, a.layout.SlotDir(spec.WorkspaceID))
 	if err != nil {
 		return "", err
 	}

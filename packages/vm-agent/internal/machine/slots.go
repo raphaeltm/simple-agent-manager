@@ -277,7 +277,7 @@ func (m *slotManager) environment(slot *Slot, at place) []string {
 // holds the slot's lock.
 func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 	dir := m.layout.SlotDir(slot.WorkspaceID)
-	at, err := m.launcher.Prepare(dir)
+	at, err := m.launcher.Prepare(ctx, dir)
 	if err != nil {
 		return err
 	}

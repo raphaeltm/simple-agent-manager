@@ -1,6 +1,7 @@
 package machine
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -757,5 +758,29 @@ func TestANewChatGetsNoNumberAReleaseStillWaitsForTheWalkFor(t *testing.T) {
 	sweeper.wanting[0] = time.Now()
 	if got := newChat(t, a, "A"); got == 0 {
 		t.Error("a new chat got a number whose release still waits for the walk")
+	}
+}
+
+// The walk of the shared folders before a new chat starts again at each try. One that runs out of time
+// says which folders hold too many files and what to do, since every new chat is refused until then.
+func TestAWalkOfTheSharedFoldersThatRunsOutOfTimeSaysWhatToDo(t *testing.T) {
+	shared := t.TempDir()
+	was := sharedFolders
+	t.Cleanup(func() { sharedFolders = was })
+	sharedFolders = []string{shared}
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	err := sweepShared(ctx, os.Getuid())
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a walk out of time gave %v", err)
+	}
+	for _, want := range []string{shared, "too many files", "remove the files that are not needed", "start the workspace again"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%q does not say %q", err, want)
+		}
+	}
+	// Control: in time, the same walk finds nothing.
+	if err := sweepShared(t.Context(), os.Getuid()); err != nil {
+		t.Errorf("a walk in time gave %v", err)
 	}
 }

@@ -20,7 +20,7 @@ func TestSlotHasOwnNetwork(t *testing.T) {
 	if SlotHasOwnNetwork() {
 		t.Fatal("a workspace that shares the host's network must not collect machine totals")
 	}
-	config, err := (containerLauncher{}).Prepare(t.TempDir())
+	config, err := (containerLauncher{}).Prepare(t.Context(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestContainersGetNoHoldOnTheMachine(t *testing.T) {
 		t.Errorf("the workspace runs as %v", user)
 	}
 	// Its agent runs nothing before the block on the cloud's metadata address is in place.
-	at, err := c.Prepare(t.TempDir())
+	at, err := c.Prepare(t.Context(), t.TempDir())
 	if err != nil || !slices.Contains(at.Env, "SAM_SLOT_OWN_NETWORK=true") {
 		t.Errorf("the workspace does not wait for its metadata block: %v %v", at.Env, err)
 	}

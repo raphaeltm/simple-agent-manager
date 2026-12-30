@@ -979,7 +979,7 @@ func TestTheLastPickStillRefusesWhatClaimRefuses(t *testing.T) {
 		t.Skipf("a port of block %d is in use on this host: %v", first, err)
 	}
 	t.Cleanup(func() { _ = held.Close() })
-	if at, err := l.Prepare(l.layout.SlotDir("B")); err == nil {
+	if at, err := l.Prepare(t.Context(), l.layout.SlotDir("B")); err == nil {
 		t.Errorf("the chat got %d, which Docker may still hold", at.UserID-firstUserID)
 	}
 }

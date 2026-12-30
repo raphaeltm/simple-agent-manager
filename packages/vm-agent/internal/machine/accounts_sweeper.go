@@ -468,6 +468,11 @@ func sweepShared(ctx context.Context, uid int) error {
 		got <- failed
 	}()
 	if err := <-got; err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			// Each try walks them again from the start, so on such a Mac every new chat is refused until
+			// they hold fewer files: say which folders and what to do.
+			return fmt.Errorf("could not look through the folders open to every user (%s) in time, because they hold too many files: remove the files that are not needed from them, then start the workspace again: %w", strings.Join(sharedFolders, ", "), err)
+		}
 		return fmt.Errorf("could not look for files of the workspace: %w", err)
 	}
 	if t := walk.tally[uint32(uid)]; t != nil && t.stuckN > 0 {

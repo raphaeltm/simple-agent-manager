@@ -30,8 +30,8 @@ type macLauncher struct {
 	accounts accountLauncher
 }
 
-func (l macLauncher) Prepare(dir string) (place, error) {
-	at, err := l.accounts.Prepare(dir)
+func (l macLauncher) Prepare(ctx context.Context, dir string) (place, error) {
+	at, err := l.accounts.Prepare(ctx, dir)
 	at.UserID = os.Getuid() // a test cannot give files away
 	return at, err
 }
@@ -67,7 +67,7 @@ func TestAMacChatKeepsItsFolderUserAndPortsWhenItWakes(t *testing.T) {
 	r := newMacRig(t)
 	accounts := accountLauncher{r.layout}
 	r.asleep(t, "WS1")
-	before, err := accounts.Prepare(r.layout.SlotDir("WS1"))
+	before, err := accounts.Prepare(t.Context(), r.layout.SlotDir("WS1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,14 +75,14 @@ func TestAMacChatKeepsItsFolderUserAndPortsWhenItWakes(t *testing.T) {
 	r.runs(t, "OTHER")
 	r.wake(t, "WS2", "WS1", "proj-WS1")
 	r.runs(t, "WS2")
-	after, err := accounts.Prepare(r.layout.SlotDir("WS2"))
+	after, err := accounts.Prepare(t.Context(), r.layout.SlotDir("WS2"))
 	if err != nil || after.Dir != before.Dir || after.UserID != before.UserID || after.Ports != before.Ports || !slices.Equal(after.Env, before.Env) {
 		t.Errorf("before %+v, after %+v, %v", before, after, err)
 	}
 	if !r.has("WS2", "work/node_modules/big") {
 		t.Error("the files are gone")
 	}
-	other, err := accounts.Prepare(r.layout.SlotDir("OTHER"))
+	other, err := accounts.Prepare(t.Context(), r.layout.SlotDir("OTHER"))
 	if err != nil || other.Dir == after.Dir || other.UserID == after.UserID || other.Ports.Broker == after.Ports.Agent || other.Ports.Agent == after.Ports.Broker {
 		t.Errorf("two chats share something: %+v %+v %v", other, after, err)
 	}
@@ -98,7 +98,7 @@ func TestAMacChatKeepsItsFolderUserAndPortsWhenItWakes(t *testing.T) {
 	}
 	r.create(t, "WS3")
 	r.runs(t, "WS3")
-	if next, err := accounts.Prepare(r.layout.SlotDir("WS3")); err != nil || next.Dir != after.Dir {
+	if next, err := accounts.Prepare(t.Context(), r.layout.SlotDir("WS3")); err != nil || next.Dir != after.Dir {
 		t.Errorf("a free number is not used again: %+v %v", next, err)
 	}
 }
@@ -211,7 +211,7 @@ func TestAMacWorkspaceIsNotFoundOutsideTheChatsFolder(t *testing.T) {
 		if err := os.Symlink(target, link); err != nil {
 			t.Fatal(err)
 		}
-		if at, err := accounts.Prepare(link); err == nil {
+		if at, err := accounts.Prepare(t.Context(), link); err == nil {
 			t.Errorf("%s accepted: %+v", target, at)
 		}
 		_ = os.Remove(link)

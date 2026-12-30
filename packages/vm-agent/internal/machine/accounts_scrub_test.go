@@ -91,7 +91,7 @@ func chatsLayout(t *testing.T) (Layout, accountLauncher) {
 // newChat gives a new chat its place, as SAM does before the chat starts.
 func newChat(t *testing.T, a accountLauncher, id string) int {
 	t.Helper()
-	at, err := a.Prepare(a.layout.SlotDir(id))
+	at, err := a.Prepare(t.Context(), a.layout.SlotDir(id))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +237,7 @@ func TestAChatThatFindsNoClearNumberDoesNotStart(t *testing.T) {
 		j.plant(number, "a semaphore")
 		j.stuck[number] = true
 	}
-	if at, err := a.Prepare(layout.SlotDir("A")); err == nil {
+	if at, err := a.Prepare(t.Context(), layout.SlotDir("A")); err == nil {
 		t.Fatalf("the chat got user %d", at.UserID)
 	}
 	if _, err := os.Lstat(layout.SlotDir("A")); !errors.Is(err, os.ErrNotExist) {
@@ -257,7 +257,7 @@ func TestAWakingChatKeepsItsNumberWithoutAClear(t *testing.T) {
 	j.cleared = nil
 	// Its own files are its own: a chat that wakes is not cleared.
 	j.plant(first, "the chat's own job")
-	at, err := a.Prepare(layout.SlotDir("A"))
+	at, err := a.Prepare(t.Context(), layout.SlotDir("A"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -530,7 +530,7 @@ func TestANumberWhoseNoteCannotBeWrittenStaysTaken(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(clearing, 0o700) })
-	if _, err := a.Prepare(layout.SlotDir("A")); err == nil {
+	if _, err := a.Prepare(t.Context(), layout.SlotDir("A")); err == nil {
 		t.Fatal("the chat started")
 	}
 	if target, err := os.Readlink(layout.SlotDir("A")); err != nil || filepath.Base(target) != "0" {
@@ -538,7 +538,7 @@ func TestANumberWhoseNoteCannotBeWrittenStaysTaken(t *testing.T) {
 	}
 	// The next start of the chat checks the number again instead of taking it unchecked.
 	j.cleared = nil
-	if number, err := a.Prepare(layout.SlotDir("A")); err == nil || len(j.cleared) == 0 {
+	if number, err := a.Prepare(t.Context(), layout.SlotDir("A")); err == nil || len(j.cleared) == 0 {
 		t.Errorf("the next start got %v (%v) after %d clears", number, err, len(j.cleared))
 	}
 }
@@ -561,7 +561,7 @@ func TestARecheckThatCannotNoteKeepsTheNumberAndSaysWhy(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(clearing, 0o700) })
-	_, err := a.Prepare(layout.SlotDir("A"))
+	_, err := a.Prepare(t.Context(), layout.SlotDir("A"))
 	if err == nil || !strings.Contains(err.Error(), "a process is still there") || strings.Contains(err.Error(), "file exists") {
 		t.Errorf("the start says %v", err)
 	}
@@ -569,7 +569,7 @@ func TestARecheckThatCannotNoteKeepsTheNumberAndSaysWhy(t *testing.T) {
 		t.Errorf("the number that could not be noted is not held: %q %v", target, err)
 	}
 	j.cleared = nil
-	if number, err := a.Prepare(layout.SlotDir("A")); err == nil || len(j.cleared) == 0 {
+	if number, err := a.Prepare(t.Context(), layout.SlotDir("A")); err == nil || len(j.cleared) == 0 {
 		t.Errorf("the next start got %v (%v) after %d clears", number, err, len(j.cleared))
 	}
 }
@@ -878,7 +878,7 @@ func TestAFullMacRefusesANewChatAtOnce(t *testing.T) {
 		}
 	}
 	started := time.Now()
-	_, err := a.Prepare(layout.SlotDir("C"))
+	_, err := a.Prepare(t.Context(), layout.SlotDir("C"))
 	if err == nil {
 		t.Fatal("a new chat started on a full Mac")
 	}

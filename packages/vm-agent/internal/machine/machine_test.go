@@ -270,7 +270,7 @@ func (l *stubLauncher) Namespace(_ context.Context, id string) (samtools.Contain
 
 func (l *stubLauncher) Tools(context.Context) error        { return nil }
 func (l *stubLauncher) Warm(context.Context, string) error { return nil }
-func (l *stubLauncher) Prepare(dir string) (place, error) {
+func (l *stubLauncher) Prepare(_ context.Context, dir string) (place, error) {
 	return place{Dir: dir, UserID: os.Getuid(), Ports: containerPorts}, os.MkdirAll(dir, 0o700)
 }
 
@@ -992,7 +992,7 @@ type processLauncher struct {
 
 func (l *processLauncher) Tools(context.Context) error        { return nil }
 func (l *processLauncher) Warm(context.Context, string) error { return nil }
-func (l *processLauncher) Prepare(dir string) (place, error) {
+func (l *processLauncher) Prepare(_ context.Context, dir string) (place, error) {
 	return place{Dir: dir, UserID: os.Getuid(), Ports: containerPorts}, os.MkdirAll(dir, 0o700)
 }
 

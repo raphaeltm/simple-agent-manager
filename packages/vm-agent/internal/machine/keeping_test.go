@@ -625,7 +625,7 @@ func TestDeletingASleepingChatDeletesItsFiles(t *testing.T) {
 func TestSlotsSeeTheSamePathAfterEveryWake(t *testing.T) {
 	layout := Layout{Root: "/opt/sam"}
 	m := newSlotManager(layout, newControlPlane(layout, &Identity{}), containerLauncher{layout: layout})
-	at, err := m.launcher.Prepare(t.TempDir())
+	at, err := m.launcher.Prepare(t.Context(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
