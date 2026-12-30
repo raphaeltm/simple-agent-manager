@@ -10,7 +10,8 @@ type Slot struct {
 	Branch      string    `json:"branch"`
 	Secret      string    `json:"secret"`
 	CreatedAt   time.Time `json:"createdAt"`
-	// CallbackToken is the workspace's own credential, for reporting that it could not start.
+	// CallbackToken is the workspace's own credential, for reporting that it could not start and for
+	// the chats' local AI route (sam_tools_ai.go, which says how a renewed token replaces it).
 	CallbackToken string `json:"callbackToken"`
 	// HandedOver is set once the slot's agent has SAM's create call and reports for itself.
 	HandedOver bool `json:"handedOver,omitempty"`

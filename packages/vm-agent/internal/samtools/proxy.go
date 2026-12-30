@@ -16,7 +16,7 @@
 //
 // The same listener carries the chat's AI calls when the chat uses SAM's AI proxy (ai_route.go):
 // the agent then holds a worthless stand-in for its AI key, and the workspace credential the AI
-// proxy expects is added here.
+// proxy expects is added here. So does a Codex chat's sign-in renewal on its person's subscription.
 package samtools
 
 import (
@@ -62,12 +62,21 @@ type Config struct {
 	// AI is the chat's SAM AI proxy base URL and credential, read for every request like Upstream.
 	// Nil, or ok false, means the chat's AI calls do not go through this listener.
 	AI Upstream
+	// CodexRefresh is SAM's address for renewing the chat's Codex sign-in, and its credential, read
+	// for every request. Nil, or ok false, means the chat has none to renew.
+	CodexRefresh Upstream
 	// Logger carries the chat's identity on every line this proxy logs. Nil uses slog's default.
 	Logger *slog.Logger
 	// Admit, when set, decides whether a request that passed the other checks may be forwarded; an
 	// error refuses it with 401 before anything reaches the control plane, and Admit records why.
 	// Nil admits whatever can reach the listener: on a rented VM the network namespace decides.
 	Admit func(*http.Request) error
+	// AIAdmit, when set, decides in Admit's place whether an AI call or a Codex sign-in renewal may be
+	// forwarded: the call must present the chat's own key, which a listener that several chats can
+	// reach gives each chat (internal/machine/sam_tools_ai.go), instead of the fixed AIStandInKey.
+	// Renewals then come at CodexRefreshPath followed by the chat's own path segment, which Codex,
+	// sending no header there, carries instead. Nil keeps the fixed stand-in and the plain path.
+	AIAdmit func(*http.Request) error
 }
 
 // Proxy is one chat's listener. Close it when the chat's host stops or its container changes.
@@ -132,7 +141,7 @@ func OpenAt(cfg Config, ns ContainerNamespace, port int, upstream Upstream) (*Pr
 	}
 	p := &Proxy{port: port, log: log, listener: listener}
 	p.server = &http.Server{
-		Handler:           p.handler(cfg.Transport, upstream, cfg.AI, cfg.Admit),
+		Handler:           p.handler(cfg, upstream),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 		IdleTimeout:       cfg.IdleTimeout,
 		// No read or write timeout: a tool call may stream for as long as the control plane lets
@@ -166,9 +175,9 @@ func (p *Proxy) Close() error {
 	return err
 }
 
-func (p *Proxy) handler(transport http.RoundTripper, upstream, ai Upstream, admit func(*http.Request) error) http.Handler {
+func (p *Proxy) handler(cfg Config, upstream Upstream) http.Handler {
 	reverse := &httputil.ReverseProxy{
-		Transport: transport,
+		Transport: cfg.Transport,
 		// -1 flushes every write at once, so a streamed answer reaches the agent as it arrives.
 		// ReverseProxy already does this for text/event-stream; -1 covers any other streamed type.
 		FlushInterval: -1,
@@ -178,12 +187,16 @@ func (p *Proxy) handler(transport http.RoundTripper, upstream, ai Upstream, admi
 			r.Out.Host = target.url.Host
 			// Rewrite starts from a copy of the client's headers; no credential in it may travel upstream.
 			dropClientCredentials(r.Out.Header)
-			r.Out.Header.Set("Authorization", "Bearer "+target.token)
+			r.Out.Header.Del("Authorization")
+			if !target.tokenInURL {
+				r.Out.Header.Set("Authorization", "Bearer "+target.token)
+			}
 			// Nothing here needs a protocol upgrade, and an accepted one would be a raw connection
 			// opened with the added credential.
 			r.Out.Header.Del("Connection")
 			r.Out.Header.Del("Upgrade")
 		},
+		ModifyResponse: p.withholdForeignAnswer,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if errors.Is(err, context.Canceled) {
 				return // the agent went away; nobody is listening for the answer
@@ -197,17 +210,28 @@ func (p *Proxy) handler(transport http.RoundTripper, upstream, ai Upstream, admi
 			writeError(w, http.StatusForbidden, message)
 			return
 		}
-		// Admit runs before either route: a caller the listener's owner refuses reaches neither SAM's
-		// tools nor its AI proxy.
+		ai := strings.HasPrefix(r.URL.Path, aiPathPrefix)
+		renewal := r.URL.Path == CodexRefreshPath || (cfg.AIAdmit != nil && strings.HasPrefix(r.URL.Path, CodexRefreshPath+"/"))
+		// Every route admits only what Admit admits, unless AIAdmit decides for the AI and renewal
+		// routes, whose callers present the chat's own key instead.
+		admit := cfg.Admit
+		if (ai || renewal) && cfg.AIAdmit != nil {
+			admit = cfg.AIAdmit
+		}
 		if admit != nil && admit(r) != nil {
 			writeError(w, http.StatusUnauthorized, "this chat's SAM tools refused the caller")
 			return
 		}
 		var target forwardTarget
 		var refused *refusal
-		if strings.HasPrefix(r.URL.Path, aiPathPrefix) {
-			target, refused = aiTarget(r, ai)
-		} else {
+		switch {
+		case ai:
+			target, refused = aiTarget(r, cfg.AI, cfg.AIAdmit != nil)
+		case renewal:
+			// The renewal path ends in the chat's own segment, which admits the caller: it is a
+			// secret, so nothing here may log r.URL.Path or put it in an answer.
+			target, refused = codexRefreshTarget(r, cfg.CodexRefresh)
+		default:
 			target, refused = samToolsTarget(r, upstream)
 		}
 		if refused != nil {
@@ -250,9 +274,12 @@ func (p *Proxy) refuseCaller(r *http.Request) string {
 
 type targetKey struct{}
 
+// forwardTarget is where a request goes and the credential it goes with: a bearer header, or part of
+// SAM's address when tokenInURL is set, so url must never be logged.
 type forwardTarget struct {
-	url   *url.URL
-	token string
+	url        *url.URL
+	token      string
+	tokenInURL bool
 }
 
 // refusal is the answer to a request that is not forwarded. err, when set, is logged.
