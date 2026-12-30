@@ -391,6 +391,13 @@ func TestAStartWaitsForAnAgentSelectionItDidNotMake(t *testing.T) {
 // follow-up message"), for example a resend after its capability lookup failed. Whichever arrives
 // first and selects the agent, the message must be answered once: the plain start leaves the chat
 // to the queued start, and no failed start is reported.
+//
+// When the queued start selects the agent, the waiting plain start can find the agent ready (the
+// queued start has not admitted its message yet, so it leaves the chat to it) or already prompting
+// (it stops at its status check). Both are correct, so that order waits for the plain start's
+// receipt to end, which both paths do, and does not depend on which one ran. Telling them apart
+// would need a pause point inside the queued start. The other order always reaches the
+// leave-the-chat path, so it also waits for that log line and is the one that fails without it.
 func TestAPlainStartLeavesAQueuedStartsMessageToIt(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -399,9 +406,13 @@ func TestAPlainStartLeavesAQueuedStartsMessageToIt(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureLog(t)
 			modelPrompts := make(chan json.RawMessage, 4)
+			// The model holds its answer until the plain start has ended, as a real turn outlasts the
+			// moments the starts take: a plain start that comes back after the queued turn has ended is
+			// backlog case 8 (tasks/backlog/2026-12-30-start-admission-windows.md), not this test.
 			releaseModel := make(chan struct{})
-			close(releaseModel)
+			answer := sync.OnceFunc(func() { close(releaseModel) })
 			f := newWakePromptFixture(t, false, modelPrompts, releaseModel)
+			t.Cleanup(answer) // registered after the fixture, so it runs before the fixture's shutdown
 			s := f.server
 			restoreWakePromptFixture(t, s, false)
 			entered, gate := make(chan struct{}, 4), make(chan struct{})
@@ -429,7 +440,9 @@ func TestAPlainStartLeavesAQueuedStartsMessageToIt(t *testing.T) {
 			plain := func() {
 				response := nodeManagementPOST(t, s, s.handleStartAgentSession, "workspace-1", "agent-1",
 					"/workspaces/workspace-1/agent-sessions/agent-1/start", map[string]any{
+						"protocolVersion": 1, "deliveryId": "recovery-start",
 						"agentType": "openai-codex", "initialPrompt": recovery, "settingsResolved": true,
+						"injectedInstructions": "Call get_instructions first.",
 					})
 				if response.Code != http.StatusAccepted {
 					t.Fatalf("plain start=%d %s", response.Code, response.Body)
@@ -459,6 +472,16 @@ func TestAPlainStartLeavesAQueuedStartsMessageToIt(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("the queued message never reached the agent")
 			}
+			waitUntil(t, func() bool {
+				receipt, err := s.store.GetPromptDelivery("workspace-1", "agent-1", "recovery-start", s.executionRuntimeID)
+				return err == nil && receipt.CompletedAt != nil
+			}, "the plain start to end without a turn")
+			if !tc.queuedFirst {
+				waitUntil(t, func() bool {
+					return len(logs.lines("Agent start left to the queued start of this chat")) > 0
+				}, "the plain start to leave the chat to the queued start")
+			}
+			answer()
 			s.sessionHostMu.Lock()
 			host := s.sessionHosts["workspace-1:agent-1"]
 			s.sessionHostMu.Unlock()
@@ -466,9 +489,6 @@ func TestAPlainStartLeavesAQueuedStartsMessageToIt(t *testing.T) {
 				receipt, err := s.store.GetPromptDelivery("workspace-1", "agent-1", "follow-up", s.executionRuntimeID)
 				return err == nil && receipt.CompletedAt != nil && host.Status() == acp.HostReady
 			}, "the queued turn to end")
-			waitUntil(t, func() bool {
-				return len(logs.lines("Agent start left to the queued start of this chat")) > 0
-			}, "the plain start to leave the chat to the queued start")
 			select {
 			case raw := <-modelPrompts:
 				t.Fatalf("a second turn ran: %s", raw)
