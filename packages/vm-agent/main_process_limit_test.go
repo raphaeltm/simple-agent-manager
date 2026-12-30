@@ -141,7 +141,10 @@ func TestChatProcessLimitThroughAgentStart(t *testing.T) {
 		value string
 		want  uint64
 	}{
-		{"", 1024}, {"300", 300}, {"2000", min(2000, ceiling)}, {"0", 1024}, {"-5", 1024}, {"lots", 1024}, {"99999999", ceiling},
+		// Every expectation is lowered to the ceiling, as the setter does, so a Mac whose accounts may
+		// have fewer than 1024 processes checks the same rule.
+		{"", min(1024, ceiling)}, {"300", min(300, ceiling)}, {"2000", min(2000, ceiling)}, {"0", min(1024, ceiling)},
+		{"-5", min(1024, ceiling)}, {"lots", min(1024, ceiling)}, {"99999999", ceiling},
 	} {
 		t.Run("value="+tc.value, func(t *testing.T) {
 			got := runLimitHelper(t, config.RoleStandalone, tc.value, 0)
@@ -150,7 +153,7 @@ func TestChatProcessLimitThroughAgentStart(t *testing.T) {
 			}
 			// What the agent starts reads back the same limit (a chat with only 300 may have no room left
 			// to start the shell).
-			if tc.want >= 1024 && !strings.Contains(got, "child="+pair(tc.want)+"\n") {
+			if tc.value != "300" && !strings.Contains(got, "child="+pair(tc.want)+"\n") {
 				t.Errorf("a shell the agent started did not read back %s:\n%s", pair(tc.want), got)
 			}
 		})

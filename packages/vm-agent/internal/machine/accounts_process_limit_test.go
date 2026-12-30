@@ -13,6 +13,7 @@ import (
 // With no setting, that is the default, through the service's own resolver; a setting written while the
 // chat sleeps reaches it when it wakes.
 func TestAMacChatIsToldItsProcessLimitAtEachStart(t *testing.T) {
+	withCeiling(t, 2666)
 	logged := &lockedBuffer{}
 	was := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(was) })
@@ -60,6 +61,7 @@ func TestAMacChatIsToldItsProcessLimitAtEachStart(t *testing.T) {
 // A setting that is not a whole number above zero gives the default, never no limit, and the machine
 // log says so.
 func TestABadChatProcessLimitSettingGivesTheDefault(t *testing.T) {
+	withCeiling(t, 2666)
 	logged := &lockedBuffer{}
 	was := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(was) })
@@ -119,9 +121,7 @@ func TestAChatProcessLimitAboveTheMachinesIsLowered(t *testing.T) {
 	was := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(was) })
 	slog.SetDefault(slog.New(slog.NewTextHandler(logged, nil)))
-	wasCeiling := perUserProcessCeiling
-	t.Cleanup(func() { perUserProcessCeiling = wasCeiling })
-	perUserProcessCeiling = func() uint64 { return 900 }
+	withCeiling(t, 900)
 
 	r := newMacRig(t)
 	accounts := accountLauncher{r.layout}
@@ -144,4 +144,13 @@ func TestAChatProcessLimitAboveTheMachinesIsLowered(t *testing.T) {
 	if want := `level=INFO msg="machine: chat process limit" workspaceId=WS2 user=_samws0 limit=800`; !strings.Contains(logged.String(), want) {
 		t.Errorf("the machine log lacks %q:\n%s", want, logged.String())
 	}
+}
+
+// withCeiling fixes what one account may have on the machine for one test, so its expectations do
+// not depend on the host's limits.
+func withCeiling(t *testing.T, ceiling uint64) {
+	t.Helper()
+	was := perUserProcessCeiling
+	t.Cleanup(func() { perUserProcessCeiling = was })
+	perUserProcessCeiling = func() uint64 { return ceiling }
 }
