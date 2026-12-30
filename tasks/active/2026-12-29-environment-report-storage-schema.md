@@ -89,11 +89,11 @@ selection shrinks and retains its existing candidate cap.
 
 - Baseline root lint: 22 packages passed (one existing web hook warning); baseline root
   typecheck: 36 tasks passed.
-- Focused regression set: 6 test files, 369 tests passed, including the route, legacy MCP
+- Focused regression set: 6 test files, 370 tests passed, including the route, legacy MCP
   validation, triage, persistence and retention suites. Main-database fixtures substitute
   schema-derived tables without defaults; observability uses the complete shipped SQL.
   The ordinary-error control verifies actual triage-row admission, not external model work.
-- Latest route suite: 39 tests passed; the route plus legacy MCP suite passed 297 tests.
+- Latest route suite: 40 tests passed; the route plus legacy MCP suite passed 298 tests.
   Includes storage exception secrecy, a committed write with failed verification,
   and a secret crossing the oversized diagnostic preview boundary.
 - Final API lint/typecheck and root build (18 tasks) passed. Local specialist reviews
@@ -132,3 +132,10 @@ were restored exactly to main. The stronger scanner, suffix classifier and URI r
 live in the report-only helper; all 39 route cases and five scope controls passed.
 Security/platform re-review passed. All twenty relocated guard mutations again failed
 the intended assertions and were restored.
+
+A final metadata control exposed category truncation by the unrelated message-column
+budget. With message limit eight, `network-connectivity` was shortened in context even
+when context had room. The real-route control failed before removing that clamp;
+the full redacted category is now preserved, while strict persistence bounds the
+message and the existing context-size refusal handles oversized metadata. All forty
+route cases and five scope controls passed; all three reviewers reaffirmed PASS.

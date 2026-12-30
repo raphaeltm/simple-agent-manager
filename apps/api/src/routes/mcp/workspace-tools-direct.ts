@@ -19,10 +19,8 @@ import { ENVIRONMENT_REPORT_ID_PREFIX } from '../../services/environment-report-
 import { redactEnvironmentReportData } from '../../services/environment-report-redaction';
 import {
   DEFAULT_MAX_CONTEXT_LENGTH,
-  DEFAULT_MAX_MESSAGE_LENGTH,
   getFieldLimit,
   serializeBoundedContext,
-  truncate,
 } from '../../services/observability-fields';
 import { persistErrorBatchStrict } from '../../services/observability-strict';
 import {
@@ -316,17 +314,12 @@ export async function handleReportEnvironmentIssue(
   }
 
   try {
-    const messageLimit = getFieldLimit(
-      env,
-      'OBSERVABILITY_ERROR_MESSAGE_MAX_LENGTH',
-      DEFAULT_MAX_MESSAGE_LENGTH
-    );
     const contextLimit = getFieldLimit(
       env,
       'OBSERVABILITY_ERROR_CONTEXT_MAX_LENGTH',
       DEFAULT_MAX_CONTEXT_LENGTH
     );
-    const safeCategory = truncate(redactEnvironmentReportData(category), messageLimit);
+    const safeCategory = redactEnvironmentReportData(category);
     const context = {
       severity,
       category: safeCategory,

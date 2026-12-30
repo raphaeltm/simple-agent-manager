@@ -89,6 +89,13 @@ describe('environment reports through the real MCP route and shipped observabili
     app = await createMcpApp();
   });
 
+  it('preserves the full category independently of the rendered message limit', async () => {
+    env.OBSERVABILITY_ERROR_MESSAGE_MAX_LENGTH = '8';
+    const category = 'network-connectivity';
+    expect(toolResult(await send({ ...report, category }))).toMatchObject({ status: 'reported' });
+    expect(JSON.parse(rows()[0]!.context)).toMatchObject({ category, severity: report.severity });
+  });
+
   it('does not log storage exceptions that may echo secret bind values', async () => {
     const secret = 'private-opaque-storage-value';
     const warning = vi.spyOn(log, 'warn').mockImplementation(() => {});
