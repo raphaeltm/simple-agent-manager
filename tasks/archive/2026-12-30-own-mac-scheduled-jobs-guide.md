@@ -36,6 +36,7 @@ no Full Disk Access, and SAM does not ask for it. The code change was reverted o
 - [x] Guide: a chat stuck on "stopping" for that reason
 - [x] Security page: correct "deletes its jobs for `cron` and `at`" on main
 - [x] Search main for other claims that SAM removes an account's scheduled jobs on a Mac (none other)
+- [x] After #3387 merged: drop its guide sentence that a job "the chat scheduled with `cron`" can still start while it sleeps (a chat cannot schedule one)
 
 ## Acceptance
 

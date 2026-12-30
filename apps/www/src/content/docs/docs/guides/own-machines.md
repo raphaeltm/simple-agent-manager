@@ -253,8 +253,7 @@ home folder, such as in `/tmp`, are not kept either.
 A Mac keeps the chat's user account as well, with its simulators, and the files the chat left in shared
 folders such as `/tmp`: SAM removes those only when the chat is deleted. Going to sleep ends every
 process of the account. If macOS or anything else starts one there later, the machine service ends it,
-usually within 15 seconds, and writes what it was to its log (`/opt/sam/state/machine.log`). A job the
-chat scheduled with the system's scheduler (`cron`) can still start in between and run until then. While
+usually within 15 seconds, and writes what it was to its log (`/opt/sam/state/machine.log`). While
 SAM is measuring or clearing up that chat's files, this waits until it is done: a few seconds for most
 chats, about a minute for one with a million files.
 
