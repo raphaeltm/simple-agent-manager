@@ -395,6 +395,127 @@ func TestAFullDiskTakesCachesFirstThenTheLongestAsleep(t *testing.T) {
 	}
 }
 
+// A discard whose files wait for the walk of the shared places frees nothing yet: the clean-up stops
+// there instead of giving up every other sleeping chat as well.
+func TestAFullDiskStopsAtADiscardThatWaitsForTheWalk(t *testing.T) {
+	l := &stubLauncher{}
+	r := newRig(t, l)
+	for i, id := range []string{"A", "B", "C"} {
+		r.asleep(t, id)
+		if err := r.slots.change(id, func(s *Slot) { s.KeptAt = s.KeptAt.Add(time.Duration(i-10) * time.Hour) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.mu.Lock()
+	l.removeFails, l.walkWaits = 1, map[string]bool{"A": true}
+	l.mu.Unlock()
+	r.slots.diskPercent = func() (float64, error) { return 99, nil }
+	r.slots.tidy(context.Background(), keptRules{Days: 7, DiskPercent: 80})
+	for _, id := range []string{"B", "C"} {
+		if r.slots.sleeping(id) == nil || !r.has(id, "") {
+			t.Errorf("%s was given up after a discard that did not end", id)
+		}
+	}
+	// The next tidy, while that discard has still not ended, gives up nothing more either.
+	r.slots.tidy(context.Background(), keptRules{Days: 7, DiskPercent: 80})
+	for _, id := range []string{"B", "C"} {
+		if r.slots.sleeping(id) == nil || !r.has(id, "") {
+			t.Errorf("%s was given up by a later tidy while a discard had not ended", id)
+		}
+	}
+}
+
+// A discard that waits for anything else than the walk, such as a mount the clear cannot undo, is
+// that number's own: the clean-up goes on to the next sleeping chat.
+func TestAFullDiskGoesPastADiscardThatWaitsForSomethingElse(t *testing.T) {
+	l := &stubLauncher{}
+	r := newRig(t, l)
+	for i, id := range []string{"A", "B", "C"} {
+		r.asleep(t, id)
+		if err := r.slots.change(id, func(s *Slot) { s.KeptAt = s.KeptAt.Add(time.Duration(i-10) * time.Hour) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.mu.Lock()
+	l.removeFails = 1
+	l.mu.Unlock()
+	r.slots.diskPercent = func() (float64, error) { return 99, nil }
+	r.slots.tidy(context.Background(), keptRules{Days: 7, DiskPercent: 80})
+	if !r.has("A", "") {
+		t.Error("A's discard failed, and its files went anyway")
+	}
+	for _, id := range []string{"B", "C"} {
+		if r.slots.sleeping(id) != nil || r.has(id, "") {
+			t.Errorf("%s was kept on a full disk behind a discard that does not wait for the walk", id)
+		}
+	}
+}
+
+// noWalk is a launcher with no walk shared by every slot, as on an own Linux machine.
+type noWalk struct{ launcher }
+
+func markedForDeletion(r *rig, ids ...string) (marked []string) {
+	r.slots.mu.Lock()
+	defer r.slots.mu.Unlock()
+	for _, id := range ids {
+		if slot := r.slots.slots[id]; slot != nil && slot.Deleting {
+			marked = append(marked, id)
+		}
+	}
+	return marked
+}
+
+// Without a walk the clean-up of a full disk holds nothing back, as on main: a discard that fails does
+// not keep the other sleeping chats from being given up, however many fail.
+func TestAFullDiskWithoutAWalkGoesOnPastADiscardThatFailed(t *testing.T) {
+	l := &stubLauncher{}
+	r := newRig(t, noWalk{l})
+	ids := []string{"A", "B", "C"}
+	for i, id := range ids {
+		r.asleep(t, id)
+		if err := r.slots.change(id, func(s *Slot) { s.KeptAt = s.KeptAt.Add(time.Duration(i-10) * time.Hour) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.mu.Lock()
+	l.removeFails = 100
+	l.mu.Unlock()
+	r.slots.diskPercent = func() (float64, error) { return 99, nil }
+	r.slots.tidy(context.Background(), keptRules{Days: 7, DiskPercent: 80})
+	if got := markedForDeletion(r, ids...); !slices.Equal(got, ids) {
+		t.Errorf("marked for deletion %v, want all of them, as on main", got)
+	}
+	for _, id := range ids {
+		if !r.has(id, "") {
+			t.Errorf("%s's discard failed, and its files went anyway", id)
+		}
+	}
+}
+
+// On a Mac, a failure of the whole machine gives up at most stuckDiscards sleeping chats, in this tidy
+// and the next; one stuck account alone holds nothing back (TestAFullDiskGoesPastADiscardThatWaitsForSomethingElse).
+func TestAFullDiskWithEveryRemovalFailingGivesUpTwoChatsOnAMac(t *testing.T) {
+	l := &stubLauncher{}
+	r := newRig(t, l)
+	ids := []string{"A", "B", "C", "D"}
+	for i, id := range ids {
+		r.asleep(t, id)
+		if err := r.slots.change(id, func(s *Slot) { s.KeptAt = s.KeptAt.Add(time.Duration(i-10) * time.Hour) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.mu.Lock()
+	l.removeFails = 100
+	l.mu.Unlock()
+	r.slots.diskPercent = func() (float64, error) { return 99, nil }
+	for range 2 {
+		r.slots.tidy(context.Background(), keptRules{Days: 7, DiskPercent: 80})
+		if got := markedForDeletion(r, ids...); !slices.Equal(got, []string{"A", "B"}) {
+			t.Fatalf("marked for deletion %v, want A and B", got)
+		}
+	}
+}
+
 // The machine's page shows a reading that may be seconds old. The clean-up must not go by that one.
 func TestTheCleanUpStopsAsSoonAsTheDiskHasRoom(t *testing.T) {
 	r := newRig(t, &stubLauncher{})

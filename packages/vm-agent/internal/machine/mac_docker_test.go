@@ -185,7 +185,8 @@ func TestWhatDockerCouldNotDeleteIsNotForgotten(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.endContainers(t.Context(), 3, "01ABCDEFGHIJ")
-	d.endContainers(t.Context(), 3, "01KLMNOPQR") // the next chat with this number
+	d.endContainers(t.Context(), 3, "01ABCDEFGHIJ") // its deletion tried again
+	d.endContainers(t.Context(), 3, "01KLMNOPQR")   // the next chat with this number
 	if d.finish(t.Context(), 3) {
 		t.Error("Docker does not run, and nothing is left")
 	}

@@ -41,6 +41,10 @@ before you add one that holds something private.
 - **Close the home folders of the people who use it.** On a new Mac they are closed to other users. That of
   an older account can be open, and then chats can look into it too. The command that adds the Mac names
   such a folder and says how to close it.
+- **Do not give Full Disk Access to programs that chats run**, such as `node`, `git`, Xcode's tools or
+  SAM's own `/opt/sam/bin/vm-agent`, in System Settings under **Privacy & Security**. Chats run them too,
+  and would then reach what macOS otherwise keeps from them. SAM does not need it. A terminal app you use
+  yourself is fine.
 - **Leave it on mains power.** SAM keeps such a Mac awake, but not one that runs on its battery or whose
   lid is closed.
 - **Turn on starting up after a power failure** in System Settings, under Energy. If FileVault is on, a
@@ -255,7 +259,10 @@ The files of a sleeping chat are deleted:
   can [change both](/docs/guides/admin-settings/#peoples-own-machines);
 - when the disk gets nearly full, by default 80%. SAM then deletes download caches of sleeping chats first, on
   a Mac also simulators and what Xcode built, and after that the files of the chats that slept longest, until
-  there is room again. Those chats go on from their backup;
+  there is room again. Those chats go on from their backup. On a Mac, SAM goes on past one such deletion
+  that waits for something of that chat's own, but gives up no other chat while two have not ended, or
+  while one waits for SAM's walk through the folders all chats share, by default for up to two hours:
+  theirs would wait for the same walk;
 - when a chat went on from its backup on another machine and falls asleep there. What the backup left out
   is then gone.
 
@@ -298,7 +305,8 @@ waiting:
 - **There is not enough free processor, memory or disk space.** Stop a chat that is open on the machine,
   or add another machine.
 - **The disk is nearly full.** SAM starts no chats on a machine whose disk is nearly full. It deletes what
-  sleeping chats can spare within a few minutes. If the message stays, delete files of your own there,
+  sleeping chats can spare within a few minutes, on a Mac up to two hours while that waits for SAM's walk
+  through the shared folders. If the message stays, delete files of your own there,
   or add another machine.
 - **The machine is still updating itself**, even after that wait. Try again a little later. If the message
   stays, restart the machine.

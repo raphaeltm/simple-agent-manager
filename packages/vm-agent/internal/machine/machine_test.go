@@ -138,6 +138,8 @@ type stubLauncher struct {
 	unknown error // what Address answers when Docker itself is away
 	// removeFails is how often Remove fails before it works.
 	removeFails int
+	// walkWaits are the workspaces whose removal waits for a walk shared by every slot.
+	walkWaits map[string]bool
 	// shields is what ShieldsSecret answers.
 	shields bool
 	hits    []seen
@@ -171,6 +173,12 @@ type stubLauncher struct {
 	holder int
 	// beforeStart runs as Start begins, before anything of the slot runs.
 	beforeStart func(id string)
+}
+
+func (l *stubLauncher) waitsOnWalk(workspaceID string, _ time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.walkWaits[workspaceID]
 }
 
 func (l *stubLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
@@ -370,6 +378,9 @@ func newRigAt(t *testing.T, l launcher, layout Layout) *rig {
 	id := &Identity{NodeID: "NODE1", UserID: "user1", RuntimeIncarnationID: "inc1", CallbackToken: testNodeToken,
 		MachineKey: "key", ControlPlaneURL: sam.URL}
 	stub, _ := l.(*stubLauncher)
+	if hidden, ok := l.(noWalk); ok {
+		stub, _ = hidden.launcher.(*stubLauncher)
+	}
 	if stub != nil {
 		stub.servers = map[string]*httptest.Server{}
 	}

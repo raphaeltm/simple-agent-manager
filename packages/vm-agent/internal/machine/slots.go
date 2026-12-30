@@ -399,7 +399,8 @@ func (m *slotManager) remove(ctx context.Context, workspaceID string) error {
 		return err
 	}
 	m.closeSamTools(workspaceID)
-	if err := m.launcher.Remove(ctx, workspaceID); err != nil {
+	kept, err := m.removeFromLauncher(ctx, workspaceID)
+	if err != nil {
 		return err
 	}
 	dir := m.layout.SlotDir(workspaceID)
@@ -408,6 +409,14 @@ func (m *slotManager) remove(ctx context.Context, workspaceID string) error {
 			return m.keepFiles(slot)
 		}
 		if err := m.giveBack(slot); err != nil {
+			return err
+		}
+	}
+	// The files were kept for a sleep or a give-back that did not happen after all: the chat was
+	// deleted while it went to sleep, or the chat it woke from ended meanwhile. They go now, and the
+	// number only after a full release, which walks for the user's files elsewhere.
+	if kept && exists(dir) {
+		if err := m.launcher.Remove(ctx, workspaceID); err != nil {
 			return err
 		}
 	}
@@ -451,4 +460,21 @@ func (m *slotManager) giveUp(ctx context.Context, slot *Slot) error {
 		return fmt.Errorf("failure not reported yet: %w", err)
 	}
 	return m.remove(ctx, slot.WorkspaceID)
+}
+
+// keepingRemover is a launcher that ends a chat that goes to sleep differently from one that ends.
+type keepingRemover interface {
+	RemoveKeepingFiles(ctx context.Context, workspaceID string) error
+}
+
+// removeFromLauncher ends the slot's processes, and says whether it kept their files. It keeps them
+// when the chat only goes to sleep, and when they go back to the sleeping chat that this workspace
+// woke from (giveBack): either way the chat keeps its number, and nothing of it may go.
+func (m *slotManager) removeFromLauncher(ctx context.Context, workspaceID string) (kept bool, err error) {
+	if keeping, ok := m.launcher.(keepingRemover); ok {
+		if slot := m.get(workspaceID); slot != nil && (slot.KeepFiles || (slot.Continues != "" && m.sleeping(slot.Continues) != nil)) {
+			return true, keeping.RemoveKeepingFiles(ctx, workspaceID)
+		}
+	}
+	return false, m.launcher.Remove(ctx, workspaceID)
 }
