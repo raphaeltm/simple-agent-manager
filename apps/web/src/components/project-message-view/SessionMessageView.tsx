@@ -64,6 +64,7 @@ export const SessionMessageView: FC<ProjectMessageViewProps> = ({
   targetMessageId,
   targetMessageTimestamp,
   onTargetMessageConsumed,
+  endedWorkspaceId = null,
   permissionRefreshSignal,
   focusCommentThreadId,
 }) => {
@@ -100,7 +101,8 @@ export const SessionMessageView: FC<ProjectMessageViewProps> = ({
     sessionId,
     isProvisioning,
     onSessionMutated,
-    messageComments.applyRealtimeEvent
+    messageComments.applyRealtimeEvent,
+    endedWorkspaceId
   );
   const permissionInteractions = useAcpPermissionInteractions({
     projectId,
