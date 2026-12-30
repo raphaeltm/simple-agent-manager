@@ -11,8 +11,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as schema from '../../src/db/schema';
 import type { Env } from '../../src/env';
+import { NodeAgentFetchError, NodeAgentHttpError } from '../../src/services/node-agent';
 import { loadRecoveryContext } from '../../src/services/session-recovery-context';
 import { SessionSleepError } from '../../src/services/session-sleep-errors';
+import { RequiredSleepTurnEndError } from '../../src/services/session-sleep-required-turn-end';
+import { SessionSleepRuntimeChangedError } from '../../src/services/session-sleep-runtime-identity';
+import { claimSessionSnapshotRecovery } from '../../src/services/session-snapshot-recovery-lifecycle';
+import { loadWorkspaceDeletionSnapshot } from '../../src/services/workspace-deletion';
+import { automaticDeletionPreservationExpiresAt } from '../../src/services/workspace-deletion-preservation';
 import { createSchemaTables } from '../helpers/sqlite-d1';
 
 const {
@@ -39,7 +45,7 @@ vi.mock('../../src/services/workspace-callback-token-binding', async (importOrig
 
 const { app } = await import('../../src/index');
 
-const DELETE_HINT = 'To end it on your machine without keeping it, delete the chat.';
+const DELETE_HINT = 'To end it on your machine without keeping it, delete its workspace.';
 
 describe('POST /api/workspaces/:id/stop on an own machine', () => {
   let fixture: ReturnType<typeof createSessionSleepFixture>;
@@ -57,7 +63,7 @@ describe('POST /api/workspaces/:id/stop on an own machine', () => {
       BASE_DOMAIN: 'example.test',
       NODE_AGENT_BACKGROUND_REQUEST_TIMEOUT_MS: '5000',
     });
-    createSchemaTables(sqlite, [schema.users]);
+    createSchemaTables(sqlite, [schema.users, schema.projectDataSessionLocations]);
     sqlite
       .prepare(
         "INSERT INTO users (id, email, status) VALUES ('user-1', 'u@example.test', 'active')"
@@ -128,6 +134,14 @@ describe('POST /api/workspaces/:id/stop on an own machine', () => {
       workspace: { id: 'workspace-1' },
       snapshot: { chatSessionId: 'chat-1' },
     });
+    // ...and the gate that authorizes a wake accepts it (rule 58: the claim, not just the context).
+    await expect(
+      claimSessionSnapshotRecovery(db, env, {
+        chatSessionId: 'chat-1',
+        userId: 'user-1',
+        taskId: 'wake-task-1',
+      })
+    ).resolves.toMatchObject({ status: 'claimed' });
     expect(mocks.recordActivityEvent).toHaveBeenCalledWith(
       env,
       'project-1',
@@ -139,6 +153,64 @@ describe('POST /api/workspaces/:id/stop on an own machine', () => {
       null,
       null
     );
+  });
+
+  it('leaves a save the deletion queue accepts, so the machine frees the slot keeping the files', async () => {
+    ownMachine();
+    sqlite
+      .prepare("UPDATE nodes SET runtime_incarnation_id = 'incarnation-1' WHERE id = 'node-1'")
+      .run();
+    // The fixture fakes the capture; record the cleanup identity its prepare step writes for the
+    // exact workspace, node incarnation and generation being saved.
+    const capture = mocks.hibernateAgentSessionOnNode.getMockImplementation();
+    mocks.hibernateAgentSessionOnNode.mockImplementation(async (...args: unknown[]) => {
+      const result = await capture?.(...args);
+      const workspace = row(
+        "SELECT eviction_generation FROM workspaces WHERE id = 'workspace-1'"
+      ) as { eviction_generation: string | null };
+      sqlite
+        .prepare('UPDATE session_snapshots SET cleanup_identity_json = ? WHERE chat_session_id = ?')
+        .run(
+          JSON.stringify({
+            preserved: 1,
+            snapshotGeneration: 'generation-final-chat-1',
+            workspaceId: 'workspace-1',
+            nodeId: 'node-1',
+            userId: 'user-1',
+            nodeRuntimeIncarnationId: 'incarnation-1',
+            workspaceGeneration: workspace.eviction_generation ?? '',
+          }),
+          'chat-1'
+        );
+      return result;
+    });
+
+    const response = await stop();
+    await Promise.all(background);
+    expect(response.status).toBe(200);
+
+    const expected = await loadWorkspaceDeletionSnapshot(env.DATABASE, 'workspace-1');
+    await expect(automaticDeletionPreservationExpiresAt(env, expected)).resolves.toEqual(
+      expect.any(String)
+    );
+  });
+
+  it('sleeps a chat in recovery too', async () => {
+    ownMachine();
+    sqlite.prepare("UPDATE workspaces SET status = 'recovery' WHERE id = 'workspace-1'").run();
+    const response = await stop();
+    await Promise.all(background);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: 'sleeping' });
+  });
+
+  it('refuses while the machine is not healthy, before any save or stop', async () => {
+    ownMachine();
+    sqlite.prepare("UPDATE nodes SET health_status = 'unhealthy' WHERE id = 'node-1'").run();
+    const response = await stop();
+    expect(response.status).toBe(400);
+    expect(mocks.hibernateAgentSessionOnNode).not.toHaveBeenCalled();
+    expect(mocks.stopWorkspaceOnNode).not.toHaveBeenCalled();
   });
 
   it('managed VM control: keeps the plain stop and takes no save', async () => {
@@ -192,20 +264,68 @@ describe('POST /api/workspaces/:id/stop on an own machine', () => {
     });
   });
 
-  it.each(['creating', 'stopped', 'error'])(
-    'refuses a %s chat with the delete hint and no node call',
-    async (status) => {
-      ownMachine();
-      sqlite.prepare('UPDATE workspaces SET status = ? WHERE id = ?').run(status, 'workspace-1');
-      const response = await stop();
+  const ALREADY_STOPPED =
+    'This chat is already stopped. To end it on your machine, delete its workspace.';
+  it.each([
+    ['creating', `This chat is still starting, so SAM has nothing to keep yet. ${DELETE_HINT}`],
+    ['error', `This chat's workspace failed, so SAM has nothing to keep. ${DELETE_HINT}`],
+    ['stopping', ALREADY_STOPPED],
+    ['stopped', ALREADY_STOPPED],
+  ])('refuses a %s chat with what to do instead and no node call', async (status, message) => {
+    ownMachine();
+    sqlite.prepare('UPDATE workspaces SET status = ? WHERE id = ?').run(status, 'workspace-1');
+    const response = await stop();
 
-      expect(response.status).toBe(409);
-      expect(await response.json()).toEqual({
-        error: 'CONFLICT',
-        message: `This chat is ${status}, so SAM has nothing to keep. ${DELETE_HINT}`,
-      });
-      expect(mocks.hibernateAgentSessionOnNode).not.toHaveBeenCalled();
-      expect(mocks.stopWorkspaceOnNode).not.toHaveBeenCalled();
-    }
-  );
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: 'CONFLICT', message });
+    expect(mocks.hibernateAgentSessionOnNode).not.toHaveBeenCalled();
+    expect(mocks.stopWorkspaceOnNode).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'the agent did not end its turn',
+      () => new RequiredSleepTurnEndError(500),
+      'The agent did not finish its current turn, so SAM could not save the chat. Try again shortly.',
+    ],
+    [
+      'another stop or delete won',
+      () => new SessionSleepRuntimeChangedError(),
+      'The chat changed while SAM was saving it. Reload the page to see its state.',
+    ],
+  ])('refuses when %s with a 409, not a 500', async (_case, makeError, text) => {
+    ownMachine();
+    mocks.hibernateAgentSessionOnNode.mockRejectedValue(makeError());
+    const response = await stop();
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: 'CONFLICT',
+      message: `${text} ${DELETE_HINT}`,
+    });
+    expect(mocks.stopWorkspaceOnNode).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['answers with an error', () => new NodeAgentHttpError(404, 'workspace not found')],
+    ['cannot be reached', () => new NodeAgentFetchError('fetch failed')],
+  ])('says so when the machine %s during the save, with a 503', async (_case, makeError) => {
+    ownMachine();
+    mocks.hibernateAgentSessionOnNode.mockRejectedValue(makeError());
+    const response = await stop();
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({
+      error: 'SERVICE_UNAVAILABLE',
+      message: `SAM could not reach your machine to save the chat. Check that it is online and try again. ${DELETE_HINT}`,
+    });
+    expect(mocks.stopWorkspaceOnNode).not.toHaveBeenCalled();
+  });
+
+  it('unrelated sleep faults stay real server errors', async () => {
+    ownMachine();
+    mocks.hibernateAgentSessionOnNode.mockRejectedValue(new Error('disk on fire'));
+    const response = await stop();
+    expect(response.status).toBe(500);
+  });
 });

@@ -59,7 +59,7 @@ The old `POST /api/sam/chat` inference path is closed: enabled clients receive `
 - `GET /api/workspaces/:id` — Get workspace details
 - `PATCH /api/workspaces/:id` — Rename workspace display name
 - `POST /api/workspaces/:id/sleep` — Strictly checkpoint and sleep a persistent session; verified VM snapshots are resumable on a replacement workspace
-- `POST /api/workspaces/:id/stop` — Permanently stop a running workspace and delete retained session snapshot state
+- `POST /api/workspaces/:id/stop` — Stop a running workspace. Rented VM: `{status:'stopping'}`. Own machine (`node_class='user-owned'`): sleeps the chat and returns `{status:'sleeping', workspaceId, chatSessionId, snapshotExpiresAt}`; refusals `409`/`422`, `400` if the node is not operational
 - `POST /api/workspaces/:id/restart` — Restart a stopped, errored, or evicted workspace. Cancellation is allowed only before a deletion attempt is claimed; exact workspace identity/status is rechecked before the VM request.
 - `POST /api/workspaces/:id/rebuild` — Rebuild a running, recovering, or errored workspace. Returns `202`; uses the same claimed-deletion and final VM-request identity fences as restart.
 - `DELETE /api/workspaces/:id` — Request permanent workspace deletion. Returns confirmed success only after VM absence/success proof or an explicit strict provider/container termination marker and terminal finalization; returns `202` with `deletionStatus: "pending"` when durable retry is armed, the same exact attempt is already in flight, or proof-bearing finalization must converge after a concurrent state write. An identity/status fence without retained retry returns `409` with `deletionStatus: "rejected"`. Retained snapshot/session state is removed only after confirmation.

@@ -77,47 +77,43 @@ Own Linux machines get the same change: they share the machine service, routes a
 
 ### Other callers that end a running own-machine workspace (coordinator question 2)
 
-- Completed task (`cleanupTerminalTaskResources`): already queues a sleep (`queueWorkspaceSessionSleep`,
-  `sleepAfterMs: 0`) and never stops. No leak.
-- Failed task: `preserveFailedTaskWork` takes it over when there is work to keep. No leak in that case.
-- Cancelled task, and failures that reach `cleanupTaskRun` (stuck-task sweep, TaskRunner failures,
-  SAM's stop of a subtask): `cleanupTaskRun` called `stopWorkspaceOnNode`, marked the workspace
-  `stopped` and scheduled an ordinary automatic deletion, which the queue defers for want of a sleep
-  save (`node-lifecycle-workspace-deletion.ts`, "Automatic deletion requires verified preservation")
-  and on an own machine finally dead-letters. Leak: fixed here.
-- Orphan sweep (`sweepOrphanedWorkspaces`): same stop. It only reaches workspaces still running after
-  their task ended that no other owner took, so rare; it is a cron loop whose re-selection and sleep
-  budget need their own analysis (rule 47). Deferred to
-  `tasks/backlog/2026-12-30-own-machine-orphan-sweep-sleeps.md`.
+- Completed task (`cleanupTerminalTaskResources`): already queues a sleep and never stops.
+- Failed task with work: `preserveFailedTaskWork` takes it over.
+- Background paths that still stop: `cleanupTaskRun` (cancel, stuck-task sweep, failure cleanup,
+  subtask stop), TaskRunner `cleanupOnFailure`, the orphan sweep, and the ProjectData timeouts.
+  A first cut queued a sleep from `cleanupTaskRun`. Review showed it made cancel worse: the agent
+  was no longer stopped at once, and the orphan sweep won against the queued sleep. It also left
+  failed chats unsleepable, and it reported a queued sleep that was never scheduled. It was taken
+  out of this PR; all background paths are tracked in
+  `tasks/backlog/2026-12-30-own-machine-background-workspace-end.md`. Until then, what the person
+  sees for those is a stopped chat; **Delete** on its workspace ends it.
 
 ## Implementation Checklist
 
 - [x] Extract the chat Sleep route's refusal mapping into a shared helper
       (`services/session-sleep-refusal.ts`); the chat Sleep route uses it (same messages)
-- [x] One decision point, `services/own-machine-workspace-stop.ts`: `workspaceEndsBySleep(node)`,
-      `stopOwnMachineWorkspaceBySleep` (sleep now, refusals with the delete hint) and
-      `queueOwnMachineWorkspaceSleep` (background)
+- [x] `services/own-machine-workspace-stop.ts`: `workspaceEndsBySleep(node)` and
+      `stopOwnMachineWorkspaceBySleep` (sleep now; refusals say what to do instead)
 - [x] Stop route calls it for `user-owned` nodes before any stop claim, records `workspace.stopped`
-- [x] `cleanupTaskRun` calls it for running own-machine workspaces: sleeps now when a stop must be
-      acknowledged, otherwise queues the sleep; with no resumable agent session it keeps the stop
+- [x] Designed sleep failures that are not `SessionSleepError` (agent did not end its turn, runtime
+      changed, no chat) answer 409 with the hint; unrelated faults stay 500
 - [x] Tests, route (`tests/integration/own-machine-stop.test.ts`, combined app, real SQL, real
       NodeLifecycle sleep; node class from the node row):
-  - [x] own machine: save requested, node stop once, workspace and agent session `sleeping`,
+  - [x] own machine: save taken, node stop once, workspace and agent session `sleeping`,
         automatic deletion queued with `retryAfterMs: 0`, `loadRecoveryContext` accepts the chat
+        and `claimSessionSnapshotRecovery` claims the wake
   - [ ] ~~`automaticDeletionPreservationExpiresAt` non-null~~: the shared sleep fixture fakes the
         snapshot completion and writes no `cleanup_identity_json`, so this cannot be asserted
-        here. It belongs to the sleep path itself, unchanged and live on the Mac
-  - [x] own machine: no agent session → 409 with the delete hint, nothing stopped on the node
-  - [x] own machine: hung save (`hibernate_timeout`) → 409 with the delete hint, never `stopped`
-  - [x] own machine: `creating` / `stopped` / `error` → 409 with the delete hint, no node call
+        here. Covered by the unchanged sleep path and the live Mac proof (slot freed, files kept)
+  - [x] no agent session, hung save, turn not ended, runtime changed → 409 with the hint, nothing
+        stopped; `creating` / `error` / `stopping` / `stopped` → 409 with what to do, no node call
+  - [x] unrelated fault → 500
   - [x] rented VM control: `{status:'stopping'}`, no save, node stop with the eviction generation
-  - [x] proven discriminating: branch disabled → the 6 own-machine tests red; branch forced on
-        every node → only the VM control red
-- [x] Tests, cleanup (`tests/unit/services/task-cleanup-own-machine.test.ts`, real SQL and real
-      sleep queue): sleep queued and no stop; acknowledged stop sleeps now; no agent session keeps
-      the stop; VM control stops. Disabled → 2 red, forced on → VM control red
-- [x] Docs: `apps/www/src/content/docs/docs/guides/own-machines.md`
-- [x] Backlog: orphan sweep; chats already stopped before this change
+  - [x] proven discriminating: branch disabled → 10 of 11 red (all but the VM control); branch
+        forced on every node → only the VM control red
+- [x] Docs: `apps/www/src/content/docs/docs/guides/own-machines.md`, `reference/api.md`,
+      `guides/creating-workspaces.md`, `.claude/skills/api-reference/SKILL.md`
+- [x] Backlog: background paths; chats already stopped before this change
       (`tasks/backlog/2026-12-30-own-machine-stopped-chats-before-fix.md`)
 
 ## Web (coordinator question 4)
