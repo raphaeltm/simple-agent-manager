@@ -163,6 +163,9 @@ func (h *SessionHost) beginAgentSelection(agentType, resumeAttemptID string) (pr
 	}
 
 	previous := h.capturePreviousAgentSelection()
+	// This attempt can fail during credential/install I/O before startAgent.
+	// Never attribute that failure to a previous attempt's state diagnosis.
+	h.stateFailure.Store(nil)
 	if h.process != nil {
 		h.stopCurrentAgentLocked()
 	}

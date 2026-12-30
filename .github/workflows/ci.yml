@@ -1763,6 +1763,10 @@ jobs:
         working-directory: packages/vm-agent
         run: go test -race -v -tags integration -timeout 15m ./internal/bootstrap/ ./internal/acp/
 
+      - name: Verify non-root state writes after snapshot restore
+        working-directory: packages/vm-agent
+        run: go test -race -v -tags integration -timeout 2m -run '^TestIntegration_SnapshotStateWriteAfterRestore$' ./internal/server/
+
       - name: Restart a killed VM agent on real Docker
         working-directory: packages/vm-agent
         run: go test -race -v -tags integration -timeout 5m -run '^TestAKilledAgentLeavesNoSecondCodingAgent$' ./internal/server/

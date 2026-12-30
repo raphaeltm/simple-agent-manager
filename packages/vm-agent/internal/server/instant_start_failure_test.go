@@ -47,10 +47,7 @@ func TestInstantRejectedACPProcess(t *testing.T) {
 				response["error"] = map[string]any{"code": -32000, "message": "Authentication required"}
 			}
 		} else if req.Method == "session/prompt" {
-			if appendInstantTestPrompt(req.Params) != nil {
-				os.Exit(4)
-			}
-			response["result"] = map[string]any{"stopReason": "end_turn"}
+			setInstantTestPromptResponse(req.Params, response)
 		} else {
 			response["result"] = map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{}}
 		}
@@ -58,6 +55,20 @@ func TestInstantRejectedACPProcess(t *testing.T) {
 			os.Exit(2)
 		}
 	}
+}
+
+func setInstantTestPromptResponse(params json.RawMessage, response map[string]any) {
+	if appendInstantTestPrompt(params) != nil {
+		os.Exit(4)
+	}
+	if folder := os.Getenv("SAM_TEST_STATE_DENY_ON_PROMPT"); folder != "" {
+		if os.Chmod(folder, 0o500) != nil {
+			os.Exit(5)
+		}
+		response["error"] = map[string]any{"code": -32603, "message": "synthetic private-content-canary"}
+		return
+	}
+	response["result"] = map[string]any{"stopReason": "end_turn"}
 }
 
 // appendInstantTestPrompt records what the agent process received, one JSON line per prompt.
@@ -114,6 +125,7 @@ func (l instantRejectedACPLauncher) Start(cfg acp.ProcessConfig) (*acp.AgentProc
 }
 
 type instantStartupScenario struct {
+	runtimeEnv                                                               []map[string]any
 	name, mode                                                               string
 	freshWorkspace, previousPrompt, previousACP, restored, sibling, retry503 bool
 	siblingDuringHandshake, stoppedSibling                                   bool
@@ -190,7 +202,8 @@ func newInstantStartupFixture(t *testing.T, tc instantStartupScenario) *instantS
 		case strings.HasSuffix(r.URL.Path, "/agent-key"):
 			io.WriteString(w, `{"apiKey":"test-only-invalid","credentialKind":"api-key","credentialProvider":"openai","providerMode":"direct"}`)
 		case strings.HasSuffix(r.URL.Path, "/runtime-assets"):
-			io.WriteString(w, `{"workspaceId":"workspace-1","envVars":[{"key":"SAM_CODEX_C2_CANDIDATE","value":"0"}],"files":[]}`)
+			env := append([]map[string]any{{"key": "SAM_CODEX_C2_CANDIDATE", "value": "0"}}, tc.runtimeEnv...)
+			_ = json.NewEncoder(w).Encode(map[string]any{"workspaceId": "workspace-1", "envVars": env, "files": []any{}})
 		case strings.HasSuffix(r.URL.Path, "/status/callback"):
 			f.receiveCallback(t, tc, w, r, &attempts)
 		default:
