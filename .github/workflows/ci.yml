@@ -1227,10 +1227,12 @@ jobs:
   # SonarCloud must be green on the exact PR head (staging reference, "All CI Checks Must
   # Pass"). SonarCloud is a GitHub App check, not a job, so this job reads its check run
   # for the head SHA through the API and decides; the merge gate depends on it.
-  # It runs after every other job except PR Evidence (the gate's `needs`, minus itself) and
-  # decides once, without waiting for SonarCloud on a runner: by then SonarCloud has
-  # normally finished, and re-running this one job (`gh run rerun <run> --job <id>`, which
-  # re-runs the gate too) is the retry. `!cancelled()` so a red test elsewhere still shows
+  # It runs after every other job except PR Evidence (the gate's `needs`, minus itself). A
+  # posted result is decided at once; while SonarCloud is still analysing or has not posted,
+  # it waits (bounded: SONARCLOUD_GATE_VERDICT_WAIT_SECONDS after this run was created,
+  # default 25 min, at most 30) and then decides. Re-running this one job (`gh run rerun
+  # <run> --job <id>`, which re-runs the gate too) is the retry. `!cancelled()` so a red
+  # test elsewhere still shows
   # the SonarCloud verdict. Ready PRs only: drafts run quick checks, and main pushes are
   # not gated because SonarCloud must never hold back a release or deploy (deploy.yml).
   # Logic: scripts/quality/check-sonarcloud-head.ts, sonarcloud-head-gate.ts, and the

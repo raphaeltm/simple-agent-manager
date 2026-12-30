@@ -16,8 +16,10 @@ import {
   MIN_VERDICT_POLL_SECONDS,
 } from './check-sonarcloud-head';
 import {
+  comment,
   failedRun,
   MINUTE,
+  neverRan,
   runGate,
   runningRun,
   sonarRun,
@@ -112,6 +114,58 @@ describe('SonarCloud verdict wait', () => {
     expect(result.sleeps).toEqual([]);
     expect(checkRunReads(result.calls)).toBe(1);
     expect(result.exitCode).toBe(exitCode);
+  });
+
+  it('polls at the configured interval when it is above the floor', async () => {
+    const result = await runGate(
+      { runs: [runningRun()] },
+      { ...SHIPPED, SONARCLOUD_GATE_VERDICT_POLL_SECONDS: '60' },
+      T0 + 5 * MINUTE
+    );
+    expect(result.sleeps.every((ms) => ms === 60_000)).toBe(true);
+    expect(total(result.sleeps)).toBe(DEFAULT_WAIT_MS - 5 * MINUTE);
+  });
+
+  it('keeps waiting through a brief API outage and still gets the verdict', async () => {
+    const state = {
+      runs: [runningRun()],
+      checkRunsDown: [{ from: T0 + 5 * MINUTE, to: T0 + 6 * MINUTE }],
+      runsFrom: [{ at: T0 + 8 * MINUTE, runs: [failedRun()] }],
+    };
+    const result = await runGate(state, SHIPPED, T0 + 3 * MINUTE);
+    expect(result.exitCode).toBe(1);
+    expect(result.state?.kind).toBe('failure');
+    expect(result.output).toContain('still waiting');
+  });
+
+  it('fails closed when the read at the deadline fails, rather than warning on a stale "missing"', async () => {
+    const state = { runs: [], checkRunsDown: [{ from: T0 + 24 * MINUTE, to: T0 + 60 * MINUTE }] };
+    const result = await runGate(state, SHIPPED, T0 + 1 * MINUTE);
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain('::error title=SonarCloud gate could not decide::');
+  });
+
+  it("fails closed when the run's creation time is not a date", async () => {
+    const result = await runGate(
+      { runs: [], workflowRunCreatedAt: 'not a date' },
+      SHIPPED,
+      T0 + 1 * MINUTE
+    );
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain('is not a date');
+    expect(result.sleeps).toEqual([]);
+  });
+
+  it('accepts a "never ran" exception once the wait has carried the head past the start window', async () => {
+    const state = {
+      runs: [],
+      comments: [comment({ login: 'simple-agent-manager', type: 'Bot', body: neverRan() })],
+    };
+    // Both switches block here, so only the exception can pass it.
+    const result = await runGate(state, {}, T0 + 1 * MINUTE);
+    expect(total(result.sleeps)).toBe(DEFAULT_WAIT_MS - 1 * MINUTE);
+    expect(result.exitCode).toBe(0);
+    expect(result.decision?.verdict).toBe('pass-with-exception');
   });
 
   it('clamps a wait above the ceiling and a poll below the floor', async () => {

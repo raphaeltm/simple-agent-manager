@@ -27,7 +27,12 @@
  * Cost: a job that starts later than that, or finds a result already posted, waits
  * nothing; one that starts at minute m with no result yet waits until the result or at
  * most (25 - m) minutes, on the runner it already holds. On 2026-12-28 that was 3 of 45
- * runs, which would have waited 2, 3 and 6 minutes.
+ * runs still being analysed, which would have waited 2, 3 and 6 minutes. A head SonarCloud
+ * never analyses (7 of the last 100 merged heads; about a quarter of all pushes) waits the
+ * full (25 - m) for a result that never comes, whenever the job starts before minute 25
+ * (21 of those 45 runs did): between about 1 run in 30 and 1 in 8. A new run on an old skipped head (a body edit, marking ready)
+ * waits again, because the clock is the run's creation. A fork without SonarCloud would
+ * wait on every ready PR.
  *
  * The start window N (`SONARCLOUD_GATE_START_WAIT_SECONDS`) is a different thing: it only
  * words a missing result as "not started yet" or "skipped" and decides when a "never ran"
@@ -326,14 +331,28 @@ export async function runSonarcloudGate(runtime: GateRuntime): Promise<GateOutco
       return runCreated;
     };
     if (noVerdictYet(state) && runId) {
-      const deadline = Date.parse(await runCreatedAt(runId)) + verdictWaitMs;
+      const created = await runCreatedAt(runId);
+      const deadline = Date.parse(created) + verdictWaitMs;
+      // A degraded clock must not silently turn the wait off (rule 74): fail closed.
+      if (Number.isNaN(deadline)) {
+        throw new Error(`the workflow run's creation time "${created}" is not a date`);
+      }
       while (noVerdictYet(state) && now() < deadline) {
         const pause = Math.min(pollMs, deadline - now());
         log(
           `SonarCloud ${state.kind === 'pending' ? 'is still analysing this commit' : 'has not posted a result on this commit'}; reading again in ${Math.ceil(pause / 1000)} s (waiting at most until ${new Date(deadline).toISOString()}).`
         );
         await sleep(pause);
-        state = await readState();
+        try {
+          state = await readState();
+        } catch (error) {
+          // A brief API outage mid-wait keeps waiting; only a read that fails at the deadline
+          // decides (it fails closed), so a result posted during the outage is not missed.
+          if (now() >= deadline) throw error;
+          log(
+            `Reading SonarCloud's result failed (${error instanceof Error ? error.message : String(error)}); still waiting.`
+          );
+        }
       }
     }
     // When SonarCloud's chance to run began: the later of the push and the PR's creation

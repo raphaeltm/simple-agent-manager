@@ -132,7 +132,13 @@ The 25 min is the p99 (and maximum) of SonarCloud's completion over the 93 analy
 last 100 merged PRs, 1494 s after the head's first pull_request CI run was created (median 535 s,
 p90 816 s), rounded up. Runner cost: a job that starts after 25 min, or finds a result posted,
 waits nothing; otherwise it waits on the runner it already holds until the result, at most
-(25 - m) minutes. On 2026-12-28 that was 3 of 45 runs, waiting 2, 3 and 6 minutes. The job's
+(25 - m) minutes. On 2026-12-28 that was 3 of 45 runs still being analysed, waiting 2, 3 and 6
+minutes. A head SonarCloud never analyses (7 of the last 100 merged heads; about a quarter of all
+pushes) waits the full (25 - m) whenever the job starts before minute 25 (21 of those 45 runs did),
+between about 1 run in 30 and 1 in 8,
+and again on each new run of that head (a body edit, marking ready); a fork without SonarCloud
+would wait on every ready PR. A brief API outage while waiting keeps waiting; only a read that
+fails at the deadline decides, and it fails closed. The job's
 `timeout-minutes` is 40, above the 30-minute ceiling (`sonarcloud-shipped-mode.test.ts`).
 Behaviour after the wait is unchanged: still analysing blocks with the re-run command, never posted
 only warns.

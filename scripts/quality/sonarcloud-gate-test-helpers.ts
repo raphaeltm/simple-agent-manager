@@ -122,6 +122,8 @@ export interface GitHubState {
   unreadablePermissions?: string[];
   /** Number of initial check-run calls that fail with HTTP 502. */
   failingRunCalls?: number;
+  /** Test-clock windows [from, to) in which every check-run call fails with HTTP 502. */
+  checkRunsDown?: Array<{ from: number; to: number }>;
   /** The jobs listing of the workflow run fails. */
   jobsDown?: boolean;
   /** Every GraphQL comments call fails with this response. */
@@ -211,6 +213,9 @@ export function fakeServices(state: GitHubState, clock: () => number = () => T0)
     if (url.pathname === `/repos/o/r/commits/${HEAD}/check-runs`) {
       runCalls += 1;
       if (runCalls <= (state.failingRunCalls ?? 0)) return json({ message: 'bad gateway' }, 502);
+      if (state.checkRunsDown?.some((w) => w.from <= clock() && clock() < w.to)) {
+        return json({ message: 'bad gateway' }, 502);
+      }
       return json({ check_runs: runsNow() });
     }
     if (url.pathname === `/repos/o/r/commits/${HEAD}/check-suites`) {
