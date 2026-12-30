@@ -723,8 +723,8 @@ func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
 		{name: "a job it turned off in launchd", check: onTheCheck{pgrepErr: none, turnedOff: turnedOffList("com.example.a", "enabled", "com.example.b", "disabled")}, found: true},
 		{name: "jobs it turned off and turned on again", check: onTheCheck{pgrepErr: none, turnedOff: turnedOffList("com.example.a", "enabled", "com.example.b", "enabled")}},
 		{name: "launchd's record of jobs turned off kept, with none turned off", check: onTheCheck{pgrepErr: none}, plant: "disabled." + strconv.Itoa(firstUserID+2) + ".plist"},
-		{name: "a line of launchd's list SAM cannot read", check: onTheCheck{pgrepErr: none, turnedOff: turnedOffList("com.example.a", "enabled") + "\t\t\"b\" => maybe\n"}, blind: true},
-		{name: "a label over two lines", check: onTheCheck{pgrepErr: none, turnedOff: "\n\tdisabled services = {\n\t\t\"a\n\" => disabled\n\t}\n"}, blind: true},
+		{name: "a line of launchd's list SAM cannot read", check: onTheCheck{pgrepErr: none, turnedOff: turnedOffList("com.example.a", "enabled") + "\t\t\"b\" => maybe\n"}, found: true},
+		{name: "a label over two lines", check: onTheCheck{pgrepErr: none, turnedOff: "\n\tdisabled services = {\n\t\t\"a\n\" => disabled\n\t}\n"}, found: true},
 		{name: "more jobs turned off than SAM turns on again", check: onTheCheck{pgrepErr: none, turnedOff: manyTurnedOff(launchdEnableLimit + 1)}, found: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -901,6 +901,25 @@ func TestMachineAccountsTellsTheThreeStatesApart(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("machine accounts lacks %q:\n%s", want, out.String())
 		}
+	}
+}
+
+// An entry on SAM's folder for a number no chat has goes before the next chat gets the number: on the
+// Mac, entries an earlier service kept, while launchd ran a process of each user, retired three numbers.
+func TestTheClearBeforeANewChatTakesAwayAnEntryLeftOnSamsFolder(t *testing.T) {
+	none := exec.Command("/bin/sh", "-c", "exit 1").Run() // pgrep: no process
+	l, r := onAMac(t)
+	check := onTheCheck{pgrepErr: none}
+	check.use(t)
+	was := janitor
+	t.Cleanup(func() { janitor = was })
+	janitor = macJanitor{}
+	r.lists.lists[l.layout.Chats()] = append(r.lists.lists[l.layout.Chats()], accountName(2), accountName(3))
+	if err := l.clearForNew(t.Context(), 2); err != nil {
+		t.Fatalf("the clear before a new chat says %v", err)
+	}
+	if users := r.lists.lists[l.layout.Chats()]; slices.Contains(users, accountName(2)) || !slices.Contains(users, accountName(3)) {
+		t.Errorf("SAM's folder lets in %q, want %s and not %s", users, accountName(3), accountName(2))
 	}
 }
 

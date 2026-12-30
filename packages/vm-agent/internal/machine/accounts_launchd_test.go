@@ -32,7 +32,7 @@ func TestLaunchdsListOfTurnedOffJobsIsReadExactly(t *testing.T) {
 		{"nothing", "", nil, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			off, err := parseTurnedOff(c.out)
+			off, _, err := parseTurnedOff(c.out)
 			if (err != nil) != c.unread || !slices.Equal(off, c.off) {
 				t.Errorf("read %q (%v), want %q, unreadable %v", off, err, c.off, c.unread)
 			}
@@ -57,7 +57,7 @@ func TestLaunchdsListIsReadAsHostOutputHandsItOn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			off, err := parseTurnedOff(out)
+			off, _, err := parseTurnedOff(out)
 			if err != nil || !slices.Equal(off, c.off) {
 				t.Errorf("read %q (%v) from %q, want %q", off, err, out, c.off)
 			}
@@ -99,7 +99,9 @@ func TestOnlyAUserLaunchdKeepsARecordOfIsAskedAbout(t *testing.T) {
 		couldNotLook bool
 	}{
 		{name: "no record, a list SAM cannot read", folder: "none", listing: unreadable},
-		{name: "a record, a list SAM cannot read", folder: "record", listing: unreadable, asked: true, couldNotLook: true},
+		// Only the user's labels make the list unreadable where launchd keeps records SAM reads: held,
+		// as something the user left, so that the chat's deletion goes on once the number is retired.
+		{name: "a record, a list SAM cannot read", folder: "record", listing: unreadable, asked: true, held: true},
 		{name: "a record, none turned off", folder: "record", listing: noneTurnedOff, asked: true},
 		{name: "a record, one turned off", folder: "record", listing: turnedOffList("com.example.a", "disabled"), asked: true, held: true},
 		{name: "records kept elsewhere, one turned off", folder: "missing", listing: turnedOffList("com.example.a", "disabled"), asked: true, held: true},
@@ -168,17 +170,28 @@ type launchctlOf struct {
 	enabled []string
 	// failAt, when set, fails the enable of that label.
 	failAt string
+	// domain: launchd makes the user's domain, with a process of the user in it, when asked about the
+	// user or told to turn a job of it on; bootout takes it away.
+	domain bool
 }
 
 func (l *launchctlOf) use(t *testing.T) {
 	t.Helper()
 	launchdRecordsFor(t, "5203")
-	was, wasRun := hostOutput, hostRun
-	t.Cleanup(func() { hostOutput, hostRun = was, wasRun })
+	was, wasRun, wasBootOut := hostOutput, hostRun, bootOut
+	t.Cleanup(func() { hostOutput, hostRun, bootOut = was, wasRun, wasBootOut })
+	bootOut = func(_ context.Context, id int) error {
+		if id != 5203 {
+			return fmt.Errorf("unexpected bootout of user %d", id)
+		}
+		l.domain = false
+		return nil
+	}
 	hostOutput = func(_ context.Context, tool string, args ...string) (string, error) {
 		if tool != "/bin/launchctl" || !slices.Equal(args, []string{"print-disabled", "user/5203"}) {
 			return "", fmt.Errorf("unexpected %s %q", tool, args)
 		}
+		l.domain = true
 		var jobs []string
 		for _, label := range l.off {
 			jobs = append(jobs, label, "disabled")
@@ -193,6 +206,7 @@ func (l *launchctlOf) use(t *testing.T) {
 		if tool != "/bin/launchctl" || len(args) != 2 || args[0] != "enable" || !ok {
 			return fmt.Errorf("unexpected %s %q", tool, args)
 		}
+		l.domain = true
 		if label == l.failAt {
 			return errors.New("launchctl failed")
 		}
@@ -218,6 +232,63 @@ func TestTheClearTurnsOnAgainWhatTheUserTurnedOff(t *testing.T) {
 
 // One job that stays turned off holds the number: a label SAM does not pass back to launchctl, or one
 // launchd would not turn on.
+// launchd makes a user's domain when asked about the user, and starts a process of the user in it
+// that it starts again when it ends: after the clear's kill, the check would count it as the chat's
+// (on the Mac, every number a clear asked launchd about kept such a process). The clear and the check
+// take the domain away again, also when they fail.
+func TestAskingLaunchdAboutAUserLeavesItNoDomain(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		l    launchctlOf
+	}{
+		{"none turned off", launchctlOf{}},
+		{"turned on again", launchctlOf{off: []string{"com.example.a"}}},
+		{"an enable that fails", launchctlOf{off: []string{"com.example.a"}, failAt: "com.example.a"}},
+		{"more than the limit", launchctlOf{off: strings.Fields(strings.Repeat("com.example.a ", launchdEnableLimit+1))}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l := c.l
+			l.use(t)
+			_ = turnOnAgain(t.Context(), "5203")
+			if l.domain {
+				t.Error("the clear left the user a domain in launchd")
+			}
+			_ = turnedOffLeft(t.Context(), accountName(3), "5203")
+			if l.domain {
+				t.Error("the check left the user a domain in launchd")
+			}
+		})
+	}
+}
+
+// launchd's record of a user keeps every job named in it, turned on or not, for the next chat on the
+// number: the clear reads it whole, so the whole record is bounded, not only the jobs turned off.
+func TestARecordWithMoreJobsThanTheLimitHoldsTheNumberThoughAllAreOn(t *testing.T) {
+	l := &launchctlOf{enabled: strings.Fields(strings.Repeat("com.example.on ", launchdEnableLimit+1)), off: []string{"com.example.off"}}
+	l.use(t)
+	if err := turnOnAgain(t.Context(), "5203"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(l.off, "com.example.off") {
+		t.Error("the clear turned jobs on in a record over the limit")
+	}
+	if err := turnedOffLeft(t.Context(), accountName(3), "5203"); !isLeftover(err) || !strings.Contains(err.Error(), "jobs, more than the") {
+		t.Errorf("the check says %v, want the record over the limit held", err)
+	}
+}
+
+// Labels with @, as Homebrew's, are what honest jobs use, and are turned on again.
+func TestALabelWithAnAtIsTurnedOnAgain(t *testing.T) {
+	l := &launchctlOf{off: []string{"homebrew.mxcl.postgresql@16"}}
+	l.use(t)
+	if err := turnOnAgain(t.Context(), "5203"); err != nil {
+		t.Fatal(err)
+	}
+	if err := turnedOffLeft(t.Context(), accountName(3), "5203"); err != nil {
+		t.Errorf("the check still finds %v", err)
+	}
+}
+
 func TestAJobThatStaysTurnedOffHoldsTheNumber(t *testing.T) {
 	for _, c := range []struct{ name, label, failAt string }{
 		{"a label naming another domain", "user/0/com.example.x", ""},

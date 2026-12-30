@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 )
 
-// stubTheKernel keeps the unit tests off the processes, cron, at, launchd and mail of this computer,
+// stubTheKernel keeps the unit tests off the processes, cron, at, launchd, mail and file entries of this computer,
 // and gives them a janitor that finds every user clear unless a test plants something. The live
 // tests on a Mac (integration && darwin) keep the real ones, so that they see what the release
 // really does. The func it returns removes what it made.
@@ -30,6 +30,8 @@ func stubTheKernel() func() {
 	userProcesses = func(int) ([]process, error) { return nil, nil }
 	endProcess = func(int, process) error { return nil }
 	endAllAs = func(context.Context, accountLauncher, int) {}
+	// macOS's lists of entries (ls -le, chmod +a) only run on a Mac; tests on one use onAMac's.
+	accessLists = &listedEntries{lists: map[string][]string{}}
 	// The clear of a released user deletes what that user owns in the shared places, and a test's user
 	// is the one running it: never let a test reach the real /tmp.
 	shared, err := os.MkdirTemp("", "sam-shared-")

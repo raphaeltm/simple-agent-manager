@@ -356,9 +356,12 @@ func (a accountLauncher) checkClaimed(slotDir string, number int) error {
 	return nil
 }
 
-// clearForNew clears what a number's user may have left since its last chat ended.
+// clearForNew clears what a number's user may have left since its last chat ended. No chat has the
+// number, so its entries on SAM's folders go too, as when a chat ends (release): an entry an earlier
+// service left, such as one kept while a process of the user ran, would otherwise retire the number.
 func (a accountLauncher) clearForNew(ctx context.Context, number int) error {
-	return decide(ctx, a, number, errors.Join(janitor.clear(ctx, a, number), a.clearAccount(ctx, number)), true)
+	steps := errors.Join(janitor.clear(ctx, a, number), a.clearAccount(ctx, number), a.access().dismiss(ctx, number))
+	return decide(ctx, a, number, steps, true)
 }
 
 // decide runs the check after the steps of a clear. A number is clear when every step worked and the

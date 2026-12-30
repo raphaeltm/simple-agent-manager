@@ -60,80 +60,119 @@ const (
 var (
 	// Older macOS versions print true for a job turned off and false for one turned on again.
 	turnedOffLine = regexp.MustCompile(`^\t\t"(.*)" => (enabled|disabled|true|false)$`)
-	// plainLabel is a label SAM passes back to launchctl: what honest jobs use (reverse DNS). One with a
-	// slash could name another domain's job, and is left as it is (the check holds the number).
-	plainLabel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$`)
+	// plainLabel is a label SAM passes back to launchctl: what honest jobs use (reverse DNS, and @ as in
+	// Homebrew's homebrew.mxcl.postgresql@16). One with a slash could name another domain's job, and is
+	// left as it is (the check holds the number).
+	plainLabel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]{0,254}$`)
 )
 
-// turnedOff lists the jobs launchd keeps turned off for the user. A user launchd keeps no record of has
-// none, and launchd is not asked. Where this macOS keeps no such records, launchd is always asked.
-func turnedOff(ctx context.Context, id string) ([]string, error) {
-	switch hasRecord, err := launchdHasRecord(id); {
-	case err != nil:
-		return nil, err
-	case !hasRecord:
-		return nil, nil
+// unreadableList is a list of launchd's that SAM could not read for a user launchd keeps a record of.
+// Only the user's own labels make it so on a macOS whose wording SAM reads, so the check counts it as
+// something the user left: its number is held, and the chat's deletion goes on once it is retired.
+type unreadableList struct{ error }
+
+func (u unreadableList) Unwrap() error { return u.error }
+
+// turnedOff lists the jobs launchd keeps turned off for the user, and how many jobs launchd's record of
+// the user names. A user launchd keeps no record of has none, and launchd is not asked. Where this
+// macOS keeps no such records, launchd is always asked. asked says whether launchd was: then it made
+// the user's domain (leaveNoDomain).
+func turnedOff(ctx context.Context, id string) (off []string, entries int, asked bool, err error) {
+	record, err := launchdRecord(id)
+	if err != nil || record == noRecord {
+		return nil, 0, false, err
 	}
 	out, err := hostOutput(ctx, "/bin/launchctl", "print-disabled", "user/"+id)
 	if err != nil {
-		return nil, fmt.Errorf("could not ask launchd which jobs of user %s are turned off: %w", id, err)
+		return nil, 0, true, fmt.Errorf("could not ask launchd which jobs of user %s are turned off: %w", id, err)
 	}
-	off, err := parseTurnedOff(out)
-	if err != nil {
-		return nil, fmt.Errorf("%w. This number waits: as an administrator over ssh, list them with launchctl print-disabled user/%s and turn each on with launchctl enable user/%s/<label>", err, id, id)
+	if off, entries, err = parseTurnedOff(out); err != nil {
+		err = fmt.Errorf("%w: as an administrator over ssh, list them with launchctl print-disabled user/%s and turn each on with launchctl enable user/%s/<label>", err, id, id)
+		if record == recordSeen {
+			err = unreadableList{err}
+		}
+		return nil, 0, true, err
 	}
-	return off, nil
+	return off, entries, true, nil
 }
 
-// launchdHasRecord says whether launchd keeps a record of the user's turned-off jobs, disabled.<uid>.plist
-// in launchdRecords. It looks without
-// following links; a record it cannot see is an error (the check could not look).
-func launchdHasRecord(id string) (bool, error) {
+// leaveNoDomain takes the user's domain from launchd again. Asked about a user, or told to turn on a job of
+// it, launchd makes the user's domain and starts a process of the user there (distnoted, which it starts
+// again when it ends; seen on macOS 27.3). No chat runs as the user while it is cleared or checked, and
+// the check would count launchd's process as the chat's.
+func leaveNoDomain(ctx context.Context, id string) error {
+	uid, err := strconv.Atoi(id)
+	if err != nil {
+		return err
+	}
+	stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), bootoutTimeout)
+	defer cancel()
+	if err := bootOut(stop, uid); err != nil {
+		return fmt.Errorf("could not take the launchd domain of user %s away again: %w", id, err)
+	}
+	return nil
+}
+
+const (
+	noRecord    = iota
+	recordSeen  // launchd keeps a record of the user
+	recordsAway // this macOS keeps them elsewhere: launchd answers for each user
+)
+
+// launchdRecord says whether launchd keeps a record of the user's turned-off jobs, disabled.<uid>.plist in
+// launchdRecords. It looks without following links; a record it cannot see is an error (the check could
+// not look).
+func launchdRecord(id string) (int, error) {
 	folder, err := os.Lstat(launchdRecords)
 	if errors.Is(err, fs.ErrNotExist) || (err == nil && !folder.IsDir()) {
-		return true, nil // kept elsewhere on this macOS: launchd answers for each user
+		return recordsAway, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("could not look for launchd's record of user %s: %w", id, err)
+		return noRecord, fmt.Errorf("could not look for launchd's record of user %s: %w", id, err)
 	}
 	_, err = os.Lstat(filepath.Join(launchdRecords, "disabled."+id+".plist"))
 	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+		return noRecord, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("could not look for launchd's record of user %s: %w", id, err)
+		return noRecord, fmt.Errorf("could not look for launchd's record of user %s: %w", id, err)
 	}
-	return true, nil
+	return recordSeen, nil
 }
 
-func parseTurnedOff(out string) ([]string, error) {
+func parseTurnedOff(out string) (off []string, entries int, err error) {
 	// Only the white space before the heading and after the end goes: each line between keeps its own.
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	if len(lines) == 1 && lines[0] == turnedOffNone {
-		return nil, nil
+		return nil, 0, nil
 	}
 	if len(lines) < 2 || lines[0] != turnedOffOpen || lines[len(lines)-1] != turnedOffEnd {
-		return nil, fmt.Errorf("launchd's list of the turned-off jobs is not as SAM reads it: %q", truncate(out))
+		return nil, 0, fmt.Errorf("launchd's list of the turned-off jobs is not as SAM reads it: %q", truncate(out))
 	}
-	var off []string
 	for _, line := range lines[1 : len(lines)-1] {
 		job := turnedOffLine.FindStringSubmatch(line)
 		if job == nil {
-			return nil, fmt.Errorf("launchd's list of the turned-off jobs has a line SAM cannot read: %q", truncate(line))
+			return nil, 0, fmt.Errorf("launchd's list of the turned-off jobs has a line SAM cannot read: %q", truncate(line))
 		}
 		if job[2] == "disabled" || job[2] == "true" {
 			off = append(off, job[1])
 		}
 	}
-	return off, nil
+	return off, len(lines) - 2, nil
 }
 
 // turnOnAgain turns on, through launchd, each job the user turned off, at most launchdEnableLimit of
 // them; the check holds the number for what is left. It stops when the try runs out of time, and the
 // next try goes on from launchd's list.
-func turnOnAgain(ctx context.Context, id string) error {
-	off, err := turnedOff(ctx, id)
-	if err != nil || len(off) > launchdEnableLimit {
+func turnOnAgain(ctx context.Context, id string) (err error) {
+	off, entries, asked, err := turnedOff(ctx, id)
+	if asked {
+		defer func() { err = errors.Join(err, leaveNoDomain(ctx, id)) }()
+	}
+	if errors.As(err, new(unreadableList)) {
+		return nil // nothing SAM can turn on; the check holds the number
+	}
+	if err != nil || entries > launchdEnableLimit {
 		return err
 	}
 	for _, label := range off {
@@ -153,16 +192,25 @@ func turnOnAgain(ctx context.Context, id string) error {
 // turnedOffLeft is what the check says of the user's turned-off jobs: a leftover, or an error when it
 // could not look.
 func turnedOffLeft(ctx context.Context, name, id string) error {
-	off, err := turnedOff(ctx, id)
+	off, entries, asked, err := turnedOff(ctx, id)
+	if asked {
+		if gone := leaveNoDomain(ctx, id); gone != nil {
+			return errors.Join(err, gone) // the check could not look
+		}
+	}
+	var unread unreadableList
 	switch {
+	case errors.As(err, &unread):
+		return leftover{fmt.Sprintf("%s left launchd a list of turned-off jobs SAM cannot read (%v)", name, unread.error)}
 	case err != nil:
 		return err
-	case len(off) > launchdEnableLimit:
+	case entries > launchdEnableLimit:
 		// Not "delete the record": launchd keeps the jobs turned off until the Mac restarts, and the
-		// check, finding no record, would let the next chat have them.
-		return leftover{fmt.Sprintf("%s turned off %d jobs in launchd, more than the %d SAM turns on again: as an administrator over ssh, list them with launchctl print-disabled user/%s and turn each on with launchctl enable user/%s/<label>", name, len(off), launchdEnableLimit, id, id)}
+		// check, finding no record, would let the next chat have them. The bound is on the whole
+		// record, whose entries stay for the next chat, turned on or not.
+		return leftover{fmt.Sprintf("%s left launchd's record of it %d jobs, more than the %d SAM reads, %d of them turned off: as an administrator over ssh, list them with launchctl print-disabled user/%s and turn each on with launchctl enable user/%s/<label>", name, entries, launchdEnableLimit, len(off), id, id)}
 	case len(off) > 0:
-		return leftover{fmt.Sprintf("%s still has jobs turned off in launchd, such as %q: turn them on with launchctl enable as an administrator over ssh", name, off[0])}
+		return leftover{fmt.Sprintf("%s still has jobs turned off in launchd, such as %q: turn them on with launchctl enable as an administrator over ssh", name, truncate(off[0]))}
 	}
 	return nil
 }
