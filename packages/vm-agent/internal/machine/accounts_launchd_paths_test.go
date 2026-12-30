@@ -852,3 +852,101 @@ func TestAHeldBlockOnTheOnlyDueNumberStillGoesOut(t *testing.T) {
 		t.Errorf("the chat got %d, want %d with its block held", got, first)
 	}
 }
+
+// A due noted number whose SAM tools ports another program holds does not go before a free number
+// with no note above it.
+func TestADueNumberWithItsBlockHeldDoesNotGoBeforeAFreeOne(t *testing.T) {
+	l, w := onAMacWithLaunchd(t)
+	for _, id := range []string{"A", "B"} {
+		newChat(t, l, id)
+	}
+	w.record(t, 0)
+	w.set(func() { w.off[firstUserID+0] = []string{"com.example a"} })
+	if err := endChat(t, l, "A"); err != nil {
+		t.Fatal(err)
+	}
+	if err := endChat(t, l, "B"); err != nil || l.layout.noted(1) {
+		t.Fatalf("1 did not go clear: %v", err)
+	}
+	w.set(func() { w.off[firstUserID+0] = nil; w.on[firstUserID+0]++ }) // 0 is clear and due
+	timePasses(t, l.layout, 0, clearRetryMax)
+	held, err := net.Listen("tcp4", loopbackPort(samToolsPortsOf(0)[0]))
+	if err != nil {
+		t.Skipf("a port of block 0 is in use on this host: %v", err)
+	}
+	t.Cleanup(func() { _ = held.Close() })
+	if got := newChat(t, l, "C"); got != 1 {
+		t.Errorf("the chat got %d, want the free 1 (0's block is held)", got)
+	}
+}
+
+// A process of the chat's user that runs while its number waits has the chat's containers ended
+// too, even when the chat did not run again since the note.
+func TestAProcessWhileTheNumberWaitsEndsContainersToo(t *testing.T) {
+	l, w := onAMacWithLaunchd(t)
+	d := macDocker{l.layout}
+	if err := writeJSONFile(d.settingsFile(), dockerSettings{4, 4, 60}); err != nil {
+		t.Fatal(err)
+	}
+	first := newChat(t, l, "A")
+	w.set(func() { w.mounts[firstUserID+first] = []mounted{{point: "/private/tmp/m", from: "/dev/disk5s1"}} })
+	if err := l.RemoveKeepingFiles(t.Context(), "A"); err == nil {
+		t.Fatal("a sleep with a mount left went")
+	}
+	if got := newChat(t, l, "A"); got != first {
+		t.Fatalf("the chat woke on %d", got)
+	}
+	timePasses(t, l.layout, first, clearRetryMax)
+	if err := l.Remove(t.Context(), "A"); err == nil {
+		t.Fatal("a deletion with a mount left went")
+	}
+	// Docker finished, and the try cleared the mark that the chat ran again; then a process of the
+	// user runs.
+	if err := os.Remove(d.note(first)); err != nil {
+		t.Fatal(err)
+	}
+	if note, _ := readNote(l.layout.clearing(first)); note.RanAgain {
+		t.Fatal("the try did not clear the mark")
+	}
+	w.set(func() { w.domain[firstUserID+first] = true })
+	if err := l.Remove(t.Context(), "A"); err == nil {
+		t.Fatal("the retry went before the next try")
+	}
+	if project, _ := os.ReadFile(d.note(first)); !strings.Contains(string(project), composeProject("A")) {
+		t.Errorf("a process ran, and the chat's containers were not asked to end: %q", project)
+	}
+}
+
+// A kill that fails keeps the mark that the chat ran again, even when Docker finished: the next
+// retry ends what runs again.
+func TestAFailedKillKeepsTheMarkThatTheChatRanAgain(t *testing.T) {
+	l, w := onAMacWithLaunchd(t)
+	first := newChat(t, l, "A")
+	id := firstUserID + first
+	w.set(func() { w.mounts[id] = []mounted{{point: "/private/tmp/m", from: "/dev/disk5s1"}} })
+	if err := l.RemoveKeepingFiles(t.Context(), "A"); err == nil {
+		t.Fatal("a sleep with a mount left went")
+	}
+	if got := newChat(t, l, "A"); got != first {
+		t.Fatalf("the chat woke on %d", got)
+	}
+	// Docker is off here, so it has nothing of the chat. A process runs, and listing again fails.
+	listed := userProcesses
+	looks := 0
+	userProcesses = func(uid int) ([]process, error) {
+		if uid != id {
+			return listed(uid)
+		}
+		if looks++; looks == 1 {
+			return []process{{pid: 40000 + uid, started: 1}}, nil
+		}
+		return nil, errors.New("the list is not there")
+	}
+	t.Cleanup(func() { userProcesses = listed })
+	if err := l.Remove(t.Context(), "A"); err == nil {
+		t.Fatal("the deletion went with the kill failed")
+	}
+	if note, _ := readNote(l.layout.clearing(first)); !note.RanAgain {
+		t.Error("the kill failed, and the note no longer says the chat ran again")
+	}
+}

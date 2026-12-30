@@ -15,9 +15,10 @@ import (
 // protectedFromSweep says whether a folder the walk could not open is one macOS keeps from every
 // program that is not its own, root included (its system folders, data vaults and sandboxes), that no
 // chat's user can write in either. That holds when macOS does not even let root look at the folder,
-// which it does to every program without Apple's permission (no chat's user could make a file in any
-// of the 23 such folders of the test Mac, macOS 27.3), or when the folder's owner, group and mode keep
-// every chat's user out. The folders macOS keeps for a chat's user in /private/var/folders are the
+// which it does to every program without Apple's permission, or when the folder's owner, group and
+// mode keep every chat's user out. On the test Mac (macOS 27.3) the service, without Full Disk Access,
+// was refused 367 folders of the data volume, such as the owner's Documents and Mail; five of them are
+// open to everybody by their mode, and a chat's user was refused each of those five as well. The folders macOS keeps for a chat's user in /private/var/folders are the
 // exception: macOS's own programs write there as that user. Any other folder that keeps the walk out
 // makes the numbers wait, with the folder named.
 func protectedFromSweep(path string, st *unix.Stat_t, err error) bool {

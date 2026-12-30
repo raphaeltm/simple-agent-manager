@@ -383,7 +383,7 @@ What a chat leaves in launchd's record of turned-off jobs that SAM cannot undo h
 never retires it: a list SAM cannot read, a list longer than `SAM_ACCOUNT_CLEAR_LAUNCHD_LIST_BYTES`
 (1 MiB, about 20,000 entries), more than 256 jobs turned off, or a job still off because its name is not
 plain (`^[A-Za-z0-9][A-Za-z0-9._@-]{0,254}$`). launchd is asked last; when it is the only finding the
-chat's deletion completes and the number waits (rechecked at each due try, at most 30 min apart). A
+chat's deletion completes and the number waits (rechecked by a new chat's due try once every number below it is in use or waiting). A
 sleeping chat keeps its number, so for it nothing is noted. Way back: turn the jobs on; for a list that
 is too long, remove the record and restart the Mac (launchd keeps entries in memory after the record
 and a bootout, tested 01:02Z). A waiting note never stands before the kill (`endWhatRuns`).
