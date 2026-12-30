@@ -282,10 +282,18 @@ home folder, such as in `/tmp`, are not kept either.
 A Mac keeps the chat's user account as well, with its simulators, and the files the chat left in shared
 folders such as `/tmp`: SAM removes those only when the chat is deleted. Going to sleep ends every
 process of the account. If macOS or anything else starts one there later, the machine service ends it,
-usually within 15 seconds, and writes what it was to its log (`/opt/sam/state/machine.log`). A job the
-chat scheduled with the system's scheduler (`cron`) can still start in between and run until then. While
+usually within 15 seconds, and writes what it was to its log (`/opt/sam/state/machine.log`). While
 SAM is measuring or clearing up that chat's files, this waits until it is done: a few seconds for most
 chats, about a minute for one with a million files.
+
+A chat on a Mac cannot schedule a job of its own: macOS refuses its account `cron`, `at` and launchd
+jobs, so nothing it scheduled runs while it sleeps. SAM cannot remove such a job either, and does not need
+the extra access that would allow it. Only an administrator of the Mac, such as over ssh, can make one for
+a chat's account. If a `cron` or `at` job is there when the chat goes to sleep, the chat stays on "stopping", its files
+stay, and you cannot write in it. The machine service tries again after 1, 2, 4, 8 and 16 minutes, then
+every 30 minutes. The chat finishes going to sleep at the first try that finds the job gone, or after
+about an hour, when the account's number is retired: the chat keeps that number and its files. The
+commands to remove the job are below, under the accounts SAM reuses.
 
 SAM also keeps a small backup of a sleeping chat. On a Mac the backup has nothing from the account's
 `Library` folder, where Xcode keeps simulators, build output and signing keys. If the machine is off or
@@ -310,6 +318,19 @@ The files of a sleeping chat are deleted:
   theirs would wait for the same walk;
 - when a chat went on from its backup on another machine and falls asleep there. What the backup left out
   is then gone.
+
+**Stop** on a chat's workspace (on the machine's page or the workspace's page) puts the chat to sleep
+on your machine: SAM saves it, ends its processes, keeps its files as above and frees its place on the
+machine. The workspace's page then opens the chat, shown as sleeping, and the machine's page shows the
+workspace as sleeping until SAM has removed it from the machine. Send a message to go on with it. The stop button in the chat itself only
+interrupts the agent.
+
+If SAM cannot save the chat, Stop says why and leaves it running. A chat whose agent never started has
+nothing to save: choose **Delete** on its workspace to end it. If the save only failed for now, SAM
+tries again, so the chat may fall asleep a little later. Stop is also refused while the machine is
+offline or not healthy, or when SAM cannot reach it during the save. If SAM saved the chat but could
+not finish stopping it, Stop says so and SAM keeps trying until the chat sleeps. A workspace that SAM itself stops, for example when a task is cancelled,
+still only stops its agent for now: choose **Delete** on it to end its processes and free its place.
 
 If a workspace stops or fails before SAM could save all of it, its files stay until you delete it.
 
@@ -493,5 +514,25 @@ sudo /opt/sam/bin/vm-agent machine uninstall
 On a Mac, SAM reuses its hidden user accounts. After a chat ends, its account stays behind empty, and
 uninstalling deletes it. macOS may refuse that to the Terminal app. The command then says so: allow
 Terminal under **Privacy & Security**, **Full Disk Access** in System Settings, and run it again.
+
+Before an account goes to another chat, SAM clears what was left there. If an administrator made a `cron` or `at`
+job for the account, SAM cannot remove it: the account's number waits, and after an hour of tries
+that all find the job, it is retired and goes to no chat again. Deleting the chat finishes once the job is
+gone or the number is retired. `sudo /opt/sam/bin/vm-agent machine accounts` lists waiting and retired
+numbers, with what holds them. To clear the job, run these as an administrator on the Mac, with the
+account (`_samws<number>`) from that list and, for an `at` job, the job number `sudo atq` shows:
+
+```bash
+sudo crontab -u _samws<number> -r      # its cron jobs
+sudo atrm <job number>                 # an at job
+sudo rm /opt/sam/state/clearing/<number>   # a waiting number: try again now
+sudo rm /opt/sam/state/retired/<number>    # a retired number: give it back
+```
+
+If macOS answers "Operation not permitted", the program you run them from needs Full Disk Access:
+allow Terminal as above, or run them over ssh where remote logins have that
+access, then run them again.
+
+Give a retired number back only once nothing of its last chat is left.
 
 You can also do these things [through the API](/docs/reference/api/#machines-you-add-yourself).

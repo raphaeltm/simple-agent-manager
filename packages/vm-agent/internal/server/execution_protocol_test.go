@@ -350,6 +350,15 @@ func TestVersionedPromptHTTPResponsesMatchSharedProtocolFixture(t *testing.T) {
 		t.Fatalf("not_ready status = %d, want 409", recorder.Code)
 	}
 	assertJSONContractEqual(t, json.RawMessage(recorder.Body.Bytes()), fixture.NotReadyPrompt)
+
+	// A prompt whose turn could not be put on record is refused with the same unclaimed receipt,
+	// narrowed by a reason so SAM does not take it for a busy agent.
+	recorder = httptest.NewRecorder()
+	writeTurnNotSavedResponse(recorder, "session-01", notReadyReceipt)
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("turn-not-saved status = %d, want 409", recorder.Code)
+	}
+	assertJSONContractEqual(t, json.RawMessage(recorder.Body.Bytes()), fixture.NotSavedPrompt)
 }
 
 func TestPromptReceiptNotFoundHTTPResponseMatchesSharedProtocolFixture(t *testing.T) {
@@ -361,6 +370,30 @@ func TestPromptReceiptNotFoundHTTPResponseMatchesSharedProtocolFixture(t *testin
 		t.Fatalf("status = %d, want 404", recorder.Code)
 	}
 	assertJSONContractEqual(t, json.RawMessage(recorder.Body.Bytes()), fixture.NotFoundReceipt)
+}
+
+// A receipt the agent never took is what a lost refusal leaves behind. SAM reads it as "not taken"
+// and sends again, so its stored shape (still accepted, no runtime identity) is part of the contract.
+func TestUnclaimedPromptReceiptMatchesSharedProtocolFixture(t *testing.T) {
+	fixture := loadDurableExecutionProtocolFixture(t)
+	store, err := persistence.Open(filepath.Join(t.TempDir(), "vm-agent.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if _, created, _, err := store.AcceptPromptDelivery("ws-01", "session-01", "delivery-01", 1, "hash"); err != nil || !created {
+		t.Fatalf("accept prompt delivery: created=%v err=%v", created, err)
+	}
+	receipt, err := store.GetPromptDelivery("ws-01", "session-01", "delivery-01", "runtime-vm-01")
+	if err != nil {
+		t.Fatalf("get prompt delivery: %v", err)
+	}
+	if receipt.AcceptedAt == nil {
+		t.Fatal("unclaimed receipt has no acceptedAt")
+	}
+	acceptedAt := int64(1_786_312_800_123) // the fixture's fixed clock
+	receipt.AcceptedAt = &acceptedAt
+	assertJSONContractEqual(t, receipt, fixture.UnclaimedReceipt)
 }
 
 func TestVersionedPromptConflictMatchesSharedProtocolFixture(t *testing.T) {
@@ -398,9 +431,11 @@ type durableExecutionProtocolFixture struct {
 	NewPrompt        json.RawMessage `json:"newPrompt"`
 	DuplicatePrompt  json.RawMessage `json:"duplicatePrompt"`
 	NotReadyPrompt   json.RawMessage `json:"notReadyPrompt"`
+	NotSavedPrompt   json.RawMessage `json:"notSavedPrompt"`
 	ConflictPrompt   json.RawMessage `json:"conflictPrompt"`
 	AmbiguousReceipt json.RawMessage `json:"ambiguousReceipt"`
 	NotFoundReceipt  json.RawMessage `json:"notFoundReceipt"`
+	UnclaimedReceipt json.RawMessage `json:"unclaimedReceipt"`
 	InjectedSteer    json.RawMessage `json:"injectedSteer"`
 	NotConsumedSteer json.RawMessage `json:"notConsumedSteer"`
 	AmbiguousSteer   json.RawMessage `json:"ambiguousSteer"`
@@ -449,5 +484,20 @@ func TestExecutionProtocolIDsAreURLSafeAndBounded(t *testing.T) {
 		if validExecutionProtocolID(invalid, maxDeliveryIDLength) {
 			t.Fatalf("invalid ID accepted: %q", invalid)
 		}
+	}
+}
+
+// A prompt for a chat with no session host yet (after a restart, before the host reopens) is refused
+// with this exact text. The API reads the text, not just the 404, to tell this refusal from a proxy or
+// tunnel miss: an attention answer is released for the person to send again (chat-attention.ts,
+// isAgentRefusalBeforeDispatch), and the prompt and steer adapters and the Instant runtime treat it as
+// "not dispatched". Changing the text breaks all of them.
+func TestAPromptForAChatWithNoSessionHostIsRefusedWithTheTextSAMReads(t *testing.T) {
+	s := newContractTestServer()
+	s.config.NodeID = "node-test" // the node nodeManagementPOST signs for
+	rec := nodeManagementPOST(t, s, s.handleSendPrompt, "ws", "session", "/",
+		map[string]any{"prompt": "my answer", "protocolVersion": vmExecutionProtocolVersion, "deliveryId": "attention-answer"})
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "no active agent session found") {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
 	}
 }

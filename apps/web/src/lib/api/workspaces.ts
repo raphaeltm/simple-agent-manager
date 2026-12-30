@@ -50,24 +50,43 @@ export async function updateWorkspacePortsPublic(
   });
 }
 
-export async function stopWorkspace(id: string): Promise<{ status: string }> {
-  return request<{ status: string }>(`/api/workspaces/${id}/stop`, {
-    method: 'POST',
-  });
-}
-
-export async function sleepWorkspace(id: string): Promise<{
+/** A chat saved as sleeping: its workspace is being ended, the next message wakes it. */
+export interface SleepingWorkspaceResult {
   status: 'sleeping';
   workspaceId: string;
   chatSessionId: string;
   snapshotExpiresAt: string;
-}> {
-  return request<{
-    status: 'sleeping';
-    workspaceId: string;
-    chatSessionId: string;
-    snapshotExpiresAt: string;
-  }>(`/api/workspaces/${id}/sleep`, {
+}
+
+/**
+ * What `POST /api/workspaces/:id/stop` answers. On a person's own machine Stop saves the chat
+ * as sleeping and starts ending the workspace (`apps/api/src/routes/workspaces/workspace-stop.ts`),
+ * so the workspace row may already be gone, or go soon after, when the answer arrives.
+ */
+export type StopWorkspaceResult = { status: 'stopping' | 'stopped' } | SleepingWorkspaceResult;
+
+export async function stopWorkspace(id: string): Promise<StopWorkspaceResult> {
+  return request<StopWorkspaceResult>(`/api/workspaces/${id}/stop`, {
+    method: 'POST',
+  });
+}
+
+/**
+ * True when Stop kept the chat as a sleeping chat instead of stopping the workspace. Callers must
+ * stop reading the workspace (it is being deleted) and point the person at the chat instead.
+ */
+export function isStopKeptChatSleeping(
+  result: StopWorkspaceResult
+): result is SleepingWorkspaceResult {
+  return (
+    result.status === 'sleeping' &&
+    typeof result.chatSessionId === 'string' &&
+    result.chatSessionId.length > 0
+  );
+}
+
+export async function sleepWorkspace(id: string): Promise<SleepingWorkspaceResult> {
+  return request<SleepingWorkspaceResult>(`/api/workspaces/${id}/sleep`, {
     method: 'POST',
   });
 }
@@ -260,7 +279,9 @@ export async function resumeAgentSession(
 // =============================================================================
 // Workspace connections
 // =============================================================================
-export async function getWorkspaceConnectionToken(workspaceId: string): Promise<WorkspaceConnectionTokenResponse> {
+export async function getWorkspaceConnectionToken(
+  workspaceId: string
+): Promise<WorkspaceConnectionTokenResponse> {
   return request<WorkspaceConnectionTokenResponse>('/api/workspace-connection/token', {
     method: 'POST',
     body: JSON.stringify({ workspaceId }),

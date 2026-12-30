@@ -9,6 +9,15 @@ import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { taskProvisionedNodeConditionSql } from './node-teardown-provenance';
 
+/**
+ * Messages a sleep refusal is recognised by after it crosses the NodeLifecycle RPC as a plain
+ * `Error` (`services/own-machine-workspace-stop.ts`). Producers and consumers share these strings,
+ * so a rewording cannot silently turn a refusal into a 500.
+ */
+export const SLEEP_WORKSPACE_MISSING_OWNERSHIP_MESSAGE =
+  'Workspace is missing persistent-session ownership metadata';
+export const WORKSPACE_CANNOT_SLEEP_FROM_STATUS_PREFIX = 'Workspace cannot sleep from status ';
+
 export async function loadSleepWorkspace(env: Env, workspaceId: string, userId: string) {
   const db = drizzle(env.DATABASE, { schema });
   const [workspace] = await db
@@ -61,7 +70,7 @@ export async function loadSleepWorkspace(env: Env, workspaceId: string, userId: 
     !workspace.nodeId ||
     !workspace.nodeRuntime
   ) {
-    throw new Error('Workspace is missing persistent-session ownership metadata');
+    throw new Error(SLEEP_WORKSPACE_MISSING_OWNERSHIP_MESSAGE);
   }
 
   return {

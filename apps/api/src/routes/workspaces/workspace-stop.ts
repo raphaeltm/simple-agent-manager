@@ -12,6 +12,10 @@ import { stopWorkspaceOnNode } from '../../services/node-agent';
 import { handOffEmptyWorkspaceNode } from '../../services/node-warm-handoff';
 import { requireNodeWorkspaceArtifactsDeleted } from '../../services/node-workspace-retirement-guard';
 import { stopNodeResources } from '../../services/nodes';
+import {
+  stopOwnMachineWorkspaceBySleep,
+  workspaceEndsBySleep,
+} from '../../services/own-machine-workspace-stop';
 import * as projectDataService from '../../services/project-data';
 import { finalizeWorkspaceStopOnNode } from '../../services/workspace-eviction-lifecycle';
 import { finalizeWorkspaceLifecycleClosure } from '../../services/workspace-lifecycle-finalizer';
@@ -72,6 +76,24 @@ workspaceStopRoutes.post('/:id/stop', requireAuth(), requireApproved(), async (c
     return c.json({ status: 'stopped' });
   }
   if (workspace.status === 'deleted') throw errors.notFound('Workspace');
+  if (workspaceEndsBySleep(node)) {
+    // On a person's own machine a node stop leaves the chat's processes and slot behind; Stop
+    // sleeps the chat instead (services/own-machine-workspace-stop.ts). Rented VMs keep the stop.
+    assertNodeOperational(node, 'stop workspace');
+    const result = await stopOwnMachineWorkspaceBySleep(c.env, {
+      nodeId,
+      workspaceId: workspace.id,
+      userId,
+      reason: 'Stop on own machine',
+      workspaceStatus: workspace.status,
+    });
+    if (workspace.projectId) {
+      c.executionCtx.waitUntil(
+        recordWorkspaceStopped(c.env, workspace.projectId, userId, workspace.id)
+      );
+    }
+    return c.json(result);
+  }
   const retryStopCleanup =
     !isCfContainerNode &&
     workspace.status === 'stopping' &&
@@ -236,28 +258,34 @@ workspaceStopRoutes.post('/:id/stop', requireAuth(), requireApproved(), async (c
   // Record activity event for workspace stop
   if (workspace.projectId) {
     c.executionCtx.waitUntil(
-      projectDataService
-        .recordActivityEvent(
-          c.env,
-          workspace.projectId,
-          'workspace.stopped',
-          'user',
-          userId,
-          workspace.id,
-          null,
-          null,
-          null
-        )
-        .catch((e) => {
-          log.warn('workspace.activity_stopped_failed', {
-            workspaceId: workspace.id,
-            error: String(e),
-          });
-        })
+      recordWorkspaceStopped(c.env, workspace.projectId, userId, workspace.id)
     );
   }
 
   return c.json({ status: 'stopping' });
 });
+
+function recordWorkspaceStopped(
+  env: Env,
+  projectId: string,
+  userId: string,
+  workspaceId: string
+): Promise<unknown> {
+  return projectDataService
+    .recordActivityEvent(
+      env,
+      projectId,
+      'workspace.stopped',
+      'user',
+      userId,
+      workspaceId,
+      null,
+      null,
+      null
+    )
+    .catch((e) => {
+      log.warn('workspace.activity_stopped_failed', { workspaceId, error: String(e) });
+    });
+}
 
 export { workspaceStopRoutes };

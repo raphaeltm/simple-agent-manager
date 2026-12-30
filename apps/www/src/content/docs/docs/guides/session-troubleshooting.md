@@ -473,6 +473,25 @@ The agent also receives recovery instructions with its first prompt, including w
 message, scheduled reminder or event wakes the chat. It should recover needed files before
 continuing work that depends on them.
 
+When your message woke the chat, it is the fresh agent's first prompt and the recovery
+instructions come with it, so the agent answers your message once (`resolveFreshStartQueuedPrompt`
+in `apps/api/src/services/fresh-start-queued-prompt.ts`, `instantStartWithQueuedPrompt` in
+`apps/api/src/services/instant-transcript-fallback.ts`). The VM agent takes the message only when
+the fresh agent admits that prompt (`admitQueuedInitialPrompt` in
+`packages/vm-agent/internal/server/agent_session_start_helpers.go`), so if the agent fails to start,
+the message stays queued and SAM delivers it once an agent is running. The message is not carried,
+and SAM delivers it after the recovery prompt as before, when it is not first in the chat's queue,
+has attached files, or answers a permission request (SAM checks it against that request first). Nor
+is it carried when SAM may already have sent it: SAM then checks what the agent received and sends
+it again only if the agent never took it (`freshStartQueuedPrompt` in
+`packages/project-data/src/do/fresh-start-queued-prompt.ts`). A message from someone who no longer
+has access to the chat is not carried either, and it is not delivered later: when access is removed
+or expires, SAM marks that person's undelivered messages **Not delivered**
+(`cancelUndeliveredSenderPrompts` in `packages/project-data/src/do/session-access-store.ts`), and
+the delivery step refuses any it still finds (`invalidSessionWriterSenderResult` in
+`packages/project-data/src/do/prompt-delivery-source-guards.ts`). An agent built before this change
+also first answers SAM's recovery prompt and then your message.
+
 <!-- The existing failedRestoreAgentInstructions block is attached before asynchronous startup
 in handleStartAgentSession and consumed by AcceptedPrompt.Run, whichever prompt wins admission. -->
 

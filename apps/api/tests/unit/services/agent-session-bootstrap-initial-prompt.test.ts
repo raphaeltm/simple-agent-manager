@@ -33,6 +33,8 @@ vi.mock('../../../src/services/mcp-token', () => ({
 }));
 vi.mock('../../../src/services/project-data', () => ({
   createAcpSession: vi.fn(async () => ({ id: 'acp-1' })),
+  // Nothing queued: the wake keeps its recovery prompt (fresh-start-queued-prompt.ts).
+  getFreshStartQueuedPrompt: vi.fn(async () => null),
   getAcpSession: vi.fn(async () => null),
   persistMessage: vi.fn(async () => undefined),
   transitionAcpSession: vi.fn(async () => undefined),
