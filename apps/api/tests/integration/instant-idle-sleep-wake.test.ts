@@ -53,8 +53,10 @@ import type { Env } from '../../src/env';
 import { AppError } from '../../src/middleware/error';
 import { chatRoutes } from '../../src/routes/chat';
 import { nodeLifecycleRoutes } from '../../src/routes/node-lifecycle';
+import { crudRoutes } from '../../src/routes/tasks/crud';
 import { agentSessionSuspendResumeRoutes } from '../../src/routes/workspaces/agent-session-suspend-resume';
 import { agentSessionRoutes } from '../../src/routes/workspaces/agent-sessions';
+import { crudRoutes as workspaceCrudRoutes } from '../../src/routes/workspaces/crud';
 import { lifecycleRoutes } from '../../src/routes/workspaces/lifecycle';
 import { emptyResult, resolveCleanupConfig } from '../../src/scheduled/node-cleanup/shared';
 import { sweepStaleStoppedWorkspaces } from '../../src/scheduled/node-cleanup/workspace-phases';
@@ -164,6 +166,7 @@ vi.mock('../../src/services/project-data', () => ({
     options?: { guard?: { taskId: string } }
   ) => sessions.stopSession(projectDataSql(), sessionId, options?.guard) !== null,
   recordSessionTurnEnd: async () => {},
+  recordActivityEvent: async () => {},
   // An exhausted recovery ends the agent's own record, best effort, after the rows these tests read.
   transitionAcpSession: async () => {},
   failSession: async (_env: unknown, _projectId: string, sessionId: string) =>
@@ -298,6 +301,8 @@ class ContainerVmAgent {
   private readonly receipts = new Map<string, VmPromptDeliveryReceipt>();
   /** The process is there but answers nothing any more. */
   hung = false;
+  /** Starts that found the process there, and waited for it to answer. */
+  waits = 0;
   /** Ready calls that get no answer: the container's own network failed. */
   readonly lostReadyCalls = new Set<ReadyCall>();
   /** Holds a restore open so a test can observe the wake mid-flight. */
@@ -529,7 +534,13 @@ describe('Instant session wake after idle sleep', () => {
     } as unknown as R2Bucket;
   }
 
+  /** What the container object did to its alarm. */
+  let alarms: string[] = [];
+  /** How often the container object had itself unloaded. */
+  let unloads = 0;
   function newContainer(branch = 'main'): VmAgentContainer {
+    alarms = [];
+    unloads = 0;
     containerStorage = new Map<string, unknown>([
       ['lifecycleStatus', 'running'],
       [
@@ -559,6 +570,14 @@ describe('Instant session wake after idle sleep', () => {
         values.set(key, value);
       },
       delete: async (key: string) => values.delete(key),
+      setAlarm: async () => {
+        alarms.push('set');
+      },
+      deleteAlarm: async () => {
+        alarms.push('deleted');
+      },
+      getAlarm: async () => (alarms.at(-1) === 'set' ? Date.now() : null),
+      sync: async () => {},
     };
     const instance = new VmAgentContainer(
       {
@@ -575,6 +594,9 @@ describe('Instant session wake after idle sleep', () => {
           }),
         },
         waitUntil: (promise: Promise<unknown>) => background.push(promise),
+        abort: () => {
+          unloads += 1;
+        },
       } as unknown as DurableObjectState<Record<string, never>>,
       env
     );
@@ -758,9 +780,11 @@ describe('Instant session wake after idle sleep', () => {
         : c.json({ error: 'INTERNAL_ERROR', message: err.message }, 500)
     );
     app.route('/api/projects/:projectId/sessions', chatRoutes);
+    app.route('/api/projects/:projectId/tasks', crudRoutes);
     app.route('/api/workspaces', agentSessionRoutes);
     app.route('/api/workspaces', agentSessionSuspendResumeRoutes);
     app.route('/api/workspaces', lifecycleRoutes);
+    app.route('/api/workspaces', workspaceCrudRoutes);
     app.route('/api/nodes', nodeLifecycleRoutes);
     return app;
   }
@@ -946,7 +970,11 @@ describe('Instant session wake after idle sleep', () => {
             // (staging 2026-11-08: every cf-container workspace since October). A string here
             // hid that every slept Instant deletion threw.
             expect(expected).toMatchObject({
-              nodeRuntimeIncarnationId: 'incarnation-1',
+              // Of the runtime as it is now: a recovery gives it a new one.
+              nodeRuntimeIncarnationId: d1
+                .prepare('SELECT runtime_incarnation_id FROM nodes WHERE id = ?')
+                .pluck()
+                .get(NODE_ID),
               workspaceGeneration: null,
             });
             return 'claimed';
@@ -974,8 +1002,17 @@ describe('Instant session wake after idle sleep', () => {
     });
     vmAgent = new ContainerVmAgent(captureSnapshot, reportReady);
     // Substitute only the SDK compute boundary; keep the real guarded startup admission.
-    vi.spyOn(Container.prototype, 'startAndWaitForPorts').mockImplementation(async () =>
-      vmAgent.start()
+    vi.spyOn(Container.prototype, 'startAndWaitForPorts').mockImplementation(
+      async (input: unknown) => {
+        const { abort } =
+          (input as { cancellationOptions?: { abort?: AbortSignal } }).cancellationOptions ?? {};
+        // As the SDK: a running container is not started again, only asked until it answers.
+        if (vmAgent.running && vmAgent.hung) {
+          vmAgent.waits += 1;
+          await neverAnswer(abort ?? new AbortController().signal);
+        }
+        await vmAgent.start();
+      }
     );
     container = newContainer();
     Object.assign(env, {
@@ -2251,6 +2288,32 @@ describe('Instant session wake after idle sleep', () => {
       expect(getSession(projectDataSql(), CHAT_SESSION_ID)).toMatchObject({
         status: 'stopped',
       });
+      // The end is stored, and only then the object is unloaded.
+      await vi.waitFor(() => expect(unloads).toBe(1), { timeout: 3_000 });
+      expect(containerStorage.get('lifecycleStatus')).toBe('stopped');
+      expect(alarms).toEqual(['deleted']);
+    });
+
+    it('archives it without waking its container when its end is stored only by an alarm', async () => {
+      await sleepOnContainerIdleTimeout();
+      const store = vi
+        .spyOn(container as unknown as { markRuntimeEnded(): Promise<void> }, 'markRuntimeEnded')
+        .mockRejectedValueOnce(new Error('storage is away'));
+
+      expect((await postChatAction('stop')).status).toBe(200);
+
+      // A sleeping chat has no alarm, so the failed unload sets one.
+      await vi.waitFor(() => expect(alarms).toEqual(['set']), { timeout: 3_000 });
+      expect(unloads).toBe(0);
+      await container.alarm();
+      await vi.waitFor(() => expect(unloads).toBe(1), { timeout: 3_000 });
+
+      expect(store).toHaveBeenCalledTimes(2);
+      expect(alarms).toEqual(['set', 'deleted', 'deleted']);
+      expect(containerStorage.get('lifecycleStatus')).toBe('stopped');
+      expect(vmAgent.starts).toBe(0);
+      expect(vmAgent.running).toBe(false);
+      expect(runtimeRows(), JSON.stringify(runtimeRows())).toEqual(ARCHIVED_ROWS);
     });
 
     it('archives the conversation without destroying another project member’s compute or backups', async () => {
@@ -2290,6 +2353,149 @@ describe('Instant session wake after idle sleep', () => {
       expect(vmAgent.starts).toBe(0);
       expect(vmAgent.signals).toEqual([]);
       expect(runtimeRows()).toEqual(SLEPT_ROWS);
+    });
+
+    // Restarting a container that is there and never answers takes minutes, and holds the lock
+    // that its teardown needs.
+    describe('while its container does not answer', () => {
+      const LIMIT_MS = 50;
+      const ARCHIVED_RUNTIME = {
+        node: ARCHIVED_ROWS.node,
+        workspace: undefined,
+        agentSession: ARCHIVED_ROWS.agentSession,
+      };
+
+      async function send(method: string, path: string): Promise<Response> {
+        return routesApp().request(path, { method }, env, {
+          waitUntil: (promise: Promise<unknown>) => background.push(promise),
+          passThroughOnException: () => {},
+          props: {},
+        } as unknown as ExecutionContext);
+      }
+
+      async function answerWithin(
+        end: () => Promise<Response>,
+        limitMs: number
+      ): Promise<number | string> {
+        return Promise.race([
+          end().then((response) => response.status),
+          new Promise<string>((resolve) => setTimeout(() => resolve('no answer'), limitMs)),
+        ]);
+      }
+
+      beforeEach(async () => {
+        env.NODE_AGENT_BACKGROUND_REQUEST_TIMEOUT_MS = String(LIMIT_MS);
+        vmAgent.hung = true;
+      });
+
+      async function goToRecovery(): Promise<void> {
+        await container.markRequestInterrupted({ method: 'POST', errorName: 'request_timeout' });
+        expect(runtimeRows()).toMatchObject({ node: { status: 'recovery' } });
+      }
+
+      it('the signals of a stop start no recovery', async () => {
+        const recovery = vi.spyOn(container, 'markRequestInterrupted');
+
+        expect(await answerWithin(() => postChatAction('stop'), 3_000)).toBe(200);
+
+        // The agent was asked, gave no answer, and nothing tried to bring it back.
+        expect(vmAgent.requests.map((request) => request.path)).toContain(`${AGENT_PATH}/cancel`);
+        expect(recovery).not.toHaveBeenCalled();
+        expect(vmAgent.waits).toBe(0);
+        expect(runtimeRows()).toMatchObject(ARCHIVED_RUNTIME);
+      });
+
+      it('a start that was about to begin does not bring the container back', async () => {
+        await goToRecovery();
+        let begin!: () => void;
+        const held = new Promise<void>((resolve) => {
+          begin = resolve;
+        });
+        const beforeStart = vi
+          .spyOn(
+            container as unknown as { assertSourceTaskGuard(): Promise<void> },
+            'assertSourceTaskGuard'
+          )
+          .mockImplementationOnce(() => held);
+        const wake = container.resumeRuntime();
+        await vi.waitFor(() => expect(beforeStart).toHaveBeenCalled());
+
+        await container.destroyForUser();
+        begin();
+
+        expect(await wake).toMatchObject({ ok: false, status: 'stopped' });
+        expect(vmAgent.starts).toBe(0);
+        expect(vmAgent.running).toBe(false);
+      });
+
+      it('a start that ends as the chat ends does not undo the end', async () => {
+        await goToRecovery();
+        let answer!: () => void;
+        const held = new Promise<void>((resolve) => {
+          answer = resolve;
+        });
+        // The agent answers at last, so this start succeeds although the chat is being ended.
+        const starting = vi
+          .spyOn(Container.prototype, 'startAndWaitForPorts')
+          .mockImplementationOnce(async () => {
+            await held;
+            vmAgent.hung = false;
+          });
+        const startsBefore = starting.mock.calls.length;
+        const wake = container.resumeRuntime();
+        await vi.waitFor(() => expect(starting.mock.calls.length).toBe(startsBefore + 1));
+
+        const end = container.destroyForUser();
+        await new Promise((resolve) => setTimeout(resolve, LIMIT_MS));
+        // The end waits for the start: they share the lock.
+        expect(vmAgent.running).toBe(true);
+        answer();
+        await end;
+
+        expect(await wake).toMatchObject({ ok: false });
+        expect(vmAgent.running).toBe(false);
+        expect(containerStorage.get('lifecycleStatus')).toMatch(/^stopp(ing|ed)$/);
+        expect(containerStorage.has('runtimeRecovery')).toBe(false);
+      });
+
+      const REQUESTS: [string, () => Promise<Response>][] = [
+        ['the stop request', () => postChatAction('stop')],
+        [
+          'the archive button',
+          () => send('POST', `/api/projects/${PROJECT_ID}/tasks/${TASK_ID}/close`),
+        ],
+        ['deleting its workspace', () => send('DELETE', `/api/workspaces/${WORKSPACE_ID}`)],
+      ];
+
+      it.each(REQUESTS)('%s ends the chat without restarting the container', async (_name, end) => {
+        await goToRecovery();
+        expect(await answerWithin(end, 3_000)).toBe(200);
+
+        expect(vmAgent.waits).toBe(0);
+        expect(vmAgent.running).toBe(false);
+        expect(runtimeRows()).toMatchObject(ARCHIVED_RUNTIME);
+      });
+
+      it.each(REQUESTS)('%s ends a restart in progress, for good', async (_name, end) => {
+        await goToRecovery();
+        const wake = container.resumeRuntime();
+        await vi.waitFor(() => expect(vmAgent.waits).toBe(1));
+
+        expect(await answerWithin(end, 3_000)).toBe(200);
+
+        expect(await wake).toMatchObject({ ok: false, status: 'stopped' });
+        expect(vmAgent.running).toBe(false);
+        expect(vmAgent.starts).toBe(0);
+        expect(runtimeRows()).toMatchObject(ARCHIVED_RUNTIME);
+
+        // The alarm after the end stores it, and is the last one. Then the object is unloaded.
+        expect(unloads).toBe(0);
+        await container.alarm();
+        expect(containerStorage.get('lifecycleStatus')).toBe('stopped');
+        expect(alarms).toEqual(['deleted']);
+        await vi.waitFor(() => expect(unloads).toBe(1), { timeout: 3_000 });
+        expect(runtimeRows()).toMatchObject(ARCHIVED_RUNTIME);
+      });
     });
 
     // Controls: a live agent is still signalled, or these pass with the signals deleted.
