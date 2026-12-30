@@ -48,6 +48,9 @@ and #3314 changed job dependencies, so both retained staging.
 In PR edit history, five earlier video records preceded test or task-only
 commits (#3348, #3339, #3327, #3318, #3321). The check revalidates the record
 and every intervening commit. Keep private MP4 bytes and credentials out of CI.
+The [proof guide](staging-video.md) lists which quality tests select Validate
+Deploy Scripts and when a public prose edit can keep a receipt. Keep the
+selector's Satteri dependency aligned with Astro's Markdown processor.
 
 Smoke specs and helpers under `tests/smoke/` run through root `pnpm lint` and the
 blocking type-boundary ratchet, including specs normally excluded as test code. The

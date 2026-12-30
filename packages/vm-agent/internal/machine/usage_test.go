@@ -193,7 +193,7 @@ func TestAMacUserWithoutAProcessUsesNothing(t *testing.T) {
 	if parts, err := accounts.Usage(context.Background(), "WS1"); !errors.Is(err, errNotRunning) {
 		t.Errorf("before it was made: %+v %v", parts, err)
 	}
-	if _, err := accounts.Prepare(r.layout.SlotDir("WS1")); err != nil {
+	if _, err := accounts.Prepare(t.Context(), r.layout.SlotDir("WS1")); err != nil {
 		t.Fatal(err)
 	}
 	if parts, err := accounts.Usage(context.Background(), "WS1"); !errors.Is(err, errNotRunning) {
@@ -205,7 +205,7 @@ func TestAMacUserWithoutAProcessUsesNothing(t *testing.T) {
 func TestAMacChatDeletedWhileItIsMeasuredGetsNoOneElsesNumbers(t *testing.T) {
 	r := newMacRig(t)
 	accounts := accountLauncher{r.layout}
-	first, err := accounts.Prepare(r.layout.SlotDir("WS1"))
+	first, err := accounts.Prepare(t.Context(), r.layout.SlotDir("WS1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestAMacChatDeletedWhileItIsMeasuredGetsNoOneElsesNumbers(t *testing.T) {
 		if err := os.Remove(r.layout.SlotDir("WS1")); err != nil {
 			t.Error(err)
 		}
-		if next, err := accounts.Prepare(r.layout.SlotDir("WS2")); err != nil || next.UserID != userID {
+		if next, err := accounts.Prepare(t.Context(), r.layout.SlotDir("WS2")); err != nil || next.UserID != userID {
 			t.Errorf("the next chat: %+v %v", next, err)
 		}
 		return listed(ctx, userID)
