@@ -46,13 +46,17 @@ What starts them is not yet known.
       error with what ran (not as ended) and the next is still ended. Each
       guard removed once, the intended test red.
 - [x] Darwin: the kernel list carries the program name (run on the Mac).
-- [x] Docs: own-machines guide, "When a chat sleeps".
-- [ ] Live on the Mac: a chat sleeps; its account holds no process 10 minutes later, also across a
-      service restart; the log names anything that was ended.
+- [x] Docs: own-machines guide, "When a chat sleeps". It states one known limit: a job the chat
+      scheduled with `cron` can still start between two checks and run until the next. Removing the
+      account's scheduled jobs on sleep is follow-up work (own-Mac clean-up with the system's tools).
+- [x] Live on the Mac (staging2, 2026-12-30): a chat slept and its account held no process 10
+      minutes later; a chat that slept before the deploy restarted the service was still checked
+      after it (a `distnoted` ended and logged); a process started as a sleeping chat's account was
+      ended within 5 s and logged with its name.
 
 ## Acceptance Criteria
 
-- [ ] Ten minutes after a Mac chat sleeps, no process has its user ID as real, effective or saved ID.
+- [x] Ten minutes after a Mac chat sleeps, no process has its user ID as real, effective or saved ID.
 - [x] A chat that wakes is never ended by the check (test with controlled ordering).
 - [x] What a pass found is in the machine log with program names (the first 20, and the count).
 
