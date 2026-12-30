@@ -17,6 +17,8 @@ type fakeDNFHost struct {
 	candidate                                   string
 	confirmCalls                                [][]string
 	failure                                     map[string]error
+	rpmAfter                                    string
+	locks                                       string
 }
 
 func fedoraHost(t *testing.T) *fakeDNFHost {
@@ -25,6 +27,7 @@ func fedoraHost(t *testing.T) *fakeDNFHost {
 		history: "Transaction ID : 4\nEnd time       : 2026-12-28 00:18:16\nStatus         : Ok\n",
 		listed:  "moby-engine 28.4.0-1.fc43\ndocker-cli 28.4.0-1.fc43\nmoby-filesystem 28.4.0-1.fc43\ncontainerd 2.1.4-4.fc43\nrunc 1.3.1-1.fc43\n",
 		docker:  "28.4.0", after: "29.9.3", failure: map[string]error{},
+		rpmAfter: "containerd 0:2.2.10-1.fc43 x86_64\ndocker-cli 0:29.9.3-1.fc43 x86_64\nmoby-engine 0:29.9.3-1.fc43 x86_64\nmoby-filesystem 0:29.9.3-1.fc43 noarch\nrunc 2:1.5.3-1.fc43 x86_64\n",
 	}
 }
 
@@ -45,6 +48,12 @@ func (f *fakeDNFHost) run(_ context.Context, name string, args ...string) (strin
 		}
 		return f.docker, nil
 	case "rpm":
+		if slices.Contains(args, "%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE} %{ARCH}\n") {
+			if err := f.failure["rpm after"]; err != nil {
+				return "", err
+			}
+			return f.rpmAfter, nil
+		}
 		return f.listed, nil
 	case "dnf":
 		if f.defaultVersion != "" {
@@ -60,6 +69,12 @@ func (f *fakeDNFHost) run(_ context.Context, name string, args ...string) (strin
 				return "", err
 			}
 			return f.history, nil
+		}
+		if slices.Contains(args, "versionlock") {
+			if err := f.failure["versionlock"]; err != nil {
+				return "", err
+			}
+			return f.locks, nil
 		}
 		if slices.Contains(args, "repoquery") {
 			if err := f.failure["repoquery"]; err != nil {
@@ -267,7 +282,7 @@ func TestDNFPreparationKeepsOneDeadline(t *testing.T) {
 		checked++
 	}
 	h.run = func(ctx context.Context, name string, args ...string) (string, error) {
-		if name != "docker" {
+		if name != "docker" && !(name == "rpm" && len(f.confirmCalls) == 2) {
 			check(ctx)
 		}
 		return f.run(ctx, name, args...)
@@ -276,7 +291,7 @@ func TestDNFPreparationKeepsOneDeadline(t *testing.T) {
 		check(ctx)
 		return f.confirm(ctx, args, validate)
 	}
-	if got := h.updateDocker(t.Context()); got.Status != toolUpdated || checked != 7 {
+	if got := h.updateDocker(t.Context()); got.Status != toolUpdated || checked != 8 {
 		t.Fatalf("%+v checked=%d", got, checked)
 	}
 }

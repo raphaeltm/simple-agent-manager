@@ -31,7 +31,10 @@ func TestDNFLivePackageTransaction(t *testing.T) {
 	result := h.updateDocker(t.Context())
 	want := toolUpdated
 	if os.Getenv("SAM_DNF_LIVE_LOCKED") == "1" {
-		want = toolCurrent
+		want = toolFailed
+		if result.Problem != problemHeld {
+			t.Fatalf("locked result %+v", result)
+		}
 	}
 	if os.Getenv("SAM_DNF_LIVE_EXCLUDED") == "1" {
 		want = toolFailed
@@ -43,6 +46,12 @@ func TestDNFLivePackageTransaction(t *testing.T) {
 		want = toolFailed
 		if result.Problem != problemSources {
 			t.Fatalf("offline result %+v", result)
+		}
+	}
+	if os.Getenv("SAM_DNF_LIVE_TEST_TRANSACTION") == "1" {
+		want = toolFailed
+		if result.Problem != problemPackageManager {
+			t.Fatalf("test transaction result %+v", result)
 		}
 	}
 	if result.Status != want {

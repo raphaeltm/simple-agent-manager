@@ -3,6 +3,7 @@ package machine
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -115,6 +116,17 @@ func (h hostTools) installRPMDocker(ctx context.Context, version string) toolRes
 	if err != nil || !dnfHistoryComplete(history) {
 		return failedUpdate(problemUnfinished)
 	}
+	locks, err := h.run(prepare, "dnf5", "versionlock", "list")
+	if err != nil {
+		return dnfFailure(err, problemPackageManager, "versionlock")
+	}
+	held, err := dnfLockedPackages(locks, installed)
+	if err != nil {
+		return dnfFailure(err, problemPackageManager, "versionlock")
+	}
+	if len(held) > 0 {
+		return failedUpdate(problemHeld, held...)
+	}
 	confirm := h.confirmDNF
 	if confirm == nil {
 		confirm = runConfirmedDNF
@@ -138,7 +150,7 @@ func (h hostTools) installRPMDocker(ctx context.Context, version string) toolRes
 	// after the entire resolved plan passes the guard does the process receive a fixed 'y'.
 	args := slices.Concat(dnfSafety, []string{"--refresh", "--setopt=*.skip_if_unavailable=False", "upgrade", "--downloadonly"}, installed)
 	if err := confirm(prepare, args, check); err != nil {
-		return dnfFailure(err, problemSources)
+		return dnfFailure(err, problemSources, "download")
 	}
 	if len(expected) == 0 {
 		return toolResult{Status: toolCurrent, To: version}
@@ -146,13 +158,17 @@ func (h hostTools) installRPMDocker(ctx context.Context, version string) toolRes
 	// Re-resolve from cache with the owner's current locks/excludes. Reject ANY difference
 	// (including a new allowed Docker dependency) before the install process is confirmed.
 	args = slices.Concat(dnfSafety, []string{"--cacheonly", "upgrade"}, installed)
-	return h.finishRPMDocker(ctx, confirm(prepare, args, check))
+	installErr := confirm(prepare, args, check)
+	if installErr == nil {
+		installErr = h.verifyRPMDocker(ctx, expected)
+	}
+	return h.finishRPMDocker(ctx, installErr)
 }
 
 func (h hostTools) finishRPMDocker(ctx context.Context, installErr error) toolResult {
 	now, silent := h.dockerAnswers(context.WithoutCancel(ctx))
 	if installErr != nil {
-		result := dnfFailure(installErr, problemPackageManager)
+		result := dnfFailure(installErr, problemPackageManager, "install")
 		var refused dnfRefusal
 		if silent != nil && !errors.As(installErr, &refused) {
 			result.Problem = problemSilent
@@ -166,12 +182,30 @@ func (h hostTools) finishRPMDocker(ctx context.Context, installErr error) toolRe
 	return toolResult{Status: toolUpdated, To: now}
 }
 
-func dnfFailure(err error, fallback string) toolResult {
+func dnfFailure(err error, fallback, phase string) toolResult {
+	result := failedUpdate(fallback)
+	reason := "confirmation_protocol"
 	var refusal dnfRefusal
 	if errors.As(err, &refusal) {
-		return refusal.result
+		result, reason = refusal.result, "transaction_guard"
+	} else if errors.Is(err, errDNFInstalledPlan) {
+		reason = "installed_rpm_mismatch"
+	} else if errors.Is(err, errDNFVersionlocks) {
+		reason = "versionlock_format"
+	} else if errors.Is(err, context.DeadlineExceeded) {
+		reason = "deadline"
+	} else if errors.Is(err, context.Canceled) {
+		reason = "cancelled"
+	} else {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			reason = "process_exit"
+		}
 	}
-	return failedUpdate(fallback)
+	// runHostTool errors may include native stderr and credential-bearing repository URLs.
+	// Only fixed phase/reason/result words enter the journal; neither errors nor output do.
+	slog.Warn("machine: Docker package operation failed", "phase", phase, "reason", reason, "problem", result.Problem)
+	return result
 }
 
 func dnfHistoryComplete(text string) bool {

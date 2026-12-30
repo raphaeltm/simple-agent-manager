@@ -17,3 +17,13 @@ Docker's packages. These setup operations are not part of SAM's updater.
 Fedora 45 container. Its fixture owner configured Docker's official Fedora repository and installed
 Docker CE/CLI 29.10.0 plus the current containerd.io, buildx and compose plugins. The read-only
 upgrade of that fixed installed package list proposes CE/CLI 29.10.2, including their RPM epochs.
+
+`dnf5-fedora43-versionlocks.txt` was captured on 2026-12-30 from the real `dnf5 versionlock list`
+in Fedora 43, dnf5 5.2.18.0, image digest
+`sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5`.
+The disposable container received a controlled version-1.0 TOML file with an exact `moby-engine`
+EVR rule and a `docker-*` architecture rule. The fixture is the native human listing, not that
+TOML file. The comment contains only the fixture label. No server, account, repository URL,
+credential or owner setting is included. Native listing and transactions share dnf5's configuration
+resolver. SAM conservatively refuses any matching Docker rule rather than interpreting RPM condition
+comparisons; unsupported glob syntax or listing formats fail closed.

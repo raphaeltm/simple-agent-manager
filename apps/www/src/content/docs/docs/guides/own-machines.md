@@ -376,6 +376,11 @@ Only you can do this. Agents cannot, and neither can an API token on its own: ev
 factor. An administrator can [turn these updates off](/docs/guides/admin-settings/#peoples-own-machines) or
 change how long the waits are.
 
+On Fedora, any versionlock rule for an installed Docker package stops the update, including a version range
+or an excluded release. SAM leaves the rule alone. It also stops if the lock listing is unfamiliar or uses
+bracket patterns or escapes that SAM cannot check safely. After dnf finishes, SAM checks that every planned
+Docker package version was actually installed; a transaction run in dnf's test mode does not count as an update.
+
 **What this protects against, and what not.** The updates are built into SAM's program on the machine, and SAM
 can only name one of them. Nobody can use the button to run something else. Someone who gets into your
 account needs your second factor too, and one that they add themselves does not work for a day or longer. It does not protect the machine from the

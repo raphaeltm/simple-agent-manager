@@ -166,3 +166,26 @@ dispatch paths. The only conflict was those neighboring struct fields.
   genuine aged second factor, machine-lock signature and unchanged-package refusal. The old partial
   video and the prerequisite's successful chat are not counted as that final proof. No new rental
   is authorized by this task note.
+
+## Review corrections before the final rental
+
+CodeRabbit's 2026-12-30 review of `1b47a7d` identified two valid issues before any new server
+was created: dnf's `tsflags=test` could return success without installing the planned RPMs,
+and native versionlocks could be described as current rather than held. The staging hold was
+released immediately; its smoke and read-only aged-factor preflight sessions had already been
+revoked and verified absent. No new proof server or account-factor change occurred.
+
+The updater now checks every planned installed/upgraded Docker RPM's full epoch, version,
+release and architecture after the native process finishes. This read-only verification has its
+own bounded context and survives cancellation of the preparation request; it never interrupts
+installation. Unrelated legacy RPM metadata cannot satisfy a Docker tuple. Native versionlock
+listing is checked before any download, and matching installed Docker package names report held.
+Range and exclusion-only rules are conservatively treated as holds; only literal, `*` and `?`
+name patterns are interpreted. Unknown formats and other pattern syntax stop the update.
+
+Regression tests were first run against the missing guards: eight installed-plan failures plus
+the independent-deadline check, and thirteen lock/inspection failures, all failed as expected.
+After the guards, the focused suite passes. Safe journal diagnostics use only fixed phase,
+reason and result words, never native errors or output. The new native versionlock fixture is
+recorded from Fedora 43's actual dnf5 executable. Fresh native controls, full CI, review of this
+correction and a new combined-head live update/chat/refusal recording remain required before merge.
