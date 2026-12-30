@@ -66,6 +66,12 @@ function ownMachineSleepFailure(error: unknown, savedPendingStop: boolean): AppE
     );
   }
   if (error.name === 'RequiredSleepTurnEndError') {
+    const status = agentStatusFrom(error.message);
+    if (status !== null && status < 500) {
+      return errors.conflict(
+        `The agent on your machine refused SAM's request to pause it (HTTP ${status}), so SAM could not save the chat. ${OWN_MACHINE_STOP_DELETE_HINT}`
+      );
+    }
     // The cancel call reports a timeout or network failure as status 500
     // (`cancelAgentSessionOnNode`), so this is also what an offline machine produces.
     return errors.serviceUnavailable(
@@ -85,6 +91,12 @@ function ownMachineSleepFailure(error: unknown, savedPendingStop: boolean): AppE
     if (status === 404) {
       return errors.conflict(
         `Your machine no longer has this chat's workspace, so SAM could not save it. ${OWN_MACHINE_STOP_DELETE_HINT}`
+      );
+    }
+    if (status === 408 || status === 409) {
+      // The machine is busy with this workspace (its lifecycle lock or an eviction in progress).
+      return errors.conflict(
+        `Your machine is busy with this chat right now, so SAM could not save it. Try again shortly. ${OWN_MACHINE_STOP_DELETE_HINT}`
       );
     }
     if (status !== null && status < 500) {

@@ -301,6 +301,19 @@ describe('POST /api/workspaces/:id/stop on an own machine', () => {
     });
   });
 
+  it('says the agent refused when it answers the pause with a client error, with a 409', async () => {
+    ownMachine();
+    mocks.cancelAgentSession.mockResolvedValue({ success: false, status: 403 });
+    const response = await stop();
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      error: 'CONFLICT',
+      message: `The agent on your machine refused SAM's request to pause it (HTTP 403), so SAM could not save the chat. ${DELETE_HINT}`,
+    });
+    expect(mocks.hibernateAgentSessionOnNode).not.toHaveBeenCalled();
+  });
+
   it('refuses with a 409 when another stop or delete changed the chat during the save', async () => {
     ownMachine();
     mocks.hibernateAgentSessionOnNode.mockRejectedValue(new SessionSleepRuntimeChangedError());
@@ -328,6 +341,13 @@ describe('POST /api/workspaces/:id/stop on an own machine', () => {
       409,
       'CONFLICT',
       "Your machine no longer has this chat's workspace, so SAM could not save it.",
+    ],
+    [
+      'is busy with the workspace',
+      () => new NodeAgentHttpError(409, 'workspace lifecycle locked'),
+      409,
+      'CONFLICT',
+      'Your machine is busy with this chat right now, so SAM could not save it. Try again shortly.',
     ],
     [
       'refuses the save',
@@ -364,6 +384,7 @@ describe('POST /api/workspaces/:id/stop on an own machine', () => {
         'SAM saved the chat but could not finish stopping it on your machine. SAM keeps trying; the chat shows as sleeping once it is done.',
     });
     expect(mocks.hibernateAgentSessionOnNode).toHaveBeenCalledTimes(1);
+    expect(mocks.stopWorkspaceOnNode).toHaveBeenCalledOnce();
     expect(
       row("SELECT sleep_status FROM session_snapshots WHERE workspace_id = 'workspace-1'")
     ).toEqual({ sleep_status: 'stopping' });
