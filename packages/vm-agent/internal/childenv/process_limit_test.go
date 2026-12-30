@@ -24,11 +24,11 @@ func TestResolveChatProcessLimit(t *testing.T) {
 		{"fraction", "1.5", 2666, DefaultChatProcessLimit, "not a whole number above zero"},
 		{"above the ceiling", "99999999", 2666, 2666, "above the 2666 processes"},
 		{"default above a low ceiling", "", 500, 500, "1024 is above the 500 processes"},
-		{"bad and above a low ceiling", "x", 500, 500, "using the default 1024; 1024 is above the 500"},
+		{"bad and above a low ceiling", "x", 500, 500, "the setting holds \"x\", not a whole number above zero; using the default 1024; 1024 is above the 500"},
 		{"ceiling unknown", "99999999", 0, 99999999, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, note := ResolveChatProcessLimit(tc.raw, tc.ceiling)
+			got, note := ResolveChatProcessLimit("the setting", tc.raw, tc.ceiling)
 			if got != tc.want {
 				t.Errorf("limit %d, want %d", got, tc.want)
 			}

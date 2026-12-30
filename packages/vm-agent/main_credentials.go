@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -63,17 +64,26 @@ func protectControlPlaneCredentials(cfg *config.Config) error {
 	return nil
 }
 
+// errChatProcessLimit names the refusal of a chat whose process limit could not be set. The agent logs
+// it as its reason not to start, which the machine service records as the chat's start error and in
+// its log (machine.agentRefusal). After the clamp, lowering a limit cannot fail short of a change in
+// macOS, but then every chat on the Mac would refuse to start with this reason.
+var errChatProcessLimit = errors.New("the chat's process limit is not in place")
+
+// limitProcesses is childenv.LimitChatProcesses; a test replaces it to reach the refusal.
+var limitProcesses = childenv.LimitChatProcesses
+
 // limitChatProcesses caps how many processes a chat on a person's own Mac may run, before the agent
 // starts anything (childenv.LimitChatProcesses); elsewhere it does nothing. It logs the limit applied,
 // and a note when the setting was not used as given. A limit that cannot be set stops the start: a
 // chat must not run without one by accident.
 func limitChatProcesses(raw string) error {
-	limit, note, err := childenv.LimitChatProcesses(raw)
+	limit, note, err := limitProcesses(raw)
 	if note != "" {
 		slog.Warn("Chat process limit setting not used as given", "note", note)
 	}
 	if err != nil {
-		return fmt.Errorf("refusing to start: %w", err)
+		return fmt.Errorf("refusing to start: %w: %w", errChatProcessLimit, err)
 	}
 	if limit > 0 {
 		slog.Info("Chat process limit applied", "limit", limit)

@@ -24,11 +24,12 @@ func PerUserProcessCeiling() uint64 {
 // (RLIMIT_NPROC) to the chat's limit, resolved from raw (ResolveChatProcessLimit). On a person's own
 // Mac a chat's agent runs as the chat's account and calls it before it starts anything: everything the
 // chat starts inherits the limit and cannot raise it. macOS counts every process of the account, also
-// those launchd started, but only processes holding the limit are refused a new one.
+// those it starts through launchd for the account (a simulator's), but only processes that hold the
+// limit are refused a new one.
 // It returns the limit set and a note when raw was not used as given. An error means the limit is
 // not in place, and the agent then does not start: a chat must never run without one by accident.
 func LimitChatProcesses(raw string) (uint64, string, error) {
-	limit, note := ResolveChatProcessLimit(raw, PerUserProcessCeiling())
+	limit, note := ResolveChatProcessLimit(ChatProcessLimitEnv, raw, PerUserProcessCeiling())
 	want := unix.Rlimit{Cur: limit, Max: limit}
 	if err := unix.Setrlimit(unix.RLIMIT_NPROC, &want); err != nil {
 		return 0, note, fmt.Errorf("its process limit cannot be set to %d: %w", limit, err)

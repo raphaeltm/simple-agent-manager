@@ -3,6 +3,7 @@ package machine
 import (
 	"log/slog"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -51,6 +52,9 @@ func TestABadChatProcessLimitSettingGivesTheDefault(t *testing.T) {
 		if got := accounts.processLimitEntry("WS1", 0); got != "SAM_CHAT_PROCESS_LIMIT=1024" {
 			t.Errorf("setting %q gave %s", value, got)
 		}
+		if _, note := accounts.chatProcessLimit(); value != "" && !strings.Contains(note, r.layout.chatProcessLimitFile()) {
+			t.Errorf("setting %q: the note %q does not name the file", value, note)
+		}
 	}
 	if err := os.Remove(r.layout.chatProcessLimitFile()); err != nil {
 		t.Fatal(err)
@@ -61,24 +65,25 @@ func TestABadChatProcessLimitSettingGivesTheDefault(t *testing.T) {
 	if got := accounts.processLimitEntry("WS1", 0); got != "SAM_CHAT_PROCESS_LIMIT=1024" {
 		t.Errorf("an unreadable setting gave %s", got)
 	}
+	if _, note := accounts.chatProcessLimit(); !strings.Contains(note, "cannot be read") {
+		t.Errorf("an unreadable setting gave the note %q", note)
+	}
 }
 
-func TestServiceChatProcessLimit(t *testing.T) {
-	for _, tc := range []struct {
-		raw     string
-		ceiling uint64
-		want    uint64
-	}{
-		{"", 2666, 1024},
-		{"300", 2666, 300},
-		{"0", 2666, 1024},
-		{"-1", 2666, 1024},
-		{"none", 2666, 1024},
-		{"5000", 2666, 2666},
-		{"5000", 0, 5000},
-	} {
-		if got := serviceChatProcessLimit(tc.raw, tc.ceiling); got != tc.want {
-			t.Errorf("serviceChatProcessLimit(%q, %d) = %d, want %d", tc.raw, tc.ceiling, got, tc.want)
-		}
+// The agent's refusal when its process limit cannot be set (main.errChatProcessLimit) ends the chat's
+// start with that reason, which the service logs and records as the chat's start error.
+func TestARefusedProcessLimitIsTheChatsStartError(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	log := r.layout.SlotLog("WSL")
+	if err := os.MkdirAll(filepath.Dir(log), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	refusal := `{"level":"ERROR","msg":"Failed to start","error":"refusing to start: the chat's process limit is not in place: its process limit cannot be set to 1024: operation not permitted"}` + "\n"
+	if err := os.WriteFile(log, []byte(refusal), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := r.slots.awaitAgent(t.Context(), "WSL", "127.0.0.1:1", 0)
+	if err == nil || !strings.Contains(err.Error(), "the workspace agent did not start: refusing to start: the chat's process limit is not in place") {
+		t.Fatalf("awaitAgent = %v, want the process limit refusal", err)
 	}
 }

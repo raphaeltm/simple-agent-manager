@@ -121,7 +121,17 @@ func (accountLauncher) number(slotDir string) (int, error) {
 	return number, nil
 }
 
+// Prepare is where a chat's agent runs and what it is told, with the chat's process limit, once for
+// each start of the agent (slotManager.start).
 func (a accountLauncher) Prepare(ctx context.Context, slotDir string) (place, error) {
+	at, err := a.placeFor(ctx, slotDir)
+	if err == nil {
+		at.Env = append(at.Env, a.processLimitEntry(filepath.Base(slotDir), at.UserID-firstUserID))
+	}
+	return at, err
+}
+
+func (a accountLauncher) placeFor(ctx context.Context, slotDir string) (place, error) {
 	number, err := a.number(slotDir)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -150,8 +160,7 @@ func (a accountLauncher) Prepare(ctx context.Context, slotDir string) (place, er
 		Env: []string{"USER=" + name, "LOGNAME=" + name, "LANG=en_US.UTF-8", "TMPDIR=" + filepath.Join(dir, "run"),
 			"VM_AGENT_TUNNEL_SOCKET=" + a.socket(number),
 			// The Mac's own Git settings ask the keychain for a password before they ask SAM.
-			"GIT_CONFIG_NOSYSTEM=1", "XCODE_XCCONFIG_FILE=" + xcodeSettingsFile(dir),
-			a.processLimitEntry(filepath.Base(slotDir), number)},
+			"GIT_CONFIG_NOSYSTEM=1", "XCODE_XCCONFIG_FILE=" + xcodeSettingsFile(dir)},
 	}
 	if docker := (macDocker{a.layout}); docker.on() {
 		at.Path = append([]string{docker.client()}, at.Path...) // before a client of the owner's
@@ -338,7 +347,7 @@ func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, er
 	}
 	ctx, cancel := context.WithTimeout(ctx, containerStartTimeout)
 	defer cancel()
-	at, err := a.Prepare(ctx, a.layout.SlotDir(spec.WorkspaceID))
+	at, err := a.placeFor(ctx, a.layout.SlotDir(spec.WorkspaceID)) // what the agent is told is in spec.EnvFile
 	if err != nil {
 		return "", err
 	}
