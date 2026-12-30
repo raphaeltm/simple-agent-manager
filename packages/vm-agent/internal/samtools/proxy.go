@@ -1,15 +1,22 @@
 // Package samtools serves one chat's SAM tools (the sam-mcp server) on an address only that
 // chat's coding agent can reach, and adds the chat's SAM tools token to every request it
 // forwards to the control plane. The coding agent is configured with the local address and no
-// token, so nothing it can print, or be talked into sending, carries the SAM tools token.
+// token (or a stand-in SAM refuses, see Config.Admit), so nothing it can print, or be talked into
+// sending, carries the SAM tools token.
 //
-// Who may call is decided by the kernel, not by anything in the request: on a rented VM the
+// On a rented VM who may call is decided by the kernel, not by anything in the request: the
 // listener is opened inside the devcontainer's network namespace (listenInNamespace), so only
 // processes in that namespace can connect to it: the container, and any sidecar a compose file
 // joins to the container's network. The request carries no credential; whatever can reach the
-// listener acts as the chat. Every path that could relay traffic to a port inside
+// listener acts as the chat. Where the listener's address is one other accounts can reach as well
+// (a Mac's loopback), the owner of the listener also sets Config.Admit, which refuses a request
+// that does not present the chat's own stand-in (internal/machine/sam_tools_caller.go). Every path that could relay traffic to a port inside
 // the container (workspace port URLs, local forward) refuses this listener's port by identity
 // (server/proxy_guard.go).
+//
+// The same listener carries the chat's AI calls when the chat uses SAM's AI proxy (ai_route.go):
+// the agent then holds a worthless stand-in for its AI key, and the workspace credential the AI
+// proxy expects is added here.
 package samtools
 
 import (
@@ -25,6 +32,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/workspace/vm-agent/internal/netns"
 )
 
 // Path is the local path the coding agent calls. SAM's endpoint is https://api.<domain>/mcp; the
@@ -50,8 +59,15 @@ type Config struct {
 	// the real namespace listener; tests that cannot enter a namespace (no CAP_SYS_ADMIN) supply a
 	// loopback one.
 	Listen func(namespacePath string, port int) (net.Listener, error)
+	// AI is the chat's SAM AI proxy base URL and credential, read for every request like Upstream.
+	// Nil, or ok false, means the chat's AI calls do not go through this listener.
+	AI Upstream
 	// Logger carries the chat's identity on every line this proxy logs. Nil uses slog's default.
 	Logger *slog.Logger
+	// Admit, when set, decides whether a request that passed the other checks may be forwarded; an
+	// error refuses it with 401 before anything reaches the control plane, and Admit records why.
+	// Nil admits whatever can reach the listener: on a rented VM the network namespace decides.
+	Admit func(*http.Request) error
 }
 
 // Proxy is one chat's listener. Close it when the chat's host stops or its container changes.
@@ -68,7 +84,7 @@ type Proxy struct {
 
 // ErrNamespaceChanged means the namespace found at a container's namespace path is no longer the
 // one that was resolved for it: the container ended and its PID now belongs to another process.
-var ErrNamespaceChanged = errors.New("samtools: container network namespace changed")
+var ErrNamespaceChanged = netns.ErrNamespaceChanged
 
 // Open starts a proxy on 127.0.0.1 inside the container network namespace ns, or in this process's
 // own namespace when ns.Path is empty. The namespace actually entered must still have ns.ID, so a
@@ -116,7 +132,7 @@ func OpenAt(cfg Config, ns ContainerNamespace, port int, upstream Upstream) (*Pr
 	}
 	p := &Proxy{port: port, log: log, listener: listener}
 	p.server = &http.Server{
-		Handler:           p.handler(cfg.Transport, upstream),
+		Handler:           p.handler(cfg.Transport, upstream, cfg.AI, cfg.Admit),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 		IdleTimeout:       cfg.IdleTimeout,
 		// No read or write timeout: a tool call may stream for as long as the control plane lets
@@ -150,7 +166,7 @@ func (p *Proxy) Close() error {
 	return err
 }
 
-func (p *Proxy) handler(transport http.RoundTripper, upstream Upstream) http.Handler {
+func (p *Proxy) handler(transport http.RoundTripper, upstream, ai Upstream, admit func(*http.Request) error) http.Handler {
 	reverse := &httputil.ReverseProxy{
 		Transport: transport,
 		// -1 flushes every write at once, so a streamed answer reaches the agent as it arrives.
@@ -160,10 +176,13 @@ func (p *Proxy) handler(transport http.RoundTripper, upstream Upstream) http.Han
 			target := r.In.Context().Value(targetKey{}).(forwardTarget)
 			r.Out.URL = target.url
 			r.Out.Host = target.url.Host
+			// Rewrite starts from a copy of the client's headers; no credential in it may travel upstream.
+			dropClientCredentials(r.Out.Header)
 			r.Out.Header.Set("Authorization", "Bearer "+target.token)
-			// Rewrite starts from a copy of the client's headers; these must not travel upstream.
-			r.Out.Header.Del("Cookie")
-			r.Out.Header.Del("Proxy-Authorization")
+			// Nothing here needs a protocol upgrade, and an accepted one would be a raw connection
+			// opened with the added credential.
+			r.Out.Header.Del("Connection")
+			r.Out.Header.Del("Upgrade")
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if errors.Is(err, context.Canceled) {
@@ -174,37 +193,28 @@ func (p *Proxy) handler(transport http.RoundTripper, upstream Upstream) http.Han
 		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !p.localHost(r.Host) {
-			writeError(w, http.StatusForbidden, "unexpected host")
+		if message := p.refuseCaller(r); message != "" {
+			writeError(w, http.StatusForbidden, message)
 			return
 		}
-		// A browser always sends Origin on cross-origin and non-GET requests; the coding agent's MCP
-		// client never does. Refusing it keeps a web page (DNS rebinding, a preview the agent opens)
-		// from being steered at this listener.
-		if r.Header.Get("Origin") != "" {
-			writeError(w, http.StatusForbidden, "browser requests are not accepted")
+		// Admit runs before either route: a caller the listener's owner refuses reaches neither SAM's
+		// tools nor its AI proxy.
+		if admit != nil && admit(r) != nil {
+			writeError(w, http.StatusUnauthorized, "this chat's SAM tools refused the caller")
 			return
 		}
-		// The coding agent calls this address directly. A request a relay carried here (the owner's
-		// local forward sets these) is not the chat's own, so it does not get the chat's token.
-		if relayed(r.Header) {
-			writeError(w, http.StatusForbidden, "relayed requests are not accepted")
-			return
+		var target forwardTarget
+		var refused *refusal
+		if strings.HasPrefix(r.URL.Path, aiPathPrefix) {
+			target, refused = aiTarget(r, ai)
+		} else {
+			target, refused = samToolsTarget(r, upstream)
 		}
-		rest, ok := forwardedPath(r.URL.Path)
-		if !ok {
-			writeError(w, http.StatusNotFound, "not found")
-			return
-		}
-		endpoint, token, ok := upstream()
-		if !ok || token == "" {
-			writeError(w, http.StatusServiceUnavailable, "this chat has no SAM tools access")
-			return
-		}
-		target, err := upstreamURL(endpoint, rest, r.URL.RawQuery)
-		if err != nil {
-			p.log.Error("samtools: chat's SAM tools endpoint is unusable", "port", p.port, "error", err)
-			writeError(w, http.StatusServiceUnavailable, "this chat's SAM tools endpoint is unusable")
+		if refused != nil {
+			if refused.err != nil {
+				p.log.Error("samtools: request not forwarded", "port", p.port, "reason", refused.message, "error", refused.err)
+			}
+			writeError(w, refused.status, refused.message)
 			return
 		}
 		// The upstream transport may still be reading the request body when SAM's answer starts.
@@ -214,9 +224,28 @@ func (p *Proxy) handler(transport http.RoundTripper, upstream Upstream) http.Han
 		if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
 			p.log.Debug("samtools: full duplex unavailable", "port", p.port, "error", err)
 		}
-		ctx := context.WithValue(r.Context(), targetKey{}, forwardTarget{url: target, token: token})
+		ctx := context.WithValue(r.Context(), targetKey{}, target)
 		reverse.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// refuseCaller says why a request did not come from the chat's own agent, or "" when it may have.
+func (p *Proxy) refuseCaller(r *http.Request) string {
+	if !p.localHost(r.Host) {
+		return "unexpected host"
+	}
+	// A browser always sends Origin on cross-origin and non-GET requests; the coding agent's MCP
+	// client never does. Refusing it keeps a web page (DNS rebinding, a preview the agent opens)
+	// from being steered at this listener.
+	if r.Header.Get("Origin") != "" {
+		return "browser requests are not accepted"
+	}
+	// The coding agent calls this address directly. A request a relay carried here (the owner's
+	// local forward sets these) is not the chat's own, so it does not get the chat's token.
+	if relayed(r.Header) {
+		return "relayed requests are not accepted"
+	}
+	return ""
 }
 
 type targetKey struct{}
@@ -224,6 +253,30 @@ type targetKey struct{}
 type forwardTarget struct {
 	url   *url.URL
 	token string
+}
+
+// refusal is the answer to a request that is not forwarded. err, when set, is logged.
+type refusal struct {
+	status  int
+	message string
+	err     error
+}
+
+// samToolsTarget resolves a SAM tools call to the chat's endpoint and token.
+func samToolsTarget(r *http.Request, upstream Upstream) (forwardTarget, *refusal) {
+	rest, ok := forwardedPath(r.URL.Path)
+	if !ok {
+		return forwardTarget{}, &refusal{status: http.StatusNotFound, message: "not found"}
+	}
+	endpoint, token, ok := upstream()
+	if !ok || token == "" {
+		return forwardTarget{}, &refusal{status: http.StatusServiceUnavailable, message: "this chat has no SAM tools access"}
+	}
+	target, err := upstreamURL(endpoint, rest, r.URL.RawQuery)
+	if err != nil {
+		return forwardTarget{}, &refusal{status: http.StatusServiceUnavailable, message: "this chat's SAM tools endpoint is unusable", err: err}
+	}
+	return forwardTarget{url: target, token: token}, nil
 }
 
 // relayed reports whether a request names an earlier hop.

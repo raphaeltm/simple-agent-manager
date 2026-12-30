@@ -402,7 +402,7 @@ describe('SAM session dispatch_task current project authority', () => {
 
       await expect(
         retrySubtask({ taskId: 'original-task' }, makeContext(env, 'owner-1'))
-      ).rejects.toThrow('Agent profile');
+      ).resolves.toEqual({ error: expect.stringContaining('Agent profile') });
       expect(sqlite.prepare('SELECT COUNT(*) AS count FROM tasks').get()).toEqual({ count: 1 });
       expect(mocks.createSession).not.toHaveBeenCalled();
       expect(mocks.startTaskRunnerDO).not.toHaveBeenCalled();

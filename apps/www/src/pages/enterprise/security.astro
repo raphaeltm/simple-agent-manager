@@ -6,9 +6,9 @@ import ComparisonTable from '../../components/ComparisonTable.astro';
 <EnterpriseDetail
   slug="security"
   seoTitle="Isolation and Network Security | SAM Enterprise"
-  seoDescription="How SAM isolates agent workspaces: one user per VM, a firewall that admits only Cloudflare to the agent port and drops SSH, per-node TLS keys, and short-lived tokens."
+  seoDescription="How SAM isolates agent workspaces: one user per VM, a Cloudflare Tunnel by default so the agent port is closed to the internet, inbound SSH dropped, and short-lived tokens."
   title="The VM is the boundary"
-  subtitle="Every workspace machine belongs to exactly one user. Containers inside it can be privileged so agents can run Docker, so SAM puts the hard boundary at the VM and keeps everything else scoped to it."
+  subtitle="Every workspace machine belongs to exactly one user. Containers inside it can be privileged so agents can run Docker, so SAM puts the hard boundary at the VM and keeps everything else scoped to it. This page covers the machines SAM rents; computers people add themselves are covered in the security architecture."
 >
   <h2>One user per machine</h2>
   <p>
@@ -37,10 +37,10 @@ import ComparisonTable from '../../components/ComparisonTable.astro';
 
   <h2>Network</h2>
   <ul>
-    <li>The VM agent's port accepts connections only from Cloudflare's IP ranges. In Cloudflare Tunnel mode a machine has no public agent port at all and reaches Cloudflare through an outbound connector.</li>
+    <li>New machines use Cloudflare Tunnel by default: a machine has no public agent port at all and reaches Cloudflare through an outbound connector. On the deprecated public-IP transport (older machines, or an installation whose Cloudflare token cannot create tunnels), the agent port accepts connections only from Cloudflare's IP ranges.</li>
     <li>Inbound SSH is dropped.</li>
     <li>Containers cannot reach the cloud provider's metadata endpoint, and machines hold no cloud-account credentials. The control plane makes every provider API call.</li>
-    <li>Each machine generates its own TLS private key and gets a short-lived Cloudflare Origin CA certificate (7 days by default). No key is shared across machines.</li>
+    <li>A tunnel machine needs no certificate. A public-IP machine generates its own TLS private key and gets a short-lived Cloudflare Origin CA certificate (7 days by default). No key is shared across machines.</li>
     <li><strong>Outbound traffic is not restricted.</strong> Agents can reach the internet, which they need for package installs and model APIs. Egress allowlisting is on the <a href="/enterprise/#not-yet">not-yet list</a>.</li>
   </ul>
 
@@ -64,7 +64,7 @@ import ComparisonTable from '../../components/ComparisonTable.astro';
     columns={['Lifetime', 'Purpose']}
     rows={[
       { label: 'Session cookie', cells: ['7 days', 'Browser sign-in (HttpOnly, Secure, SameSite)'] },
-      { label: 'Workspace JWT', cells: ['1 hour', 'Opens terminal and agent access to one workspace; the VM agent then issues its own session cookie (24 hours by default)'] },
+      { label: 'Workspace JWT', cells: ['1 hour', 'Opens agent access to one workspace; the VM agent then issues its own session cookie (24 hours by default)'] },
       { label: 'Bootstrap token', cells: ['15 minutes, one use', 'Delivers a new machine its credentials'] },
       { label: 'Callback token', cells: ['24 hours', 'VM agent calls back to the control plane, scoped to one node or workspace'] },
     ]}
@@ -73,7 +73,9 @@ import ComparisonTable from '../../components/ComparisonTable.astro';
   <div class="callout">
     <p>
       The <a href="/docs/architecture/security/">security architecture</a> documents each of these with the code
-      that enforces it, and says where a security review should focus.
+      that enforces it, and says where a security review should focus. Its section on
+      <a href="/docs/architecture/security/#machines-people-add-themselves">machines people add themselves</a>
+      covers Linux computers and Macs that run chats.
     </p>
   </div>
 </EnterpriseDetail>

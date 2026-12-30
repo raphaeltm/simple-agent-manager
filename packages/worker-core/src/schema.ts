@@ -1414,6 +1414,8 @@ export const tasks = sqliteTable(
      * provider-limit admission; validated at submit (`validateRunAgentConfiguration`).
      */
     agentConfigurationId: text('agent_configuration_id'),
+    /** Resolved dispatch run settings and explicit override field names; no credentials. */
+    agentRunSettingsJson: text('agent_run_settings_json'),
     startedAt: text('started_at'),
     completedAt: text('completed_at'),
     terminalTransitionId: text('terminal_transition_id'),
@@ -2298,6 +2300,15 @@ export const nodes = sqliteTable(
     taskProvisioned: integer('task_provisioned', { mode: 'boolean' }).notNull().default(false),
     /** Reachability transport: 'vm-public-dns' | 'cloudflare-tunnel'. Null for implicit transport. */
     transport: text('transport'),
+    /**
+     * Docker daemon this machine runs workspaces on, chosen at creation (migration 0286): null is
+     * the root daemon, 'rootless' a daemon owned by an ordinary machine user.
+     */
+    dockerMode: text('docker_mode'),
+    /** Docker mode the machine's agent last reported ('root' | 'rootless'); null before any report. */
+    dockerModeApplied: text('docker_mode_applied'),
+    /** Why the agent could not run the recorded Docker mode safely, as it last reported. */
+    dockerModeProblem: text('docker_mode_problem'),
     /** Cloudflare Tunnel UUID for tunnel-transport nodes (user-owned or managed). Null otherwise. */
     tunnelId: text('tunnel_id'),
     /** Cloudflare Tunnel name for tunnel-transport nodes (user-owned or managed). Null otherwise. */
@@ -2968,6 +2979,12 @@ export const sessionSnapshots = sqliteTable(
     cleanupIdentityJson: text('cleanup_identity_json'),
     snapshotGeneration: text('snapshot_generation'),
     captureGeneration: text('capture_generation'),
+    /**
+     * The save size limit `prepare` gave the agent for `captureGeneration`, in bytes. The
+     * capture's uploads and completion are checked against it. NULL: not recorded (a capture
+     * prepared before migration 0286), so the limit as it is now applies.
+     */
+    captureBudgetBytes: integer('capture_budget_bytes'),
     captureError: text('capture_error'),
     authorizedHomeBytes: integer('authorized_home_bytes'),
     authorizedHomeSha256: text('authorized_home_sha256'),

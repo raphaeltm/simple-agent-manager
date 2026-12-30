@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, not, or, sql } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
@@ -7,16 +7,22 @@ import { ulid } from '../lib/ulid';
 import { errors } from '../middleware/error';
 import { startupFailureSleepSnapshotOwnershipSql } from './instant-startup-sleep-ownership';
 import {
+  askedByCurrentRuntime,
+  assertAskedByCurrentRuntime,
   buildSessionSnapshotR2Key,
-  getSessionSnapshotConfig,
   type PrepareSessionSnapshotInput,
+  runtimeWasReplaced,
   type SessionSnapshotArtifact,
-  type SessionSnapshotConfig,
 } from './session-snapshot-artifacts';
 import {
   deleteAbandonedSessionSnapshotObjects,
   sessionSnapshotCaptureKeys,
 } from './session-snapshot-capture-cleanup';
+import {
+  resolveSessionSnapshotConfig,
+  resolveSessionSnapshotLimits,
+  type SessionSnapshotConfig,
+} from './session-snapshot-limits';
 import { ensureUnhealthyNodeSleepPlaceholder } from './session-snapshot-unhealthy-guard';
 
 type Db = ReturnType<typeof drizzle<typeof schema>>;
@@ -37,7 +43,7 @@ export async function prepareSessionSnapshot(
   config: SessionSnapshotConfig;
 }> {
   const runtimeContractJson = await snapshotRuntimeContract(db, input);
-  const config = getSessionSnapshotConfig(env);
+  const config = await resolveSessionSnapshotConfig(env);
   const now = new Date();
   const expiresAt = snapshotExpiry(now, config.ttlDays);
   const generation = ulid();
@@ -103,6 +109,7 @@ export async function prepareSessionSnapshot(
     recoveryClaimedAt: null,
     snapshotGeneration: null,
     captureGeneration: generation,
+    captureBudgetBytes: config.totalBudgetBytes,
     captureError: null,
     authorizedHomeBytes: null,
     authorizedHomeSha256: null,
@@ -124,6 +131,7 @@ export async function prepareSessionSnapshot(
     }
     const captureAllowed = and(
       eq(schema.sessionSnapshots.id, snapshotId),
+      askedByCurrentRuntime(input),
       sql`CASE WHEN ${schema.sessionSnapshots.startupFailureIntentJson} IS NOT NULL
           AND (${sql.raw(startupFailureSleepSnapshotOwnershipSql('session_snapshots'))})
           THEN ${schema.sessionSnapshots.workspaceId} IS ${input.workspaceId}
@@ -163,6 +171,7 @@ export async function prepareSessionSnapshot(
           startupFailureIntentJson: row.startupFailureIntentJson,
           cleanupIdentityJson,
           captureGeneration: generation,
+          captureBudgetBytes: config.totalBudgetBytes,
           captureError: null,
           authorizedHomeBytes: null,
           authorizedHomeSha256: null,
@@ -172,11 +181,13 @@ export async function prepareSessionSnapshot(
         })
         .where(captureAllowed);
       if ((result.meta.changes ?? 0) === 0) {
+        await assertAskedByCurrentRuntime(db, input);
         throw errors.conflict(await lostCaptureRaceMessage(db, snapshotId));
       }
     } else {
       const result = await db.update(schema.sessionSnapshots).set(row).where(captureAllowed);
       if ((result.meta.changes ?? 0) === 0) {
+        await assertAskedByCurrentRuntime(db, input);
         throw errors.conflict(await lostCaptureRaceMessage(db, snapshotId));
       }
     }
@@ -184,7 +195,23 @@ export async function prepareSessionSnapshot(
       await deleteSupersededCapture(db, env, input.chatSessionId, current.captureGeneration);
     }
   } else {
-    await db.insert(schema.sessionSnapshots).values({ ...row, createdAt: now.toISOString() });
+    const insert = db
+      .insert(schema.sessionSnapshots)
+      .values({ ...row, createdAt: now.toISOString() });
+    const asked = askedByCurrentRuntime(input);
+    if (asked) {
+      // An insert takes no condition: the same transaction takes the row back when the runtime that
+      // asks was replaced.
+      const [, takenBack] = await db.batch([
+        insert,
+        db
+          .delete(schema.sessionSnapshots)
+          .where(and(eq(schema.sessionSnapshots.id, snapshotId), not(asked))),
+      ]);
+      if ((takenBack.meta.changes ?? 0) > 0) throw runtimeWasReplaced(input);
+    } else {
+      await insert;
+    }
   }
 
   return { snapshotId, generation, expiresAt, keys, config };
@@ -275,7 +302,7 @@ export async function ensureSessionSnapshotForSleep(
       placeholderGeneration,
       'manifest'
     ),
-    expiresAt: snapshotExpiry(now, getSessionSnapshotConfig(env).ttlDays),
+    expiresAt: snapshotExpiry(now, (await resolveSessionSnapshotLimits(env)).ttlDays),
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),
   };

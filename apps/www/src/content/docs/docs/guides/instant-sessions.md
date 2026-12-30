@@ -80,7 +80,7 @@ somewhere.
 
 Instant clones the requested base branch before checking out a task's output branch. A new output branch starts at that base; an existing output branch keeps its remote commits.
 
-Persistent-session snapshots retain the exact saved Git checkout, including uncommitted work and clean local-only commits, for the seven-day sleep window. Very large new files can be left out ([What gets restored](#what-gets-restored)). If you need a durable record beyond that window, **ask the agent to commit and push it to a branch**. Don't assume a PR is coming.
+Persistent-session snapshots retain the exact saved Git checkout, including uncommitted work and clean local-only commits, for the sleep window (seven days by default). Very large new files can be left out ([What gets restored](#what-gets-restored)). If you need a durable record beyond that window, **ask the agent to commit and push it to a branch**. Don't assume a PR is coming.
 
 See [Where the work lands](/docs/guides/idea-execution/#where-the-work-lands) for the task-mode behavior.
 
@@ -117,7 +117,26 @@ Interactive Instant requests use `CF_CONTAINER_WAKE_TIMEOUT_MS` (two minutes by 
 
 Runtime compute is not the durable session. Cloudflare can reclaim an Instant container, and SAM intentionally stops and later deletes sleeping VM workspaces. SAM keeps a **session snapshot** in R2 so either runtime can continue where it left off.
 
-A snapshot captures:
+In short, when a chat sleeps and wakes with the default settings:
+
+| Kept                                                         | Not kept                                                            |
+| ------------------------------------------------------------ | ------------------------------------------------------------------- |
+| The conversation, and the agent's own memory of it           | Running programs, such as a dev server                              |
+| The repository, with commits and changes that are not pushed | Files Git ignores, such as `.env`, `node_modules` and build output  |
+| Files you attached to the chat, and the folder `~/keep`      | Caches and tools the agent installed                                |
+| The rest of the home folder, as far as it fits               | Sign-in files such as `.ssh` and `.npmrc`, and everything in `/tmp` |
+
+**To make sure of a file, ask the agent to push it or to upload it to the [Library](/docs/guides/library/).**
+A save can take 1 GiB (256 MiB up to `v2026.12.28`) and is kept for 7 days. After that the chat expires: you can still read it, but its files
+are gone. `~/keep` and attached files are saved before the rest of the home folder, but only if they fit. A
+repository in the middle of a merge or rebase is not saved.
+
+A chat on [your own machine](/docs/guides/own-machines/#when-a-chat-sleeps) also keeps its repository and home
+folder there, with what a save leaves out, for 7 days by default or until the disk is nearly full.
+If that machine is off or full, the chat can go on from its save on another one. What the save left out is then gone
+as soon as the chat falls asleep there.
+
+The rest of this section has the details. A snapshot captures:
 
 - **The agent's own session state** (its transcript and settings). This is what lets Claude Code or Codex resume the conversation rather than forget it.
 - **The exact Git checkout** — the saved `HEAD` commit, branch or detached state, canonical upstream metadata, working tree, and index. Clean local-only commits are bundled too. Restore verifies the final `HEAD`; if it cannot recreate the saved commit and ref state, wake reports degraded recovery instead of silently continuing on a different commit.
@@ -125,7 +144,7 @@ A snapshot captures:
 - **Files attached to the chat.**
 - **The rest of your home directory, as far as it fits.** SAM saves it folder by folder, smallest first, and leaves out a whole folder when it does not fit. A large download, such as a second programming-language toolchain, is left out instead of stopping the sleep.
 
-- **New repository files too large for the save are the exception to the repository rule.** If uncommitted new files make the repository bigger than the save, SAM leaves out the largest ones and saves everything else: commits, changes to tracked files, and the other new files. Files Git already has under any name are never left out, and new files under 1/256 of the save (1 MiB by default) are not given up to make room for the conversation (`packages/vm-agent/internal/server/session_snapshot_wip_fit.go`).
+- **New repository files too large for the save are the exception to the repository rule.** If uncommitted new files make the repository bigger than the save, SAM leaves out the largest ones and saves everything else: commits, changes to tracked files, and the other new files. Files Git already has under any name are never left out, and new files under 1/256 of the save (4 MiB by default) are not given up to make room for the conversation (`packages/vm-agent/internal/server/session_snapshot_wip_fit.go`).
 
 **SAM asks the agent first.** When a new repository file, a file in `~/keep` or an attached file does not fit, SAM sends the agent one message that names the files, before an automatic sleep (`askAgentBeforeSleep` in `apps/api/src/services/session-sleep-question.ts`). The agent can upload a file to the Library, push it, or make room. If it does not respond within 5 minutes (admin setting `sessionSnapshots.askAgentMinutes`; 0 turns this off), the chat sleeps without those files at the next sleep check, up to 5 minutes later. If the agent takes a turn, the normal idle time starts again and the chat then sleeps with whatever fits. SAM does not ask when you select **Sleep**, when a task is finished, when a machine reaches its time limit, or when the agent is waiting for a provider limit.
 
@@ -142,8 +161,8 @@ A snapshot deliberately **excludes**:
 :::caution
 Four limits are worth planning around. None of them is shown in the UI ahead of time:
 
-- **Snapshots expire after 7 days of sleep** (`SESSION_SNAPSHOT_TTL_DAYS`). **The conversation ends as Expired.** Its transcript stays readable; type what's next in the **Fork** box where the message box was to continue in a new chat ([Fork an archived or expired chat](/docs/guides/chat-features/#fork-an-archived-or-expired-chat)). SAM does not silently wake it without its saved workspace.
-- **Size is capped** at 256 MiB for everything together (`SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES`). Files outside the repository are compressed first, so the limit applies to their compressed size; at most 2 GiB of them, before compression, goes into one save (admin setting `sessionSnapshots.uncompressedMaxMb`). The agent's session state is saved first, then the repository, then `~/keep`, attached files and the rest of the home directory in the room that is left (`optionalParts` in `packages/vm-agent/internal/server/session_snapshot_home_archiver.go`). Large new repository files are left out first when the repository does not fit. For Claude Code and Codex, older conversations of 8 MiB or more are left out like other home files. If the current conversation still does not fit beside the repository, the repository is saved, the snapshot is incomplete, and a wake after the fallback starts a fresh agent in that repository. Snapshot artifacts use short-lived direct R2 uploads when configured (with exact checksum binding on current agents); busy legacy VM agents use a same-user current-agent relay, so this budget is not reduced by the Worker's request-body limit. The repository bundle holds commits not durably recoverable from default or archive history, plus the worktree and index state. Commits reachable only from a feature upstream remain bundled so deleting that branch during sleep does not lose them. Capture checks the current remote default and retained history archive tags (`refs/tags/archive/*`) rather than relying on cached `origin/HEAD`, so absent or stale default refs do not cause published history to enter the bundle. When necessary, capture refreshes default or annotated archive commit ancestry using a verified commit-only fetch; trees and blobs are not downloaded. Published prerequisites are fetched from origin on wake (`snapshotWIPBundleBasis` in `packages/vm-agent/internal/server/session_snapshot_bundle.go`). When the Git host refuses or does not answer during capture, the bundle is made from what is on disk. If old file contents are missing for that, it also leaves out commits that were already pushed to any branch, and the wake gets those from origin (`writeSnapshotBundle`). The `archive/*` namespace is reserved for retained commit history: archive tags must point to commits and remain available until dependent snapshots expire. Repositories that put file blobs in this namespace do not meet that contract; Git can transfer such explicitly requested objects despite filtering. Unknown lightweight archive tips are not downloaded during capture. Feature branches and ordinary tags are not used as prerequisites because they can be deleted while a session sleeps. A repository bundle that still does not fit after new files are left out is recorded as skipped. When many files are skipped, the record keeps diagnostics and the largest files, and summarizes the rest so the completion request stays under `SESSION_SNAPSHOT_JSON_BODY_MAX_BYTES`.
+- **Snapshots expire after 7 days of sleep** by default (admin setting `sessionSnapshots.keepDays`, 1 to 365 days; a chat keeps the date it got when it went to sleep). **The conversation ends as Expired.** Its transcript stays readable; type what's next in the **Fork** box where the message box was to continue in a new chat ([Fork an archived or expired chat](/docs/guides/chat-features/#fork-an-archived-or-expired-chat)). SAM does not silently wake it without its saved workspace.
+- **Size is capped** at 1 GiB for everything together by default (admin setting `sessionSnapshots.saveMaxMb`, 256 to 2,048 MB; `resolveSessionSnapshotLimits` in `apps/api/src/services/session-snapshot-limits.ts`). A self-hosted box without its own store key stops at 1,024. A change applies from the next save (a save that is being made keeps the limit it started with), and a save made under a larger limit still wakes. Files outside the repository are compressed first, so the limit applies to their compressed size; at most 2 GiB of them, before compression, goes into one save (admin setting `sessionSnapshots.uncompressedMaxMb`). The agent's session state is saved first. For Claude Code and Codex, the current conversation comes before the agent's other files (`planRequiredSnapshotGroups` in `packages/vm-agent/internal/server/session_snapshot_home_plan.go`), then the repository, then `~/keep`, attached files and the rest of the home directory in the room that is left (`optionalParts` in `packages/vm-agent/internal/server/session_snapshot_home_archiver.go`). Large new repository files are left out first when the repository does not fit. For Claude Code and Codex, older conversations of 8 MiB or more are left out like other home files. If the current conversation still does not fit beside the repository, the repository is saved, the snapshot is incomplete, and a wake after the fallback starts a fresh agent in that repository. Snapshot artifacts use short-lived direct R2 uploads when configured (with exact checksum binding on current agents); busy legacy VM agents use a same-user current-agent relay, so this budget is not reduced by the Worker's request-body limit. The repository bundle holds commits not durably recoverable from default or archive history, plus the worktree and index state. Commits reachable only from a feature upstream remain bundled so deleting that branch during sleep does not lose them. Capture checks the current remote default and retained history archive tags (`refs/tags/archive/*`) rather than relying on cached `origin/HEAD`, so absent or stale default refs do not cause published history to enter the bundle. When necessary, capture refreshes default or annotated archive commit ancestry using a verified commit-only fetch; trees and blobs are not downloaded. Published prerequisites are fetched from origin on wake (`snapshotWIPBundleBasis` in `packages/vm-agent/internal/server/session_snapshot_bundle.go`). When the Git host refuses or does not answer during capture, the bundle is made from what is on disk. If old file contents are missing for that, it also leaves out commits that were already pushed to any branch, and the wake gets those from origin (`writeSnapshotBundle`). The `archive/*` namespace is reserved for retained commit history: archive tags must point to commits and remain available until dependent snapshots expire. Repositories that put file blobs in this namespace do not meet that contract; Git can transfer such explicitly requested objects despite filtering. Unknown lightweight archive tips are not downloaded during capture. Feature branches and ordinary tags are not used as prerequisites because they can be deleted while a session sleeps. A repository bundle that still does not fit after new files are left out is recorded as skipped. When many files are skipped, the record keeps diagnostics and the largest files, and summarizes the rest so the completion request stays under `SESSION_SNAPSHOT_JSON_BODY_MAX_BYTES`.
 - **Final checkpoint waiting is progress-based** (`SESSION_SNAPSHOT_PROGRESS_IDLE_TIMEOUT_MS`). Large snapshots may run longer than the request-acceptance budget as long as the vm-agent keeps reporting durable progress. A capture that stops reporting progress is recorded as degraded, so that sleep attempt fails and counts toward the bounded retries described in [Sleep and wake](#sleep-and-wake).
 - **A repository mid-merge is skipped entirely.** If a merge, rebase, cherry-pick, or revert is in progress when the runtime goes away, none of the repository work in progress is captured.
 
@@ -162,13 +181,13 @@ Launching an Instant session takes several steps. SAM does the bookkeeping up fr
 
 If the agent rejects its first start in a new Instant workspace—for example, because its
 credential has expired—SAM fails the task and schedules the workspace for snapshot and sleep.
-This preserves files you may have changed through a terminal while the agent was starting.
-SAM closes terminal connections and blocks further workspace changes before the final capture.
+This preserves files that changed while the agent was starting, such as files you uploaded.
+SAM blocks further workspace changes before the final capture.
 After verifying the saved workspace, SAM releases the container. When you fix the credential
 and wake the saved chat, SAM restores its files and starts a fresh agent. If SAM cannot safely
 stop writers or complete capture within the sleep-episode budget, it retains the workspace
 and alerts the operator. This startup path never discards unsaved files through the
-transcript-only fallback. While preservation is fenced, terminal and file access stay closed.
+transcript-only fallback. While SAM preserves them, you cannot open the workspace's files.
 After the capture problem is resolved, use **Sleep** to retry preservation; this explicit action
 starts a fresh retry budget. Follow-ups use the normal delivery queue while startup
 preservation finishes, then wake the saved chat. Fix an expired credential before sending
@@ -206,12 +225,12 @@ retries and can retain billed compute until the operator resolves the failure.
 | Replacement-VM wake attempts in a row      | 3, then a 15-minute pause | `SESSION_SNAPSHOT_RECOVERY_MAX_ATTEMPTS`, `SESSION_SNAPSHOT_RECOVERY_ATTEMPT_DECAY_MS` |
 | Start budget (includes repo clone)         | 2 minutes                 | `CF_CONTAINER_CREATE_WORKSPACE_TIMEOUT_MS`                                             |
 | Repository clone filter                    | `blob:none`               | `CF_CONTAINER_CLONE_FILTER`                                                            |
-| Snapshot retention                         | 7 days                    | `SESSION_SNAPSHOT_TTL_DAYS`                                                            |
+| Snapshot retention                         | 7 days                    | Admin setting `sessionSnapshots.keepDays`                                              |
 | Save kept after a failed restore           | 7 days                    | Admin setting `chat.keptSaveDays`                                                      |
-| Snapshot size cap (combined)               | 256 MiB                   | `SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES`                                                  |
+| Snapshot size cap (combined)               | 1 GiB                     | Admin setting `sessionSnapshots.saveMaxMb`                                             |
 | Home files in one save, before compression | 2 GiB                     | Admin setting `sessionSnapshots.uncompressedMaxMb`                                     |
 | Wait for the agent before sleeping         | 5 minutes                 | Admin setting `sessionSnapshots.askAgentMinutes`                                       |
-| Largest single uncommitted repository file | 256 MiB                   | `SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES`                                               |
+| Largest single uncommitted repository file | The snapshot size cap     | `SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES`                                               |
 | Final snapshot no-progress watchdog        | 2 minutes                 | `SESSION_SNAPSHOT_PROGRESS_IDLE_TIMEOUT_MS`                                            |
 
 Instant sessions clone with `--filter=blob:none` by default so start time tracks the size of your working tree rather than the size of your repository's entire history. Self-hosters can set `CF_CONTAINER_CLONE_FILTER=off` to force full clones.

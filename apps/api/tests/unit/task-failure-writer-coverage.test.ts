@@ -11,7 +11,7 @@ describe('task failure writer coverage', () => {
   it.each([
     ['SAM dispatch', 'src/durable-objects/sam-session/tools/dispatch-task.ts', 2],
     ['SAM retry', 'src/durable-objects/sam-session/tools/retry-subtask.ts', 2],
-    ['workspace MCP dispatch', 'src/routes/mcp/dispatch-tool.ts', 3],
+    ['workspace MCP dispatch runtime', 'src/routes/mcp/dispatch-runtime-launch.ts', 3],
     ['instant MCP dispatch', 'src/routes/mcp/dispatch-instant.ts', 1],
     ['MCP orchestration retry', 'src/routes/mcp/orchestration-tools.ts', 3],
     ['task run', 'src/routes/tasks/run.ts', 2],
@@ -28,7 +28,7 @@ describe('task failure writer coverage', () => {
 
   it.each([
     ['TaskRunner', 'src/durable-objects/task-runner/state-machine.ts'],
-    ['node provisioning', 'src/durable-objects/node-lifecycle-provisioning.ts'],
+    ['node provisioning', 'src/durable-objects/node-lifecycle-provisioning-exhaustion.ts'],
     ['session recovery', 'src/services/session-recovery-handoff.ts'],
   ])('%s derives its atomic raw-SQL predicate from the canonical helper', (_name, path) => {
     const text = source(path);

@@ -130,7 +130,7 @@ Merging to `main` does not deploy production. The **Create Release** workflow (`
 
 ### Staging Deployment is a Merge Gate
 
-Staging deployment is manual: reserve and deploy your branch through the installation's service (`scripts/deploy/staging-service.mjs`). Agents executing the `/do` workflow MUST deploy to staging and verify the live app before merging. A failed staging deploy blocks merge just like a failed test. Never deploy while another branch holds the installation or has its turn. If the deploy fails due to missing secrets or configuration (not code), **alert the user immediately** — do not skip verification. See `.claude/rules/13-staging-verification.md`.
+Staging deployment is manual: reserve and deploy your branch through the installation's service (`scripts/deploy/staging-service.mjs`). Unless Secret Scan selects CI proof under rule 13, `/do` must deploy and verify the live app before merge. A failed staging deploy blocks merge just like a failed test. Never deploy while another branch holds the installation or has its turn. If the deploy fails due to missing secrets or configuration (not code), **alert the user immediately** — do not skip verification. See `.claude/rules/13-staging-verification.md`.
 
 ### HARD GATE: Features Must Work End-to-End on Staging (NEVER SHIP BROKEN FEATURES)
 
@@ -222,7 +222,7 @@ Environment-specific `[env.*]` sections are NOT checked into the repository. The
 - **Diagrams in markdown** — use Mermaid (`\`\`\`mermaid`) for all diagrams in `.md` files. The markdown renderer supports Mermaid natively.
 - **Subagents** live in `.claude/agents/`; Codex skills in `.agents/skills/`
 - **Playwright screenshots** go in `.codex/tmp/playwright-screenshots/` (gitignored)
-- **Scratch files go in `.tmp/`** (gitignored, see `.tmp/README.md`): dumps, logs, notes, fixtures; never the repo root or package directories. Screenshots and recordings never go in git: upload them to the SAM Library and link them (rule 17; `pnpm quality:large-binaries` enforces it).
+- **Scratch files go in `.tmp/`** (Git-ignored; does not survive sleep). Keep scripts and notes needed after a wake in `~/keep`, without credentials. Screenshots and recordings go in the SAM Library, never Git (rule 17; `pnpm quality:large-binaries`).
 - **No strategy docs in this repo** — this is a public repository; business/marketing/competitive strategy documents are intentionally kept out of it. Do not create a `strategy/` directory.
 - **Playwright visual audit required for UI changes** — any PR touching `apps/web/`, `packages/ui/`, must run Playwright visual tests with diverse mock data on mobile (375px) and desktop (1280px) viewports. See `.claude/rules/17-ui-visual-testing.md`.
 - **No duplicate UI controls** — before adding any new settings control or form field, search for existing controls managing the same API field. Consolidate into one canonical location. See `.claude/rules/24-no-duplicate-ui-controls.md`.
@@ -234,7 +234,7 @@ Agents support three **provider modes** (stored as `providerMode` in `agent_sett
 
 - **`user-api-key`** (default): User's own API key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, etc.) injected at workspace boot. No platform proxy involved.
 - **`oauth`**: OAuth token from the provider's subscription plan (e.g., Claude Max/Pro via `claude setup-token`). Injected as `CLAUDE_CODE_OAUTH_TOKEN`.
-- **`sam`**: Platform-managed AI proxy. The workspace receives a `__platform_proxy__` sentinel as its API key and routes all LLM traffic through the SAM AI proxy (`/ai/v1/*`), which handles billing, usage tracking, rate limiting, and budget enforcement via Cloudflare AI Gateway.
+- **`sam`**: Platform-managed AI proxy. The agent-key callback answers `__platform_proxy__` and all LLM traffic goes through the AI proxy (`/ai/v1/*`, `/ai/anthropic/*`); on rented VMs the agent holds only a local address and a stand-in key. The proxy handles billing, usage, rate limits and budgets via Cloudflare AI Gateway.
 
 Users select their provider mode per-agent in Settings → Agent Settings. The `sam` mode requires explicit opt-in — it is never auto-selected.
 
@@ -244,7 +244,7 @@ Users select their provider mode per-agent in Settings → Agent Settings. The `
 - **Two staging installations**: `staging` (`sammy.party`) and `staging2` (`sammy2.party`), each with its own installation service, queue and data (origins in `scripts/deploy/staging-services.json`); take whichever is free. staging2 is signed into by workload identity only. Details: full staging reference, "Two Staging Installations".
 - **Production authentication**: Use GitHub OAuth credentials at `/workspaces/.tmp/secure/demo-credentials.md` (outside repo)
 - **Live test cleanup required**: delete test workspaces/nodes after verification
-- **Staging verification required for every code PR** — see `.claude/rules/13-staging-verification.md`
+- **PR proof follows Secret Scan** — see `.claude/rules/13-staging-verification.md`
 - See `.claude/rules/02-quality-gates.md` for full testing requirements
 
 ## Bug Discovery During Testing

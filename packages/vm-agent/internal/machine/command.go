@@ -53,6 +53,7 @@ func Main(args []string) int {
 		// A shutdown of the machine stops what may be stopped halfway. An installation may not.
 		ending, stop := signal.NotifyContext(ctx, syscall.SIGTERM)
 		defer stop()
+		syscall.CloseOnExec(updateHeldFile)
 		err = updateTool(ending, layout, newHostTools(), flags.Arg(0))
 	case "version":
 		fmt.Println(sysinfo.Version)
@@ -195,6 +196,9 @@ func installSelf(to string) error {
 	_, copyErr := io.Copy(out, in)
 	if err := errors.Join(copyErr, out.Chmod(0o755), out.Close()); err != nil {
 		return err
+	}
+	if err := hardenBinary(context.Background(), tmp); err != nil {
+		return errors.Join(err, os.Remove(tmp))
 	}
 	return os.Rename(tmp, to)
 }

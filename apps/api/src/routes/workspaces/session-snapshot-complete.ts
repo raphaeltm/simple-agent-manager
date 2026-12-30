@@ -13,11 +13,11 @@ import { errors } from '../../middleware/error';
 import { isValidGitRefName } from '../../services/branch-name';
 import { loadInstantStartupFailureAgent } from '../../services/instant-startup-preservation';
 import { reportDegradedSessionSnapshot } from '../../services/session-snapshot-failure-report';
+import { resolveSessionSnapshotCaptureBudgetBytes } from '../../services/session-snapshot-limits';
 import { sanitizeSessionSnapshotManifest } from '../../services/session-snapshot-manifest-hygiene';
 import {
   buildSessionSnapshotR2Key,
   completeSessionSnapshot,
-  getSessionSnapshotConfig,
   type SessionSnapshotDegradation,
   type SessionSnapshotManifest,
   type SessionSnapshotStatus,
@@ -44,9 +44,14 @@ import {
 export function registerSessionSnapshotCompleteRoute(routes: Hono<{ Bindings: Env }>): void {
   routes.post('/:id/session-snapshot/complete', async (c) => {
     const workspaceId = c.req.param('id');
-    await verifyWorkspaceCallbackAuth(c, workspaceId);
-    const { db, workspace } = await requireWorkspace(c, workspaceId, 'session_snapshot_complete');
+    const callbackGeneration = await verifyWorkspaceCallbackAuth(c, workspaceId);
     const body = await readJsonBody(c);
+    const { db, workspace } = await requireWorkspace(
+      c,
+      workspaceId,
+      'session_snapshot_complete',
+      callbackGeneration
+    );
     const chatSessionId = stringField(body, 'chatSessionId');
     if (!workspace.chatSessionId || workspace.chatSessionId !== chatSessionId) {
       throw errors.forbidden('Snapshot chat session does not match workspace');
@@ -272,7 +277,9 @@ export function registerSessionSnapshotCompleteRoute(routes: Hono<{ Bindings: En
         'Fresh harness snapshot requires complete filesystem recovery artifacts'
       );
     }
-    if (totalArtifactBytes > getSessionSnapshotConfig(c.env).totalBudgetBytes) {
+    if (
+      totalArtifactBytes > (await resolveSessionSnapshotCaptureBudgetBytes(c.env, authorization))
+    ) {
       throw errors.badRequest('Snapshot artifacts exceed configured total budget');
     }
     if (
@@ -288,6 +295,7 @@ export function registerSessionSnapshotCompleteRoute(routes: Hono<{ Bindings: En
 
     await completeSessionSnapshot(db, c.env, {
       workspaceId,
+      callbackGeneration,
       chatSessionId,
       agentSessionId,
       runtime: stringField(body, 'runtime', false) || 'runtime-neutral',

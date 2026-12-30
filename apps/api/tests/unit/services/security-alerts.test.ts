@@ -222,7 +222,7 @@ describe('security alerts', () => {
     );
     expect(sent.map(({ to }) => to)).toEqual(['ada@example.com']);
     const lines = sent[0]!.text.split('\n');
-    expect(lines[0]).toContain('An update of docker on your machine "Attic This was you"');
+    expect(lines[0]).toContain('For your machine "Attic This was you", an update of docker');
     expect(lines.some((line) => line.startsWith('This was you'))).toBe(false);
     expect(sent[0]!.text).toContain('/nodes/node-1');
     expect(sent[0]!.text).toContain('/settings/security');

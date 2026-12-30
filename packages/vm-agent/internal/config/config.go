@@ -15,6 +15,8 @@ type Config struct {
 	AllowedOrigins []string
 	// Tunnel is the loopback ingress listener for Cloudflare Tunnel nodes (disabled by default).
 	Tunnel TunnelConfig
+	// Docker says which Docker daemon this node's workspaces run on (root's by default).
+	Docker DockerConfig
 
 	// Control plane settings
 	ControlPlaneURL string
@@ -84,6 +86,8 @@ type Config struct {
 	SessionCleanupInterval                     time.Duration
 	SessionMaxCount                            int
 	SessionSnapshotOperationTimeout            time.Duration // Overall background/final snapshot deadline (env: SESSION_SNAPSHOT_OPERATION_TIMEOUT, default: 15m)
+	SessionSnapshotHomeRetryTimeout            time.Duration // Extra time after required HOME first changes (env: SESSION_SNAPSHOT_HOME_RETRY_TIMEOUT, default: 2m)
+	SessionSnapshotHomeRetryInterval           time.Duration // Quiet wait between required HOME retries (env: SESSION_SNAPSHOT_HOME_RETRY_INTERVAL, default: 250ms)
 	SessionSnapshotProgressReportInterval      time.Duration // Min interval between snapshot progress callbacks (env: SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL, default: 15s)
 	SessionSnapshotProgressReportTimeout       time.Duration // Timeout for each snapshot progress callback (env: SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT, default: 5s)
 	SessionSnapshotUploadResponseHeaderTimeout time.Duration // Wait for response headers after a snapshot artifact PUT body or a devcontainer image transfer (env: SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT, default: 2m)
@@ -285,6 +289,7 @@ type Config struct {
 	McpTokenRenewalSettlingWindow time.Duration
 	// Local SAM tools proxy (sam_tools_proxy.go).
 	SamToolsProxyEnabled               bool
+	SamAIProxyLocalEnabled             bool
 	SamToolsProxyResponseHeaderTimeout time.Duration
 	SamToolsProxyReadHeaderTimeout     time.Duration
 	SamToolsProxyMaxIdleConnsPerHost   int

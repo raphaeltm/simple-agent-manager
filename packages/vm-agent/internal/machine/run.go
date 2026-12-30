@@ -52,6 +52,11 @@ func run(layout Layout) error {
 	if err != nil {
 		return err
 	}
+	if runtime.GOOS == "darwin" && layout.signAtStart(ctx, time.Now()) {
+		// The service manager starts it again from the signed file, as after an update.
+		slog.Info("machine: starting again from the signed program")
+		return errUpdated
+	}
 	if runtime.GOOS == "darwin" {
 		if err := renewDefinition(launchdService{}.Path(), launchdService{}.Definition(layout)); err != nil {
 			slog.Error("machine: service definition not renewed", "error", err)
@@ -59,6 +64,9 @@ func run(layout Layout) error {
 	}
 	cp := newControlPlane(layout, id)
 	slots := newSlotManager(layout, cp, l)
+	if err := slots.begin(ctx); err != nil {
+		return err
+	}
 	origin := strings.TrimRight(id.ControlPlaneURL, "/")
 	unprivileged, err := nobody()
 	if err != nil {
@@ -75,11 +83,8 @@ func run(layout Layout) error {
 		context.AfterFunc(ctx, func() { _ = server.Close() })
 		go func() { failed <- server.Serve(listener) }()
 	}
-	if err := slots.adopt(); err != nil {
-		return err
-	}
 	slots.resumeToolUpdate(ctx)
-	brokerListener, err := listenForSlots(layout.BrokerSocket())
+	brokerListener, err := listenForLauncher(ctx, l, layout)
 	if err != nil {
 		return err
 	}
@@ -105,21 +110,34 @@ func run(layout Layout) error {
 
 // listenForSlots opens the broker's socket for the slots. Which slot is calling, the broker knows by
 // its secret.
-func listenForSlots(path string) (net.Listener, error) {
+func listenForSlots(ctx context.Context, layout Layout) (net.Listener, error) {
+	return listenForSlotsWith(ctx, layout, net.Listen)
+}
+
+func listenForSlotsWith(ctx context.Context, layout Layout, listen func(string, string) (net.Listener, error)) (listener net.Listener, err error) {
+	path := layout.BrokerSocket()
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	listener, err := net.Listen("unix", path)
+	listener, err = listen("unix", path)
 	if err != nil {
 		return nil, err
 	}
+	opened := listener
+	defer func() {
+		if err != nil {
+			_ = opened.Close()
+			listener = nil
+		}
+	}()
+	// Close the listener if applying the platform-specific access controls fails.
 	if runtime.GOOS == "darwin" { // each slot is another user
-		return listener, os.Chmod(path, 0o666)
+		return listener, accountLauncher{layout}.openBroker(ctx)
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
 		return nil, err
 	}
-	if os.Geteuid() != 0 { // a test: slots are this same user
+	if os.Geteuid() != 0 {
 		return listener, nil
 	}
 	return listener, os.Chown(path, slotUserID, slotUserID)
@@ -255,8 +273,8 @@ func renewAndUpdate(ctx context.Context, layout Layout, cp *controlPlane, slots 
 	layout.passTrial() // from here on it can get the next version, whatever else is wrong with it
 	go slots.tidy(ctx, want.Kept)
 	// Not while a workspace is being created: that would not survive the restart. And not while a tool
-	// is updated, so that only one thing at a time changes here.
-	if slots.startingCount() > 0 || slots.startsHeld() != nil {
+	// is updated or Docker of a Mac is switched, so that only one thing at a time changes here.
+	if slots.startingCount() > 0 || slots.startsHeld() != nil || runsApart(layout) {
 		return nil
 	}
 	updated, err := update(ctx, layout, cp, want)
@@ -290,6 +308,11 @@ func update(ctx context.Context, layout Layout, cp *controlPlane, want wanted) (
 	next := layout.Binary() + ".next"
 	defer os.Remove(next)
 	if err := download(ctx, agentDownloadURL(cp.id.ControlPlaneURL, want.AgentRelease), "", next, 0o755); err != nil {
+		return updated, fmt.Errorf("agent %s: %w", want.AgentRelease, err)
+	}
+	// Signed before it is run, so that the file the version check runs is the file put in place. A
+	// failure is tried again at the next renewal, as a download that does not run is.
+	if err := hardenBinary(ctx, next); err != nil {
 		return updated, fmt.Errorf("agent %s: %w", want.AgentRelease, err)
 	}
 	version, err := output(ctx, next, "machine", "version")

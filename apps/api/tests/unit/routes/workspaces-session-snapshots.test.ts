@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Env } from '../../../src/env';
 import { workspacesRoutes } from '../../../src/routes/workspaces';
+import { updateAdminSettings } from '../../../src/services/admin-settings';
+import { createAdminSettingsEnv } from '../../helpers/admin-settings-env';
 import { createRouteTestApp } from './route-test-app';
 
 const mocks = vi.hoisted(() => ({
@@ -107,7 +109,9 @@ describe('workspaces session snapshot callback routes', () => {
     head: vi.fn(),
   };
   const runtimeBindings = {
-    DATABASE: {} as any,
+    // A settings table that can be read and holds nothing, as on most installations. The
+    // drizzle mock above answers every other query.
+    DATABASE: createAdminSettingsEnv().env.DATABASE,
     R2: r2,
     ENCRYPTION_KEY: 'enc-key',
     SESSION_SNAPSHOT_R2_PREFIX: 'test-snapshots',
@@ -121,6 +125,7 @@ describe('workspaces session snapshot callback routes', () => {
     chatSessionId: 'chat-1',
     status: 'running',
     nodeStatus: 'running',
+    callbackGeneration: null,
   };
 
   beforeEach(() => {
@@ -201,7 +206,14 @@ describe('workspaces session snapshot callback routes', () => {
     await expect(res.json()).resolves.toMatchObject({
       snapshotId: 'snapshot-1',
       generation: 'generation-1',
-      config: { homeCompression: 'zstd', uncompressedMaxBytes: 2048 * 1024 * 1024 },
+      config: {
+        homeCompression: 'zstd',
+        uncompressedMaxBytes: 2048 * 1024 * 1024,
+        // The save limits reach the agent unchanged: it sizes the archive from these.
+        ttlDays: 7,
+        totalBudgetBytes: 1024,
+        entryThresholdBytes: 512,
+      },
       upload: {
         home: 'https://relay.example.test/legacy-home',
         wip: 'https://relay.example.test/legacy-wip',
@@ -219,6 +231,7 @@ describe('workspaces session snapshot callback routes', () => {
       chatSessionId: 'chat-1',
       agentSessionId: 'agent-session-1',
       runtime: 'cf-container',
+      callbackGeneration: null,
     });
     expect(mocks.resolveSessionSnapshotUploadTargets).toHaveBeenCalledWith(
       runtimeBindings,
@@ -473,6 +486,242 @@ describe('workspaces session snapshot callback routes', () => {
       undefined,
       'node-1'
     );
+  });
+
+  describe('the save size limit on every route that enforces it', () => {
+    const MIB = 1024 * 1024;
+    const GIB = 1024 * MIB;
+
+    /** An installation with its own settings table and no size variable. */
+    async function installation(savedMaxMb?: number): Promise<Env> {
+      const env = {
+        ...runtimeBindings,
+        ...createAdminSettingsEnv().env,
+        SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: undefined,
+      } as Env;
+      if (savedMaxMb !== undefined) {
+        await updateAdminSettings(env, {
+          changes: [{ name: 'sessionSnapshots.saveMaxMb', value: savedMaxMb }] as never,
+          actorUserId: 'admin',
+        });
+      }
+      return env;
+    }
+
+    const uploadLink = (env: Env, sizeBytes: number) =>
+      app.request(
+        '/api/workspaces/WS_1/session-snapshot/artifacts/home/upload-url?chatSessionId=chat-1&generation=generation-1',
+        {
+          method: 'POST',
+          headers: { Authorization: 'Bearer callback-token', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sizeBytes, sha256: HOME_SHA256, checksumHeader: true }),
+        },
+        env
+      );
+
+    // The route decides from the declared length before it reads the body.
+    const relayedUpload = (env: Env, contentLength: number) =>
+      app.request(
+        '/api/workspaces/WS_1/session-snapshot/artifacts/home?chatSessionId=chat-1&generation=generation-1',
+        {
+          method: 'PUT',
+          headers: {
+            Authorization: 'Bearer callback-token',
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': String(contentLength),
+            'X-SAM-Content-SHA256': HOME_SHA256,
+          },
+          body: 'home',
+        },
+        env
+      );
+
+    // The archive and the repository bundle share the limit, so the check is on their sum.
+    const complete = (env: Env, homeBytes: number, wipBytes: number) => {
+      r2.head.mockImplementation(async (key: string) =>
+        key.endsWith('home.tar')
+          ? { size: homeBytes, checksums: { sha256: checksumBytes(HOME_SHA256) } }
+          : key.endsWith('wip.bundle')
+            ? { size: wipBytes, checksums: { sha256: checksumBytes(WIP_SHA256) } }
+            : null
+      );
+      return app.request(
+        '/api/workspaces/WS_1/session-snapshot/complete',
+        {
+          method: 'POST',
+          headers: { Authorization: 'Bearer callback-token', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chatSessionId: 'chat-1',
+            agentSessionId: 'agent-session-1',
+            generation: 'generation-1',
+            runtime: 'vm',
+            status: 'available',
+            degradation: 'none',
+            baseCommit: BASE_COMMIT,
+            manifest: {
+              version: 1,
+              chatSessionId: 'chat-1',
+              workspaceId: 'WS_1',
+              agentSessionId: 'agent-session-1',
+              acpSessionId: 'acp-session-1',
+              agentType: 'claude-code',
+              baseCommit: BASE_COMMIT,
+              git: { branch: 'main', detached: false },
+              status: 'available',
+              degradation: 'none',
+              skipped: [],
+              artifacts: {
+                home: { sizeBytes: homeBytes, sha256: HOME_SHA256 },
+                wip: { sizeBytes: wipBytes, sha256: WIP_SHA256 },
+              },
+              createdAt: '2026-12-28T00:00:00.000Z',
+            },
+          }),
+        },
+        env
+      );
+    };
+
+    it('authorizes a 300 MiB artifact under the default save limit and refuses one over it', async () => {
+      // No variable and no saved setting: the 1 GiB default decides. 300 MiB was refused when
+      // the default was 256 MiB.
+      const env = await installation();
+      expect((await uploadLink(env, 300 * MIB)).status).toBe(200);
+      expect((await uploadLink(env, GIB)).status).toBe(200);
+      expect(mocks.generateSessionSnapshotDirectUploadUrl).toHaveBeenCalledTimes(2);
+
+      expect((await uploadLink(env, GIB + 1)).status).toBe(400);
+      expect(mocks.generateSessionSnapshotDirectUploadUrl).toHaveBeenCalledTimes(2);
+      expect(mocks.recordSessionSnapshotArtifactAuthorization).toHaveBeenCalledTimes(2);
+    });
+
+    it('relays a 300 MiB upload under the default save limit and refuses one over it', async () => {
+      const env = await installation();
+      expect((await relayedUpload(env, 300 * MIB)).status).toBe(200);
+      expect((await relayedUpload(env, GIB)).status).toBe(200);
+      expect(r2.put).toHaveBeenCalledTimes(2);
+
+      const tooLarge = await relayedUpload(env, GIB + 1);
+      expect(tooLarge.status).toBe(400);
+      await expect(tooLarge.json()).resolves.toMatchObject({
+        message: 'Snapshot artifact exceeds configured total budget',
+      });
+      expect(r2.put).toHaveBeenCalledTimes(2);
+    });
+
+    it('completes a save that fills the default 1 GiB limit and refuses one byte more', async () => {
+      const env = await installation();
+      // 770 MB of agent state, the size that failed three sleeps under the 256 MiB limit.
+      expect((await complete(env, 770 * 1000 * 1000, 20 * MIB)).status).toBe(200);
+      expect((await complete(env, GIB - 3, 3)).status).toBe(200);
+      expect(mocks.completeSessionSnapshot).toHaveBeenCalledTimes(2);
+      expect(mocks.completeSessionSnapshot).toHaveBeenLastCalledWith(
+        expect.anything(),
+        env,
+        expect.objectContaining({ artifactSizes: { homeBytes: GIB - 3, wipBytes: 3 } })
+      );
+
+      const over = await complete(env, GIB - 3, 4);
+      expect(over.status).toBe(400);
+      await expect(over.json()).resolves.toMatchObject({
+        message: 'Snapshot artifacts exceed configured total budget',
+      });
+      expect(mocks.completeSessionSnapshot).toHaveBeenCalledTimes(2);
+    });
+
+    it('accepts a 1.5 GiB save on all three routes once an admin has saved 2048 MB', async () => {
+      const env = await installation(2048);
+      const size = 1536 * MIB;
+      expect((await uploadLink(env, size)).status).toBe(200);
+      expect((await relayedUpload(env, size)).status).toBe(200);
+      expect((await complete(env, size, 3)).status).toBe(200);
+      expect(mocks.completeSessionSnapshot).toHaveBeenCalledTimes(1);
+
+      // The saved size is the limit, not the absence of one.
+      expect((await uploadLink(env, 2 * GIB + 1)).status).toBe(400);
+      expect((await relayedUpload(env, 2 * GIB + 1)).status).toBe(400);
+      expect((await complete(env, 2 * GIB - 2, 3)).status).toBe(400);
+      expect(mocks.completeSessionSnapshot).toHaveBeenCalledTimes(1);
+
+      // Control: the same sizes on an installation that saved nothing.
+      const defaults = await installation();
+      expect((await uploadLink(defaults, size)).status).toBe(400);
+      expect((await relayedUpload(defaults, size)).status).toBe(400);
+      expect((await complete(defaults, size, 3)).status).toBe(400);
+    });
+
+    it('refuses a 300 MiB save on all three routes once an admin has saved 256 MB', async () => {
+      const env = await installation(256);
+      expect((await uploadLink(env, 300 * MIB)).status).toBe(400);
+      expect((await relayedUpload(env, 300 * MIB)).status).toBe(400);
+      expect((await complete(env, 300 * MIB, 3)).status).toBe(400);
+      expect(mocks.generateSessionSnapshotDirectUploadUrl).not.toHaveBeenCalled();
+      expect(r2.put).not.toHaveBeenCalled();
+      expect(mocks.completeSessionSnapshot).not.toHaveBeenCalled();
+
+      // Control: a save that fits the saved size goes through on each route.
+      expect((await uploadLink(env, 256 * MIB)).status).toBe(200);
+      expect((await relayedUpload(env, 256 * MIB)).status).toBe(200);
+      expect((await complete(env, 256 * MIB - 3, 3)).status).toBe(200);
+    });
+
+    /** The capture row as `prepare` left it when the save limit was `budgetMb`. */
+    function capturePreparedUnder(budgetMb: number | null): void {
+      (drizzle as any).mockReturnValue(
+        makeDb(workspace, {
+          generation: 'generation-1',
+          authorizedHomeBytes: 4,
+          authorizedHomeSha256: HOME_SHA256,
+          authorizedWipBytes: 3,
+          authorizedWipSha256: WIP_SHA256,
+          captureBudgetBytes: budgetMb === null ? null : budgetMb * MIB,
+        })
+      );
+    }
+
+    it('keeps the limit a capture was given when an admin lowers the size while it runs', async () => {
+      // The agent was told 1024 MB and packed 300 MiB. The admin saved 256 MB meanwhile.
+      const env = await installation(256);
+      capturePreparedUnder(1024);
+      expect((await uploadLink(env, 300 * MIB)).status).toBe(200);
+      expect((await relayedUpload(env, 300 * MIB)).status).toBe(200);
+      expect((await complete(env, 300 * MIB, 3)).status).toBe(200);
+      expect(mocks.completeSessionSnapshot).toHaveBeenCalledTimes(1);
+
+      // The limit it was given is still a limit.
+      expect((await uploadLink(env, GIB + 1)).status).toBe(400);
+      expect((await relayedUpload(env, GIB + 1)).status).toBe(400);
+      expect((await complete(env, GIB - 2, 3)).status).toBe(400);
+      expect(mocks.completeSessionSnapshot).toHaveBeenCalledTimes(1);
+
+      // Control: a capture with no recorded limit is held to the setting as it is now.
+      capturePreparedUnder(null);
+      expect((await uploadLink(env, 300 * MIB)).status).toBe(400);
+      expect((await relayedUpload(env, 300 * MIB)).status).toBe(400);
+      expect((await complete(env, 300 * MIB, 3)).status).toBe(400);
+      expect(mocks.completeSessionSnapshot).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not widen a running capture when an admin raises the size', async () => {
+      // The agent was told 256 MB. A later 2048 MB applies from the next capture.
+      const env = await installation(2048);
+      capturePreparedUnder(256);
+      expect((await uploadLink(env, 300 * MIB)).status).toBe(400);
+      expect((await relayedUpload(env, 300 * MIB)).status).toBe(400);
+      expect((await complete(env, 300 * MIB, 3)).status).toBe(400);
+      expect(mocks.completeSessionSnapshot).not.toHaveBeenCalled();
+
+      expect((await uploadLink(env, 256 * MIB)).status).toBe(200);
+      expect((await relayedUpload(env, 256 * MIB)).status).toBe(200);
+      expect((await complete(env, 256 * MIB - 3, 3)).status).toBe(200);
+    });
+
+    it('lets a saved size win over the older variable', async () => {
+      const env = { ...(await installation(512)), SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: '1024' };
+      expect((await uploadLink(env as Env, 300 * MIB)).status).toBe(200);
+      expect((await relayedUpload(env as Env, 300 * MIB)).status).toBe(200);
+      expect((await complete(env as Env, 300 * MIB, 3)).status).toBe(200);
+    });
   });
 
   it('verifies the current relay node independently from the workspace bearer', async () => {

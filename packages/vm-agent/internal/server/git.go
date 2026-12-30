@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -85,8 +85,9 @@ func (s *Server) handleGitStatus(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkspaceRequestAuth(w, r, workspaceID) {
 		return
 	}
-	// Already confined: git status reports paths in the working tree only.
-	if _, err := requestedConfinement(w, r); err != nil {
+	// Git status reports paths in the working tree only, once the working tree is git's own.
+	confined, err := requestedConfinement(w, r)
+	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -99,7 +100,14 @@ func (s *Server) handleGitStatus(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), s.config.GitExecTimeout)
 	defer cancel()
 
-	stdout, _, err := s.execInContainer(ctx, containerID, user, workDir, "git", "status", "--porcelain=v1")
+	if confined {
+		if err := s.confineGitRepository(ctx, containerID, user, workDir); err != nil {
+			writeConfinementError(w, err)
+			return
+		}
+	}
+	args := slices.Concat([]string{"git"}, confinedGitOptions(confined), []string{"status", "--porcelain=v1"}, confinedStatusOptions(confined))
+	stdout, _, err := s.execInContainer(ctx, containerID, user, workDir, args...)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("git status failed: %v", err))
 		return
@@ -121,6 +129,8 @@ func (s *Server) handleGitDiff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Git reads a confined path from the working tree root; it never leaves the repository.
+	// --literal-pathspecs makes git read the path as a name: a path starting with ":" is
+	// otherwise pathspec magic (":x" diffs "x", ":(exclude)x" diffs everything else).
 	diffPath := filePath
 	if confined {
 		var err error
@@ -140,13 +150,19 @@ func (s *Server) handleGitDiff(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), s.config.GitExecTimeout)
 	defer cancel()
 
+	if confined {
+		if err := s.confineGitRepository(ctx, containerID, user, workDir); err != nil {
+			writeConfinementError(w, err)
+			return
+		}
+	}
 	var err error
 	var diff string
+	args := slices.Concat([]string{"git", "--literal-pathspecs"}, confinedGitOptions(confined), []string{"diff"}, confinedDiffOptions(confined))
 	if staged {
-		diff, _, err = s.execInContainer(ctx, containerID, user, workDir, "git", "diff", "--cached", "--", diffPath)
-	} else {
-		diff, _, err = s.execInContainer(ctx, containerID, user, workDir, "git", "diff", "--", diffPath)
+		args = append(args, "--cached")
 	}
+	diff, _, err = s.execInContainer(ctx, containerID, user, workDir, append(args, "--", diffPath)...)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("git diff failed: %v", err))
 		return
@@ -204,8 +220,13 @@ func (s *Server) handleGitFile(w http.ResponseWriter, r *http.Request) {
 				writeConfinementError(w, err)
 				return
 			}
+			if err = s.confineGitRepository(ctx, containerID, user, workDir); err != nil {
+				writeConfinementError(w, err)
+				return
+			}
 		}
-		content, _, err = s.execInContainer(ctx, containerID, user, workDir, "git", "show", ref+":"+showPath)
+		args := slices.Concat([]string{"git"}, confinedGitOptions(confined), []string{"show", ref + ":" + showPath})
+		content, _, err = s.execInContainer(ctx, containerID, user, workDir, args...)
 	} else {
 		readPath, pathErr := s.resolveReadPath(ctx, containerID, user, workDir, filePath, confined)
 		if pathErr != nil {
@@ -270,102 +291,6 @@ func (s *Server) handleGitBranches(w http.ResponseWriter, r *http.Request) {
 
 	branches := parseRemoteBranches(stdout)
 	writeJSON(w, http.StatusOK, GitBranchListResponse{Branches: branches})
-}
-
-// parseRemoteBranches parses the output of `git branch -r --format='%(refname:short)'`
-// and returns deduplicated, sorted branch names with the origin/ prefix stripped.
-func parseRemoteBranches(output string) []GitBranchInfo {
-	seen := make(map[string]bool)
-	var branches []GitBranchInfo
-
-	for _, line := range strings.Split(output, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-
-		// Strip origin/ prefix
-		name := strings.TrimPrefix(line, "origin/")
-
-		// Skip HEAD pointer (e.g., "origin/HEAD -> origin/main")
-		if strings.HasPrefix(name, "HEAD") {
-			continue
-		}
-
-		if !seen[name] {
-			seen[name] = true
-			branches = append(branches, GitBranchInfo{Name: name})
-		}
-	}
-
-	return branches
-}
-
-// ---------- Helpers ----------
-
-// errPathTraversal marks a path with a ".." component.
-var errPathTraversal = errors.New("path traversal is not allowed")
-
-// sanitizeFilePath validates that a file path is safe for use in git/file commands.
-// Rejects path traversal and null bytes. Absolute paths are allowed because
-// the user owns the container and should be able to view any file in it.
-func sanitizeFilePath(path string) error {
-	if path == "" {
-		return fmt.Errorf("file path is empty")
-	}
-
-	if strings.ContainsRune(path, 0) {
-		return fmt.Errorf("file path contains null byte")
-	}
-
-	// Check for path traversal
-	cleaned := filepath.Clean(path)
-	if strings.HasPrefix(cleaned, "..") {
-		return errPathTraversal
-	}
-
-	// Also reject any component that is ".."
-	for _, part := range strings.Split(cleaned, string(filepath.Separator)) {
-		if part == ".." {
-			return errPathTraversal
-		}
-	}
-
-	return nil
-}
-
-// sanitizeGitRef validates that a git ref string is safe (no shell metacharacters).
-func sanitizeGitRef(ref string) error {
-	if ref == "" {
-		return fmt.Errorf("git ref is empty")
-	}
-	if strings.ContainsRune(ref, 0) {
-		return fmt.Errorf("git ref contains null byte")
-	}
-	// Allow alphanumeric, -, _, /, ., ~ (standard git ref chars)
-	for _, r := range ref {
-		if !isValidRefChar(r) {
-			return fmt.Errorf("invalid character in git ref: %c", r)
-		}
-	}
-	return nil
-}
-
-func isValidRefChar(r rune) bool {
-	if r >= 'a' && r <= 'z' {
-		return true
-	}
-	if r >= 'A' && r <= 'Z' {
-		return true
-	}
-	if r >= '0' && r <= '9' {
-		return true
-	}
-	switch r {
-	case '-', '_', '/', '.', '~', '^':
-		return true
-	}
-	return false
 }
 
 // resolveContainerForWorkspace looks up the workspace runtime, validates its status,
@@ -449,96 +374,4 @@ func (s *Server) execInContainer(ctx context.Context, containerID, user, workDir
 	}
 
 	return stdoutBuf.String(), stderrBuf.String(), nil
-}
-
-// parseGitStatusPorcelain parses the output of `git status --porcelain=v1`
-// into staged, unstaged, and untracked file lists.
-//
-// Porcelain v1 format: XY <path> (or XY <old> -> <new> for renames)
-// X = index (staged) status, Y = worktree (unstaged) status.
-// "??" = untracked, "!!" = ignored (skipped).
-func parseGitStatusPorcelain(output string) (staged, unstaged, untracked []GitFileStatus) {
-	staged = []GitFileStatus{}
-	unstaged = []GitFileStatus{}
-	untracked = []GitFileStatus{}
-
-	lines := strings.Split(output, "\n")
-	for _, line := range lines {
-		if len(line) < 3 {
-			continue
-		}
-
-		indexStatus := line[0]
-		worktreeStatus := line[1]
-		rest := line[3:] // skip "XY "
-
-		// Handle renames: "old -> new"
-		var filePath, oldPath string
-		if arrowIdx := strings.Index(rest, " -> "); arrowIdx >= 0 {
-			oldPath = strings.TrimSpace(rest[:arrowIdx])
-			filePath = strings.TrimSpace(rest[arrowIdx+4:])
-		} else {
-			filePath = strings.TrimSpace(rest)
-		}
-
-		if filePath == "" {
-			continue
-		}
-
-		// Untracked
-		if indexStatus == '?' && worktreeStatus == '?' {
-			untracked = append(untracked, GitFileStatus{
-				Path:   filePath,
-				Status: "??",
-			})
-			continue
-		}
-
-		// Ignored
-		if indexStatus == '!' && worktreeStatus == '!' {
-			continue
-		}
-
-		// Staged changes (index status is not space and not '?')
-		if indexStatus != ' ' && indexStatus != '?' {
-			fs := GitFileStatus{
-				Path:   filePath,
-				Status: string(indexStatus),
-			}
-			if oldPath != "" {
-				fs.OldPath = oldPath
-			}
-			staged = append(staged, fs)
-		}
-
-		// Unstaged changes (worktree status is not space and not '?')
-		if worktreeStatus != ' ' && worktreeStatus != '?' {
-			unstaged = append(unstaged, GitFileStatus{
-				Path:   filePath,
-				Status: string(worktreeStatus),
-			})
-		}
-	}
-
-	return staged, unstaged, untracked
-}
-
-// formatAsAdditions converts file content into a unified diff format where all lines are additions.
-// Used for untracked files where `git diff` returns empty.
-func formatAsAdditions(filePath, content string) string {
-	var b strings.Builder
-	b.WriteString(fmt.Sprintf("--- /dev/null\n+++ b/%s\n", filePath))
-
-	lines := strings.Split(content, "\n")
-	// Remove trailing empty line from Split
-	if len(lines) > 0 && lines[len(lines)-1] == "" {
-		lines = lines[:len(lines)-1]
-	}
-
-	b.WriteString(fmt.Sprintf("@@ -0,0 +1,%d @@\n", len(lines)))
-	for _, line := range lines {
-		b.WriteString("+" + line + "\n")
-	}
-
-	return b.String()
 }

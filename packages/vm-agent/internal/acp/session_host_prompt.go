@@ -83,7 +83,6 @@ func (h *SessionHost) AcceptPrompt(
 	// mirrored as if the agent had consumed it.
 	h.persistLastPrompt(promptReq.firstTextContent)
 	h.injectUserMessageNotifications(promptReq.sessionID, promptReq.blocks, promptReq.messageID)
-	promptReq.blocks = h.withNextPromptNote(promptReq.blocks, promptReq.firstTextContent)
 	h.cancelAutoSuspendTimer()
 
 	return &AcceptedPrompt{
@@ -117,6 +116,18 @@ func (p *AcceptedPrompt) Abort(err error) {
 // recovery takes ownership of the terminal outcome.
 func (p *AcceptedPrompt) Run() {
 	h := p.host
+	// Admission may still be aborted when the durable delivery receipt cannot be claimed.
+	// Keep machine/recovery notes pending until this prompt actually invokes the harness.
+	priorBlocks := len(p.request.blocks)
+	h.promptMu.Lock()
+	p.attempt.invoked = true
+	p.request.blocks = h.withNextPromptNote(p.request.blocks, p.request.firstTextContent)
+	h.promptMu.Unlock()
+	// Visible input was mirrored at admission. Only a newly attached startup block belongs here;
+	// optional machine notes remain hidden, and the original message identity is not reused.
+	if len(p.request.blocks) > priorBlocks && contentBlockOrigin(p.request.blocks[priorBlocks]) == OriginSystem {
+		h.injectUserMessageNotifications(p.request.sessionID, p.request.blocks[priorBlocks:], "")
+	}
 	promptDone := h.startPromptWatchdog(p.attempt, p.ctx, p.viewerID, p.reqID, p.timeout)
 	defer close(promptDone)
 	defer p.cancel()
@@ -128,6 +139,7 @@ func (p *AcceptedPrompt) Run() {
 	// fields before the blocked Prompt returns "peer disconnected"; the captured
 	// snapshot lets finishPromptWithError still begin LoadSession recovery.
 	recovery := h.captureCrashRecoveryPrerequisites()
+	p.attempt.noteTurnStarted(h)
 	h.markPromptStarted(p.attempt, p.request.sessionID, len(p.request.blocks), p.viewerID)
 	resp, err := h.promptWithTransientRetry(p.ctx, p.request, p.attempt.startedAt, credentialAttribution{CredentialReference: p.attempt.credentialReference, CredentialGeneration: p.attempt.credentialGeneration})
 

@@ -30,6 +30,8 @@ type toolReport struct {
 	OSUpdates   *[]macOSOffer `json:"osUpdates,omitempty"`
 	MinimumOS   string        `json:"minimumOS,omitempty"`
 	Selection   string        `json:"selection,omitempty"`
+	// Switch says whether something that SAM can switch on and off here is "on" or "off".
+	Switch string `json:"switch,omitempty"`
 }
 
 // toolResult is how an update ended. Problem is one of the words below, never output of a program:
@@ -72,10 +74,12 @@ const (
 	toolPackagesReported   = 10
 )
 
-// toolUpdaters are all updates that exist. SAM can only name one of them: which packages belong to
-// it, where they come from and how they are installed is decided here and by the machine's owner.
-var toolUpdaters = map[string]map[string]func(hostTools, context.Context) toolResult{
-	"linux": {"docker": hostTools.updateDocker},
+// toolUpdaters are all updates and switches that exist. SAM can only name one of them: which packages
+// belong to it, where they come from and how they are installed is decided here and by the machine's
+// owner.
+var toolUpdaters = map[string]map[string]func(hostTools, context.Context, Layout) toolResult{
+	"linux":  {"docker": func(h hostTools, ctx context.Context, _ Layout) toolResult { return h.updateDocker(ctx) }},
+	"darwin": {dockerOnAction: switchMacDockerOn, dockerOffAction: switchMacDockerOff},
 }
 
 // dockerPackages are the only packages that an update of Docker may install or change.

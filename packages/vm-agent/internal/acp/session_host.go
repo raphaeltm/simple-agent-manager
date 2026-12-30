@@ -155,6 +155,9 @@ func (v *Viewer) Done() <-chan struct{} {
 // Multiple WebSocket connections (viewers) can attach simultaneously.
 // The agent process lives until Stop() is called explicitly.
 type SessionHost struct {
+	// retryFailedStart: see RetryFailedStart.
+	retryFailedStart atomic.Bool
+
 	config SessionHostConfig
 
 	// Agent state (guarded by mu)
@@ -400,7 +403,7 @@ type SessionHost struct {
 	suspendTimer *time.Timer
 
 	// nextPromptNote is delivered to the agent once (SetNextPromptNote).
-	nextPromptNote atomic.Pointer[string]
+	nextPromptNote atomic.Pointer[pendingPromptNote]
 
 	// Lifecycle
 	ctx    context.Context
@@ -461,6 +464,10 @@ func (h *SessionHost) httpClient() *http.Client {
 	}
 	return config.NewControlPlaneClient(defaultControlPlaneHTTPTimeout)
 }
+
+// PublishedStatus is Status without waiting for h.mu, which an agent start holds through its whole
+// handshake. Listing reads it, so one chat on its way back cannot hold up the list of every chat.
+func (h *SessionHost) PublishedStatus() SessionHostStatus { return h.loadMirroredStatus() }
 
 // Status returns the current status of the SessionHost.
 func (h *SessionHost) Status() SessionHostStatus {
@@ -731,6 +738,7 @@ func (h *SessionHost) stopCurrentAgentLocked() {
 	h.credAuthFilePath = ""
 	h.credKind = ""
 	h.clearOpencodeUsageProbeKey()
+	h.samTools.ai.Store(nil) // no agent, no AI calls: what it left running must not keep spending
 }
 
 // persistAcpSessionID saves the ACP session ID for reconnection support.

@@ -24,8 +24,10 @@ import { type OutboundSettingName } from './admin-settings-outbound-definitions'
 import type { SessionSnapshotSettingName } from './admin-settings-session-snapshot-definitions';
 import type { TaskRunnerPlacementSettingName } from './admin-settings-task-runner-placement-definitions';
 import type { TwoFactorSettingName } from './admin-settings-two-factor-definitions';
+import type { VmDockerSettingName } from './admin-settings-vm-docker-definitions';
 import { type AgentEmailSettingName } from './agent-email/setting-definitions';
 import { type AgentModelSettingKey } from './agent-models/settings-definition';
+import type { AgentRestartSettingName } from './agent-restart-settings';
 import type { AiProxySettingName } from './ai-proxy-settings';
 import type { RepositorySettingName } from './artifacts/settings';
 import { type ConnectorReadSettingName } from './connector-read-settings-definition';
@@ -48,6 +50,7 @@ export type AdminSettingValue = boolean | number | string | readonly string[] | 
 export type AdminSettingType = 'boolean' | 'integer' | 'string' | 'string-list' | 'enum';
 
 export type AdminSettingName =
+  | AgentRestartSettingName
   | KeptSaveSettingName
   | 'operations.providerOrphanListMaxAttempts'
   | 'operations.githubWebhookD1Attempts'
@@ -68,6 +71,7 @@ export type AdminSettingName =
   | 'chat.messageMergeMaxRowBytes'
   | 'chat.messageMergeRecentIds'
   | 'chat.idleCleanupExtendIntervalMs'
+  | 'chat.instantSamToolsLocalAddressEnabled'
   | 'insights.runUsageMaxRowsPerSession'
   | `workflow.${keyof typeof WORKFLOW_DEFAULTS}`
   | `lifecycleLatency.${LifecycleLatencySettingKey}`
@@ -88,6 +92,7 @@ export type AdminSettingName =
   | MachineSettingName
   | SessionSnapshotSettingName
   | DevcontainerCacheSettingName
+  | VmDockerSettingName
   | AppRouteDnsSettingName
   | DeploymentNodeExistenceSettingName
   | OrchestratorSettingName
@@ -134,6 +139,7 @@ export type AdminSettingName =
   | 'operations.nodeProviderDeletionRequestTimeoutMs'
   | 'operations.nodeProviderDeletionConfirmMaxMs'
   | 'operations.nodeProvisioningAttemptDeadlineMs'
+  | 'operations.instantUnloadDelayMs'
   | 'operations.nodeLifetimeForceSleepAfterMs'
   | 'operations.mcpTokenExchangeReplayWindowSeconds'
   | 'operations.mcpTokenRenewalLeadSeconds'
@@ -230,6 +236,12 @@ export interface AdminSettingDefinition {
   readonly secret: boolean;
   readonly risky: boolean;
   readonly legacyEnvironment?: keyof Env;
+  /**
+   * Converts the older variable when its unit differs from the setting's. The result is shown
+   * as the value in use and is not held to the setting's range, because the consumer applies
+   * the variable itself. Null means the variable is not usable.
+   */
+  readonly legacyEnvironmentValue?: (raw: string) => AdminSettingValue;
   readonly legacyKv?: 'cron' | 'alarms';
   readonly credential?: { readonly provider: string; readonly kind: string };
   readonly range?: { readonly min: number; readonly max: number };

@@ -55,13 +55,11 @@ func (s *Server) prepareFreshSessionAfterDegradedRestore(workspaceID, sessionID 
 		s.sessionHostMu.Unlock()
 		return // The eviction retains ownership; do not replace or stop its host.
 	}
-	host := s.sessionHosts[hostKey]
-	if host != nil {
-		delete(s.sessionHosts, hostKey)
-	}
+	taken := s.takeSessionHostsLocked(func(key string) bool { return key == hostKey })
 	s.sessionHostMu.Unlock()
-	if host != nil {
+	for _, host := range taken {
 		host.Stop()
+		s.stoppedSessionHost(host)
 	}
 
 	if _, err := s.agentSessions.PrepareDegradedRestoreFallback(workspaceID, sessionID); err != nil {
@@ -105,7 +103,7 @@ func (s *Server) restoreSessionSnapshot(ctx context.Context, parts *restoredSnap
 		return nil, err
 	}
 	idleTimeout := choosePositiveDurationMs(restore.Config.TransferIdleTimeoutMs, defaultSnapshotTransferIdleTimeout)
-	totalBudget := choosePositiveInt64(restore.Config.TotalBudgetBytes, defaultSnapshotTotalBudgetBytes)
+	totalBudget := snapshotRestoreTotalBudget(restore)
 	homeLimits := snapshotRestoreHomeLimits(restore, totalBudget)
 	// A freshly launched VM has no devcontainer to restore into. Provision the
 	// repository and container first; credential-bearing HOME paths are excluded
@@ -369,4 +367,11 @@ func (s *Server) primeRestoredMessageReporter(runtime *WorkspaceRuntime, chatSes
 		return s.switchMessageReporterSession(runtime.ID, reporter, chatSessionID)
 	}
 	return fmt.Errorf("message reporter unavailable")
+}
+
+// snapshotRestoreTotalBudget is the largest download a wake accepts. The control plane sends the
+// stored size of the save when that is above today's limit; the agent's own fallback applies only
+// when it sends nothing.
+func snapshotRestoreTotalBudget(restore *snapshotRestoreResponse) int64 {
+	return choosePositiveInt64(restore.Config.TotalBudgetBytes, defaultSnapshotTotalBudgetBytes)
 }

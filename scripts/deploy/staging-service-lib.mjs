@@ -128,7 +128,22 @@ export function resolveInstallation(installations, name, env = {}) {
   if (override) origin = serviceOrigin(override, 'STAGING_SERVICE_ORIGIN');
   else if (entry.serviceOrigin)
     origin = serviceOrigin(entry.serviceOrigin, `staging-services.json ${name}.serviceOrigin`);
-  return { name, origin, baseDomain: entry.baseDomain, overridden: Boolean(override) };
+  if (
+    entry.smokeAuth !== undefined &&
+    (entry.smokeAuth?.mode !== 'workload-identity' ||
+      typeof entry.smokeAuth.target !== 'string' ||
+      !entry.smokeAuth.target.trim())
+  )
+    throw new UsageError(
+      `staging-services.json ${name}.smokeAuth requires workload-identity mode and a target`
+    );
+  return {
+    name,
+    origin,
+    baseDomain: entry.baseDomain,
+    overridden: Boolean(override),
+    ...(entry.smokeAuth ? { smokeAuth: entry.smokeAuth } : {}),
+  };
 }
 
 export function requireOrigin(target) {

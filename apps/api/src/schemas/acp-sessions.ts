@@ -42,6 +42,8 @@ export const AcpSessionHeartbeatSchema = v.object({
   acpSdkSessionId: v.optional(v.string()),
 });
 
+const UnixMsSchema = v.pipe(v.number(), v.integer(), v.minValue(0));
+
 export const AcpSessionActivityReportSchema = v.object({
   activity: v.picklist(['prompting', 'idle', 'recovering', 'error']),
   nodeId: v.string(),
@@ -60,6 +62,17 @@ export const AcpSessionActivityReportSchema = v.object({
   ),
   runtimeWorkProgressAt: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))),
   steeringSupported: v.optional(v.boolean()),
+  agentRestart: v.optional(
+    v.object({
+      startedAt: UnixMsSchema,
+      attempt: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(100)),
+      elapsedMs: UnixMsSchema,
+      restored: v.boolean(),
+      error: v.optional(v.pipe(v.string(), v.maxLength(1000))),
+      cutOffTurn: v.optional(UnixMsSchema),
+      cutOffTurns: v.optional(v.pipe(v.array(UnixMsSchema), v.maxLength(100))),
+    })
+  ),
 });
 
 export const AcpSessionUsageLimitObservationSchema = v.object({

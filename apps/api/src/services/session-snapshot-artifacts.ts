@@ -1,17 +1,16 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, type SQL, sql } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
 import type { Env } from '../env';
+import { log } from '../lib/logger';
 import { parsePositiveInt } from '../lib/route-helpers';
 import { maybeJsonRecord, parseJsonRecord } from '../lib/runtime-validation';
+import { errors } from '../middleware/error';
 import { stripSignedUrlMaterial } from './secret-redaction';
 
 type Db = ReturnType<typeof drizzle<typeof schema>>;
 
-export const DEFAULT_SESSION_SNAPSHOT_TTL_DAYS = 7;
-export const DEFAULT_SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES = 256 * 1024 * 1024;
-export const DEFAULT_SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES = 256 * 1024 * 1024;
 export const DEFAULT_SESSION_SNAPSHOT_TRANSFER_IDLE_TIMEOUT_MS = 30_000;
 export const DEFAULT_SESSION_SNAPSHOT_JSON_BODY_MAX_BYTES = 256 * 1024;
 export const DEFAULT_SESSION_SNAPSHOT_R2_PREFIX = 'session-snapshots';
@@ -131,10 +130,11 @@ export interface SessionSnapshotManifest {
   createdAt: string;
 }
 
-export interface SessionSnapshotConfig {
-  ttlDays: number;
-  totalBudgetBytes: number;
-  entryThresholdBytes: number;
+/**
+ * The snapshot values that only the environment sets. How big a save may be and how long it is
+ * kept are admin settings: `session-snapshot-limits.ts`.
+ */
+export interface SessionSnapshotTransferConfig {
   transferIdleTimeoutMs: number;
   jsonBodyMaxBytes: number;
   r2Prefix: string;
@@ -157,9 +157,54 @@ export interface PrepareSessionSnapshotInput {
   chatSessionId: string;
   agentSessionId: string | null;
   runtime: string;
+  /**
+   * The generation of the runtime that asks. The write then needs the workspace to still have it.
+   * Undefined for a caller that does not act for a runtime.
+   */
+  callbackGeneration?: string | null;
+}
+
+/** Holds only while the workspace still runs under the generation of the runtime that asks. */
+export function askedByCurrentRuntime(input: {
+  workspaceId: string;
+  callbackGeneration?: string | null;
+}): SQL | undefined {
+  if (input.callbackGeneration === undefined) return undefined;
+  return sql`EXISTS (SELECT 1 FROM workspaces WHERE id = ${input.workspaceId}
+    AND callback_generation IS ${input.callbackGeneration})`;
+}
+
+/** What a write is refused with when `askedByCurrentRuntime` did not hold. */
+export function runtimeWasReplaced(input: {
+  workspaceId: string;
+  callbackGeneration?: string | null;
+}): Error {
+  log.info('session_snapshot.write_refused_incarnation_changed', {
+    workspaceId: input.workspaceId,
+    expectedCallbackGeneration: input.callbackGeneration,
+    action: 'terminal_gone',
+  });
+  return errors.gone('Workspace callback identity changed; callback resource is gone');
+}
+
+/** For a write that changed nothing: answers 410 when that is because the runtime was replaced. */
+export async function assertAskedByCurrentRuntime(
+  db: Db,
+  input: { workspaceId: string; callbackGeneration?: string | null }
+): Promise<void> {
+  const asked = askedByCurrentRuntime(input);
+  if (!asked) return;
+  const current = await db
+    .select({ id: schema.workspaces.id })
+    .from(schema.workspaces)
+    .where(and(eq(schema.workspaces.id, input.workspaceId), asked))
+    .get();
+  if (!current) throw runtimeWasReplaced(input);
 }
 
 export interface CompleteSessionSnapshotInput {
+  /** As in `PrepareSessionSnapshotInput`. */
+  callbackGeneration?: string | null;
   expectedStartupFailureIntentJson?: string | null;
   workspaceId: string;
   chatSessionId: string;
@@ -211,17 +256,8 @@ export async function getSessionSnapshotCaptureState(
   );
 }
 
-export function getSessionSnapshotConfig(env: Env): SessionSnapshotConfig {
+export function getSessionSnapshotConfig(env: Env): SessionSnapshotTransferConfig {
   return {
-    ttlDays: parsePositiveInt(env.SESSION_SNAPSHOT_TTL_DAYS, DEFAULT_SESSION_SNAPSHOT_TTL_DAYS),
-    totalBudgetBytes: parsePositiveInt(
-      env.SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES,
-      DEFAULT_SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES
-    ),
-    entryThresholdBytes: parsePositiveInt(
-      env.SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES,
-      DEFAULT_SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES
-    ),
     transferIdleTimeoutMs: parsePositiveInt(
       env.SESSION_SNAPSHOT_TRANSFER_IDLE_TIMEOUT_MS,
       DEFAULT_SESSION_SNAPSHOT_TRANSFER_IDLE_TIMEOUT_MS
@@ -261,7 +297,8 @@ function objectChecksumMatchesOrIsAbsent(
   return actualSha256 === null || actualSha256 === expectedSha256.toLowerCase();
 }
 
-function manifestArtifactSize(
+/** The size a completed save recorded for one artifact, or null when it recorded none. */
+export function manifestArtifactSize(
   manifestJson: string | null,
   artifact: 'home' | 'wip'
 ): number | null {

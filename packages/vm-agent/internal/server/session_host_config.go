@@ -220,6 +220,52 @@ func (s *Server) recoverSessionHostContainer(ctx context.Context, runtime *Works
 	}
 }
 
+// endPreviousAgents runs before the first coding agent this process starts in a workspace that was
+// there before it. The caller owns the workspace lifecycle lock, and no agent of this process runs in
+// the container yet. Two agents must never work in the same files, so an error means: not now.
+func (s *Server) endPreviousAgents(ctx context.Context, runtime *WorkspaceRuntime) error {
+	// The flag is read and cleared under workspaceMu, because sleep, eviction and resource history
+	// copy the whole workspace under it. The lifecycle lock keeps two sweeps from overlapping.
+	s.workspaceMu.RLock()
+	previous := runtime.PreviousAgents
+	s.workspaceMu.RUnlock()
+	if !previous {
+		return nil
+	}
+	// Host setup restarts Docker, which would cut off both this and the new agent.
+	if err := s.waitForSystemProvisioning(ctx); err != nil {
+		return err
+	}
+	containerID, err := previousAgentsContainer(ctx, s, runtime)
+	if err != nil || containerID == "" {
+		return err
+	}
+	ended, err := endPreviousContainerAgents(ctx, containerID)
+	if err != nil {
+		return err
+	}
+	s.workspaceMu.Lock()
+	runtime.PreviousAgents = false
+	s.workspaceMu.Unlock()
+	if ended > 0 {
+		slog.Info("Ended the coding agent an earlier run left in the workspace", "workspace", runtime.ID, "processes", ended)
+	}
+	return nil
+}
+
+// previousAgentsContainer is the workspace's container, or none when agents do not run in one.
+var previousAgentsContainer = func(ctx context.Context, s *Server, runtime *WorkspaceRuntime) (string, error) {
+	resolver := s.containerResolverForLabelContext(runtime.ContainerLabelValue)
+	if resolver == nil {
+		return "", nil
+	}
+	return resolver(ctx)
+}
+
+var endPreviousContainerAgents = func(ctx context.Context, containerID string) (int, error) {
+	return acp.EndPreviousContainerAgents(ctx, "", containerID, 0)
+}
+
 func (s *Server) configureLegacySessionHostWorktree(cfg *acp.GatewayConfig, workspaceID, requestedWorktree string) {
 	if requestedWorktree != "" {
 		containerID, defaultWorkDir, user, resolveErr := s.resolveContainerForWorkspace(workspaceID)

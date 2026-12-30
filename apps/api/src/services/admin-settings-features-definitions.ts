@@ -33,6 +33,11 @@ import {
 } from './admin-setting-definitions';
 import { AGENT_EMAIL_SETTINGS } from './agent-email/setting-definitions';
 import {
+  CF_CONTAINER_UNLOAD_DELAY_MAX_MS,
+  CF_CONTAINER_UNLOAD_DELAY_MIN_MS,
+  DEFAULT_CF_CONTAINER_UNLOAD_DELAY_MS,
+} from './cf-container-timeouts';
+import {
   DEFAULT_AUTH_READ_ATTEMPTS,
   DEFAULT_CONFIG_READ_TIMEOUT_MS,
   MAX_CONFIG_READ_TIMEOUT_MS,
@@ -246,6 +251,13 @@ export const FEATURE_SETTINGS: AdminSettingDefinition[] = [
     { min: 100, max: 120_000 }
   ),
   integerDefinition(
+    'operations.instantUnloadDelayMs',
+    DEFAULT_CF_CONTAINER_UNLOAD_DELAY_MS,
+    'Operations',
+    'Milliseconds between the end of an Instant (Cloudflare container) chat and unloading its container object, which frees its container slot for good. The answer to the stop travels in that time.',
+    { min: CF_CONTAINER_UNLOAD_DELAY_MIN_MS, max: CF_CONTAINER_UNLOAD_DELAY_MAX_MS }
+  ),
+  integerDefinition(
     'performance.userAccessTokenLockTimeoutMs',
     DEFAULT_USER_ACCESS_TOKEN_LOCK_TIMEOUT_MS,
     'Operations',
@@ -431,5 +443,14 @@ export const FEATURE_SETTINGS: AdminSettingDefinition[] = [
     'Disable the private SAM assistant for every account. Does not opt users in.',
     // Inverse polarity: containment requires the disabled switch to be true.
     { unavailableValue: true }
+  ),
+  switchDefinition(
+    'chat.instantSamToolsLocalAddressEnabled',
+    // On by default; the switch is only the way back. Its removal is tracked in
+    // tasks/backlog/2026-12-28-remove-instant-sam-tools-local-address-switch.md.
+    true,
+    'Chat',
+    'Route an Instant (Cloudflare container) chat’s SAM tools through a token-less local address so the coding agent never holds the SAM tools token. Turn off to fall back to the direct token-bearing path. A chat changes over at its next start or wake.',
+    {}
   ),
 ];

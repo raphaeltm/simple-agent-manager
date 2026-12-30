@@ -13,6 +13,10 @@ import {
 } from '@simple-agent-manager/scheduler-core';
 import { type ResolvedResourceReservation } from '@simple-agent-manager/shared';
 
+import {
+  describeNodeDockerModeRefusal,
+  type NodeDockerModeRefusal,
+} from '../../services/node-docker-mode';
 import { LIFETIME_ADMISSION_CUTOFF_REASON } from '../../services/node-lifetime-admission';
 import type { NodePlacementFields, ReusableNodeSelection } from './node-selection-shared';
 
@@ -40,6 +44,8 @@ type ReusableNodeCandidateInput = {
   usage: ActiveWorkspaceReservationUsage | undefined;
   requestedReservation: ResolvedResourceReservation;
   agentCompatible: boolean;
+  /** Why the node's Docker daemon bars new work (`node-docker-mode.ts`), or null. */
+  dockerModeRefusal: NodeDockerModeRefusal | null;
   satisfiesTaskResources: boolean;
   authoritative: boolean;
   /**
@@ -73,6 +79,7 @@ function reusableNodeExclusion(input: ReusableNodeCandidateInput): string | null
   const machine = input.node.nodeClass === 'user-owned' ? machineExclusion(input) : null;
   if (machine) return machine;
   if (!input.agentCompatible) return INCOMPATIBLE_AGENT_REASON;
+  if (input.dockerModeRefusal) return describeNodeDockerModeRefusal(input.dockerModeRefusal);
   const capacity = resolveTrustedWorkspaceNodeCapacity(input.node);
   if (
     capacity.vcpuCount !== null &&

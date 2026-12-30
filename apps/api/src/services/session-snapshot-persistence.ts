@@ -9,9 +9,10 @@ import { deleteKeptSavesForChat, isSaveKept } from './session-kept-saves';
 import { sleptFallbackRecord } from './session-sleep-episode';
 import { abandonSessionSnapshotCapture } from './session-sleep-fallback-state';
 import {
+  askedByCurrentRuntime,
+  assertAskedByCurrentRuntime,
   buildSessionSnapshotR2Key,
   type CompleteSessionSnapshotInput,
-  getSessionSnapshotConfig,
   sessionLifecycleError,
   type SessionSnapshotArtifact,
   type SessionSnapshotManifest,
@@ -20,6 +21,7 @@ import {
   deleteAbandonedSessionSnapshotObjects,
   sessionSnapshotCaptureKeys,
 } from './session-snapshot-capture-cleanup';
+import { resolveSessionSnapshotLimits } from './session-snapshot-limits';
 import { scheduleSessionSnapshotSleep } from './session-snapshot-sleep-lifecycle';
 import type { WorkspaceDeletionIdentity } from './workspace-deletion';
 
@@ -209,19 +211,21 @@ export async function completeSessionSnapshot(
               ELSE ${schema.sessionSnapshots.cleanupIdentityJson} END`,
           }
         : {}),
-      expiresAt: snapshotExpiry(completedAt, getSessionSnapshotConfig(env).ttlDays),
+      expiresAt: snapshotExpiry(completedAt, (await resolveSessionSnapshotLimits(env)).ttlDays),
       updatedAt: completedAt.toISOString(),
     })
     .where(
       and(
         eq(schema.sessionSnapshots.chatSessionId, input.chatSessionId),
         eq(schema.sessionSnapshots.captureGeneration, captureGeneration),
+        askedByCurrentRuntime(input),
         input.expectedStartupFailureIntentJson !== undefined
           ? sql`${schema.sessionSnapshots.startupFailureIntentJson} IS ${input.expectedStartupFailureIntentJson}`
           : undefined
       )
     );
   if (!(completed.meta.changes ?? 0)) {
+    await assertAskedByCurrentRuntime(db, input);
     throw new Error('Snapshot completion lost its capture-generation claim');
   }
 

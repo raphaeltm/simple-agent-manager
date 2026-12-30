@@ -136,6 +136,15 @@ type sessionSnapshotHandlerInput struct {
 	// "checkpoint" (an idle or operator checkpoint). It only labels the step trace. An older
 	// control plane sends none, which keeps the previous "sleep" label.
 	purpose string
+	// captureLock is the chat's snapshot lock, already held, for a background sleep capture.
+	captureLock sessionSnapshotLock
+}
+
+func writeSnapshotPending(w http.ResponseWriter, accepted bool) {
+	writeJSON(w, http.StatusAccepted, map[string]interface{}{
+		"status":   "pending",
+		"accepted": accepted,
+	})
 }
 
 func (s *Server) sessionSnapshotHandlerInput(w http.ResponseWriter, r *http.Request, restoring bool) (*sessionSnapshotHandlerInput, bool) {
@@ -178,6 +187,29 @@ func (s *Server) sessionSnapshotHandlerInput(w http.ResponseWriter, r *http.Requ
 			return nil, false
 		}
 	}
+	var captureLock sessionSnapshotLock
+	handedOver := false
+	purpose := strings.TrimSpace(body.Purpose)
+	if !restoring && body.Background && purpose == snapshotPurposeSleep {
+		if err := s.requireWorkspaceNotEvicting(workspaceID); err != nil {
+			writeError(w, http.StatusConflict, err.Error())
+			return nil, false
+		}
+		// A running capture of this chat also holds the workspace lifecycle lock that binding
+		// needs, often for longer than the caller waits. Say so now: a sleep asks again. Nobody
+		// repeats a checkpoint, so that one waits for its turn.
+		lock := s.sessionSnapshotLock(body.ChatSessionID)
+		if !lock.TryLock() {
+			writeSnapshotPending(w, false)
+			return nil, false
+		}
+		captureLock = lock
+		defer func() {
+			if !handedOver {
+				lock.Unlock()
+			}
+		}()
+	}
 	if !restoring {
 		if status, err := s.bindHibernateRequestRuntime(r.Context(), workspaceID, body.ChatSessionID, body.WorkspaceCallbackToken); err != nil {
 			writeError(w, status, err.Error())
@@ -209,6 +241,7 @@ func (s *Server) sessionSnapshotHandlerInput(w http.ResponseWriter, r *http.Requ
 			acpSessionID = strings.TrimSpace(session.AcpSessionID)
 		}
 	}
+	handedOver = true
 	return &sessionSnapshotHandlerInput{
 		runtimeContract:        body.RuntimeContract,
 		workspaceID:            workspaceID,
@@ -222,7 +255,8 @@ func (s *Server) sessionSnapshotHandlerInput(w http.ResponseWriter, r *http.Requ
 		workspaceCallbackToken: strings.TrimSpace(body.WorkspaceCallbackToken),
 		acpSessionID:           acpSessionID,
 		freshHarnessExpected:   body.FreshHarnessExpected,
-		purpose:                strings.TrimSpace(body.Purpose),
+		purpose:                purpose,
+		captureLock:            captureLock,
 	}, true
 }
 
@@ -232,11 +266,13 @@ func (s *Server) handleHibernateAgentSession(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if input.background {
-		accepted := s.startBackgroundSessionSnapshot(input)
-		writeJSON(w, http.StatusAccepted, map[string]interface{}{
-			"status":   "pending",
-			"accepted": accepted,
-		})
+		accepted := true
+		if input.captureLock != nil {
+			s.runBackgroundSessionSnapshot(input, input.captureLock)
+		} else {
+			accepted = s.startBackgroundSessionSnapshot(input)
+		}
+		writeSnapshotPending(w, accepted)
 		return
 	}
 	result, err := s.captureSessionSnapshot(r.Context(), input)
@@ -390,16 +426,26 @@ func (s *Server) snapshotDownload(ctx context.Context, downloadPath, token strin
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	res, err := s.controlPlaneHTTPClient(0).Do(req)
+	res, err := s.snapshotDownloadClient().Do(req)
 	if err != nil {
 		return nil, err
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(res.Body, 64*1024))
+		// The error text is small. A server that stops sending it must not hold the wake.
+		body, _ := io.ReadAll(io.LimitReader(newIdleReader(res.Body, defaultSnapshotTransferIdleTimeout), 64*1024))
 		_ = res.Body.Close()
 		return nil, fmt.Errorf("artifact download failed HTTP %d: %s", res.StatusCode, strings.TrimSpace(string(body)))
 	}
 	return res, nil
+}
+
+// snapshotDownloadClient is the client a wake downloads a save with. http.Client.Timeout also
+// covers reading the body, so the callback timeout (30s) would cut off any save that takes longer
+// to download, however steadily it arrives. A download may instead run as long as the snapshot
+// operation timeout, like the upload, and idleReader stops one that stalls. The wake's own
+// deadline still covers the downloads together with everything else the wake does.
+func (s *Server) snapshotDownloadClient() *http.Client {
+	return s.controlPlaneHTTPClient(s.sessionSnapshotOperationTimeout())
 }
 
 func absoluteControlPlaneURL(base, path string) string {

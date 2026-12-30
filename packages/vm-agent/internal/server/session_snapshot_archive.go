@@ -215,7 +215,7 @@ var snapshotRootExcludeFiles = map[string]map[string]bool{
 // homeExcludePrefixes are HOME-relative path prefixes whose entire subtree is
 // excluded from the snapshot tar. Two kinds live here: bulky re-provisioned
 // caches (safe to drop) and credential-bearing paths that MUST never reach R2
-// (the HOME tar is uploaded to 7-day R2 storage). Restore re-provisions all
+// (the HOME tar is uploaded to R2 storage). Restore re-provisions all
 // credentials fresh from the control plane, so excluding them is lossless.
 // Matched on whole path segments: ".ssh" excludes ".ssh" and ".ssh/id_ed25519"
 // but not ".sshfoo" or ".config/gh-other".

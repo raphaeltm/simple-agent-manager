@@ -44,6 +44,8 @@ type sleepRoundTrip struct {
 	agentType string
 	repo      string // set by sleep
 	remote    string // set by sleep
+	// idleTimeout is how long a wake's download may go quiet; zero for the default.
+	idleTimeout time.Duration
 }
 
 func forEachSnapshotRuntime(t *testing.T, config map[string]any, run func(t *testing.T, trip *sleepRoundTrip)) {
@@ -67,7 +69,7 @@ func newSleepRoundTrip(t *testing.T, container bool, prepareConfig map[string]an
 		}
 	}))
 	t.Cleanup(control.Close)
-	writeNestedHomeFile(t, home, ".codex/sessions/rollout.jsonl", "conversation")
+	writeNestedHomeFile(t, home, ".codex/sessions/rollout.jsonl", "conversation\n")
 	return &sleepRoundTrip{t: t, container: container, home: home, store: store,
 		server: &Server{config: &config.Config{Role: config.RoleStandalone, ControlPlaneURL: control.URL}}}
 }
@@ -141,12 +143,19 @@ func (trip *sleepRoundTrip) wake() string {
 	home := trip.t.TempDir()
 	isolateStartupSnapshotHome(trip.t, home)
 	trip.restoreHome()
-	assertStartupPreservedFile(trip.t, filepath.Join(home, ".codex/sessions/rollout.jsonl"), "conversation")
+	assertStartupPreservedFile(trip.t, filepath.Join(home, ".codex/sessions/rollout.jsonl"), "conversation\n")
 	return home
 }
 
 // restoreHome restores into the current HOME.
 func (trip *sleepRoundTrip) restoreHome() {
+	trip.t.Helper()
+	if err := trip.tryRestoreHome(); err != nil {
+		trip.t.Fatalf("restore failed: %v", err)
+	}
+}
+
+func (trip *sleepRoundTrip) tryRestoreHome() error {
 	trip.t.Helper()
 	snapshotAttachmentsDir = filepath.Join(trip.t.TempDir(), "private")
 	ctx := context.Background()
@@ -154,15 +163,12 @@ func (trip *sleepRoundTrip) restoreHome() {
 	if err != nil {
 		trip.t.Fatal(err)
 	}
-	limits := snapshotRestoreHomeLimits(restore, choosePositiveInt64(restore.Config.TotalBudgetBytes, defaultSnapshotTotalBudgetBytes))
+	limits := snapshotRestoreHomeLimits(restore, snapshotRestoreTotalBudget(restore))
+	idleTimeout := cmp.Or(trip.idleTimeout, defaultSnapshotTransferIdleTimeout)
 	if trip.container {
-		err = trip.server.downloadAndExtractContainerHome(ctx, &containerSnapshotTarget{}, restore.Download.Home, "token", defaultSnapshotTransferIdleTimeout, limits)
-	} else {
-		err = trip.server.downloadAndExtractSessionStateTar(ctx, restore.Download.Home, "token", defaultSnapshotTransferIdleTimeout, limits)
+		return trip.server.downloadAndExtractContainerHome(ctx, &containerSnapshotTarget{}, restore.Download.Home, "token", idleTimeout, limits)
 	}
-	if err != nil {
-		trip.t.Fatalf("restore failed: %v", err)
-	}
+	return trip.server.downloadAndExtractSessionStateTar(ctx, restore.Download.Home, "token", idleTimeout, limits)
 }
 
 func compressedSnapshotConfig(totalBudget, uncompressed int64) map[string]any {
@@ -174,6 +180,10 @@ func incompressible(seed int64, size int) string {
 	data := make([]byte, size)
 	rand.New(rand.NewSource(seed)).Read(data)
 	return string(data)
+}
+
+func incompressibleJSONL(seed int64, size int) string {
+	return incompressible(seed, size-1) + "\n" // Synthetic size fixture with a complete record boundary.
 }
 
 func assertAbsent(t *testing.T, path string) {
@@ -301,7 +311,7 @@ func TestSleepSavesAConversationLogLargerThanTheBudget(t *testing.T) {
 
 func TestSleepStillDegradesWhenConversationStateDoesNotFit(t *testing.T) {
 	forEachSnapshotRuntime(t, compressedSnapshotConfig(2*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
-		writeNestedHomeFile(t, trip.home, ".codex/sessions/huge.jsonl", incompressible(1, 9*testMiB))
+		writeNestedHomeFile(t, trip.home, ".codex/sessions/huge.jsonl", incompressibleJSONL(1, 9*testMiB))
 		manifest := trip.sleep()
 		if manifest.Status != "degraded" || manifest.Degradation != "entries-skipped" || len(manifest.Skipped) != 1 || manifest.Skipped[0].Path != "~/.codex/sessions/huge.jsonl" {
 			t.Fatalf("manifest = %s/%s skipped %#v, want the huge log named as lost", manifest.Status, manifest.Degradation, manifest.Skipped)
@@ -410,7 +420,7 @@ func TestAttachedFilesThatCannotBeRestoredDoNotFailTheWake(t *testing.T) {
 			if !errors.Is(err, errAttachedFilesNotRestored) {
 				t.Fatalf("restore = %v, want only the attached files reported", err)
 			}
-			for path, content := range map[string]string{".codex/sessions/rollout.jsonl": "conversation", "notes.txt": "a note"} {
+			for path, content := range map[string]string{".codex/sessions/rollout.jsonl": "conversation\n", "notes.txt": "a note"} {
 				assertStartupPreservedFile(t, filepath.Join(home, path), content)
 				if err := os.Remove(filepath.Join(home, path)); err != nil {
 					t.Fatal(err)
@@ -801,38 +811,7 @@ func TestSourceThatStopsKeepsWhatWasAlreadySaved(t *testing.T) {
 // A Go module cache is full of read-only folders. Nothing could be written into them if they got
 // their saved mode first, and the wake would lose the conversation with them.
 func TestReadOnlyFoldersAndFilesWake(t *testing.T) {
-	forEachSnapshotRuntime(t, compressedSnapshotConfig(2*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
-		if os.Getuid() == 0 {
-			t.Skip("root ignores permissions")
-		}
-		module := "sdk/mod/example.com/m@v1.0.0"
-		writeNestedHomeFile(t, trip.home, module+"/sub/m.go", "package m")
-		writable := func(home string) {
-			for _, rel := range []string{module, module + "/sub"} {
-				_ = os.Chmod(filepath.Join(home, rel), 0o755)
-			}
-		}
-		for _, rel := range []string{module + "/sub/m.go", module + "/sub", module} {
-			mode := os.FileMode(0o555)
-			if strings.HasSuffix(rel, ".go") {
-				mode = 0o444
-			}
-			if err := os.Chmod(filepath.Join(trip.home, rel), mode); err != nil {
-				t.Fatal(err)
-			}
-		}
-		source := trip.home
-		t.Cleanup(func() { writable(source) })
-		trip.mustSleepCompletely()
-		home := trip.wake()
-		t.Cleanup(func() { writable(home) })
-		assertStartupPreservedFile(t, filepath.Join(home, module, "sub/m.go"), "package m")
-		for _, rel := range []string{module, module + "/sub"} {
-			if info, err := os.Stat(filepath.Join(home, rel)); err != nil || info.Mode().Perm() != 0o555 {
-				t.Fatalf("%s restored as %v (%v), want its saved mode", rel, info.Mode(), err)
-			}
-		}
-	})
+	forEachSnapshotRuntime(t, compressedSnapshotConfig(2*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) { readOnlyFoldersAndFilesWake(t, trip) })
 }
 
 // The image of the new machine can already hold a read-only copy of a saved file.
@@ -863,24 +842,7 @@ func TestHarnessStateBehindALinkedFolder(t *testing.T) {
 		for _, target := range []string{"dotfiles/local", "/outside"} {
 			t.Run(tc.name+" to "+target, func(t *testing.T) {
 				forEachSnapshotRuntime(t, compressedSnapshotConfig(2*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
-					folder := filepath.Join(trip.home, target)
-					if target == "/outside" {
-						folder = t.TempDir()
-					}
-					if tc.codexHome != "" {
-						t.Setenv("CODEX_HOME", filepath.Join(trip.home, tc.codexHome))
-					}
-					writeNestedHomeFile(t, folder, "share/amp/threads/s.json", "conversation")
-					if err := os.RemoveAll(filepath.Join(trip.home, tc.link)); err != nil {
-						t.Fatal(err)
-					}
-					if err := os.Symlink(folder, filepath.Join(trip.home, tc.link)); err != nil {
-						t.Fatal(err)
-					}
-					manifest := trip.sleep()
-					if manifest.Status != "degraded" || len(manifest.Skipped) != 1 || manifest.Skipped[0].Path != "~/"+tc.link {
-						t.Fatalf("manifest = %s skipped %#v, want ~/%s to degrade the save", manifest.Status, manifest.Skipped, tc.link)
-					}
+					harnessStateBehindLinkedFolder(t, trip, tc.link, tc.codexHome, target)
 				})
 			})
 		}
@@ -918,7 +880,7 @@ func TestUnreadableParentOfHarnessStateFailsTheSave(t *testing.T) {
 		t.Skip("root can read every file")
 	}
 	forEachSnapshotRuntime(t, compressedSnapshotConfig(2*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
-		writeNestedHomeFile(t, trip.home, ".local/share/amp/threads/s.json", "conversation")
+		writeNestedHomeFile(t, trip.home, ".local/share/amp/threads/s.json", "conversation\n")
 		share := filepath.Join(trip.home, ".local/share")
 		if err := os.Chmod(share, 0); err != nil {
 			t.Fatal(err)
@@ -938,13 +900,13 @@ func TestMovedHarnessStateKeepsHomeCredentialExclusions(t *testing.T) {
 		for _, secret := range secrets {
 			writeNestedHomeFile(t, trip.home, secret, "secret")
 		}
-		writeNestedHomeFile(t, trip.home, ".config/projects/s.jsonl", "conversation")
+		writeNestedHomeFile(t, trip.home, ".config/projects/s.jsonl", "conversation\n")
 		trip.mustSleepCompletely()
 		home := t.TempDir()
 		isolateStartupSnapshotHome(t, home)
 		t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".config"))
 		trip.restoreHome()
-		assertStartupPreservedFile(t, filepath.Join(home, ".config/projects/s.jsonl"), "conversation")
+		assertStartupPreservedFile(t, filepath.Join(home, ".config/projects/s.jsonl"), "conversation\n")
 		for _, secret := range secrets {
 			assertAbsent(t, filepath.Join(home, secret))
 		}
@@ -957,7 +919,7 @@ func TestHarnessStateMovedWithinHomeStaysRequired(t *testing.T) {
 		t.Run(folder, func(t *testing.T) {
 			forEachSnapshotRuntime(t, compressedSnapshotConfig(2*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
 				t.Setenv("CODEX_HOME", filepath.Join(trip.home, folder))
-				writeNestedHomeFile(t, trip.home, folder+"/sessions/s.jsonl", "moved conversation")
+				writeNestedHomeFile(t, trip.home, folder+"/sessions/s.jsonl", "moved conversation\n")
 				writeNestedHomeFile(t, trip.home, folder+"/auth.json", "secret")
 				source := trip.home
 				trip.mustSleepCompletely()
@@ -965,12 +927,12 @@ func TestHarnessStateMovedWithinHomeStaysRequired(t *testing.T) {
 				t.Setenv("HOME", home)
 				t.Setenv("CODEX_HOME", filepath.Join(home, folder))
 				trip.restoreHome()
-				assertStartupPreservedFile(t, filepath.Join(home, folder, "sessions/s.jsonl"), "moved conversation")
+				assertStartupPreservedFile(t, filepath.Join(home, folder, "sessions/s.jsonl"), "moved conversation\n")
 				assertAbsent(t, filepath.Join(home, folder, "auth.json"))
 
 				t.Setenv("HOME", source)
 				t.Setenv("CODEX_HOME", filepath.Join(source, folder))
-				writeNestedHomeFile(t, source, folder+"/sessions/huge.jsonl", incompressible(1, 3*testMiB))
+				writeNestedHomeFile(t, source, folder+"/sessions/huge.jsonl", incompressibleJSONL(1, 3*testMiB))
 				if manifest := trip.sleep(); manifest.Status != "degraded" {
 					t.Fatalf("manifest = %s, want degraded when the moved conversation does not fit", manifest.Status)
 				}
@@ -1203,5 +1165,59 @@ func testWokenAgentIsToldOnce(t *testing.T, attachmentsLost bool) {
 		if got := strings.Contains(prompts[index], "attached to this chat could not all be restored"); got != (want && attachmentsLost) {
 			t.Fatalf("prompt %d reports lost attached files = %v: %s", index, got, prompts[index])
 		}
+	}
+}
+
+func readOnlyFoldersAndFilesWake(t *testing.T, trip *sleepRoundTrip) {
+	if os.Getuid() == 0 {
+		t.Skip("root ignores permissions")
+	}
+	module := "sdk/mod/example.com/m@v1.0.0"
+	writeNestedHomeFile(t, trip.home, module+"/sub/m.go", "package m")
+	writable := func(home string) {
+		for _, rel := range []string{module, module + "/sub"} {
+			_ = os.Chmod(filepath.Join(home, rel), 0o755)
+		}
+	}
+	for _, rel := range []string{module + "/sub/m.go", module + "/sub", module} {
+		mode := os.FileMode(0o555)
+		if strings.HasSuffix(rel, ".go") {
+			mode = 0o444
+		}
+		if err := os.Chmod(filepath.Join(trip.home, rel), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := trip.home
+	t.Cleanup(func() { writable(source) })
+	trip.mustSleepCompletely()
+	home := trip.wake()
+	t.Cleanup(func() { writable(home) })
+	assertStartupPreservedFile(t, filepath.Join(home, module, "sub/m.go"), "package m")
+	for _, rel := range []string{module, module + "/sub"} {
+		if info, err := os.Stat(filepath.Join(home, rel)); err != nil || info.Mode().Perm() != 0o555 {
+			t.Fatalf("%s restored as %v (%v), want its saved mode", rel, info.Mode(), err)
+		}
+	}
+}
+
+func harnessStateBehindLinkedFolder(t *testing.T, trip *sleepRoundTrip, link, codexHome, target string) {
+	folder := filepath.Join(trip.home, target)
+	if target == "/outside" {
+		folder = t.TempDir()
+	}
+	if codexHome != "" {
+		t.Setenv("CODEX_HOME", filepath.Join(trip.home, codexHome))
+	}
+	writeNestedHomeFile(t, folder, "share/amp/threads/s.json", "conversation\n")
+	if err := os.RemoveAll(filepath.Join(trip.home, link)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(folder, filepath.Join(trip.home, link)); err != nil {
+		t.Fatal(err)
+	}
+	manifest := trip.sleep()
+	if manifest.Status != "degraded" || len(manifest.Skipped) != 1 || manifest.Skipped[0].Path != "~/"+link {
+		t.Fatalf("manifest = %s skipped %#v, want ~/%s to degrade the save", manifest.Status, manifest.Skipped, link)
 	}
 }

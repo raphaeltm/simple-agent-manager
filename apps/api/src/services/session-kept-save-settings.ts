@@ -11,8 +11,8 @@
 export const DEFAULT_KEPT_SAVE_DAYS = 7;
 
 /**
- * Most saves one chat keeps. A save is at most `SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES` (256 MiB), so
- * the default bounds a chat at 2.5 GiB for seven days.
+ * Most saves one chat keeps. A save is at most the sleep save size limit (`sessionSnapshots.saveMaxMb`,
+ * 1 GiB by default), so the defaults bound a chat at 10 GiB for seven days.
  */
 export const DEFAULT_KEPT_SAVES_PER_CHAT = 10;
 

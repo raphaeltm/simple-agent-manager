@@ -12,6 +12,7 @@ import {
   sessionSnapshotDirectUploadAvailable,
 } from '../../services/session-snapshot-direct-upload';
 import { reportSessionSnapshotCaptureFailure } from '../../services/session-snapshot-failure-report';
+import { resolveSessionSnapshotCaptureBudgetBytes } from '../../services/session-snapshot-limits';
 import { sessionSnapshotRestoreResponse } from '../../services/session-snapshot-restore-response';
 import {
   ensureSessionSnapshotUploadRelay,
@@ -23,7 +24,6 @@ import {
 import {
   buildSessionSnapshotR2Key,
   getRestorableSessionSnapshot,
-  getSessionSnapshotConfig,
   prepareSessionSnapshot,
   recordSessionSnapshotArtifactAuthorization,
   recordSessionSnapshotCaptureFailure,
@@ -46,9 +46,14 @@ const sessionSnapshotRoutes = new Hono<{ Bindings: Env }>();
 
 sessionSnapshotRoutes.post('/:id/session-snapshot/prepare', async (c) => {
   const workspaceId = c.req.param('id');
-  await verifyWorkspaceCallbackAuth(c, workspaceId);
-  const { db, workspace } = await requireWorkspace(c, workspaceId, 'session_snapshot_prepare');
+  const callbackGeneration = await verifyWorkspaceCallbackAuth(c, workspaceId);
   const body = await readJsonBody(c);
+  const { db, workspace } = await requireWorkspace(
+    c,
+    workspaceId,
+    'session_snapshot_prepare',
+    callbackGeneration
+  );
   const chatSessionId = requiredStringField(body, 'chatSessionId');
   const agentSessionId = stringField(body, 'agentSessionId', false);
   const runtime = stringField(body, 'runtime', false) || 'runtime-neutral';
@@ -65,6 +70,7 @@ sessionSnapshotRoutes.post('/:id/session-snapshot/prepare', async (c) => {
     chatSessionId,
     agentSessionId,
     runtime,
+    callbackGeneration,
   });
   const directUploadAvailable = sessionSnapshotDirectUploadAvailable(c.env);
   const directUploadSupported = body.directUploadSupported === true;
@@ -106,9 +112,14 @@ sessionSnapshotRoutes.post('/:id/session-snapshot/prepare', async (c) => {
 
 sessionSnapshotRoutes.post('/:id/session-snapshot/progress', async (c) => {
   const workspaceId = c.req.param('id');
-  await verifyWorkspaceCallbackAuth(c, workspaceId);
-  const { db, workspace } = await requireWorkspace(c, workspaceId, 'session_snapshot_progress');
+  const callbackGeneration = await verifyWorkspaceCallbackAuth(c, workspaceId);
   const body = await readJsonBody(c);
+  const { db, workspace } = await requireWorkspace(
+    c,
+    workspaceId,
+    'session_snapshot_progress',
+    callbackGeneration
+  );
   const chatSessionId = requiredStringField(body, 'chatSessionId');
   const generation = requiredStringField(body, 'generation');
   if (!workspace.chatSessionId || workspace.chatSessionId !== chatSessionId) {
@@ -123,9 +134,14 @@ sessionSnapshotRoutes.post('/:id/session-snapshot/progress', async (c) => {
 
 sessionSnapshotRoutes.post('/:id/session-snapshot/failure', async (c) => {
   const workspaceId = c.req.param('id');
-  await verifyWorkspaceCallbackAuth(c, workspaceId);
-  const { db, workspace } = await requireWorkspace(c, workspaceId, 'session_snapshot_failure');
+  const callbackGeneration = await verifyWorkspaceCallbackAuth(c, workspaceId);
   const body = await readJsonBody(c);
+  const { db, workspace } = await requireWorkspace(
+    c,
+    workspaceId,
+    'session_snapshot_failure',
+    callbackGeneration
+  );
   const chatSessionId = requiredStringField(body, 'chatSessionId');
   const generation = requiredStringField(body, 'generation');
   // Capture errors quote transport errors, which can embed presigned R2 URLs.
@@ -153,8 +169,8 @@ sessionSnapshotRoutes.post('/:id/session-snapshot/failure', async (c) => {
 });
 
 sessionSnapshotRoutes.post('/:id/session-snapshot/artifacts/:artifact/upload-url', async (c) => {
-  const { artifact, chatSessionId, generation, db, workspace } =
-    await requireSnapshotArtifactTarget(c);
+  const { artifact, body, chatSessionId, generation, db, workspace } =
+    await requireSnapshotArtifactTarget(c, true);
   await verifySessionSnapshotRelayAuthorization(
     c.env,
     workspace.userId,
@@ -164,20 +180,22 @@ sessionSnapshotRoutes.post('/:id/session-snapshot/artifacts/:artifact/upload-url
     workspace.nodeId
   );
   const capture = await db
-    .select({ generation: schema.sessionSnapshots.captureGeneration })
+    .select({
+      generation: schema.sessionSnapshots.captureGeneration,
+      captureBudgetBytes: schema.sessionSnapshots.captureBudgetBytes,
+    })
     .from(schema.sessionSnapshots)
     .where(eq(schema.sessionSnapshots.chatSessionId, chatSessionId))
     .get();
   if (!capture || capture.generation !== generation) {
     throw errors.conflict('Snapshot capture generation is no longer current');
   }
-  const body = await readJsonBody(c);
   const sizeBytes = body.sizeBytes;
   if (
     typeof sizeBytes !== 'number' ||
     !Number.isSafeInteger(sizeBytes) ||
     sizeBytes < 0 ||
-    sizeBytes > getSessionSnapshotConfig(c.env).totalBudgetBytes
+    sizeBytes > (await resolveSessionSnapshotCaptureBudgetBytes(c.env, capture))
   ) {
     throw errors.badRequest('Snapshot artifact size is invalid');
   }
@@ -215,22 +233,25 @@ sessionSnapshotRoutes.put('/:id/session-snapshot/artifacts/:artifact', async (c)
   const { artifact, chatSessionId, generation, db } = await requireSnapshotArtifactTarget(c);
   const contentLength = c.req.header('content-length');
   if (!contentLength) throw errors.badRequest('Snapshot artifact Content-Length is required');
-  {
-    const parsed = Number.parseInt(contentLength, 10);
-    if (!Number.isFinite(parsed) || parsed < 0) throw errors.badRequest('Invalid Content-Length');
-    if (parsed > getSessionSnapshotConfig(c.env).totalBudgetBytes) {
-      throw errors.badRequest('Snapshot artifact exceeds configured total budget');
-    }
+  const declaredBytes = Number.parseInt(contentLength, 10);
+  if (!Number.isFinite(declaredBytes) || declaredBytes < 0) {
+    throw errors.badRequest('Invalid Content-Length');
   }
   if (!c.req.raw.body) throw errors.badRequest('Snapshot artifact body is required');
 
   const capture = await db
-    .select({ generation: schema.sessionSnapshots.captureGeneration })
+    .select({
+      generation: schema.sessionSnapshots.captureGeneration,
+      captureBudgetBytes: schema.sessionSnapshots.captureBudgetBytes,
+    })
     .from(schema.sessionSnapshots)
     .where(eq(schema.sessionSnapshots.chatSessionId, chatSessionId))
     .get();
   if (!capture || capture.generation !== generation) {
     throw errors.conflict('Snapshot capture generation is no longer current');
+  }
+  if (declaredBytes > (await resolveSessionSnapshotCaptureBudgetBytes(c.env, capture))) {
+    throw errors.badRequest('Snapshot artifact exceeds configured total budget');
   }
   const sha256 = c.req.header('x-sam-content-sha256')?.trim().toLowerCase();
   if (!sha256 || !SHA256_HEX.test(sha256)) {
@@ -306,13 +327,14 @@ sessionSnapshotRoutes.get('/:id/session-snapshot/artifacts/:artifact', async (c)
 
 sessionSnapshotRoutes.post('/:id/session-snapshot/restore-result', async (c) => {
   const workspaceId = c.req.param('id');
-  await verifyWorkspaceCallbackAuth(c, workspaceId);
+  const callbackGeneration = await verifyWorkspaceCallbackAuth(c, workspaceId);
+  const body = await readJsonBody(c);
   const { db, workspace } = await requireWorkspace(
     c,
     workspaceId,
-    'session_snapshot_restore_result'
+    'session_snapshot_restore_result',
+    callbackGeneration
   );
-  const body = await readJsonBody(c);
   const chatSessionId = requiredStringField(body, 'chatSessionId');
   if (workspace.chatSessionId !== chatSessionId) {
     throw errors.forbidden('Snapshot chat session does not match workspace');

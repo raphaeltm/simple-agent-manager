@@ -21,7 +21,7 @@ import { type CleanupConfig, markNodeCleanupBackoff, type NodeCleanupResult } fr
  * A terminal task whose workspace the session-sleep lifecycle owns
  * (`sleepLifecycleOwnsTerminalTaskWorkspaceSql`) is left to it: a sleeping
  * container is the wake target, and its teardown is owned by the snapshot purge
- * once the 7-day retention expires.
+ * once the retention expires.
  */
 export async function sweepTerminalCfContainers(
   env: Env,

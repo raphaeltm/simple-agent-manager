@@ -20,7 +20,7 @@ import * as v from 'valibot';
 
 import type { Env } from '../env';
 import { log } from '../lib/logger';
-import { getSessionSnapshotConfig } from './session-snapshot-artifacts';
+import { resolveSessionSnapshotLimits } from './session-snapshot-limits';
 import type { WorkspaceDeletionIdentity } from './workspace-deletion';
 
 export type PreservationReceiptReason = 'sleep' | 'quiesced_eviction';
@@ -159,7 +159,7 @@ export async function preservationReceiptExpiresAt(
   // (`automaticDeletionPreservationExpiresAt`), including whether a wake still needs it.
   if (!receipt.restoredAt) return null;
   const restoredHorizon = new Date(
-    Date.now() + getSessionSnapshotConfig(env).ttlDays * 24 * 60 * 60 * 1000
+    Date.now() + (await resolveSessionSnapshotLimits(env)).ttlDays * 24 * 60 * 60 * 1000
   ).toISOString();
   return Date.parse(receipt.expiresAt) > Date.now() ? receipt.expiresAt : restoredHorizon;
 }

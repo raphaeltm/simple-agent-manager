@@ -27,6 +27,7 @@ import type { RecoveryContext } from './session-recovery-context';
 import type { SessionRecoveryOptions } from './session-recovery-eviction';
 import { resolveRecoveryLocationIntent } from './session-recovery-location';
 import type { Db } from './session-recovery-task-guard';
+import { readTaskRunSettings } from './task-run-settings';
 
 export type RecoveryPlacementResolution = TaskStartPlacementWithCredential;
 
@@ -167,7 +168,9 @@ export async function buildRecoveryPlacementInput(
       workspaceProfile: asWorkspaceProfile(context.workspace.workspaceProfile),
       devcontainerConfigName: context.workspace.devcontainerConfigName,
       taskMode: 'conversation',
-      agentType: snapshotAgentType(context.snapshot),
+      agentType:
+        snapshotAgentType(context.snapshot) ??
+        readTaskRunSettings(sourceTask?.agentRunSettingsJson).agentType,
       runtime: 'vm',
     },
     inheritedCredentialAttribution: {
