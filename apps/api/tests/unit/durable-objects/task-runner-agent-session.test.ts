@@ -204,6 +204,8 @@ function makeContext(
   opts: {
     existingAgentSessionIds?: Set<string>;
     transitionChanges?: number;
+    /** The node row is a live own machine (`ownMachineFreshLaunch`'s query). */
+    liveOwnMachine?: boolean;
   } = {}
 ) {
   const existingAgentSessionIds = opts.existingAgentSessionIds ?? new Set<string>();
@@ -223,6 +225,9 @@ function makeContext(
           if (sql.includes('SELECT id FROM agent_sessions')) {
             const sessionId = String(params[0]);
             return existingAgentSessionIds.has(sessionId) ? { id: sessionId } : null;
+          }
+          if (sql.includes("node_class = 'user-owned'")) {
+            return opts.liveOwnMachine && params[0] === 'node-1' ? { live: 1 } : null;
           }
           return null;
         },
@@ -941,5 +946,52 @@ describe('handleAgentSession', () => {
     expect(releaseRestoredSourceWorkspacesMock).not.toHaveBeenCalled();
     // Liveness: the restore itself did complete, so only the commit gated the release.
     expect(completeSessionSnapshotRecoveryMock).toHaveBeenCalledOnce();
+  });
+});
+
+describe("handleAgentSession on a person's own machine", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    dbAgentSessionIds.clear();
+    insertedAgentSessions.length = 0;
+    prepareAcpSessionForFreshStartMock.mockResolvedValue({ id: 'agent-session-new' });
+  });
+
+  function sentTaskContext() {
+    const args = startAgentSessionOnNodeMock.mock.calls[0] as unknown as unknown[];
+    return args[9] as { freshWorkspace?: boolean } | undefined;
+  }
+
+  it('records a fresh launch before the request, then sends it', async () => {
+    const state = makeState();
+    state.config.attachments = null;
+    const { rc, storageWrites } = makeContext({ liveOwnMachine: true });
+    startAgentSessionOnNodeMock.mockImplementationOnce(async () => {
+      // The record is durable before the machine can answer the launch.
+      expect(storageWrites.some((w) => w.stepResults.ownMachineFreshLaunch === true)).toBe(true);
+    });
+
+    await handleAgentSession(state, rc);
+
+    expect(sentTaskContext()?.freshWorkspace).toBe(true);
+    expect(state.stepResults.ownMachineFreshLaunch).toBe(true);
+  });
+
+  it.each([
+    ['a rented VM', { liveOwnMachine: false }, {}],
+    ['a wake from a snapshot', { liveOwnMachine: true }, { resume: true }],
+    ['a first message with attachments', { liveOwnMachine: true }, { attachments: true }],
+  ])('sends no fresh launch for %s', async (_case, context, kind) => {
+    const state = makeState();
+    if (!('attachments' in kind)) state.config.attachments = null;
+    if ('resume' in kind) state.config.resumeSnapshotChatSessionId = 'chat-1';
+    const { rc } = makeContext(context);
+
+    await handleAgentSession(state, rc).catch(() => undefined);
+
+    if (startAgentSessionOnNodeMock.mock.calls.length > 0) {
+      expect(sentTaskContext()?.freshWorkspace).toBe(false);
+    }
+    expect(state.stepResults.ownMachineFreshLaunch ?? false).toBe(false);
   });
 });

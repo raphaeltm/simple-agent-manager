@@ -42,6 +42,12 @@ export interface StepResults {
   chatSessionId: string | null;
   agentSessionId: string | null;
   agentStarted: boolean;
+  /**
+   * The agent was launched on a person's own machine as a first launch with nothing but SAM's
+   * clone in the workspace (`ownMachineFreshLaunch`). Written before the launch request; the failed
+   * callback reads it back instead of trusting the machine's word (`own-machine-start-failure.ts`).
+   */
+  ownMachineFreshLaunch?: boolean;
   /** First restore RPC operation deadline plus one request window to retrieve its result. */
   snapshotRestoreDeadlineAt?: number | null;
   /**

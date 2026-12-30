@@ -1,0 +1,59 @@
+# A task whose agent never starts on an own machine ends its workspace
+
+## Problem
+
+A task on a person's own machine whose agent cannot start (for example the default agent with no
+provider connection) failed, and its workspace was marked `stopped` while its per-chat processes
+kept running and the machine's slot stayed taken. Seen on staging2 at 16:50Z on 2026-12-30
+(workspace `01MB3XRT2995Y3Q4BJJY2XDTFZ`, task `01MB3XRNY8ZYRYMDJSMKF1FWY5`).
+
+## Research
+
+- The failed callback (`routes/tasks/callback.ts`) → `cleanupTerminalTaskResources`
+  (`services/task-terminal-cleanup.ts`) → `preserveFailedTaskWork` says `not_preservable`
+  (the agent session is `error`) → `failSession` → `cleanupTaskRun` (`services/task-runner.ts`):
+  the old stop request, D1 `stopped`, and the automatic deletion after `WORKSPACE_STOPPED_TTL_MS`.
+- That automatic deletion waits for a saved chat on every node
+  (`automaticDeletionPreservationAvailable`); on an own machine that is deliberate
+  (`services/machine-kept-files.ts`: a workspace stopped with unsaved work stays until a person
+  deletes it). It cannot tell unsaved work from nothing to save, so it is left alone.
+- The machine already reports the condition: `reportInitialAgentStartFailure`
+  (vm-agent `agent_session_start_helpers.go`) sends `agent_start_failed` when the first agent
+  selection fails before any prompt, but only when the launch said `freshWorkspace`. Only Instant
+  launches sent it, so a VM or own-machine start failure arrived as `agent_prompt_failed`
+  (`taskCallbackErrorMessage`). The machine clears the flag once the agent has run
+  (`session_restart_memory.go`).
+- `queueInstantStartupFailureSleep` (the Instant startup branch) refuses any node that is not a
+  cf-container, and sleeps rather than ends.
+- An explicit deletion keeps no files on an own machine (vm-agent `machine/server.go`, kept only for
+  an automatic deletion), as a person's Delete.
+- Attachments sent with the first message are copied into the workspace (`#3393`,
+  `transferWorkspaceAttachments` removes the staged copy), so only the workspace holds them.
+
+## Checklist
+
+- [x] TaskRunner records `stepResults.ownMachineFreshLaunch` before the launch and sends
+      `freshWorkspace` only for a live own machine, not a wake, no attachments
+      (`ownMachineFreshLaunch`, `agent-session-step.ts`)
+- [x] Failed cleanup ends the workspace with the explicit deletion when: signed start-failure
+      callback, stored name `agent_start_failed`, live own machine (node row), the TaskRunner's
+      record matches the agent session, workspace and node, and the chat holds no agent output
+      (`endOwnMachineStartFailure`); anything else or any read error takes today's path
+- [x] Workers test through the real callback with real D1, ProjectData, NodeLifecycle and
+      TaskRunner state; rented-VM control; divergence case (`agent_prompt_failed` before any output)
+- [x] Each guard deleted once; exactly one test went red for each
+- [x] Docs: `guides/own-machines.md`
+- [ ] Staging2 + Mac: a first-launch task with the default agent fails at start → 0 processes, slot
+      free, Mac log; control: a normal chat starts and stops as before
+
+## Acceptance criteria
+
+- A first-launch own-machine task whose agent cannot start leaves no processes and no slot.
+- Rented VMs, wakes, first messages with attachments, failures after the agent ran, and older
+  machine programs that ignore the flag keep today's behaviour.
+
+## Still open (part 2, idea `01MB3B9HHZZZT67PS9ZPNC69BH`)
+
+- Machines running a program that ignores `freshWorkspace` keep reporting `agent_prompt_failed`.
+- The other doors that end in `stopped`: cancel, the stuck-task sweep, the orphan sweep and the
+  ProjectData timeouts.

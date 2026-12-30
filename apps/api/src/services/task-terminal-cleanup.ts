@@ -12,6 +12,7 @@ import {
   withholdsFailedTaskTeardown,
 } from './failed-task-preservation';
 import { queueInstantStartupFailureSleep } from './instant-startup-preservation';
+import { endOwnMachineStartFailure } from './own-machine-start-failure';
 import * as projectDataService from './project-data';
 import { queueWorkspaceSessionSleep } from './session-sleep';
 import { retireTaskCancellationPrompts } from './task-cancellation-prompts';
@@ -30,7 +31,10 @@ export interface TerminalTaskCleanupOptions {
   logContext?: Record<string, unknown>;
   /** Archive/delete intent: discard the restore state. */
   destructiveSessionEnd?: boolean;
-  /** Trusted runtime callback only; persisted/user-supplied error text cannot grant fresh-harness preservation. */
+  /**
+   * Trusted runtime callback only; persisted/user-supplied error text cannot grant fresh-harness
+   * preservation, nor end an own machine's workspace (`own-machine-start-failure.ts`).
+   */
   freshInstantStartupFailure?: boolean;
   startupAgentSessionId?: string;
   /** Callback paths revalidate the exact workspace immediately before each side effect. */
@@ -266,6 +270,23 @@ export async function cleanupTerminalTaskResources(
   }
 
   await options.beforeSideEffect?.();
+  if (
+    options.status === 'failed' &&
+    !options.destructiveSessionEnd &&
+    !options.requireStopAcknowledgement &&
+    workspace &&
+    (!options.requiredUserId || options.requiredUserId === workspace.userId) &&
+    (await endOwnMachineStartFailure(env, db, {
+      task: { id: task.id, projectId: task.projectId, errorMessage: task.errorMessage },
+      workspace,
+      chatSessionId: task.chatSessionId ?? workspace.chatSessionId ?? null,
+      startupAgentSessionId: options.startupAgentSessionId,
+      signedStartupFailure: options.freshInstantStartupFailure === true,
+      logContext: options.logContext,
+    }))
+  ) {
+    return;
+  }
   if (options.requireStopAcknowledgement) {
     await cleanupTaskRun(taskId, env, undefined, options.requiredUserId, {
       requireStopAcknowledgement: true,
