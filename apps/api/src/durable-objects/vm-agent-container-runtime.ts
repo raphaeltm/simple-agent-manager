@@ -385,12 +385,14 @@ export async function persistRuntimeEnded(
 ): Promise<void> {
   const now = new Date().toISOString();
   const errorMessage = status === 'stopped' ? null : message;
+  // A failed launch stores its error before it destroys the container. The end that follows keeps it.
   const results = await env.DATABASE.batch([
     env.DATABASE.prepare(
       `UPDATE nodes
        SET cleanup_blocked_since = NULL, cleanup_blocked_reason = NULL, cleanup_blocked_alerted_at = NULL, status = ?, health_status = 'unhealthy', error_message = ?, updated_at = ?
-       WHERE id = ? AND status NOT IN ('destroying', 'stopped', 'deleted')`
-    ).bind(status, errorMessage, now, identity.nodeId),
+       WHERE id = ? AND status NOT IN ('destroying', 'stopped', 'deleted')
+         AND NOT (? = 'stopped' AND status = 'error')`
+    ).bind(status, errorMessage, now, identity.nodeId, status),
     env.DATABASE.prepare(
       `UPDATE workspaces SET status = ?, error_message = ?, updated_at = ?
        WHERE id = ? AND node_id = ?

@@ -172,6 +172,10 @@ export class VmAgentContainer extends Container<Env> {
   private guardedSdkStart = false;
   /** Set while a wake starts its container. An explicit stop or delete ends that start. */
   private wakeStart: AbortController | null = null;
+  /** Set while the end of the container is stored after a stop or delete. */
+  private storingEnd: Promise<void> | null = null;
+  /** The alarm that runs now, or the last one. */
+  private latestAlarm: Promise<void> = Promise.resolve();
 
   constructor(ctx: DurableObjectState<Record<string, never>>, env: Env) {
     super(ctx, env);
@@ -531,7 +535,7 @@ export class VmAgentContainer extends Container<Env> {
     await this.destroy();
     this.ctx.waitUntil(
       this.unloadAfterDestroy().catch((error: unknown) => {
-        // The alarm stores the end later. Only the machine may come back.
+        // The caller of the teardown stores the end of the chat. Only the machine may come back.
         log.warn('vm_agent_container_unload_failed', {
           errorName: error instanceof Error ? error.name : 'unknown',
         });
@@ -549,6 +553,8 @@ export class VmAgentContainer extends Container<Env> {
     await new Promise((resolve) => setTimeout(resolve, UNLOAD_AFTER_DESTROY_MS));
     const status = () => this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
     if ((await status()) === 'stopping') await this.onStop({ exitCode: 0, reason: 'exit' });
+    // Cloudflare runs an interrupted alarm again, which would load the object again.
+    await this.latestAlarm.catch(() => {});
     if ((await status()) !== 'stopped') return;
     // An alarm would load the object again.
     await this.ctx.storage.deleteAlarm();
@@ -635,12 +641,16 @@ export class VmAgentContainer extends Container<Env> {
 
   /**
    * The SDK's alarm sets the next alarm before it handles the end of the container, and deletes it
-   * afterwards. Handling it takes long enough here for that next alarm to start. Unloading the
-   * object (`unloadAfterDestroy`) would interrupt it, and Cloudflare runs an interrupted alarm
-   * again, which loads the object again. So for a chat that ended, SAM handles the end and sets no
-   * next alarm. If that fails, the alarm throws and Cloudflare tries it again.
+   * afterwards. Handling it takes long enough here for that next alarm to start, and
+   * `unloadAfterDestroy` waits for a running alarm. So for a chat that ended, SAM handles the end
+   * and sets no next alarm. If that fails, the alarm throws and Cloudflare tries it again.
    */
   override async alarm(...args: Parameters<Container['alarm']>): Promise<void> {
+    this.latestAlarm = this.runAlarm(...args);
+    return this.latestAlarm;
+  }
+
+  private async runAlarm(...args: Parameters<Container['alarm']>): Promise<void> {
     const status = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
     const ended = status === 'stopping' || status === 'stopped';
     if (!ended || this.ctx.container?.running) return super.alarm(...args);
@@ -668,11 +678,7 @@ export class VmAgentContainer extends Container<Env> {
     ) {
       return;
     }
-    if (status === 'stopping') {
-      await this.markRuntimeEnded('stopped', 'Container stopped by user request');
-      await this.ctx.storage.put('lifecycleStatus', 'stopped' satisfies LifecycleStatus);
-      return;
-    }
+    if (status === 'stopping') return this.storeRequestedEnd();
     if (status === 'launching') {
       await this.markRuntimeEnded('error', 'Instant runtime failed during initial launch.');
       await this.ctx.storage.put('lifecycleStatus', 'error' satisfies LifecycleStatus);
@@ -688,6 +694,20 @@ export class VmAgentContainer extends Container<Env> {
       },
       promptDisposition: 'none',
     });
+  }
+
+  /**
+   * The alarm and the teardown can both come here. They share one write, so neither takes the end
+   * for stored while the other still stores it.
+   */
+  private storeRequestedEnd(): Promise<void> {
+    this.storingEnd ??= (async () => {
+      await this.markRuntimeEnded('stopped', 'Container stopped by user request');
+      await this.ctx.storage.put('lifecycleStatus', 'stopped' satisfies LifecycleStatus);
+    })().finally(() => {
+      this.storingEnd = null;
+    });
+    return this.storingEnd;
   }
 
   override async onActivityExpired(): Promise<void> {
@@ -780,11 +800,7 @@ export class VmAgentContainer extends Container<Env> {
   override async onError(error: unknown): Promise<void> {
     if (this.guardedSdkStart) return;
     const status = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
-    if (status === 'stopping') {
-      await this.markRuntimeEnded('stopped', 'Container stopped by user request');
-      await this.ctx.storage.put('lifecycleStatus', 'stopped' satisfies LifecycleStatus);
-      return;
-    }
+    if (status === 'stopping') return this.storeRequestedEnd();
     if (status === 'launching') {
       await this.markRuntimeEnded('error', 'Instant runtime failed during initial launch.');
       await this.ctx.storage.put('lifecycleStatus', 'error' satisfies LifecycleStatus);

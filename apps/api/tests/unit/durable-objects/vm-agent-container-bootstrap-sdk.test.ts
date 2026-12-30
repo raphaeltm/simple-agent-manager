@@ -196,8 +196,9 @@ describe('the object after its container was destroyed', () => {
 
     await f.instance.destroyForUser();
 
-    // The answer leaves here.
+    // The answer leaves here, and has most of a second to arrive.
     expect(f.physical.destroy).toHaveBeenCalledTimes(1);
+    await pause(700);
     expect(f.abort).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(f.abort).toHaveBeenCalledTimes(1), { timeout: 3_000 });
     expect(f.deleteAlarm.mock.invocationCallOrder[0]).toBeLessThan(
@@ -219,6 +220,39 @@ describe('the object after its container was destroyed', () => {
     store();
     await vi.waitFor(() => expect(f.abort).toHaveBeenCalledTimes(1));
     expect(f.values.get('lifecycleStatus')).toBe('stopped');
+  });
+
+  it('waits for an alarm that still stores the end, and stores it once', async () => {
+    const f = await launched();
+    let store!: () => void;
+    f.rows.mockImplementationOnce(() => new Promise((resolve) => (store = resolve)));
+
+    await f.instance.destroyForUser();
+    const alarm = f.instance.alarm();
+    await vi.waitFor(() => expect(f.rows).toHaveBeenCalledTimes(1));
+    await pause(1_200);
+    expect(f.abort).not.toHaveBeenCalled();
+
+    store();
+    await alarm;
+    await vi.waitFor(() => expect(f.abort).toHaveBeenCalledTimes(1));
+    expect(f.rows).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for an alarm that has stored the end but still runs', async () => {
+    const f = await launched();
+    let finish!: () => void;
+    f.deleteAlarm.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+
+    await f.instance.destroyForUser();
+    const alarm = f.instance.alarm();
+    await vi.waitFor(() => expect(f.values.get('lifecycleStatus')).toBe('stopped'));
+    await pause(1_200);
+    expect(f.abort).not.toHaveBeenCalled();
+
+    finish();
+    await alarm;
+    await vi.waitFor(() => expect(f.abort).toHaveBeenCalledTimes(1));
   });
 
   it('stays loaded, with its alarm, when the end cannot be stored', async () => {
