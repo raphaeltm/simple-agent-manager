@@ -44,6 +44,13 @@ export interface UseWorkspaceCoreResult {
   renaming: boolean;
   workspaceEvents: Event[];
   isRunning: boolean;
+  /**
+   * True while Stop waits for its answer. The page makes no reads of the machine itself then
+   * (ports, events, git status, worktrees), keeps what it shows, and reads again at once if Stop
+   * is refused. On a person's own machine Stop ends the chat's processes before it answers, so a
+   * read in that window would fail.
+   */
+  machineReadsPaused: boolean;
   streamedBootLogs: import('@simple-agent-manager/shared').BootLogEntry[];
   detectedPorts: DetectedPort[];
   agentSessions: AgentSession[];
@@ -73,9 +80,7 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
   // Set while a Stop request is in flight. On a person's own machine Stop ends the workspace
   // while it answers, so a poll in that window can read a 404 and show it as an error.
   const stopInFlightRef = useRef(false);
-  // The same, as state, for the reads that go to the machine itself (ports, events). On a
-  // person's own machine Stop ends the chat's processes before it answers, so those reads fail
-  // in that window; they pause until Stop answers.
+  // The same, as state, for the reads that go to the machine itself (`machineReadsPaused`).
   const [stopInFlight, setStopInFlight] = useState(false);
   // True when `error` came from a failed read, which the next successful read may clear.
   const errorFromLoadRef = useRef(false);
@@ -229,7 +234,8 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
     workspace?.url ?? undefined,
     id,
     connectionToken ?? undefined,
-    stopInFlight ? 'stopping' : workspace?.status
+    workspace?.status,
+    stopInFlight
   );
 
   // Fetch workspace events from VM Agent.
@@ -360,6 +366,7 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
     renaming,
     workspaceEvents,
     isRunning,
+    machineReadsPaused: stopInFlight,
     streamedBootLogs,
     detectedPorts,
     agentSessions,

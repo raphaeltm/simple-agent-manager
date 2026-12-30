@@ -58,7 +58,8 @@ export function Workspace() {
     searchParams,
     core.workspace?.url,
     core.connectionToken,
-    core.isRunning
+    core.isRunning,
+    core.machineReadsPaused
   );
 
   // ── UI state ──

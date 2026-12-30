@@ -31,13 +31,17 @@ export function useWorkspacePorts(
   workspaceUrl: string | undefined,
   workspaceId: string | undefined,
   token: string | undefined,
-  workspaceStatus: WorkspaceStatus | undefined
+  workspaceStatus: WorkspaceStatus | undefined,
+  /**
+   * Stop polling without clearing the ports on screen (the workspace page sets it while Stop
+   * waits for its answer). When it clears, the ports are read again at once.
+   */
+  paused = false
 ) {
   const queryScope = useQueryScope();
   const workspaceOperational = isWorkspaceOperational(workspaceStatus);
-  const enabled = Boolean(
-    workspaceUrl && workspaceId && token && workspaceOperational && queryScope
-  );
+  const shown = Boolean(workspaceUrl && workspaceId && token && workspaceOperational && queryScope);
+  const enabled = shown && !paused;
   const lastLoggedErrorAtRef = useRef(0);
   const lastDataAtRef = useRef(0);
   const [lastReadyPorts, setLastReadyPorts] = useState<DetectedPort[]>([]);
@@ -106,7 +110,18 @@ export function useWorkspacePorts(
     setConsecutiveUnavailable((previous) => incrementUnavailableCount(previous));
   }, [query.data, query.dataUpdatedAt]);
 
-  const ports: DetectedPort[] = enabled && !terminalPortsState ? lastReadyPorts : [];
+  // Read again at once when a pause ends, rather than at the next interval. Turning the query
+  // back on refetches only stale data, and the app's queries stay fresh for 15 s, so a Stop
+  // refused soon after the last read would otherwise wait for the next tick.
+  const { refetch } = query;
+  const wasPausedRef = useRef(paused);
+  useEffect(() => {
+    const resumed = wasPausedRef.current && !paused;
+    wasPausedRef.current = paused;
+    if (resumed && enabled) void refetch();
+  }, [paused, enabled, refetch]);
+
+  const ports: DetectedPort[] = shown && !terminalPortsState ? lastReadyPorts : [];
 
   return {
     ports,
