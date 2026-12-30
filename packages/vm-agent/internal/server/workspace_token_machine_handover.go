@@ -26,7 +26,7 @@ import (
 // machineTokenHandOver is the hand-over bookkeeping on Server.
 type machineTokenHandOver struct {
 	running sync.Mutex        // one pass at a time
-	mu      sync.Mutex        // guards answered and client
+	mu      sync.Mutex        // guards answer and client
 	answer  map[string]string // workspace ID → the credential the machine service last answered for for good
 	client  *http.Client
 }
@@ -40,8 +40,8 @@ func (s *Server) handsTokensToMachine() bool {
 
 // handOverWorkspaceTokensToMachineOnce hands every workspace credential the machine service has not
 // answered for to it, unless a pass is already running. A credential taken on during the pass is
-// handed over in the same pass; one taken on while another pass holds the lock waits for the next
-// heartbeat's pass.
+// handed over in the same pass; one taken on while another pass holds the lock, or after this pass
+// found nothing left but before it released the lock, waits for the next heartbeat's pass.
 func (s *Server) handOverWorkspaceTokensToMachineOnce() {
 	if !s.handsTokensToMachine() || !s.machineToken.running.TryLock() {
 		return
@@ -65,8 +65,11 @@ func (s *Server) handOverWorkspaceTokensToMachineOnce() {
 func (s *Server) workspaceTokensForMachine(tried map[string]string) map[string]string {
 	s.workspaceMu.RLock()
 	current := make(map[string]string, len(s.workspaces))
+	slotSecret := strings.TrimSpace(s.config.CallbackToken)
 	for id, runtime := range s.workspaces {
-		if token := strings.TrimSpace(runtime.CallbackToken); token != "" {
+		// Before SAM's create delivery a runtime can hold the slot's own secret (config.CallbackToken)
+		// as its token; that is not a workspace credential and is never handed over.
+		if token := strings.TrimSpace(runtime.CallbackToken); token != "" && token != slotSecret {
 			current[id] = token
 		}
 	}

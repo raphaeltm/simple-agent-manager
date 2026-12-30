@@ -3,10 +3,13 @@ package machine
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/workspace/vm-agent/internal/auth"
 	"github.com/workspace/vm-agent/internal/samtools"
@@ -46,7 +49,20 @@ func (b *broker) serveWorkspaceToken(w http.ResponseWriter, r *http.Request, wor
 		return
 	}
 	token := strings.TrimSpace(handOver.Token)
-	if b.verify == nil || b.verify(token, workspaceID) != nil {
+	if b.verify == nil {
+		refuse(http.StatusUnauthorized, samtools.MachineTokenNotSigned)
+		return
+	}
+	if err := b.verify(token, workspaceID); err != nil {
+		// jwt.ErrTokenUnverifiable: no key to check the signature with (SAM's keys unreachable, or a
+		// key ID not fetched yet; refreshes are rate-limited). The credential is not kept, and the
+		// slot's agent tries again; a credential that was checked and failed is refused for good.
+		// The error names the failed check and holds no credential.
+		slog.Warn("machine: handed-over workspace credential did not verify", "workspaceId", workspaceID, "error", err)
+		if errors.Is(err, jwt.ErrTokenUnverifiable) {
+			refuse(http.StatusServiceUnavailable, samtools.MachineTokenNotCheckable)
+			return
+		}
 		refuse(http.StatusUnauthorized, samtools.MachineTokenNotSigned)
 		return
 	}
@@ -65,20 +81,21 @@ func (b *broker) serveWorkspaceToken(w http.ResponseWriter, r *http.Request, wor
 // generation is never kept: a restart retired it. A kept copy whose claims cannot be read is replaced.
 // No claim value is logged.
 func (m *slotManager) keepHandedOverWorkspaceToken(workspaceID, token string) (int, string) {
+	// Answer a repeat or a refusal from a copy of the record, without writing it under the lock every
+	// chat's AI call takes (aiRouteTarget). change decides again, so a record that changed meanwhile
+	// is judged as it is then.
+	if s := m.get(workspaceID); s != nil {
+		if status, reason, replace := handOverDecision(workspaceID, s, token); !replace {
+			return status, reason
+		}
+	}
 	status, reason, found := http.StatusOK, "", false
 	err := m.change(workspaceID, func(s *Slot) {
 		found = true
-		if s.CallbackToken == token {
-			return
+		var replace bool
+		if status, reason, replace = handOverDecision(workspaceID, s, token); replace {
+			s.CallbackToken = token
 		}
-		if _, readable := readWorkspaceTokenClaims(s.CallbackToken); readable && !renewsKeptToken(workspaceID, s.CallbackToken, s.Generation, token) {
-			status, reason = http.StatusConflict, samtools.MachineTokenNotNewer
-			if !sameRun(s.CallbackToken, s.Generation, token) {
-				reason = samtools.MachineTokenOtherRun
-			}
-			return
-		}
-		s.CallbackToken = token
 	})
 	switch {
 	case err != nil:
@@ -90,6 +107,21 @@ func (m *slotManager) keepHandedOverWorkspaceToken(workspaceID, token string) (i
 		m.resolveSamTools(workspaceID, workspaceTokenExpired, "The AI route has a current workspace credential again.")
 	}
 	return status, reason
+}
+
+// handOverDecision answers a verified hand-over against slot s: replace the kept copy, or the status
+// and reason to answer with.
+func handOverDecision(workspaceID string, s *Slot, token string) (status int, reason string, replace bool) {
+	if s.CallbackToken == token {
+		return http.StatusOK, "", false
+	}
+	if _, readable := readWorkspaceTokenClaims(s.CallbackToken); readable && !renewsKeptToken(workspaceID, s.CallbackToken, s.Generation, token) {
+		if !sameRun(s.CallbackToken, s.Generation, token) {
+			return http.StatusConflict, samtools.MachineTokenOtherRun, false
+		}
+		return http.StatusConflict, samtools.MachineTokenNotNewer, false
+	}
+	return http.StatusOK, "", true
 }
 
 // noteExpiredWorkspaceToken reports, once until a newer credential is kept, that the AI route is

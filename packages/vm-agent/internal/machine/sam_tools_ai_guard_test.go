@@ -2,10 +2,13 @@ package machine
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -16,7 +19,8 @@ import (
 	"github.com/workspace/vm-agent/internal/samtools"
 )
 
-// unsignedToken is shaped as SAM's workspace credential with a signature SAM never made.
+// unsignedToken is shaped as SAM's workspace credential, under the key ID of SAM's signing key, with a
+// signature SAM never made: the key is found and the signature fails.
 func unsignedToken(t *testing.T, workspace, generation string, exp time.Time) string {
 	t.Helper()
 	claims := map[string]any{"iss": "x", "aud": "workspace-callback", "sub": workspace, "workspace": workspace,
@@ -25,7 +29,8 @@ func unsignedToken(t *testing.T, workspace, generation string, exp time.Time) st
 	if err != nil {
 		t.Fatal(err)
 	}
-	return "eyJhbGciOiJSUzI1NiJ9." + base64.RawURLEncoding.EncodeToString(payload) + ".sig"
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","kid":"k","typ":"JWT"}`))
+	return header + "." + base64.RawURLEncoding.EncodeToString(payload) + ".c2ln"
 }
 
 // sends is the credential a model call through the chat's route reaches SAM with.
@@ -77,12 +82,27 @@ func TestMacKeptCredentialFollowsHandedOverCredentials(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// A key ID the machine has not fetched: it cannot check the credential, refuses to keep it, and
+		// says so in a way the slot's agent retries (503, not final).
+		unknownKey, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unknown := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{"iss": r.sam.URL, "aud": "workspace-callback",
+			"sub": "WS1", "workspace": "WS1", "type": "callback", "scope": "workspace", "cgen": gen,
+			"iat": time.Now().Unix(), "exp": time.Now().Add(5 * time.Hour).Unix()})
+		unknown.Header["kid"] = "k-not-fetched"
+		unknownToken, err := unknown.SignedString(unknownKey)
+		if err != nil {
+			t.Fatal(err)
+		}
 		for _, c := range []struct{ name, token, reason string }{
 			{"made up, far-future expiry", unsignedToken(t, "WS1", gen, time.Now().AddDate(10, 0, 0)), samtools.MachineTokenNotSigned},
 			{"another workspace's", r.sam.callback(t, "WS2", gen, 5*time.Hour), samtools.MachineTokenNotSigned},
 			{"node scope", nodeToken, samtools.MachineTokenNotSigned},
 			{"expired", r.sam.callback(t, "WS1", gen, -time.Minute), samtools.MachineTokenNotSigned},
 			{"not a token", "not-a-token", samtools.MachineTokenNotSigned},
+			{"a key the machine cannot check with", unknownToken, samtools.MachineTokenNotCheckable},
 			{"a retired generation", r.sam.callback(t, "WS1", retired, 5*time.Hour), samtools.MachineTokenOtherRun},
 			{"no generation", r.sam.callback(t, "WS1", "", 5*time.Hour), samtools.MachineTokenOtherRun},
 			{"an earlier expiry", r.sam.callback(t, "WS1", gen, 90*time.Minute), samtools.MachineTokenNotNewer},
@@ -124,6 +144,36 @@ func TestMacKeptCredentialFollowsHandedOverCredentials(t *testing.T) {
 		}
 		if got := r.sends(t, grant); got != "Bearer "+renewed {
 			t.Fatal("a credential of the recorded run was not kept")
+		}
+	})
+	// A repeat or a refusal is answered without rewriting the slot's record, which is written under the
+	// lock every chat's AI call takes; a kept credential is written.
+	t.Run("only a kept credential rewrites the record", func(t *testing.T) {
+		r := newAIRig(t)
+		kept := r.sam.callback(t, "WS1", gen, 2*time.Hour)
+		if err := r.slots.change("WS1", func(s *Slot) { s.CallbackToken = kept }); err != nil {
+			t.Fatal(err)
+		}
+		written := func() time.Time {
+			info, err := os.Stat(r.layout.SlotFile("WS1"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return info.ModTime()
+		}
+		before := written()
+		time.Sleep(20 * time.Millisecond)
+		for _, token := range []string{kept, r.sam.callback(t, "WS1", gen, time.Hour), r.sam.callback(t, "WS1", retired, 5*time.Hour)} {
+			r.handOver(t, token)
+		}
+		if !written().Equal(before) {
+			t.Fatal("a repeat or a refused credential rewrote the slot's record")
+		}
+		if got := r.handOver(t, r.sam.callback(t, "WS1", gen, 3*time.Hour)); got != "" {
+			t.Fatalf("control: a later credential was refused: %s", got)
+		}
+		if written().Equal(before) {
+			t.Fatal("control: a kept credential did not rewrite the slot's record")
 		}
 	})
 	t.Run("only the slot's own secret hands over", func(t *testing.T) {

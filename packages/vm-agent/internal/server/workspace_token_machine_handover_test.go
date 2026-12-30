@@ -20,14 +20,24 @@ const machineSlotSecret = "slot-secret-of-ws-1"
 
 // machineBroker stands in for the machine service's broker (internal/machine/broker.go): it takes
 // hand-overs only at samtools.MachineWorkspaceTokenPath below the slot's address, with the slot's
-// secret, decodes them as samtools.MachineTokenHandOver, and answers with the queued statuses.
+// secret, decodes them as samtools.MachineTokenHandOver, and answers with the queued statuses. It
+// passes the slot's node heartbeat on as accepted, as the broker does when SAM accepts it.
 type machineBroker struct {
-	mu      sync.Mutex
-	tokens  []string
-	answers []int // status per hand-over; 200 once these run out
+	mu         sync.Mutex
+	tokens     []string
+	answers    []int // status per hand-over; 200 once these run out
+	heartbeats int
 }
 
 func (b *machineBroker) serve(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost && r.URL.Path == "/slots/ws-1/api/nodes/node-1/heartbeat" &&
+		r.Header.Get("Authorization") == "Bearer "+machineSlotSecret {
+		b.mu.Lock()
+		b.heartbeats++
+		b.mu.Unlock()
+		_, _ = w.Write([]byte(`{}`))
+		return
+	}
 	if r.Method != http.MethodPost || r.URL.Path != "/slots/ws-1"+samtools.MachineWorkspaceTokenPath ||
 		r.Header.Get("Authorization") != "Bearer "+machineSlotSecret {
 		w.WriteHeader(http.StatusForbidden)
@@ -47,6 +57,32 @@ func (b *machineBroker) serve(w http.ResponseWriter, r *http.Request) {
 	b.mu.Unlock()
 	w.WriteHeader(status)
 	_, _ = w.Write([]byte(`{"reason":"` + samtools.MachineTokenNotNewer + `"}`))
+}
+
+// heartbeat sends the slot's real node heartbeat (sendNodeHeartbeat), which starts a hand-over pass
+// when it succeeds, and waits for that pass to have run.
+func heartbeat(t *testing.T, s *Server, b *machineBroker) {
+	t.Helper()
+	b.mu.Lock()
+	before := b.heartbeats
+	b.mu.Unlock()
+	if !s.sendNodeHeartbeat() {
+		t.Fatal("the node heartbeat failed")
+	}
+	b.mu.Lock()
+	sent := b.heartbeats
+	b.mu.Unlock()
+	if sent != before+1 {
+		t.Fatalf("the heartbeat did not reach the broker (%d before, %d after)", before, sent)
+	}
+	time.Sleep(50 * time.Millisecond) // the pass starts in its own goroutine
+	waitForHandOver(t, "the heartbeat's pass to end", func() bool {
+		if !s.machineToken.running.TryLock() {
+			return false
+		}
+		s.machineToken.running.Unlock()
+		return true
+	})
 }
 
 func (b *machineBroker) received() []string {
@@ -88,7 +124,8 @@ func machineSlotServer(t *testing.T, broker *machineBroker, slotAIRoute bool) (*
 			SessionSnapshotOperationTimeout:      time.Minute,
 			SessionSnapshotProgressReportTimeout: 5 * time.Second,
 		},
-		jwtValidator: validator,
+		jwtValidator:  validator,
+		callbackToken: machineSlotSecret, // a slot's node identity is its secret (New)
 		workspaces: map[string]*WorkspaceRuntime{
 			"ws-1": {ID: "ws-1", CallbackToken: hibernateExpiredToken, WorkspaceDir: hibernateTestRepo(t), Status: "running"},
 		},
@@ -145,7 +182,7 @@ func TestMachineSlotHandsTheCheckpointsCredentialToTheMachine(t *testing.T) {
 		t.Fatal("the machine service was handed something other than the delivered credential")
 	}
 	// A heartbeat's pass hands nothing over again once the machine has taken it.
-	s.handOverWorkspaceTokensToMachineOnce()
+	heartbeat(t, s, broker)
 	if n := len(broker.received()); n != 1 {
 		t.Fatalf("the taken credential was handed over %d times", n)
 	}
@@ -165,7 +202,7 @@ func TestMachineSlotRetriesAFailedHandOverAndStopsOnARefusal(t *testing.T) {
 		s.machineToken.running.Unlock()
 		return true
 	})
-	s.handOverWorkspaceTokensToMachineOnce() // the next heartbeat's pass
+	heartbeat(t, s, broker)
 	if got := broker.received(); len(got) != 2 || got[1] != hibernateFreshToken {
 		t.Fatalf("the failed hand-over was not tried again: %d hand-overs", len(got))
 	}
@@ -181,9 +218,29 @@ func TestMachineSlotRetriesAFailedHandOverAndStopsOnARefusal(t *testing.T) {
 		s2.machineToken.running.Unlock()
 		return true
 	})
-	s2.handOverWorkspaceTokensToMachineOnce()
+	heartbeat(t, s2, refused)
 	if n := len(refused.received()); n != 1 {
 		t.Fatalf("a credential the machine refused for good was handed over %d times", n)
+	}
+}
+
+// Before SAM's create delivery a slot's runtime can hold the slot's own secret as its token. That is
+// not a workspace credential: the heartbeat's pass hands it over not at all, and hands over the
+// credential SAM delivers next.
+func TestMachineSlotNeverHandsOverItsOwnSecret(t *testing.T) {
+	broker := &machineBroker{}
+	s, _, hibernate := machineSlotServer(t, broker, true)
+	s.workspaceMu.Lock()
+	s.workspaces["ws-1"].CallbackToken = machineSlotSecret
+	s.workspaceMu.Unlock()
+	heartbeat(t, s, broker)
+	if n := len(broker.received()); n != 0 {
+		t.Fatalf("the slot's secret was handed over (%d hand-overs)", n)
+	}
+	hibernate(hibernateWithDeliveredToken)
+	waitForHandOver(t, "the delivered credential's hand-over", func() bool { return len(broker.received()) == 1 })
+	if got := broker.received(); got[0] != hibernateFreshToken {
+		t.Fatal("control: the delivered credential was not the one handed over")
 	}
 }
 

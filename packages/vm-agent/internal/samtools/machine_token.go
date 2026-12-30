@@ -21,12 +21,15 @@ const MachineWorkspaceTokenPath = "/workspace-token"
 
 // Reasons a machine service refuses a handed-over workspace credential, each naming one condition.
 const (
-	MachineTokenBadRequest = "bad_request"         // the request is not a hand-over
-	MachineTokenNotSigned  = "token_not_verified"  // SAM's signature, audience or workspace claim does not check out
-	MachineTokenNotNewer   = "token_not_newer"     // the kept credential expires as late or later
-	MachineTokenOtherRun   = "token_other_run"     // the credential belongs to a run the machine no longer keeps
-	MachineTokenNotKept    = "token_not_recorded"  // the machine service could not write the slot's record
-	MachineTokenNoSlot     = "workspace_not_found" // the machine service keeps no slot for this workspace
+	MachineTokenBadRequest = "bad_request"        // the request is not a hand-over
+	MachineTokenNotSigned  = "token_not_verified" // SAM's signature, audience or workspace claim does not check out
+	// MachineTokenNotCheckable: the machine service could not read SAM's signing key to check the
+	// credential (keys unreachable, or a key it has not fetched yet). Nothing was decided: try again.
+	MachineTokenNotCheckable = "token_not_checkable"
+	MachineTokenNotNewer     = "token_not_newer"     // the kept credential expires as late or later
+	MachineTokenOtherRun     = "token_other_run"     // the credential belongs to a run the machine no longer keeps
+	MachineTokenNotKept      = "token_not_recorded"  // the machine service could not write the slot's record
+	MachineTokenNoSlot       = "workspace_not_found" // the machine service keeps no slot for this workspace
 )
 
 // MachineTokenHandOver is the body of a hand-over.
@@ -44,10 +47,15 @@ func (e *MachineTokenRefusal) Error() string {
 	return fmt.Sprintf("the machine service refused the workspace credential (%d %s)", e.Status, e.Reason)
 }
 
-// Final reports whether handing the same credential over again cannot change the answer.
+// Final reports whether handing the same credential over again cannot change the answer. A 5xx
+// (MachineTokenNotCheckable, a record that could not be written) and transport errors are not final.
 func (e *MachineTokenRefusal) Final() bool {
-	return e.Status == http.StatusConflict || e.Status == http.StatusUnauthorized ||
-		e.Status == http.StatusForbidden || e.Status == http.StatusNotFound
+	switch e.Status {
+	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound,
+		http.StatusConflict, http.StatusRequestEntityTooLarge:
+		return true
+	}
+	return false
 }
 
 // HandOverWorkspaceToken hands token to the broker at brokerBase (the slot's NODE_CONTROL_PLANE_URL),
