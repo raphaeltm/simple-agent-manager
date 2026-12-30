@@ -91,7 +91,9 @@ async function setupWorkspacePage(page: Page, answer: StopAnswer): Promise<Serve
       taskId: 'task-own-stop-1',
       topic: LONG_NAME,
       status: 'sleeping',
-      workspaceId: null,
+      // As production after an own-machine Stop: the slept chat still names the workspace SAM is
+      // removing (staging2, 2026-12-30). That is what made the chat page ask for it.
+      workspaceId: WORKSPACE_ID,
       nodeId: null,
       startedAt: Date.parse('2026-12-30T07:28:00Z'),
       lastMessageAt: Date.parse('2026-12-30T07:29:00Z'),

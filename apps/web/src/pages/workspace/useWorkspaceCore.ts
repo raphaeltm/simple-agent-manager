@@ -23,6 +23,7 @@ import {
   stopWorkspace,
   updateWorkspace,
 } from '../../lib/api';
+import { endedWorkspaceNavigationState } from '../../lib/ended-workspace-navigation';
 import { WORKSPACE_EVENTS_POLL_MS, WORKSPACE_STATE_POLL_MS } from '../../lib/poll-intervals';
 import { isWorkspaceOperational } from '../../lib/workspace-status-utils';
 
@@ -273,7 +274,7 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
           projectId
             ? `/projects/${encodeURIComponent(projectId)}/chat/${encodeURIComponent(result.chatSessionId)}`
             : '/dashboard',
-          { replace: true }
+          { replace: true, state: endedWorkspaceNavigationState(id) }
         );
         return;
       }
