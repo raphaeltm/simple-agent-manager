@@ -432,12 +432,20 @@ jobs:
         with:
           persist-credentials: false
 
-      # Fetch only the exact event base tree; no full history or moving base tip.
+      # Fetch only the tree of the base the checked-out merge was built on: the
+      # merge commit's first parent, read from the depth-1 checkout itself. The
+      # event's base SHA can be older than that base, and diffing against it would
+      # count files that only landed on the base branch as PR changes.
       - name: Fetch PR base for UI diff
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           BASE_REF: ${{ github.base_ref }}
-        run: git fetch --no-tags --depth=1 origin "$BASE_SHA:refs/remotes/origin/$BASE_REF"
+        run: |
+          set -- $(git cat-file -p HEAD | sed -n 's/^parent //p')
+          if [ "$#" -ne 2 ]; then
+            echo "::error::UI diff base: expected the pull request merge commit (2 parents), found $# parent(s)"
+            exit 1
+          fi
+          git fetch --no-tags --depth=1 origin "$1:refs/remotes/origin/$BASE_REF"
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 

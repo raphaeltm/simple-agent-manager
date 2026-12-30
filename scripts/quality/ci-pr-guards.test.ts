@@ -67,29 +67,77 @@ describe('UI compliance through the real checker and git', () => {
     expect(checkUi(root, 'missing evidence').status).toBe(1);
   });
   it('works on the shallow merge checkout after the workflow base fetch', () => {
-    const { root, git, base } = repo();
-    const uiHead = git('rev-parse', 'HEAD');
-    git('checkout', '-qb', 'base-branch', base);
-    writeFileSync(join(root, 'base-only.txt'), 'base advanced');
-    git('add', '.');
-    git('commit', '-qm', 'advance base');
-    const advancedBase = git('rev-parse', 'HEAD');
-    git('checkout', '-qb', 'merge-checkout', uiHead);
-    git('merge', '--no-ff', 'base-branch', '-m', 'synthetic merge');
-    const clone = join(root, 'clone');
-    git('clone', '--quiet', '--depth=1', `file://${root}`, clone);
-    const step = loadWorkflow().jobs['pr-evidence']!.steps!.find(
-      (s) => s.name === 'Fetch PR base for UI diff'
-    )!;
-    expect(step).toBeDefined();
-    const fetched = spawnSync('bash', ['-e', '-c', step.run!], {
-      cwd: clone,
-      encoding: 'utf8',
-      env: { ...process.env, BASE_SHA: advancedBase, BASE_REF: 'main' },
-    });
+    const { clone, staleBase } = shallowMergeCheckout({ prFile: 'apps/web/ui.tsx' });
+    const fetched = runBaseFetchStep(clone, staleBase);
     expect(fetched.status, fetched.stderr).toBe(0);
-    expect(checkUi(clone).status).toBe(0);
-    expect(checkUi(clone).stdout).toContain('apps/web/ui.tsx');
-    expect(checkUi(clone).stdout).toContain('Changed files inspected: 1');
+    const result = checkUi(clone);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('apps/web/ui.tsx');
+    expect(result.stdout).toContain('Changed files inspected: 1');
+  });
+  it("diffs against the merge's own base when the event base is behind it", () => {
+    // The event's base SHA can predate the base GitHub actually merged; diffing
+    // against it would count UI files that only landed on main as PR changes.
+    const { clone, staleBase } = shallowMergeCheckout({ prFile: 'docs/notes.md' });
+    const fetched = runBaseFetchStep(clone, staleBase);
+    expect(fetched.status, fetched.stderr).toBe(0);
+    const result = checkUi(clone, 'missing evidence');
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(result.stdout).toContain('Changed files inspected: 1');
+    expect(result.stdout).not.toContain('apps/web/main-ui.tsx');
+  });
+  it('fails closed when HEAD is not a two-parent merge', () => {
+    const { root, base } = repo();
+    const clone = join(root, 'clone');
+    execFileSync('git', ['clone', '--quiet', '--depth=1', `file://${root}`, clone]);
+    const fetched = runBaseFetchStep(clone, base);
+    expect(fetched.status).not.toBe(0);
+    expect(fetched.stdout + fetched.stderr).toContain('expected the pull request merge commit');
   });
 });
+
+// Builds the checkout GitHub gives a pull_request job: a depth-1 clone of the
+// synthetic merge whose first parent is the base branch tip and whose second
+// parent is the PR head. Main advances with its own UI file after the PR forks,
+// so the event base (the fork point) is behind the base actually merged.
+function shallowMergeCheckout({ prFile }: { prFile: string }) {
+  mkdirSync('.tmp', { recursive: true });
+  const root = mkdtempSync(resolve('.tmp/pr-guards-'));
+  roots.push(root);
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  const commitFile = (file: string, message: string) => {
+    mkdirSync(join(root, file, '..'), { recursive: true });
+    writeFileSync(join(root, file), message);
+    git('add', '.');
+    git('commit', '-qm', message);
+    return git('rev-parse', 'HEAD');
+  };
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.email', 'test@example.com');
+  git('config', 'user.name', 'Test');
+  const staleBase = commitFile('README.md', 'base');
+  git('checkout', '-qb', 'pr');
+  const prHead = commitFile(prFile, 'pr change');
+  git('checkout', '-q', 'main');
+  commitFile('apps/web/main-ui.tsx', 'main advances');
+  git('checkout', '-qb', 'merge-checkout');
+  git('merge', '--no-ff', '-q', prHead, '-m', 'synthetic merge');
+  const clone = join(root, 'clone');
+  git('clone', '--quiet', '--depth=1', '--branch', 'merge-checkout', `file://${root}`, clone);
+  return { clone, staleBase };
+}
+
+function runBaseFetchStep(cwd: string, eventBaseSha: string) {
+  const step = loadWorkflow().jobs['pr-evidence']!.steps!.find(
+    (s) => s.name === 'Fetch PR base for UI diff'
+  );
+  expect(step).toBeDefined();
+  // GitHub runs `run:` steps with `bash -e {0}`; the event base is still offered
+  // so a step that trusts it is caught by the stale-base test above.
+  return spawnSync('bash', ['-e', '-c', step!.run!], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, BASE_SHA: eventBaseSha, BASE_REF: 'main' },
+  });
+}
