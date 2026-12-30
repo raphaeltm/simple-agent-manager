@@ -71,10 +71,13 @@ function fixture(recover: boolean, neverAnswers = false) {
   const boot: Promise<unknown>[] = [];
   const setAlarm = vi.fn(async (_at: number) => {});
   const deleteAlarm = vi.fn(async () => {});
+  const abort = vi.fn();
   const ctx = {
     id: { toString: () => 'same-container' },
     exports: { ContainerProxy: () => ({ fetch: vi.fn() }) },
     container: physical,
+    waitUntil: () => {},
+    abort,
     blockConcurrencyWhile: (fn: () => Promise<unknown>) => {
       const p = fn();
       boot.push(p);
@@ -120,7 +123,18 @@ function fixture(recover: boolean, neverAnswers = false) {
     };
     return wakeStep.startRuntime(config, { nodeCallbackToken: 'private' }, abort);
   };
-  return { instance, launch, start, asked, setAlarm, deleteAlarm, physical, statuses, values };
+  return {
+    instance,
+    launch,
+    start,
+    asked,
+    setAlarm,
+    deleteAlarm,
+    abort,
+    physical,
+    statuses,
+    values,
+  };
 }
 describe('bootstrap shell → platform exit → installed SDK → launch outcome', () => {
   it('restarts the same stopped container once before accepting its ready port', async () => {
@@ -165,6 +179,96 @@ describe('a wake whose container accepts connections and never answers', () => {
 
 // The platform starts an alarm that is due even when it is deleted a moment later. For a chat that
 // ended, that one more alarm brings an empty machine back.
+describe('the object after its container was destroyed', () => {
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  /** SAM's rows, held back so that a test decides when the end is stored. */
+  async function launched() {
+    const f = fixture(true);
+    await f.launch();
+    const rows = vi
+      .spyOn(f.instance as unknown as { markRuntimeEnded(): Promise<void> }, 'markRuntimeEnded')
+      .mockResolvedValue(undefined);
+    return { ...f, rows };
+  }
+
+  it('is unloaded after the teardown was answered, without an alarm', async () => {
+    const f = await launched();
+
+    await f.instance.destroyForUser();
+
+    // The answer leaves here.
+    expect(f.physical.destroy).toHaveBeenCalledTimes(1);
+    expect(f.abort).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(f.abort).toHaveBeenCalledTimes(1), { timeout: 3_000 });
+    expect(f.deleteAlarm.mock.invocationCallOrder[0]).toBeLessThan(
+      f.abort.mock.invocationCallOrder[0]!
+    );
+  });
+
+  it('is not unloaded before the end is stored', async () => {
+    const f = await launched();
+    let store!: () => void;
+    f.rows.mockImplementationOnce(() => new Promise((resolve) => (store = resolve)));
+
+    await f.instance.destroyForUser();
+    await vi.waitFor(() => expect(f.rows).toHaveBeenCalledTimes(1), { timeout: 3_000 });
+    await pause(50);
+    expect(f.values.get('lifecycleStatus')).toBe('stopping');
+    expect(f.abort).not.toHaveBeenCalled();
+
+    store();
+    await vi.waitFor(() => expect(f.abort).toHaveBeenCalledTimes(1));
+    expect(f.values.get('lifecycleStatus')).toBe('stopped');
+  });
+
+  it('stays loaded, with its alarm, when the end cannot be stored', async () => {
+    const f = await launched();
+    f.rows.mockRejectedValueOnce(new Error('storage is away'));
+
+    await f.instance.destroyForUser();
+    await vi.waitFor(() => expect(f.rows).toHaveBeenCalledTimes(1), { timeout: 3_000 });
+    await pause(50);
+
+    expect(f.abort).not.toHaveBeenCalled();
+    expect(f.deleteAlarm).not.toHaveBeenCalled();
+  });
+
+  it('stays loaded, with its alarm, when the chat started again in the meantime', async () => {
+    const f = await launched();
+
+    await f.instance.destroyForUser();
+    f.values.set('lifecycleStatus', 'launching');
+    await pause(1_200);
+
+    expect(f.abort).not.toHaveBeenCalled();
+    expect(f.deleteAlarm).not.toHaveBeenCalled();
+    expect(f.rows).not.toHaveBeenCalled();
+  });
+
+  it('stays loaded when the chat starts again just before it would be unloaded', async () => {
+    const f = await launched();
+    f.deleteAlarm.mockImplementationOnce(async () => {
+      f.values.set('lifecycleStatus', 'launching');
+    });
+
+    await f.instance.destroyForUser();
+    await vi.waitFor(() => expect(f.deleteAlarm).toHaveBeenCalled(), { timeout: 3_000 });
+    await pause(50);
+
+    expect(f.abort).not.toHaveBeenCalled();
+  });
+
+  it('stays loaded when the container could not be destroyed', async () => {
+    const f = await launched();
+    f.physical.destroy.mockRejectedValueOnce(new Error('still running'));
+
+    await expect(f.instance.destroyForUser()).rejects.toThrow('still running');
+    await pause(1_200);
+
+    expect(f.abort).not.toHaveBeenCalled();
+  });
+});
+
 describe('the alarm after the end of a container', () => {
   async function ended() {
     const f = fixture(true);

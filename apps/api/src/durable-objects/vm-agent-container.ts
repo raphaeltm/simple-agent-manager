@@ -132,6 +132,8 @@ type LifecycleStatus = VmAgentContainerLifecycleStatus;
 const RECOVERY_STATE_KEY = 'runtimeRecovery';
 const SOURCE_TASK_WAKE_GUARD_KEY = 'sourceTaskWakeGuard';
 const KEEPALIVE_CALLBACK = 'renewActiveWorkKeepalive';
+/** Lets the answer to a teardown leave, and its end be stored, before the object is unloaded. */
+const UNLOAD_AFTER_DESTROY_MS = 1_000;
 function sameSourceTaskGuard(
   left: VmAgentContainerRequestGuard | undefined,
   right: VmAgentContainerRequestGuard | undefined
@@ -527,6 +529,33 @@ export class VmAgentContainer extends Container<Env> {
       await this.ctx.storage.delete(SAM_TOOLS_AUTH_KEY);
     });
     await this.destroy();
+    this.ctx.waitUntil(
+      this.unloadAfterDestroy().catch((error: unknown) => {
+        // The alarm stores the end later. Only the machine may come back.
+        log.warn('vm_agent_container_unload_failed', {
+          errorName: error instanceof Error ? error.name : 'unknown',
+        });
+      })
+    );
+  }
+
+  /**
+   * Cloudflare gives a loaded object of a container class a machine, which holds a container slot,
+   * also when its container was just destroyed (seen on a test installation). An ended chat needs
+   * none, so its object does not stay loaded. Requests that the container never answered can keep
+   * it loaded for good. Nothing is unloaded before the end is stored, or when the chat started again.
+   */
+  private async unloadAfterDestroy(): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, UNLOAD_AFTER_DESTROY_MS));
+    const status = () => this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
+    if ((await status()) === 'stopping') await this.onStop({ exitCode: 0, reason: 'exit' });
+    if ((await status()) !== 'stopped') return;
+    // An alarm would load the object again.
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.sync();
+    if ((await status()) !== 'stopped') return;
+    log.info('vm_agent_container_unloaded_after_destroy', {});
+    this.ctx.abort('The container of this ended chat was destroyed');
   }
 
   async markActiveWorkStarted(input: {
@@ -606,10 +635,10 @@ export class VmAgentContainer extends Container<Env> {
 
   /**
    * The SDK's alarm sets the next alarm before it handles the end of the container, and deletes it
-   * afterwards. Handling it takes long enough here for that next alarm to start. If this object is
-   * then still loaded, Cloudflare gives it a new, empty machine, which holds a container slot (seen
-   * on a test installation). So for a chat that ended, SAM handles the end and sets no next alarm.
-   * If that fails, the alarm throws and Cloudflare tries it again.
+   * afterwards. Handling it takes long enough here for that next alarm to start. Unloading the
+   * object (`unloadAfterDestroy`) would interrupt it, and Cloudflare runs an interrupted alarm
+   * again, which loads the object again. So for a chat that ended, SAM handles the end and sets no
+   * next alarm. If that fails, the alarm throws and Cloudflare tries it again.
    */
   override async alarm(...args: Parameters<Container['alarm']>): Promise<void> {
     const status = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');

@@ -495,8 +495,11 @@ describe('Instant session wake after idle sleep', () => {
 
   /** What the container object did to its alarm. */
   let alarms: string[] = [];
+  /** How often the container object had itself unloaded. */
+  let unloads = 0;
   function newContainer(branch = 'main'): VmAgentContainer {
     alarms = [];
+    unloads = 0;
     containerStorage = new Map<string, unknown>([
       ['lifecycleStatus', 'running'],
       [
@@ -532,6 +535,7 @@ describe('Instant session wake after idle sleep', () => {
       deleteAlarm: async () => {
         alarms.push('deleted');
       },
+      sync: async () => {},
     };
     const instance = new VmAgentContainer(
       {
@@ -548,6 +552,9 @@ describe('Instant session wake after idle sleep', () => {
           }),
         },
         waitUntil: (promise: Promise<unknown>) => background.push(promise),
+        abort: () => {
+          unloads += 1;
+        },
       } as unknown as DurableObjectState<Record<string, never>>,
       env
     );
@@ -2383,10 +2390,12 @@ describe('Instant session wake after idle sleep', () => {
         expect(vmAgent.starts).toBe(0);
         expect(runtimeRows()).toMatchObject(ARCHIVED_RUNTIME);
 
-        // The alarm after the end stores it, and is the last one.
+        // The alarm after the end stores it, and is the last one. Then the object is unloaded.
+        expect(unloads).toBe(0);
         await container.alarm();
         expect(containerStorage.get('lifecycleStatus')).toBe('stopped');
         expect(alarms).toEqual(['deleted']);
+        await vi.waitFor(() => expect(unloads).toBe(1), { timeout: 3_000 });
         expect(runtimeRows()).toMatchObject(ARCHIVED_RUNTIME);
       });
     });
