@@ -103,13 +103,20 @@ func ownedIn(folder string, id int) ([]string, error) {
 }
 
 // launchdLeft lists launchd's record of the user's login items. The jobs it turned off are asked of
-// launchd (turnedOff), since the record of those stays, with them turned on again.
-func launchdLeft(id int) []string {
+// launchd (turnedOff), since the record of those stays, with them turned on again. Only a record that
+// is there counts as found; one that cannot be looked at is an error, so the number waits and does not
+// retire, since only what the check finds retires it.
+func launchdLeft(id int) ([]string, error) {
 	path := filepath.Join(launchdRecords, "loginitems."+strconv.Itoa(id)+".plist")
-	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
-		return nil
+	_, err := os.Lstat(path)
+	switch {
+	case err == nil:
+		return []string{path}, nil
+	case errors.Is(err, os.ErrNotExist):
+		return nil, nil
+	default:
+		return nil, fmt.Errorf("could not look at launchd's record of the login items of user %d: %w", id, err)
 	}
-	return []string{path} // one that cannot be looked at counts
 }
 
 // ipcObject is a message queue (q), shared memory segment (m) or semaphore set (s) of System V.
@@ -175,8 +182,10 @@ func (macJanitor) clear(ctx context.Context, a accountLauncher, number int) erro
 	failed := errors.Join(a.kill(ctx, number), turnOnAgain(ctx, strconv.Itoa(id)))
 	found, err := scheduled(name, id)
 	failed = errors.Join(failed, err)
+	items, err := launchdLeft(id)
+	failed = errors.Join(failed, err)
 	// Any user can send mail to another, so the clear deletes the mailbox but the check does not count it.
-	for _, path := range slices.Concat(found, launchdLeft(id), []string{filepath.Join(mailRoot, name)}) {
+	for _, path := range slices.Concat(found, items, []string{filepath.Join(mailRoot, name)}) {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			failed = errors.Join(failed, err)
 		}
@@ -234,7 +243,11 @@ func (macJanitor) leftovers(ctx context.Context, a accountLauncher, number int, 
 	if err != nil {
 		return err
 	}
-	if found = append(found, launchdLeft(id)...); len(found) > 0 {
+	items, err := launchdLeft(id)
+	if err != nil {
+		return err
+	}
+	if found = append(found, items...); len(found) > 0 {
 		// A Mac without Full Disk Access for the service keeps it from removing them, and a chat there cannot
 		// make them either: someone did, over ssh. Say who can remove them.
 		return leftover{fmt.Sprintf("jobs of %s are still there, such as %q: remove them as an administrator over ssh", name, found[0])}

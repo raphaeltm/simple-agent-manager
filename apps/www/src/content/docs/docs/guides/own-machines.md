@@ -237,10 +237,11 @@ sudo /opt/sam/bin/vm-agent machine docker off
 When you leave a chat alone for a while, by default 15 minutes, it goes to sleep, as on a cloud
 machine. On your own machine its files stay where they are. Write in the chat again and it goes on with
 all of them, also with what a backup leaves out, such as installed packages and build output. Not kept are
-containers the agent started, the data inside them, and files outside the repository and the home
-folder, such as in `/tmp`.
+containers the agent started and the data inside them. On Linux, files outside the repository and the
+home folder, such as in `/tmp`, are not kept either.
 
-A Mac keeps the chat's user account as well, with its simulators.
+A Mac keeps the chat's user account as well, with its simulators, and the files the chat left in shared
+folders such as `/tmp`: SAM removes those only when the chat is deleted.
 
 SAM also keeps a small backup of a sleeping chat. On a Mac the backup has nothing from the account's
 `Library` folder, where Xcode keeps simulators, build output and signing keys. If the machine is off or
@@ -294,9 +295,10 @@ waiting:
 - **There is not enough free processor, memory or disk space.** Stop a chat that is open on the machine,
   or add another machine.
 - **The disk is nearly full.** SAM starts no chats on a machine whose disk is nearly full. It deletes what
-  sleeping chats can spare within a few minutes, on a Mac up to two hours while that waits for SAM's walk
-  through the shared folders. If the message stays, delete files of your own there,
-  or add another machine.
+  sleeping chats can spare within a few minutes. On a Mac it first lists the folders open to every user
+  (up to two hours, `SAM_ACCOUNT_SWEEP_LIST_TIMEOUT`) and then walks through them (up to three more hours,
+  `SAM_ACCOUNT_SWEEP_PASS_TIMEOUT`). If the message stays, delete files of your own there, or add another
+  machine.
 - **The machine is still updating itself**, even after that wait. Try again a little later. If the message
   stays, restart the machine.
 

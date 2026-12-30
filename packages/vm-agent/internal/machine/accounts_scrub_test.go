@@ -266,7 +266,23 @@ func TestAWakingChatKeepsItsNumberWithoutAClear(t *testing.T) {
 	}
 }
 
+// plantingRoots gives one test its own folders for cron and at, launchd's records and mail. The live
+// build (integration, darwin) keeps the Mac's own, so a test that plants files there must not use them.
+func plantingRoots(t *testing.T) {
+	t.Helper()
+	wasSchedule, wasRecords, wasMail := scheduleRoot, launchdRecords, mailRoot
+	t.Cleanup(func() { scheduleRoot, launchdRecords, mailRoot = wasSchedule, wasRecords, wasMail })
+	root := t.TempDir()
+	scheduleRoot, launchdRecords, mailRoot = filepath.Join(root, "at"), filepath.Join(root, "launchd"), filepath.Join(root, "mail")
+	for _, dir := range []string{filepath.Join(scheduleRoot, "tabs"), filepath.Join(scheduleRoot, "jobs"), filepath.Join(scheduleRoot, "spool"), launchdRecords, mailRoot} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestJobsAndRecordsOfAUserAreFound(t *testing.T) {
+	plantingRoots(t)
 	me, name := os.Getuid(), "_samws7"
 	table := filepath.Join(scheduleRoot, "tabs", name)
 	job := filepath.Join(scheduleRoot, "jobs", "a0000101a2b3c")
@@ -284,7 +300,11 @@ func TestJobsAndRecordsOfAUserAreFound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found = append(found, launchdLeft(me)...)
+	left, err := launchdLeft(me)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found = append(found, left...)
 	slices.Sort(found)
 	want := []string{table, job, output, items} // any user can send mail, so the check does not count it
 	slices.Sort(want)
@@ -715,6 +735,7 @@ func (c *onTheCheck) use(t *testing.T) {
 }
 
 func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
+	plantingRoots(t)
 	none := exec.Command("/bin/sh", "-c", "exit 1").Run() // pgrep: no process
 	broken := exec.Command("/bin/sh", "-c", "exit 3").Run()
 	ipcsHeader := "IPC status from <running system>\nT     ID     KEY        MODE       OWNER    GROUP  CREATOR   CGROUP\nSemaphores:\n"
@@ -728,6 +749,8 @@ func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
 		planted bool
 		held    bool // by launchd: kept back, never retired
 		blind   bool
+		// closed: launchd's records cannot be looked at, so the check could not look; that retires nothing.
+		closed bool
 	}{
 		{name: "clear", check: onTheCheck{pgrepErr: none}},
 		{name: "a process", check: onTheCheck{processes: "4242", pgrepErr: nil}, found: true},
@@ -742,6 +765,7 @@ func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
 		{name: "mail another chat sent it", check: onTheCheck{pgrepErr: none}, mail: true},
 		{name: "a table for cron", check: onTheCheck{pgrepErr: none}, plant: filepath.Join("tabs", accountName(2)), found: true},
 		{name: "a login item in launchd's record", check: onTheCheck{pgrepErr: none}, plant: "loginitems." + strconv.Itoa(firstUserID+2) + ".plist", found: true},
+		{name: "launchd's record of login items cannot be looked at", check: onTheCheck{pgrepErr: none}, closed: true, blind: true},
 		{name: "a job it turned off in launchd", check: onTheCheck{pgrepErr: none, turnedOff: turnedOffList("com.example.a", "enabled", "com.example.b", "disabled")}, held: true},
 		{name: "jobs it turned off and turned on again", check: onTheCheck{pgrepErr: none, turnedOff: turnedOffList("com.example.a", "enabled", "com.example.b", "enabled")}},
 		{name: "launchd's record of jobs turned off kept, with none turned off", check: onTheCheck{pgrepErr: none}, plant: "disabled." + strconv.Itoa(firstUserID+2) + ".plist"},
@@ -778,6 +802,15 @@ func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { _ = os.Remove(path) })
+			}
+			if c.closed {
+				if os.Geteuid() == 0 {
+					t.Skip("root can look into a folder it closed")
+				}
+				if err := os.Chmod(launchdRecords, 0); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(launchdRecords, 0o755) })
 			}
 			err := macJanitor{}.leftovers(t.Context(), l, 2, true)
 			if isLeftover(err) != c.found || isFound(err) != (c.found || c.planted || c.held) || onlyHeldByLaunchd(err) != c.held || (err != nil && !c.found && !c.planted && !c.held) != c.blind {
@@ -949,6 +982,7 @@ func TestTheClearBeforeANewChatTakesAwayAnEntryLeftOnSamsFolder(t *testing.T) {
 }
 
 func TestTheRealClearRemovesWhatAUserLeft(t *testing.T) {
+	plantingRoots(t)
 	// A number no Mac this runs on has a user for, so the clear's own kill finds nothing to end.
 	const number = 990
 	name, id := accountName(number), firstUserID+number

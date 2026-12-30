@@ -21,9 +21,12 @@ func TestLaunchdsListOfTurnedOffJobsOnARealMac(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	id := strconv.Itoa(os.Getuid())
-	off, _, err := turnedOff(ctx, id)
+	off, asked, err := turnedOff(ctx, id)
 	if err != nil {
 		t.Fatalf("the list of user %s cannot be read: %v", id, err)
+	}
+	if !asked {
+		t.Skipf("user %s has no launchd record, so launchd was not asked and its list not read; run it as a user that has one", id)
 	}
 	t.Logf("user %s has %d jobs turned off", id, len(off))
 }

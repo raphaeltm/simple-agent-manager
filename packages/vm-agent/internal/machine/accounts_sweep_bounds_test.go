@@ -784,3 +784,28 @@ func TestAWalkOfTheSharedFoldersThatRunsOutOfTimeSaysWhatToDo(t *testing.T) {
 		t.Errorf("a walk in time gave %v", err)
 	}
 }
+
+// A walk that proves nothing of a number replaces what an older walk said of it: the try after the
+// wait walks again, rather than answering with files the older walk could not remove.
+func TestAWaitOfALaterWalkReplacesAnOlderWalksStuckFiles(t *testing.T) {
+	s := newFileSweeper()
+	user := sweepUserOf(4)
+	layout := Layout{Root: t.TempDir()} // each settled walk writes its record there
+	stuck := &sweepPass{numbers: []int{4}, layout: layout, tally: map[uint32]*sweepTally{user: {stuckN: 1, stuck: []string{"/private/tmp/x"}}}}
+	s.settlePass(stuck)
+	blind := &sweepPass{numbers: []int{4}, layout: layout, blind: []string{"/Users/Shared/closed"}, foundBy: map[uint32]int{user: 1}}
+	s.settlePass(blind)
+	err, ok := s.result(4)
+	if !ok || err == nil || isFound(err) {
+		t.Fatalf("after the later walk the try says %v (%v), want its wait", err, ok)
+	}
+	if err, ok := s.result(4); ok {
+		t.Errorf("the try after the wait answers %v instead of walking again", err)
+	}
+	// Control: without the later walk, the older walk's files are the answer.
+	s = newFileSweeper()
+	s.settlePass(stuck)
+	if err, ok := s.result(4); !ok || !isFound(err) {
+		t.Errorf("the older walk's files are not the answer: %v (%v)", err, ok)
+	}
+}

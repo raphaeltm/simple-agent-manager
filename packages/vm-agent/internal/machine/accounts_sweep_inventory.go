@@ -11,6 +11,7 @@ package machine
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -106,6 +107,11 @@ func (i *sweepInventory) list(done chan struct{}, walked []string) {
 	}
 	if err == nil && len(walk.blind) > 0 {
 		err = fmt.Errorf("could not look into %d folders, such as %s", len(walk.blind), walk.blind[0])
+	}
+	if err == nil && walk.missed > 0 {
+		// An entry that kept changing while its folder was listed is not on the list, so say how many
+		slog.Warn("machine: the list of folders open to everybody left out entries that kept changing while it was made",
+			"missed", walk.missed, "folders", len(folders))
 	}
 	if inventoryListed != nil {
 		inventoryListed()

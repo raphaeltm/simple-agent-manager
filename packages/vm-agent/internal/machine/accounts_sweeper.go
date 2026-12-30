@@ -259,6 +259,7 @@ func (s *fileSweeper) settlePass(p *sweepPass) {
 		switch {
 		case waits != "" && !settled:
 			s.waits[number] = waits // proves nothing of it
+			delete(s.stuck, number) // nor does an older walk's result: the next try walks again
 		case t != nil && t.stuckN > 0:
 			delete(s.waits, number)
 			s.stuck[number] = fmt.Sprintf("%d files of the workspace could not be removed, such as %s", t.stuckN, t.stuck[0])
