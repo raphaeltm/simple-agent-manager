@@ -24,8 +24,9 @@ import (
 // This service keeps its copy of the workspace credential in the slot's record (writeJSONFile:
 // root-only). It is written when the slot is created (allocate), replaced when SAM restarts the
 // workspace with a run that is not older than the one recorded (restartWorkspace in deletion.go), and
-// replaced when a renewal through the broker returns a newer one (keepRenewedWorkspaceToken in
-// workspace_token.go), and removed with the slot's record. The slot's agent also keeps the credential,
+// replaced when the slot's agent hands over a newer one it has taken on, a renewal or the credential a
+// checkpoint delivery carries (keepHandedOverWorkspaceToken in workspace_token.go), and removed with
+// the slot's record. The slot's agent also keeps the credential,
 // in the slot's state database (<slot>/state/state.db), encrypted with a key derived from the slot's
 // secret (openServerPersistence in internal/server).
 
@@ -97,26 +98,35 @@ func (m *slotManager) withAIRoute(chat samToolsChat, workspaceID, sessionID stri
 // renewed or replaced credential is used from the next request on.
 func (m *slotManager) aiRouteUpstream(workspaceID, sessionID string, renewal bool) samtools.Upstream {
 	return func() (string, string, bool) {
-		if m.samTools.unguarded.Load() {
-			return "", "", false
+		endpoint, token, ok := m.aiRouteTarget(workspaceID, sessionID, renewal)
+		if ok {
+			m.noteExpiredWorkspaceToken(workspaceID, token)
 		}
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		slot := m.slots[workspaceID]
-		if slot == nil || slot.Deleting || slot.CallbackToken == "" {
-			return "", "", false
-		}
-		chat, ok := slot.SamTools[sessionID]
-		if !ok || chat.Stopped {
-			return "", "", false
-		}
-		if renewal {
-			target, err := codexRefreshTarget(chat.Endpoint)
-			return target, slot.CallbackToken, err == nil && chat.AIRoute.Renews
-		}
-		// Checked again here: SAM may since have delivered the chat's tools from another host.
-		return chat.AIRoute.Base, slot.CallbackToken, chat.AIRoute.Base != "" && sameHost(chat.AIRoute.Base, chat.Endpoint)
+		return endpoint, token, ok
 	}
+}
+
+// aiRouteTarget is one request's upstream address and workspace credential for a chat's AI route.
+func (m *slotManager) aiRouteTarget(workspaceID, sessionID string, renewal bool) (string, string, bool) {
+	if m.samTools.unguarded.Load() {
+		return "", "", false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	slot := m.slots[workspaceID]
+	if slot == nil || slot.Deleting || slot.CallbackToken == "" {
+		return "", "", false
+	}
+	chat, ok := slot.SamTools[sessionID]
+	if !ok || chat.Stopped {
+		return "", "", false
+	}
+	if renewal {
+		target, err := codexRefreshTarget(chat.Endpoint)
+		return target, slot.CallbackToken, err == nil && chat.AIRoute.Renews
+	}
+	// Checked again here: SAM may since have delivered the chat's tools from another host.
+	return chat.AIRoute.Base, slot.CallbackToken, chat.AIRoute.Base != "" && sameHost(chat.AIRoute.Base, chat.Endpoint)
 }
 
 // codexRefreshTarget is SAM's Codex renewal endpoint on the host that serves the chat's SAM tools.

@@ -25,6 +25,9 @@ const (
 type broker struct {
 	cp    *controlPlane
 	slots *slotManager
+	// verify checks SAM's signature on a workspace callback credential of workspaceID
+	// (auth.JWTValidator.ValidateWorkspaceCallbackToken). Nil refuses every hand-over.
+	verify func(token, workspaceID string) error
 }
 
 func bearer(r *http.Request) string {
@@ -74,6 +77,8 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusOK, map[string]string{"status": "running"})
 	case post && path == samtools.MachineRoutePath:
 		b.serveAIRoute(w, r, workspaceID)
+	case post && path == samtools.MachineWorkspaceTokenPath:
+		b.serveWorkspaceToken(w, r, workspaceID)
 	case r.Method == http.MethodGet && path == "/usage":
 		used, err := b.slots.usage(r.Context(), workspaceID)
 		if err != nil {
@@ -127,22 +132,9 @@ func (b *broker) renewWorkspaceToken(w http.ResponseWriter, r *http.Request, slo
 		return
 	}
 	body, _ = json.Marshal(renewal)
-	if mcpRenewal {
-		b.forward(w, r, path, r.Header.Get("Authorization"), body)
-		return
-	}
-	status, header, answer, err := b.send(r, path, r.Header.Get("Authorization"), body)
-	if err != nil {
-		slog.Warn("machine: broker call not answered", "path", path, "error", err)
-		reply(w, http.StatusBadGateway, map[string]string{"error": "SAM could not be reached"})
-		return
-	}
-	if status == http.StatusOK {
-		b.slots.keepRenewedWorkspaceToken(slot.WorkspaceID, bearer(r), answer)
-	}
-	w.Header().Set("Content-Type", header.Get("Content-Type"))
-	w.WriteHeader(status)
-	_, _ = w.Write(answer)
+	// A renewed workspace credential reaches this service's copy when the slot's agent takes it on
+	// and hands it over (serveWorkspaceToken), like every other credential SAM delivers to the agent.
+	b.forward(w, r, path, r.Header.Get("Authorization"), body)
 }
 
 func readBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, bool) {

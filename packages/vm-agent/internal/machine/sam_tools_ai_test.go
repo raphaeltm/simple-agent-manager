@@ -190,8 +190,9 @@ func TestMacAIRouteCarriesAChatsCodexRenewal(t *testing.T) {
 	}
 }
 
-// The machine keeps one copy of the workspace credential per slot: a restart replaces it, a renewal
-// through the broker replaces it when it presented that copy, and a renewal of an older token does not.
+// The machine keeps one copy of the workspace credential per slot: a restart replaces it, a
+// credential the slot's agent hands over replaces it when it is newer, and a renewal through the
+// broker passes SAM's answer to the agent without writing it here (the agent hands it over).
 func TestMacAIRouteFollowsTheKeptWorkspaceCredential(t *testing.T) {
 	r := newAIRig(t)
 	grant := r.modelRoute(t, "S1")
@@ -210,30 +211,33 @@ func TestMacAIRouteFollowsTheKeptWorkspaceCredential(t *testing.T) {
 	if got := modelCall(); got != "Bearer cb-restarted" {
 		t.Fatalf("after the restart the route sends %q", got)
 	}
+	current := r.sam.callback(t, "WS1", secondRun, 2*time.Hour)
+	if got := r.handOver(t, current); got != "" {
+		t.Fatalf("hand-over: %s", got)
+	}
+	if got := modelCall(); got != "Bearer "+current {
+		t.Fatal("after the hand-over the route does not send the handed-over credential")
+	}
+	// A credential of the run the restart retired is refused, however late it expires.
+	if got := r.handOver(t, r.sam.callback(t, "WS1", firstRun, 5*time.Hour)); got != samtools.MachineTokenOtherRun {
+		t.Fatalf("a retired run's credential: %q", got)
+	}
 	renew := "/slots/WS1/api/workspaces/WS1/callback-token/renew"
 	secret := r.slots.get("WS1").Secret
 	r.sam.answers[strings.TrimPrefix(renew, "/slots/WS1")] = map[string]any{"renewed": true, "token": "cb-renewed"}
-	if w := call(r.broker, "POST", renew, "cb-restarted", nil, map[string]any{"nodeId": "NODE1", "nodeToken": secret}); w.Code != http.StatusOK ||
+	if w := call(r.broker, "POST", renew, current, nil, map[string]any{"nodeId": "NODE1", "nodeToken": secret}); w.Code != http.StatusOK ||
 		!strings.Contains(w.Body.String(), "cb-renewed") {
 		t.Fatalf("renewal: %d", w.Code)
 	}
-	if got := modelCall(); got != "Bearer cb-renewed" {
-		t.Fatalf("after the renewal the route sends %q", got)
-	}
-	// A renewal of the token the restart retired answers too, but must not write it back.
-	r.sam.answers[strings.TrimPrefix(renew, "/slots/WS1")] = map[string]any{"renewed": true, "token": "cb-old-generation"}
-	if w := call(r.broker, "POST", renew, "cb-WS1", nil, map[string]any{"nodeId": "NODE1", "nodeToken": secret}); w.Code != http.StatusOK {
-		t.Fatalf("old renewal: %d", w.Code)
-	}
-	if got := modelCall(); got != "Bearer cb-renewed" {
-		t.Fatalf("a renewal of a retired token replaced the kept one: %q", got)
+	if got := modelCall(); got != "Bearer "+current {
+		t.Fatal("a renewal answer was written here instead of reaching the agent only")
 	}
 	raw, err := os.ReadFile(r.layout.SlotFile("WS1"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	info, _ := os.Stat(r.layout.SlotFile("WS1"))
-	if strings.Count(string(raw), "cb-renewed") != 1 || strings.Contains(string(raw), "cb-restarted") || info.Mode().Perm()&0o077 != 0 {
+	if strings.Count(string(raw), current) != 1 || strings.Contains(string(raw), "cb-restarted") || info.Mode().Perm()&0o077 != 0 {
 		t.Fatalf("the slot's record does not hold exactly one root-only copy (mode %v)", info.Mode().Perm())
 	}
 }

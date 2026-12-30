@@ -88,7 +88,7 @@ func run(layout Layout) error {
 	if err != nil {
 		return err
 	}
-	serve(brokerListener, &broker{cp: cp, slots: slots}, time.Minute)
+	serve(brokerListener, &broker{cp: cp, slots: slots, verify: verifyWorkspaceTokenWith(jwt)}, time.Minute)
 	tunnelListener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", id.Tunnel.Port))
 	if err != nil {
 		return err

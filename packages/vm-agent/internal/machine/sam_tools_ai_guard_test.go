@@ -1,6 +1,7 @@
 package machine
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -8,25 +9,18 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/workspace/vm-agent/internal/samtools"
 )
 
-// workspaceToken is a token shaped as SAM's workspace credential; its signature is not checked here.
-func workspaceToken(t *testing.T, workspace, generation string, exp float64) string {
+// unsignedToken is shaped as SAM's workspace credential with a signature SAM never made.
+func unsignedToken(t *testing.T, workspace, generation string, exp time.Time) string {
 	t.Helper()
-	claims := map[string]any{"workspace": workspace, "scope": "workspace", "exp": exp, "cgen": generation}
-	payload, err := json.Marshal(claims)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return "eyJhbGciOiJSUzI1NiJ9." + base64.RawURLEncoding.EncodeToString(payload) + ".sig"
-}
-
-// nodeScopedToken is workspaceToken with the node scope.
-func nodeScopedToken(t *testing.T, workspace, generation string, exp float64) string {
-	t.Helper()
-	claims := map[string]any{"workspace": workspace, "scope": "node", "exp": exp, "cgen": generation}
+	claims := map[string]any{"iss": "x", "aud": "workspace-callback", "sub": workspace, "workspace": workspace,
+		"type": "callback", "scope": "workspace", "exp": exp.Unix(), "cgen": generation}
 	payload, err := json.Marshal(claims)
 	if err != nil {
 		t.Fatal(err)
@@ -43,126 +37,127 @@ func (r *aiRig) sends(t *testing.T, grant samtools.MachineRouteGrant) string {
 	return r.upstream.last()
 }
 
-// renew sends a renewal through the broker as the slot's agent does, presenting a token, with SAM
-// answering answer.
-func (r *aiRig) renew(t *testing.T, presented, answer string) {
+// handOver hands token over as the slot's agent does (samtools.HandOverWorkspaceToken): through the
+// real client and broker, with the slot's secret. It returns the refusal's reason, or "".
+func (r *aiRig) handOver(t *testing.T, token string) string {
 	t.Helper()
-	path := "/api/workspaces/WS1/callback-token/renew"
-	r.sam.answers = map[string]any{path: map[string]any{"renewed": true, "token": answer}}
-	secret := r.slots.get("WS1").Secret
-	if w := call(r.broker, "POST", "/slots/WS1"+path, presented, nil, map[string]any{"nodeId": "NODE1", "nodeToken": secret}); w.Code != http.StatusOK {
-		t.Fatalf("renewal: %d", w.Code)
+	err := samtools.HandOverWorkspaceToken(context.Background(), &http.Client{Timeout: 5 * time.Second},
+		r.brokers.URL+"/slots/WS1", r.slots.get("WS1").Secret, token)
+	var refused *samtools.MachineTokenRefusal
+	switch {
+	case err == nil:
+		return ""
+	case errors.As(err, &refused):
+		return refused.Reason
+	default:
+		t.Fatalf("hand-over: %v", err)
+		return ""
 	}
 }
 
-// The kept copy follows renewals the service did not see presented: a record written before the
-// service kept renewals, and an answer that reached the service but not the agent. A token of another
-// generation, an older one, or another workspace's is never kept.
-func TestMacKeptCredentialFollowsRenewalsOfItsGeneration(t *testing.T) {
+// The machine keeps a handed-over credential only when SAM signed it for this workspace, it belongs to
+// the kept copy's generation or the run SAM restarted the slot with, and it expires later. The slot's
+// side is shared with the chat's coding agent, so a credential it made up is refused however its
+// claims read: it could otherwise replace the real credential with one no real credential could
+// replace again.
+func TestMacKeptCredentialFollowsHandedOverCredentials(t *testing.T) {
 	const gen, retired = "gen-current", "gen-retired"
-	t.Run("a record written before the service kept renewals", func(t *testing.T) {
+	t.Run("refusals, then a later credential of the kept generation", func(t *testing.T) {
 		r := newAIRig(t)
 		grant := r.modelRoute(t, "S1")
-		created := workspaceToken(t, "WS1", gen, 1000)
-		if err := r.slots.change("WS1", func(s *Slot) { s.CallbackToken = created }); err != nil {
-			t.Fatal(err)
-		}
-		// The agent renewed twice without the service; it now presents a token the record never held.
-		renewed := workspaceToken(t, "WS1", gen, 3000)
-		r.renew(t, workspaceToken(t, "WS1", gen, 2000), renewed)
-		if got := r.sends(t, grant); got != "Bearer "+renewed {
-			t.Fatal("a renewal of the kept copy's generation was not kept")
-		}
-	})
-	t.Run("an answer that reached the service but not the agent", func(t *testing.T) {
-		r := newAIRig(t)
-		grant := r.modelRoute(t, "S1")
-		first := workspaceToken(t, "WS1", gen, 1000)
-		if err := r.slots.change("WS1", func(s *Slot) { s.CallbackToken = first }); err != nil {
-			t.Fatal(err)
-		}
-		lost := workspaceToken(t, "WS1", gen, 2000)
-		r.renew(t, first, lost) // kept here; the agent never got it and renews first again
-		again := workspaceToken(t, "WS1", gen, 3000)
-		r.renew(t, first, again)
-		if got := r.sends(t, grant); got != "Bearer "+again {
-			t.Fatal("the renewal after a lost answer was not kept")
-		}
-	})
-	t.Run("refused: another generation, an earlier expiry, another workspace", func(t *testing.T) {
-		r := newAIRig(t)
-		grant := r.modelRoute(t, "S1")
-		kept := workspaceToken(t, "WS1", gen, 2000)
+		kept := r.sam.callback(t, "WS1", gen, 2*time.Hour)
 		if err := r.slots.change("WS1", func(s *Slot) { s.CallbackToken = kept }); err != nil {
 			t.Fatal(err)
 		}
-		other := workspaceToken(t, "WS1", gen, 1500)
-		for name, answer := range map[string]string{
-			"an older generation":     workspaceToken(t, "WS1", retired, 9000),
-			"the same expiry":         workspaceToken(t, "WS1", gen, 2000),
-			"an earlier expiry":       workspaceToken(t, "WS1", gen, 1000),
-			"another workspace":       workspaceToken(t, "WS2", gen, 9000),
-			"no generation":           workspaceToken(t, "WS1", "", 9000),
-			"claims that do not read": "not-a-token",
+		nodeScoped := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{"iss": r.sam.URL, "aud": "workspace-callback",
+			"sub": "WS1", "workspace": "WS1", "type": "callback", "scope": "node", "cgen": gen,
+			"iat": time.Now().Unix(), "exp": time.Now().Add(5 * time.Hour).Unix()})
+		nodeScoped.Header["kid"] = "k"
+		nodeToken, err := nodeScoped.SignedString(r.sam.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range []struct{ name, token, reason string }{
+			{"made up, far-future expiry", unsignedToken(t, "WS1", gen, time.Now().AddDate(10, 0, 0)), samtools.MachineTokenNotSigned},
+			{"another workspace's", r.sam.callback(t, "WS2", gen, 5*time.Hour), samtools.MachineTokenNotSigned},
+			{"node scope", nodeToken, samtools.MachineTokenNotSigned},
+			{"expired", r.sam.callback(t, "WS1", gen, -time.Minute), samtools.MachineTokenNotSigned},
+			{"not a token", "not-a-token", samtools.MachineTokenNotSigned},
+			{"a retired generation", r.sam.callback(t, "WS1", retired, 5*time.Hour), samtools.MachineTokenOtherRun},
+			{"no generation", r.sam.callback(t, "WS1", "", 5*time.Hour), samtools.MachineTokenOtherRun},
+			{"an earlier expiry", r.sam.callback(t, "WS1", gen, 90*time.Minute), samtools.MachineTokenNotNewer},
 		} {
-			r.renew(t, other, answer)
+			if got := r.handOver(t, c.token); got != c.reason {
+				t.Errorf("%s: refused with %q, want %q", c.name, got, c.reason)
+			}
 			if got := r.sends(t, grant); got != "Bearer "+kept {
-				t.Errorf("%s: the kept copy was replaced", name)
+				t.Errorf("%s: the kept copy was replaced", c.name)
 			}
 		}
-		// Control: the next renewal of this generation is kept.
-		next := workspaceToken(t, "WS1", gen, 3000)
-		r.renew(t, other, next)
+		if got := r.handOver(t, kept); got != "" {
+			t.Fatalf("handing over the kept copy again was refused: %s", got)
+		}
+		next := r.sam.callback(t, "WS1", gen, 3*time.Hour)
+		if got := r.handOver(t, next); got != "" {
+			t.Fatalf("control: a later credential of the kept generation was refused: %s", got)
+		}
 		if got := r.sends(t, grant); got != "Bearer "+next {
-			t.Fatal("control: a later token of the kept generation was not kept")
+			t.Fatal("control: a later credential of the kept generation was not kept")
 		}
 	})
-	t.Run("refused: the kept copy has no generation", func(t *testing.T) {
+	t.Run("the run SAM restarted the slot with", func(t *testing.T) {
 		r := newAIRig(t)
 		grant := r.modelRoute(t, "S1")
-		kept := workspaceToken(t, "WS1", "", 2000)
-		if err := r.slots.change("WS1", func(s *Slot) { s.CallbackToken = kept }); err != nil {
-			t.Fatal(err)
-		}
-		r.renew(t, workspaceToken(t, "WS1", "", 1500), workspaceToken(t, "WS1", "", 9000))
-		if got := r.sends(t, grant); got != "Bearer "+kept {
-			t.Fatal("a token without a generation was replaced by one the service never saw presented")
-		}
-		// Control: presenting the kept copy still renews it.
-		next := workspaceToken(t, "WS1", "", 9500)
-		r.renew(t, kept, next)
-		if got := r.sends(t, grant); got != "Bearer "+next {
-			t.Fatal("control: a renewal presenting the kept copy was not kept")
-		}
-	})
-	t.Run("a slot restarted before the service kept restart tokens", func(t *testing.T) {
-		r := newAIRig(t)
-		grant := r.modelRoute(t, "S1")
-		// The record holds the run SAM restarted the slot with, but still the creation token.
-		created := workspaceToken(t, "WS1", "gen-created", 1000)
+		created := r.sam.callback(t, "WS1", "gen-created", time.Hour)
 		if err := r.slots.change("WS1", func(s *Slot) {
 			s.Generation = secondRun
 			s.CallbackToken = created
 		}); err != nil {
 			t.Fatal(err)
 		}
-		for name, answer := range map[string]string{
-			"neither generation":  workspaceToken(t, "WS1", firstRun, 9000),
-			"another workspace":   workspaceToken(t, "WS2", secondRun, 9000),
-			"an earlier expiry":   workspaceToken(t, "WS1", secondRun, 500),
-			"the run, node scope": nodeScopedToken(t, "WS1", secondRun, 9000),
-		} {
-			r.renew(t, workspaceToken(t, "WS1", secondRun, 1500), answer)
-			if got := r.sends(t, grant); got != "Bearer "+created {
-				t.Fatalf("refused case %q replaced the kept copy", name)
-			}
+		if got := r.handOver(t, r.sam.callback(t, "WS1", firstRun, 5*time.Hour)); got != samtools.MachineTokenOtherRun {
+			t.Fatalf("a credential of neither generation: %q", got)
 		}
-		renewed := workspaceToken(t, "WS1", secondRun, 3000)
-		r.renew(t, workspaceToken(t, "WS1", secondRun, 2000), renewed)
+		renewed := r.sam.callback(t, "WS1", secondRun, 2*time.Hour)
+		if got := r.handOver(t, renewed); got != "" {
+			t.Fatalf("a credential of the recorded run was refused: %s", got)
+		}
 		if got := r.sends(t, grant); got != "Bearer "+renewed {
-			t.Fatal("a renewal of the run the slot was restarted with was not kept")
+			t.Fatal("a credential of the recorded run was not kept")
 		}
 	})
+	t.Run("only the slot's own secret hands over", func(t *testing.T) {
+		r := newAIRig(t)
+		if w := call(r.broker, "POST", "/slots/WS1"+samtools.MachineWorkspaceTokenPath, "not-the-secret", nil,
+			samtools.MachineTokenHandOver{Token: r.sam.callback(t, "WS1", "", time.Hour)}); w.Code != http.StatusUnauthorized {
+			t.Fatalf("a hand-over without the slot's secret: %d", w.Code)
+		}
+	})
+}
+
+// The AI route names a credential that has expired by the machine's clock in the node's log, once,
+// and still lets SAM decide; a newer credential handed over resolves the report.
+func TestMacAIRouteNamesAnExpiredCredential(t *testing.T) {
+	r := newAIRig(t)
+	grant := r.modelRoute(t, "S1")
+	stale := unsignedToken(t, "WS1", "gen-current", time.Now().Add(-time.Minute))
+	if err := r.slots.change("WS1", func(s *Slot) { s.CallbackToken = stale }); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if got := r.sends(t, grant); got != "Bearer "+stale {
+			t.Fatal("the request did not reach SAM with the kept credential")
+		}
+	}
+	eventually(t, "the expired credential is reported", func() bool { return len(r.reports(t, workspaceTokenExpired)) == 1 })
+	fresh := r.sam.callback(t, "WS1", "gen-current", time.Hour)
+	if got := r.handOver(t, fresh); got != "" {
+		t.Fatalf("a current credential was refused: %s", got)
+	}
+	eventually(t, "the report is resolved", func() bool { return len(r.reports(t, workspaceTokenExpired)) == 2 })
+	if got := r.sends(t, grant); got != "Bearer "+fresh {
+		t.Fatal("the current credential is not used")
+	}
 }
 
 // A grant whose chat stops, or whose slot starts deleting, after its checks and before its record
