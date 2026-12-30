@@ -28,7 +28,7 @@ describe('task failure writer coverage', () => {
 
   it.each([
     ['TaskRunner', 'src/durable-objects/task-runner/state-machine.ts'],
-    ['node provisioning', 'src/durable-objects/node-lifecycle-provisioning.ts'],
+    ['node provisioning', 'src/durable-objects/node-lifecycle-provisioning-exhaustion.ts'],
     ['session recovery', 'src/services/session-recovery-handoff.ts'],
   ])('%s derives its atomic raw-SQL predicate from the canonical helper', (_name, path) => {
     const text = source(path);

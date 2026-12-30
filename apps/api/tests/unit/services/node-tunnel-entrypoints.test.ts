@@ -179,6 +179,18 @@ describe('deployment environments provision tunnel nodes through provisionDeploy
     expect(cf.liveTunnels()).toEqual([]);
     expect(cf.records()).toEqual([]);
   });
+  it('keeps deployment rollback policy on a transient tunnel error instead of opting into TaskRunner discard', async () => {
+    cf.inject('tunnel.token', { kind: 'status', status: 503 }, 3);
+    const result = await provisionDeploymentNode(ENVIRONMENT, PROJECT, USER, env);
+    await expect(result!.provisioningPromise).rejects.toMatchObject({
+      name: 'CloudflareTunnelApiError',
+    });
+    expect(nodeRow(result!.nodeId)).toMatchObject({ status: 'error', nodeRole: 'deployment' });
+    expect(fixtureMocks.createVM).not.toHaveBeenCalled();
+    await runNodeTunnelCleanupSweep(env);
+    expect(cf.liveTunnels()).toEqual([]);
+    expect(cf.records()).toEqual([]);
+  });
 });
 
 describe('the snapshot upload relay provisions a tunnel node through ensureSessionSnapshotUploadRelay', () => {
