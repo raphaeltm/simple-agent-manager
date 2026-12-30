@@ -171,17 +171,17 @@ export async function sleepVmAgentContainer(
   );
 }
 
-async function isCfContainerNode(env: Env, nodeId: string): Promise<boolean> {
+async function cfContainerNodeStatus(env: Env, nodeId: string): Promise<string | null> {
   if (!env.DATABASE || typeof env.DATABASE.prepare !== 'function') {
-    return false;
+    return null;
   }
   const db = drizzle(env.DATABASE, { schema });
   const node = await db
-    .select({ runtime: schema.nodes.runtime })
+    .select({ runtime: schema.nodes.runtime, status: schema.nodes.status })
     .from(schema.nodes)
     .where(eq(schema.nodes.id, nodeId))
     .get();
-  return node?.runtime === 'cf-container';
+  return node?.runtime === 'cf-container' ? node.status : null;
 }
 
 export async function markVmAgentContainerActiveWorkStarted(
@@ -189,7 +189,7 @@ export async function markVmAgentContainerActiveWorkStarted(
   nodeId: string,
   input: { workspaceId: string; agentSessionId: string; reason: string }
 ): Promise<void> {
-  if (!(await isCfContainerNode(env, nodeId))) {
+  if ((await cfContainerNodeStatus(env, nodeId)) === null) {
     return;
   }
   const container = getVmAgentContainer(env, nodeId);
@@ -201,7 +201,10 @@ export async function markVmAgentContainerActiveWorkEnded(
   nodeId: string,
   reason: string
 ): Promise<void> {
-  if (!(await isCfContainerNode(env, nodeId))) {
+  const status = await cfContainerNodeStatus(env, nodeId);
+  // Ending the container ended its work. A call would only load the object of the ended chat again,
+  // and Cloudflare gives a loaded object a machine.
+  if (status === null || status === 'stopped' || status === 'deleted') {
     return;
   }
   const container = getVmAgentContainer(env, nodeId);

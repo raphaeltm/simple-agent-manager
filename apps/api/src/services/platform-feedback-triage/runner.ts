@@ -13,6 +13,7 @@ import type { Env } from '../../env';
 import { log } from '../../lib/logger';
 import { ulid } from '../../lib/ulid';
 import { runDebugDiagnosis, SCHEDULED_TRIAGE_DEBUG_FEATURE_KEY } from '../debug-agent';
+import { ENVIRONMENT_REPORT_SQL } from '../environment-report-identity';
 import {
   configuredFeedbackProjectId,
   expireQuietWatchedIncidents,
@@ -110,7 +111,8 @@ export async function runPlatformFeedbackTriage(
   const query = await env.OBSERVABILITY_DATABASE.prepare(
     `SELECT id, source, level, message, timestamp, task_id, node_id
      FROM platform_errors
-     WHERE level IN ('error', 'warn') AND timestamp BETWEEN ? AND ?
+     WHERE level IN ('error', 'warn') AND NOT ${ENVIRONMENT_REPORT_SQL}
+       AND timestamp BETWEEN ? AND ?
      ORDER BY timestamp DESC LIMIT ?`
   )
     .bind(now - windowMinutes * 60_000, now, errorLimit)
