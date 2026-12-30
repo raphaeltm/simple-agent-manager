@@ -11,6 +11,7 @@ vi.mock('../../../src/services/jwt', () => ({
 
 import type { Env } from '../../../src/env';
 import { uploadToWorkspace } from '../../../src/services/workspace-file-transfer';
+import { sendWorkspaceMultipart } from '../../../src/services/workspace-upload-body';
 
 let server: Server;
 let url = '';
@@ -80,6 +81,67 @@ function upload(
 }
 
 describe('streamed workspace multipart upload', () => {
+  it('lets a slow progressing source finish within the transfer budget', async () => {
+    let pulled = 0;
+    const source = new ReadableStream<Uint8Array>(
+      {
+        async pull(controller) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          if (pulled++ === 6) controller.close();
+          else controller.enqueue(new Uint8Array(64 * 1024).fill(7));
+        },
+      },
+      { highWaterMark: 0 }
+    );
+    let bytes = 0;
+    await sendWorkspaceMultipart(source, 'slow.bin', '.private', 1000, async (body) => {
+      expect(pulled).toBe(0);
+      const reader = body.getReader();
+      for (;;) {
+        const next = await reader.read();
+        if (next.done) break;
+        bytes += next.value.byteLength;
+      }
+      return new Response(null);
+    });
+    expect(bytes).toBeGreaterThan(6 * 64 * 1024);
+  });
+
+  it.each(['rejection', 'cancellation', 'deadline'])(
+    'cancels the R2 source after %s, including a stalled read',
+    async (kind) => {
+      vi.useFakeTimers();
+      const cancel = vi.fn();
+      const source = new ReadableStream<Uint8Array>(
+        {
+          pull: () => new Promise<void>(() => {}),
+          cancel,
+        },
+        { highWaterMark: 0 }
+      );
+      const operation = sendWorkspaceMultipart(source, 'file.bin', '.private', 10, async (body) => {
+        if (kind === 'rejection') throw new Error('receiver unavailable');
+        if (kind === 'cancellation') {
+          await body.cancel(new Error('receiver cancelled'));
+          return new Response(null);
+        }
+        const reader = body.getReader();
+        await reader.read(); // multipart header
+        void reader.read().catch(() => undefined); // stalled R2 read
+        return new Response(null);
+      });
+      const rejected = expect(operation).rejects.toThrow(
+        kind === 'deadline' ? 'timed out' : 'receiver'
+      );
+      try {
+        await vi.advanceTimersByTimeAsync(11);
+        await rejected;
+        expect(cancel).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
   it('sends real HTTP multipart with exact bytes and escaped hostile filename headers', async () => {
     mocks.fetch.mockImplementation(async (_node, _env, target, init) =>
       fetch(target, { ...init, duplex: 'half' })

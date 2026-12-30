@@ -177,9 +177,11 @@ export async function handleAttachmentTransfer(
     throw new Error('Missing nodeId or workspaceId for attachment transfer');
   }
 
-  const { transferWorkspaceAttachments } = await import('../../services/workspace-attachments');
-  await transferWorkspaceAttachments({
+  const { transferInitialPromptAttachments } = await import('../../services/prompt-attachments');
+  await transferInitialPromptAttachments({
     env: rc.env,
+    projectId: state.projectId,
+    chatSessionId: state.stepResults.chatSessionId,
     userId: state.userId,
     nodeId: state.stepResults.nodeId,
     workspaceId: state.stepResults.workspaceId,

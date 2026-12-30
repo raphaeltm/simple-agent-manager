@@ -1,6 +1,41 @@
+import type { VmPromptDeliveryAdapterInput } from '@simple-agent-manager/project-data';
 import type { VmPromptDeliveryCapabilities } from '@simple-agent-manager/shared';
 
 import type { PromptDeliveryResult } from '../durable-objects/project-data/prompt-delivery';
+import type { Env } from '../env';
+import { transferPromptAttachments } from './prompt-attachments';
+import { runSideEffectGuard } from './vm-prompt-delivery-runtime-queries';
+import type { VmPromptDeliveryTarget } from './vm-prompt-delivery-target';
+
+/** File preparation has its own transport budget and never submits a prompt. */
+export async function transferPreparedPromptAttachments(
+  env: Env,
+  input: VmPromptDeliveryAdapterInput,
+  target: VmPromptDeliveryTarget,
+  capabilities: VmPromptDeliveryCapabilities
+): Promise<void> {
+  const changed = () =>
+    new PromptDeliveryGuardError({
+      kind: 'retry',
+      reason: 'not_ready',
+      error: 'Prompt delivery attempt changed during file preparation',
+      runtimeIdentity: target.runtimeIdentity,
+      capabilities,
+    });
+  await transferPromptAttachments(
+    env,
+    input.claim,
+    target,
+    async () => {
+      const denied = await runSideEffectGuard(input);
+      if (denied) throw new PromptDeliveryGuardError(denied);
+      if (input.beforeAttachmentTransfer && !input.beforeAttachmentTransfer()) throw changed();
+    },
+    () => {
+      if (input.afterAttachmentTransfer && !input.afterAttachmentTransfer()) throw changed();
+    }
+  );
+}
 
 /** Only preparation belongs here: the callback must never submit a prompt. */
 export async function prepareVmPromptDelivery<T>(
