@@ -73,6 +73,7 @@ func infoOf(p *unix.KinfoProc) processInfo {
 		ruid:    int(p.Eproc.Pcred.P_ruid),
 		euid:    int(p.Eproc.Ucred.Uid),
 		svuid:   int(p.Eproc.Pcred.P_svuid),
+		command: unix.ByteSliceToString(p.Proc.P_comm[:]),
 	}
 }
 

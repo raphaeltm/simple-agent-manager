@@ -8,15 +8,18 @@ import (
 // processInfo is what the kernel says of one process.
 type processInfo struct {
 	pid               int
-	started           int64 // microseconds
-	zombie            bool  // ended, waiting for its parent; it runs nothing
-	ruid, euid, svuid int   // real, effective and saved user ID
+	started           int64  // microseconds
+	zombie            bool   // ended, waiting for its parent; it runs nothing
+	ruid, euid, svuid int    // real, effective and saved user ID
+	command           string // the kernel's short name of its program, for the log only
 }
 
-// process is one that runs as a user, and when it started.
+// process is one that runs as a user, and when it started. Its command is for the log only: a
+// process names itself, so nothing is decided by it.
 type process struct {
 	pid     int
 	started int64
+	command string
 }
 
 // runsAs matches all three user IDs. launchd (1) and the kernel (0) are never a chat's, nor is a
@@ -60,7 +63,7 @@ func processesOf(uid int) ([]process, error) {
 	var found []process
 	for _, p := range all {
 		if p.runsAs(uid) {
-			found = append(found, process{pid: p.pid, started: p.started})
+			found = append(found, process{pid: p.pid, started: p.started, command: p.command})
 		}
 	}
 	return found, nil

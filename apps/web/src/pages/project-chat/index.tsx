@@ -16,6 +16,7 @@ import { HierarchyModal } from '../../components/task-hierarchy';
 import { ZenPeekRail } from '../../components/ZenPeekRail';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { resolveAttentionAnswer } from '../../lib/api';
+import { readEndedWorkspaceId } from '../../lib/ended-workspace-navigation';
 import { sessionWidthForMode } from '../../lib/focus-mode';
 import { useRequestsHeld } from '../../lib/request-gate';
 import { AttentionAnswerNotice, type AttentionAnswerStatus } from './AttentionAnswerNotice';
@@ -412,6 +413,7 @@ export function ProjectChat() {
               onFork={handleForkActiveSession}
               sourceContext={selectedSourceContext}
               onSleepConversation={state.handleSleepConversation}
+              endedWorkspaceId={readEndedWorkspaceId(location.state)}
               sleepingConversation={state.sleepingConversation}
               sleepError={state.sleepError}
               onCloseConversation={state.handleCloseConversation}
