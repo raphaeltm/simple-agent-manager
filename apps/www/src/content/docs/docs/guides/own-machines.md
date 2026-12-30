@@ -266,7 +266,8 @@ machine. Send a message to go on with it. The stop button in the chat itself onl
 If SAM cannot save the chat, Stop says why and leaves it running. A chat whose agent never started has
 nothing to save: choose **Delete** on its workspace to end it. If the save only failed for now, SAM
 tries again, so the chat may fall asleep a little later. Stop is also refused while the machine is
-offline or not healthy. A workspace that SAM itself stops, for example when a task is cancelled,
+offline or not healthy, or when SAM cannot reach it during the save. If SAM saved the chat but could
+not finish stopping it, Stop says so and SAM keeps trying until the chat sleeps. A workspace that SAM itself stops, for example when a task is cancelled,
 still only stops its agent for now: choose **Delete** on it to end its processes and free its place.
 
 If a workspace stops or fails before SAM could save all of it, its files stay until you delete it.

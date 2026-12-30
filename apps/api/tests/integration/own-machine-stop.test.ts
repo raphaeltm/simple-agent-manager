@@ -11,10 +11,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as schema from '../../src/db/schema';
 import type { Env } from '../../src/env';
-import { NodeAgentFetchError, NodeAgentHttpError } from '../../src/services/node-agent';
+import { NodeAgentHttpError } from '../../src/services/node-agent';
 import { loadRecoveryContext } from '../../src/services/session-recovery-context';
 import { SessionSleepError } from '../../src/services/session-sleep-errors';
-import { RequiredSleepTurnEndError } from '../../src/services/session-sleep-required-turn-end';
 import { SessionSleepRuntimeChangedError } from '../../src/services/session-sleep-runtime-identity';
 import { claimSessionSnapshotRecovery } from '../../src/services/session-snapshot-recovery-lifecycle';
 import { loadWorkspaceDeletionSnapshot } from '../../src/services/workspace-deletion';
@@ -160,8 +159,9 @@ describe('POST /api/workspaces/:id/stop on an own machine', () => {
     sqlite
       .prepare("UPDATE nodes SET runtime_incarnation_id = 'incarnation-1' WHERE id = 'node-1'")
       .run();
-    // The fixture fakes the capture; record the cleanup identity its prepare step writes for the
-    // exact workspace, node incarnation and generation being saved.
+    // The fixture fakes the capture; record the cleanup identity the machine's prepare step writes
+    // for the exact workspace, node incarnation and generation being saved. `preserved` is left to
+    // the control plane's own sleep completion.
     const capture = mocks.hibernateAgentSessionOnNode.getMockImplementation();
     mocks.hibernateAgentSessionOnNode.mockImplementation(async (...args: unknown[]) => {
       const result = await capture?.(...args);
@@ -172,7 +172,6 @@ describe('POST /api/workspaces/:id/stop on an own machine', () => {
         .prepare('UPDATE session_snapshots SET cleanup_identity_json = ? WHERE chat_session_id = ?')
         .run(
           JSON.stringify({
-            preserved: 1,
             snapshotGeneration: 'generation-final-chat-1',
             workspaceId: 'workspace-1',
             nodeId: 'node-1',
@@ -282,44 +281,92 @@ describe('POST /api/workspaces/:id/stop on an own machine', () => {
     expect(mocks.stopWorkspaceOnNode).not.toHaveBeenCalled();
   });
 
-  it.each([
-    [
-      'the agent did not end its turn',
-      () => new RequiredSleepTurnEndError(500),
-      'The agent did not finish its current turn, so SAM could not save the chat. Try again shortly.',
-    ],
-    [
-      'another stop or delete won',
-      () => new SessionSleepRuntimeChangedError(),
-      'The chat changed while SAM was saving it. Reload the page to see its state.',
-    ],
-  ])('refuses when %s with a 409, not a 500', async (_case, makeError, text) => {
+  // The fixture rethrows the NodeLifecycle RPC rejection the way workerd does
+  // (`asWorkersRpcRejection`), so a mapping that relies on an error name that RPC drops fails here.
+  it('says so when the agent does not answer the pause, as an offline machine does, with a 503', async () => {
     ownMachine();
-    mocks.hibernateAgentSessionOnNode.mockRejectedValue(makeError());
-    const response = await stop();
-
-    expect(response.status).toBe(409);
-    expect(await response.json()).toEqual({
-      error: 'CONFLICT',
-      message: `${text} ${DELETE_HINT}`,
-    });
-    expect(mocks.stopWorkspaceOnNode).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ['answers with an error', () => new NodeAgentHttpError(404, 'workspace not found')],
-    ['cannot be reached', () => new NodeAgentFetchError('fetch failed')],
-  ])('says so when the machine %s during the save, with a 503', async (_case, makeError) => {
-    ownMachine();
-    mocks.hibernateAgentSessionOnNode.mockRejectedValue(makeError());
+    // `cancelAgentSessionOnNode` reports a timeout or network failure as status 500.
+    mocks.cancelAgentSession.mockResolvedValue({ success: false, status: 500 });
     const response = await stop();
 
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({
       error: 'SERVICE_UNAVAILABLE',
-      message: `SAM could not reach your machine to save the chat. Check that it is online and try again. ${DELETE_HINT}`,
+      message: `The agent on your machine did not answer when SAM asked it to pause, so SAM could not save the chat. Check that the machine is online and try again. ${DELETE_HINT}`,
+    });
+    expect(mocks.hibernateAgentSessionOnNode).not.toHaveBeenCalled();
+    expect(mocks.stopWorkspaceOnNode).not.toHaveBeenCalled();
+    expect(row("SELECT status FROM workspaces WHERE id = 'workspace-1'")).toEqual({
+      status: 'running',
+    });
+  });
+
+  it('refuses with a 409 when another stop or delete changed the chat during the save', async () => {
+    ownMachine();
+    mocks.hibernateAgentSessionOnNode.mockRejectedValue(new SessionSleepRuntimeChangedError());
+    const response = await stop();
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: 'CONFLICT',
+      message: `The chat changed while SAM was saving it. Reload the page to see its state. ${DELETE_HINT}`,
     });
     expect(mocks.stopWorkspaceOnNode).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'cannot be reached',
+      () => new NodeAgentHttpError(530, 'origin unreachable'),
+      503,
+      'SERVICE_UNAVAILABLE',
+      'SAM could not reach your machine to save the chat. Check that it is online and try again.',
+    ],
+    [
+      'no longer has the workspace',
+      () => new NodeAgentHttpError(404, 'workspace not found'),
+      409,
+      'CONFLICT',
+      "Your machine no longer has this chat's workspace, so SAM could not save it.",
+    ],
+    [
+      'refuses the save',
+      () => new NodeAgentHttpError(403, 'forbidden'),
+      409,
+      'CONFLICT',
+      'Your machine refused to save the chat (HTTP 403).',
+    ],
+  ])(
+    'says so when the machine %s during the save',
+    async (_case, makeError, status, code, text) => {
+      ownMachine();
+      mocks.hibernateAgentSessionOnNode.mockRejectedValue(makeError());
+      const response = await stop();
+
+      expect(response.status).toBe(status);
+      expect(await response.json()).toMatchObject({
+        error: code,
+        message: `${text} ${DELETE_HINT}`,
+      });
+      expect(mocks.stopWorkspaceOnNode).not.toHaveBeenCalled();
+    }
+  );
+
+  it('says the chat is saved when only the machine-side stop failed, and leaves it for the sweep', async () => {
+    ownMachine();
+    mocks.stopWorkspaceOnNode.mockRejectedValue(new NodeAgentHttpError(502, 'bad gateway'));
+    const response = await stop();
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({
+      error: 'SERVICE_UNAVAILABLE',
+      message:
+        'SAM saved the chat but could not finish stopping it on your machine. SAM keeps trying; the chat shows as sleeping once it is done.',
+    });
+    expect(mocks.hibernateAgentSessionOnNode).toHaveBeenCalledTimes(1);
+    expect(
+      row("SELECT sleep_status FROM session_snapshots WHERE workspace_id = 'workspace-1'")
+    ).toEqual({ sleep_status: 'stopping' });
   });
 
   it('unrelated sleep faults stay real server errors', async () => {

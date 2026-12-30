@@ -398,7 +398,7 @@ Get workspace details including status, node info, and URLs.
 
 ### `POST /api/workspaces/:id/stop`
 
-Stop a running workspace. On a rented VM this returns `{ "status": "stopping" }`; use sleep when the same chat must be resumable. On [your own machine](/docs/guides/own-machines/#when-a-chat-sleeps) Stop sleeps the chat and returns `{ "status": "sleeping", "workspaceId", "chatSessionId", "snapshotExpiresAt" }`. If the chat cannot be saved it returns `409` (or `422 SNAPSHOT_SIZE_LIMIT`) with what to do instead; a machine that is not running or not healthy returns `400`.
+Stop a running workspace. On a rented VM this returns `{ "status": "stopping" }`; use sleep when the same chat must be resumable. On [your own machine](/docs/guides/own-machines/#when-a-chat-sleeps) Stop sleeps the chat and returns `{ "status": "sleeping", "workspaceId", "chatSessionId", "snapshotExpiresAt" }`. If the chat cannot be saved it returns `409` (or `422 SNAPSHOT_SIZE_LIMIT`) with what to do instead, and `503` when the machine could not be reached during the save or the chat was saved but the machine-side stop has not finished yet (SAM retries that stop); a machine that is not running or not healthy returns `400`.
 
 ### `POST /api/workspaces/:id/sleep`
 

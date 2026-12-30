@@ -45,16 +45,31 @@ function unsleepableStopMessage(workspaceStatus: string): string {
   );
 }
 
+/** `RequiredSleepTurnEndError` and `NodeAgentHttpError` messages name the agent's HTTP status. */
+function agentStatusFrom(message: string): number | null {
+  const match = message.match(/(?:agent responded|request failed:)\s*(\d{3})/);
+  return match?.[1] ? Number.parseInt(match[1], 10) : null;
+}
+
 /**
- * Sleep failures that are not `SessionSleepError` but are still designed outcomes of a Stop: the
- * agent did not end its turn, another stop or delete won the race, or the workspace has no chat to
- * keep. They cross the NodeLifecycle RPC as plain errors carrying only `name` and `message`.
+ * Sleep failures that are not `SessionSleepError` but are still designed outcomes of a Stop. They
+ * cross the NodeLifecycle RPC as data with their names restored (`SESSION_SLEEP_NAMED_FAILURES` in
+ * `session-sleep-request.ts`). `savedPendingStop` says the save was taken and only the node stop
+ * failed: the snapshot is left `stopping` and the stopping-claim sweep finishes the sleep, so the
+ * person is told the chat is saved rather than that nothing happened.
  */
-function ownMachineSleepFailure(error: unknown): AppError | null {
+function ownMachineSleepFailure(error: unknown, savedPendingStop: boolean): AppError | null {
   if (!(error instanceof Error)) return null;
+  if (savedPendingStop) {
+    return errors.serviceUnavailable(
+      'SAM saved the chat but could not finish stopping it on your machine. SAM keeps trying; the chat shows as sleeping once it is done.'
+    );
+  }
   if (error.name === 'RequiredSleepTurnEndError') {
-    return errors.conflict(
-      `The agent did not finish its current turn, so SAM could not save the chat. Try again shortly. ${OWN_MACHINE_STOP_DELETE_HINT}`
+    // The cancel call reports a timeout or network failure as status 500
+    // (`cancelAgentSessionOnNode`), so this is also what an offline machine produces.
+    return errors.serviceUnavailable(
+      `The agent on your machine did not answer when SAM asked it to pause, so SAM could not save the chat. Check that the machine is online and try again. ${OWN_MACHINE_STOP_DELETE_HINT}`
     );
   }
   if (
@@ -65,8 +80,18 @@ function ownMachineSleepFailure(error: unknown): AppError | null {
       `The chat changed while SAM was saving it. Reload the page to see its state. ${OWN_MACHINE_STOP_DELETE_HINT}`
     );
   }
-  if (error.name === 'NodeAgentHttpError' || error.name === 'NodeAgentFetchError') {
-    // The machine refused or could not be reached while saving; nothing was stopped.
+  if (error.name === 'NodeAgentHttpError') {
+    const status = agentStatusFrom(error.message);
+    if (status === 404) {
+      return errors.conflict(
+        `Your machine no longer has this chat's workspace, so SAM could not save it. ${OWN_MACHINE_STOP_DELETE_HINT}`
+      );
+    }
+    if (status !== null && status < 500) {
+      return errors.conflict(
+        `Your machine refused to save the chat (HTTP ${status}). ${OWN_MACHINE_STOP_DELETE_HINT}`
+      );
+    }
     return errors.serviceUnavailable(
       `SAM could not reach your machine to save the chat. Check that it is online and try again. ${OWN_MACHINE_STOP_DELETE_HINT}`
     );
@@ -75,6 +100,29 @@ function ownMachineSleepFailure(error: unknown): AppError | null {
     return errors.conflict(`This workspace has no chat to keep. ${OWN_MACHINE_STOP_DELETE_HINT}`);
   }
   return null;
+}
+
+/**
+ * Whether a failed sleep got past its point of no return: the save is verified and the snapshot is
+ * left `stopping` for the sweep (`sleepWorkspaceSession`, `deferSessionSnapshotStopping`). Read only
+ * on the failure path. A failed read answers false, which keeps the "nothing was saved" texts; it
+ * never claims a save that did not happen.
+ */
+async function sleepSavedPendingStop(env: Env, workspaceId: string): Promise<boolean> {
+  try {
+    const row = await env.DATABASE.prepare(
+      "SELECT 1 AS found FROM session_snapshots WHERE workspace_id = ? AND sleep_status = 'stopping' LIMIT 1"
+    )
+      .bind(workspaceId)
+      .first<{ found: number }>();
+    return row?.found === 1;
+  } catch (error) {
+    log.warn('own_machine_stop.saved_state_unread', {
+      workspaceId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
 }
 
 export function workspaceEndsBySleep(
@@ -106,7 +154,9 @@ export async function stopOwnMachineWorkspaceBySleep(
     userId: input.userId,
     reason: input.reason,
   };
-  return sleepWorkspaceSessionForRequest(env, request).catch((error: unknown) => {
+  try {
+    return await sleepWorkspaceSessionForRequest(env, request);
+  } catch (error: unknown) {
     const refusal =
       sleepRefusalAppError(error, {
         overrides: {
@@ -114,16 +164,18 @@ export async function stopOwnMachineWorkspaceBySleep(
             'This chat has no agent session to save, so it cannot be stopped and kept.',
         },
         suffix: OWN_MACHINE_STOP_DELETE_HINT,
-      }) ?? ownMachineSleepFailure(error);
+      }) ?? ownMachineSleepFailure(error, await sleepSavedPendingStop(env, input.workspaceId));
     if (refusal) {
       log.info('own_machine_stop.sleep_refused', {
         workspaceId: input.workspaceId,
         nodeId: input.nodeId,
+        errorName: error instanceof Error ? error.name : typeof error,
         error: error instanceof Error ? error.message : String(error),
+        status: refusal.statusCode,
         action: 'rejected',
       });
       throw refusal;
     }
     throw error;
-  });
+  }
 }
