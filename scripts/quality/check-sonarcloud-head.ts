@@ -177,7 +177,9 @@ function renderSummary(input: SummaryInput): string[] {
     '',
     `- Head commit: \`${input.headSha}\``,
     `- SonarCloud check run: ${describeRun(state)}`,
-    `- SonarCloud's chance to run began: ${input.waitStartedAt ?? 'unknown'}`,
+    ...(state.kind === 'success'
+      ? []
+      : [`- SonarCloud's chance to run began: ${input.waitStartedAt ?? 'unknown'}`]),
     `- Verdict: **${decision.verdict}**. ${decision.headline}`,
   ];
   if (exception.grant) {
