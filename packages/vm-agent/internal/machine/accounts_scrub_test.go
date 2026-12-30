@@ -285,7 +285,7 @@ func TestJobsAndRecordsOfAUserAreFound(t *testing.T) {
 	plantingRoots(t)
 	me, name := os.Getuid(), "_samws7"
 	table := filepath.Join(scheduleRoot, "tabs", name)
-	job := filepath.Join(scheduleRoot, "jobs", "a0000101a2b3c4")
+	job := filepath.Join(scheduleRoot, "jobs", "a0000101a2b3c")
 	output := filepath.Join(scheduleRoot, "spool", "out")
 	items := filepath.Join(launchdRecords, "loginitems."+strconv.Itoa(me)+".plist")
 	mail := filepath.Join(mailRoot, name)
@@ -1046,7 +1046,6 @@ func TestTheRealClearRemovesWhatAUserLeft(t *testing.T) {
 	}
 	want := [][]string{
 		{"/bin/launchctl", "enable", "user/" + strconv.Itoa(id) + "/com.example.off"}, // one argument, no shell
-		{"/usr/bin/crontab", "-u", name, "-r"},
 		{"/usr/bin/ipcrm", "-q", "65536"},
 		{"/usr/bin/ipcrm", "-m", "65537"},
 		{"/usr/sbin/diskutil", "unmount", "force", "/dev/disk5s1"},

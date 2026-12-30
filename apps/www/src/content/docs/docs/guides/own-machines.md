@@ -251,16 +251,15 @@ containers the agent started and the data inside them. On Linux, files outside t
 home folder, such as in `/tmp`, are not kept either.
 
 A Mac keeps the chat's user account as well, with its simulators, and the files the chat left in shared
-folders such as `/tmp`: SAM removes those only when the chat is deleted. Not kept are the account's
-scheduled jobs (`cron` and `at`): going to sleep removes them, and they do not come back when the chat
-wakes.
+folders such as `/tmp`: SAM removes those only when the chat is deleted.
 
-If a Mac chat stays on "stopping" when it goes to sleep, and you cannot write in it, SAM could not clear
-its account: something of it is left that SAM may not remove. Its files stay. The machine service tries
-again after 1, 2, 4, 8 and 16 minutes, then every 30 minutes, and the chat finishes going to sleep at the
-first try that works, and can wake. On the Mac, `sudo /opt/sam/bin/vm-agent machine accounts` says what
-is left. Once you have removed it, `sudo rm /opt/sam/state/clearing/<number>` makes the next try run at
-once.
+A chat on a Mac cannot schedule a job of its own: macOS refuses its account `cron`, `at` and launchd
+jobs, so nothing it scheduled runs while it sleeps. SAM cannot remove such a job either, and does not need
+the extra access that would allow it. Only an administrator of the Mac, such as over ssh, can make one for
+a chat's account. If one is there when the chat goes to sleep, the chat stays on "stopping", its files
+stay, and you cannot write in it. The machine service tries again after 1, 2, 4, 8 and 16 minutes, then
+every 30 minutes, and the chat finishes going to sleep at the first try that finds the job gone. The
+commands to remove it are below, under the accounts SAM reuses.
 
 SAM also keeps a small backup of a sleeping chat. On a Mac the backup has nothing from the account's
 `Library` folder, where Xcode keeps simulators, build output and signing keys. If the machine is off or
@@ -469,8 +468,20 @@ On a Mac, SAM reuses its hidden user accounts. After a chat ends, its account st
 uninstalling deletes it. macOS may refuse that to the Terminal app. The command then says so: allow
 Terminal under **Privacy & Security**, **Full Disk Access** in System Settings, and run it again.
 
-Before an account goes to another chat, SAM clears what was left there, and uses macOS's own tools for
-an account's scheduled jobs: `crontab` for its cron jobs and `atrm` for its `at` jobs. An account that
-cannot be cleared goes to no other chat.
+Before an account goes to another chat, SAM clears what was left there. If an administrator made a
+scheduled job for the account, SAM cannot remove it: the account's number waits, and after an hour of tries
+that all find the job, it is retired and goes to no chat again. The chat itself can still be deleted.
+`sudo /opt/sam/bin/vm-agent machine accounts` lists waiting and retired numbers, with what holds them. To
+clear the job, run these as an administrator on the Mac, with the account (`_samws<number>`) and the job's
+name from that list:
+
+```bash
+sudo crontab -u _samws<number> -r      # its cron jobs
+sudo atrm <job>                        # an at job
+sudo rm /opt/sam/state/clearing/<number>   # a waiting number: try again now
+sudo rm /opt/sam/state/retired/<number>    # a retired number: give it back
+```
+
+Give a retired number back only once nothing of its last chat is left.
 
 You can also do these things [through the API](/docs/reference/api/#machines-you-add-yourself).

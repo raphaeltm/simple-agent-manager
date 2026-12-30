@@ -6,7 +6,6 @@ package machine
 // chat.
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -34,8 +33,8 @@ var (
 // janitor clears and checks what a user can leave outside its folder; tests replace it.
 var janitor accountJanitor = macJanitor{}
 
-// hostOutput runs the Mac's tools for the check (ipcs, pgrep), hostRun those of the clear (crontab,
-// ipcrm, diskutil, launchctl enable), runAs atrm as the user, listMounts asks the kernel for a user's mounts, and findShared runs find; tests replace
+// hostOutput runs the Mac's tools for the check (ipcs, pgrep), hostRun those of the clear (ipcrm,
+// diskutil), listMounts asks the kernel for a user's mounts, and findShared runs find; tests replace
 // them.
 var (
 	hostOutput = output
@@ -78,15 +77,6 @@ func scheduled(name string, id int) ([]string, error) {
 	return found, nil
 }
 
-// fileOwner says which user owns a file; tests replace it, since they cannot own files as a chat's user.
-var fileOwner = func(info fs.FileInfo) (int, bool) {
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return 0, false
-	}
-	return int(stat.Uid), true
-}
-
 // ownedIn lists what a user owns right inside a folder.
 func ownedIn(folder string, id int) ([]string, error) {
 	entries, err := os.ReadDir(folder)
@@ -105,7 +95,7 @@ func ownedIn(folder string, id int) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if owner, ok := fileOwner(info); ok && owner == id {
+		if stat, ok := info.Sys().(*syscall.Stat_t); ok && int(stat.Uid) == id {
 			owned = append(owned, filepath.Join(folder, entry.Name()))
 		}
 	}
@@ -184,32 +174,22 @@ func unmount(ctx context.Context, id int) error {
 	return failed
 }
 
-// clear ends the user, then has the system's tools remove its jobs for cron and at (removeCronTable,
-// removeAtJobs) and deletes what of them is left, turns on the jobs it turned off in launchd,
+// clear ends the user, then deletes its jobs for cron and at, turns on the jobs it turned off in launchd,
 // deletes launchd's record of its login items, its mailbox, its System V objects and its mounts. Its files in the places open to every user are the walk's
 // (files.try, in release). Each step runs even when one before it failed.
 func (macJanitor) clear(ctx context.Context, a accountLauncher, number int) error {
 	name, id := accountName(number), firstUserID+number
 	failed := errors.Join(a.kill(ctx, number), turnOnAgain(ctx, strconv.Itoa(id)))
-	removeCronTable(ctx, name)
 	found, err := scheduled(name, id)
 	failed = errors.Join(failed, err)
-	removeAtJobs(ctx, name, id, found)
 	items, err := launchdLeft(id)
 	failed = errors.Join(failed, err)
 	// Any user can send mail to another, so the clear deletes the mailbox but the check does not count it.
-	// The first refusal and a count: thousands of joined errors would take minutes to print.
-	var refused error
-	refusals := 0
 	for _, path := range slices.Concat(found, items, []string{filepath.Join(mailRoot, name)}) {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			refused, refusals = cmp.Or(refused, err), refusals+1
+			failed = errors.Join(failed, err)
 		}
 	}
-	if refusals > 1 {
-		refused = fmt.Errorf("%w (and %d more)", refused, refusals-1)
-	}
-	failed = errors.Join(failed, refused)
 	if listing, err := hostOutput(ctx, "/usr/bin/ipcs", "-a"); err != nil {
 		failed = errors.Join(failed, err)
 	} else {
@@ -265,7 +245,8 @@ func (macJanitor) leftovers(ctx context.Context, a accountLauncher, number int, 
 	}
 	items, unseen := launchdLeft(id)
 	if found = append(found, items...); len(found) > 0 {
-		// Neither the system's tools nor the clear removed them (removeCronTable, removeAtJobs). Say who can.
+		// A Mac without Full Disk Access for the service keeps it from removing them, and a chat there cannot
+		// make them either: someone did, over ssh. Say who can remove them.
 		return leftover{fmt.Sprintf("jobs of %s are still there, such as %q: remove them as an administrator over ssh", name, found[0])}
 	}
 	if unseen != nil {
