@@ -10,15 +10,18 @@
  *   selection for a session launched as fresh failed before any prompt (vm-agent
  *   `reportInitialAgentStartFailure`);
  * - nothing else ever used the workspace: no save of the chat or workspace exists (a wake would
- *   have restored one), no other agent session was opened in it, the chat holds no agent output,
- *   and the task and workspace name the same chat.
+ *   have restored one), no other agent session was opened in it, the machine never reported a
+ *   prompt running in the chat (`chatPromptEverReported`), the chat holds no agent output, and the
+ *   task and workspace name the same chat.
  *
  * They can differ. A machine program that ignores the flag keeps reporting `agent_prompt_failed`,
  * and those workspaces stay as before. The machine keeps the flag on the live session until it
- * restarts (`session_restart_memory.go` clears only the remembered copy), so a repeated start
- * request for the same session can also report the name; the checks on the workspace above, not
- * the name, are what keep earlier work. Any read that fails or answers something unexpected keeps
- * the workspace (today's path).
+ * restarts (`session_restart_memory.go` clears only the remembered copy), so a repeated start of a
+ * session that already ran a turn can also report the name, before that turn's messages reach the
+ * chat. The machine's report that a prompt ran, sent when the turn began, is what keeps that
+ * workspace. Files someone adds from a terminal or an upload before the failure lands are not
+ * seen by any of these checks. Any read that fails or answers something unexpected keeps the
+ * workspace (today's path).
  */
 import type { drizzle } from 'drizzle-orm/d1';
 
@@ -91,6 +94,7 @@ type KeepReason =
   | 'earlier_agent'
   | 'not_launched_fresh'
   | 'launch_mismatch'
+  | 'prompt_ran'
   | 'agent_output_present'
   | 'lookup_failed';
 
@@ -166,6 +170,12 @@ async function startFailureKeepReason(
   ) {
     return 'launch_mismatch';
   }
+  // A turn that ran and wrote files may not have reached the chat yet (its messages wait in the
+  // machine's outbox), and a repeated start of that session still reports the start-failure
+  // name. The machine's own report that a prompt ran is the earlier, separate record of it.
+  if (await projectDataService.chatPromptEverReported(env, task.projectId, chatSessionId)) {
+    return 'prompt_ran';
+  }
   const output = await projectDataService.getMessageCount(
     env,
     task.projectId,
@@ -224,8 +234,9 @@ export async function ownMachineStartFailureEnds(
 /**
  * End the workspace `ownMachineStartFailureEnds` chose: the deletion a person's Delete requests
  * (explicit, files not kept), so its processes end and the machine's slot is free. Returns false
- * only when the deletion was fenced (the workspace changed hands meanwhile); the caller then takes
- * today's path for what is there now. A deletion not yet confirmed stays queued with its retries.
+ * only when the deletion was fenced (the workspace changed hands meanwhile); the caller then stops
+ * the task's run (`cleanupTaskRun`) without the failed-task save, which belongs to the workspace it
+ * decided on. A deletion not yet confirmed stays queued with its retries.
  */
 export async function endOwnMachineStartFailure(
   env: Env,
