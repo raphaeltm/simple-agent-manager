@@ -194,6 +194,25 @@ describe('POST /api/workspaces/:id/stop on an own machine', () => {
     );
   });
 
+  it('refuses a workspace with no chat through the real ownership check, with a 409', async () => {
+    ownMachine();
+    // The real `loadSleepWorkspace` throws on a workspace with no chat; nothing here builds the
+    // error, so a rewording of that message turns this red instead of becoming a 500.
+    sqlite.prepare("UPDATE workspaces SET chat_session_id = NULL WHERE id = 'workspace-1'").run();
+    const response = await stop();
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: 'CONFLICT',
+      message: `This workspace has no chat to keep. ${DELETE_HINT}`,
+    });
+    expect(mocks.hibernateAgentSessionOnNode).not.toHaveBeenCalled();
+    expect(mocks.stopWorkspaceOnNode).not.toHaveBeenCalled();
+    expect(row("SELECT status FROM workspaces WHERE id = 'workspace-1'")).toEqual({
+      status: 'running',
+    });
+  });
+
   it('sleeps a chat in recovery too', async () => {
     ownMachine();
     sqlite.prepare("UPDATE workspaces SET status = 'recovery' WHERE id = 'workspace-1'").run();

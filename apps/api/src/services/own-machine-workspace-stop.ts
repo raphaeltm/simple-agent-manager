@@ -23,6 +23,10 @@ import { type AppError, errors } from '../middleware/error';
 import { sleepRefusalAppError } from './session-sleep-refusal';
 import { type SessionSleepRequest, sleepWorkspaceSessionForRequest } from './session-sleep-request';
 import type { SleepWorkspaceSessionResult } from './session-sleep-teardown';
+import {
+  SLEEP_WORKSPACE_MISSING_OWNERSHIP_MESSAGE,
+  WORKSPACE_CANNOT_SLEEP_FROM_STATUS_PREFIX,
+} from './session-sleep-workspace';
 
 /** What a person can do when SAM cannot keep the chat. */
 export const OWN_MACHINE_STOP_DELETE_HINT =
@@ -80,7 +84,7 @@ function ownMachineSleepFailure(error: unknown, savedPendingStop: boolean): AppE
   }
   if (
     error.name === 'SessionSleepRuntimeChangedError' ||
-    error.message.startsWith('Workspace cannot sleep from status ')
+    error.message.startsWith(WORKSPACE_CANNOT_SLEEP_FROM_STATUS_PREFIX)
   ) {
     return errors.conflict(
       `The chat changed while SAM was saving it. Reload the page to see its state. ${OWN_MACHINE_STOP_DELETE_HINT}`
@@ -108,7 +112,7 @@ function ownMachineSleepFailure(error: unknown, savedPendingStop: boolean): AppE
       `SAM could not reach your machine to save the chat. Check that it is online and try again. ${OWN_MACHINE_STOP_DELETE_HINT}`
     );
   }
-  if (error.message === 'Workspace is missing persistent-session ownership metadata') {
+  if (error.message === SLEEP_WORKSPACE_MISSING_OWNERSHIP_MESSAGE) {
     return errors.conflict(`This workspace has no chat to keep. ${OWN_MACHINE_STOP_DELETE_HINT}`);
   }
   return null;
