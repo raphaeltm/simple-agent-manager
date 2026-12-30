@@ -7,12 +7,12 @@ Scripts runs the quality Vitest suite. The SonarCloud job reads a verdict.
 Its success path skips the wait clock lookup, yet the summary prints an
 unknown start time.
 
-- [ ] Reproduce the gap with each path alone in ci-suite-selection.test.ts.
+- [x] Reproduce the gap with each path alone in ci-suite-selection.test.ts.
       Keep unrelated quality files out of this filter.
-- [ ] Select Validate Deploy Scripts for the gate and its tests on ready
+- [x] Select Validate Deploy Scripts for the gate and its tests on ready
       PRs and main pushes. Preserve draft behavior and staging eligibility.
-- [ ] Exercise the summary through the CLI. Keep the start line for missing
+- [x] Exercise the summary through the CLI. Keep the start line for missing
       and failed analysis and omit it on success without changing verdicts.
-- [ ] Sync the quality and staging guides and verify the instruction budget.
+- [x] Sync the quality and staging guides and verify the instruction budget.
 - [ ] Run local checks and specialist reviews. Record CI and selected proof
       in the PR as required by rules 02 and 13.

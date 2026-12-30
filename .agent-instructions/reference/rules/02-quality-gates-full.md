@@ -334,6 +334,7 @@ evidence. The required gate must confirm all selected jobs passed.
 For every other diff, follow rule 13 and attach the reviewed annotated MP4.
 Reuse it only after Secret Scan validates every later commit as docs, tests or notes.
 Check the selected quality suite (Code Quality Checks or Validate Deploy Scripts).
+SonarCloud gate scripts and tests select Validate Deploy Scripts on ready PRs and main pushes.
 Public prose still requires Workspace Quality Surfaces and Test other packages.
 
 1. **Staging deployment MUST be green.** Staging deploys are manual and go through each installation's own service: reserve a place and deploy your branch with `node scripts/deploy/staging-service.mjs` (never while another branch holds the installation or has its turn). A failed staging deployment is the same severity as a failed test — it blocks merge.
