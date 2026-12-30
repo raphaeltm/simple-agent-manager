@@ -1522,15 +1522,19 @@ jobs:
 
       # The agent ships a darwin/arm64 binary for Mac nodes, but every test above runs on Linux,
       # so a darwin-only compile error in a test file went unseen until 2026-12-29. Vet covers
-      # test files too. Last, so a failure here never skips a test step; it runs after an earlier
-      # failure as well. About 22 s from a cold cache on 8 cores (measured 2026-12-29).
+      # test files too. The tagged run adds the `integration && darwin` Mac live tests, which no
+      # other job compiles; the untagged run keeps the files tagged `!(integration && darwin)`.
+      # Last, so a failure here never skips a test step; it runs after an earlier failure as
+      # well. About 22 s from a cold cache on 8 cores (measured 2026-12-29).
       - name: Vet VM Agent for darwin/arm64
         if: ${{ !cancelled() }}
         working-directory: packages/vm-agent
         env:
           GOOS: darwin
           GOARCH: arm64
-        run: go vet ./...
+        run: |
+          go vet ./...
+          go vet -tags=integration,e2e ./...
 
   vm-agent-reproducible-build:
     name: VM Agent Reproducible Build
