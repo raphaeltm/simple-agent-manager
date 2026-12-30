@@ -562,10 +562,13 @@ when the agent takes it, before the receipt is claimed, and a failed save leaves
 for SAM to send again. Until the agent takes it, SAM's own send of that message is refused as not
 ready, and afterwards it is answered as a duplicate. A repeat of the same queued start while the
 first is still running is answered `202` without starting a second agent (`beginQueuedStart`). A
-start that finds the agent already being started by something else (another start, the browser, a
-restart's resume or a restore) waits for that to finish and then goes on from the result: it sends
-its prompt if the agent came up and reports a failed start if it did not
-(`SessionHost.WaitForAgentSelection`). A
+start that finds the agent already being selected by something else (another start, the browser,
+a restart's resume or a restore) waits for that selection to finish and then goes on from the result:
+it sends its prompt if the agent came up and reports a failed start if it did not
+(`SessionHost.WaitForAgentSelection`). The agent's own crash restart is not such a selection, so a
+start that arrives during one is reported failed, as before. A plain start that arrives while a
+queued start of the same chat is under way leaves the chat to it, so SAM's recovery text and the
+person's message are not both answered (`queuedStartUnderWay`). A
 chat that is not kept across restarts has no file to save to; a chat whose file could not be written
 when it began is kept, and its file is written with the turn or the message is refused.
 

@@ -217,9 +217,11 @@ type SessionHost struct {
 	// credential-fetch/install phase, so two concurrent selections for the same
 	// agent cannot double-spawn a process for one session.
 	selectionInProgress bool
-	// selectionDone is closed when the selection that set selectionInProgress resolves, so a caller
-	// whose own selection was skipped as a duplicate can wait for that one's outcome.
-	selectionDone chan struct{}
+	// selectionsRunning counts selections between beginAgentSelection and finishAgentSelection (one of
+	// another agent type can overlap one in progress). selectionDone is closed when the count falls
+	// to zero, so a caller whose own selection was skipped can wait for every one under way.
+	selectionsRunning int
+	selectionDone     chan struct{}
 	// Identifies only the explicit resume that actually selected this host.
 	resumeAttemptID    string
 	preservationFenced bool

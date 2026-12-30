@@ -88,7 +88,12 @@ Follow-up to #3391 (merged as 0a52527e8), which keeps chats on rented VMs going 
 - [x] Round 4 fix: a start whose selection was skipped waits for the selection in progress
       (`SessionHost.WaitForAgentSelection`) and goes on from its result, sending its prompt or reporting the
       failure; tests drive a direct `SelectAgent` owner that succeeds and one that fails
-- [ ] Fresh review of the round 4 fix commit
+- [x] Fresh review of the round 4 fix commit 1bb982142 (go): no CRITICAL or HIGH; three MEDIUM
+- [x] Round 5 fixes: overlapping selections of two agent types are counted, so a waiter waits for all of them
+      (M1); a plain start leaves the chat to a queued start of it that is under way, so the message is not
+      answered twice (M2); the test log capture restores the log package; docs. M3 (a borrowed selection's
+      failure reported as the start's) and the crash-restart case behave as on main: backlog cases 4 and 5
+- [ ] Fresh review of the round 5 fix commit
 - [ ] Staging verification with video
 - [ ] CodeRabbit request
 
@@ -109,6 +114,9 @@ Follow-up to #3391 (merged as 0a52527e8), which keeps chats on rented VMs going 
       its agent starts; a queued start whose save fails leaves the message open.
 - [x] The runner marks the chat working for a duplicate only while its turn runs (unit and worker tests).
 - [x] A refused attention answer is released, one that may have run is kept (`chat-prompt-cancel.test.ts`).
+- [x] A plain start and a queued start of one chat answer the message once, in either order
+      (`TestAPlainStartLeavesAQueuedStartsMessageToIt`); overlapping selections are all waited for
+      (`TestWaitForAgentSelectionCoversOverlappingSelections`).
 - [x] A start that finds another selection under way waits for it: its prompt runs when the agent comes up, the
       failure is reported when it does not (`TestAStartWaitsForAnAgentSelectionItDidNotMake`).
 - [x] The refusal reaches SAM's real adapter and delivery runner in a fixed order (refused, then retried and

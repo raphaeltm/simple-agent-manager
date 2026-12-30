@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -259,8 +260,15 @@ func captureLog(t *testing.T) *lockedLog {
 	t.Helper()
 	logs := &lockedLog{}
 	previous := slog.Default()
+	// slog.SetDefault also points the log package at the new handler; put both back.
+	writer, flags, prefix := log.Writer(), log.Flags(), log.Prefix()
 	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
+	t.Cleanup(func() {
+		slog.SetDefault(previous)
+		log.SetOutput(writer)
+		log.SetFlags(flags)
+		log.SetPrefix(prefix)
+	})
 	return logs
 }
 
@@ -368,6 +376,104 @@ func TestAStartWaitsForAnAgentSelectionItDidNotMake(t *testing.T) {
 				t.Fatal("the start's prompt never reached the agent")
 			}
 			waitUntil(t, func() bool { return host.Status() == acp.HostReady }, "the turn to end")
+			if failed := startFailures(s); failed != 0 {
+				t.Errorf("a start that went well was reported failed %d times", failed)
+			}
+			if len(entered) != 0 {
+				t.Error("the agent was selected a second time")
+			}
+		})
+	}
+}
+
+// SAM can send a chat's start twice in different shapes: the queued start carrying the person's
+// message, and a plain start whose prompt is SAM's recovery text ("answer the latest queued
+// follow-up message"), for example a resend after its capability lookup failed. Whichever arrives
+// first and selects the agent, the message must be answered once: the plain start leaves the chat
+// to the queued start, and no failed start is reported.
+func TestAPlainStartLeavesAQueuedStartsMessageToIt(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		queuedFirst bool
+	}{{"the queued start selects the agent", true}, {"the plain start selects the agent", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureLog(t)
+			modelPrompts := make(chan json.RawMessage, 4)
+			releaseModel := make(chan struct{})
+			close(releaseModel)
+			f := newWakePromptFixture(t, false, modelPrompts, releaseModel)
+			s := f.server
+			restoreWakePromptFixture(t, s, false)
+			entered, gate := make(chan struct{}, 4), make(chan struct{})
+			openGate := sync.OnceFunc(func() { close(gate) })
+			t.Cleanup(openGate)
+			hold := func() {
+				entered <- struct{}{}
+				<-gate
+			}
+			f.onAgentKey.Store(&hold)
+
+			const message = "Did CI pass? Fix it if not."
+			const recovery = "Answer the latest queued follow-up message."
+			queued := func() {
+				response := nodeManagementPOST(t, s, s.handleStartAgentSession, "workspace-1", "agent-1",
+					"/workspaces/workspace-1/agent-sessions/agent-1/start", map[string]any{
+						"protocolVersion": 1, "deliveryId": "follow-up", "messageId": "message-1", "queuedPrompt": true,
+						"agentType": "openai-codex", "initialPrompt": message, "settingsResolved": true,
+						"injectedInstructions": "Resume this conversation from the persisted transcript.",
+					})
+				if response.Code != http.StatusAccepted {
+					t.Fatalf("queued start=%d %s", response.Code, response.Body)
+				}
+			}
+			plain := func() {
+				response := nodeManagementPOST(t, s, s.handleStartAgentSession, "workspace-1", "agent-1",
+					"/workspaces/workspace-1/agent-sessions/agent-1/start", map[string]any{
+						"agentType": "openai-codex", "initialPrompt": recovery, "settingsResolved": true,
+					})
+				if response.Code != http.StatusAccepted {
+					t.Fatalf("plain start=%d %s", response.Code, response.Body)
+				}
+			}
+			first, second := plain, queued
+			if tc.queuedFirst {
+				first, second = queued, plain
+			}
+			first()
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the first start never began selecting its agent")
+			}
+			second()
+			waitUntil(t, func() bool {
+				return len(logs.lines("Agent start waiting for the agent selection already in progress")) > 0
+			}, "the second start to wait for the first one's selection")
+			openGate()
+
+			select {
+			case raw := <-modelPrompts:
+				if !strings.Contains(string(raw), message) {
+					t.Fatalf("the first turn is not the person's message: %s", raw)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the queued message never reached the agent")
+			}
+			s.sessionHostMu.Lock()
+			host := s.sessionHosts["workspace-1:agent-1"]
+			s.sessionHostMu.Unlock()
+			waitUntil(t, func() bool {
+				receipt, err := s.store.GetPromptDelivery("workspace-1", "agent-1", "follow-up", s.executionRuntimeID)
+				return err == nil && receipt.CompletedAt != nil && host.Status() == acp.HostReady
+			}, "the queued turn to end")
+			waitUntil(t, func() bool {
+				return len(logs.lines("Agent start left to the queued start of this chat")) > 0
+			}, "the plain start to leave the chat to the queued start")
+			select {
+			case raw := <-modelPrompts:
+				t.Fatalf("a second turn ran: %s", raw)
+			default:
+			}
 			if failed := startFailures(s); failed != 0 {
 				t.Errorf("a start that went well was reported failed %d times", failed)
 			}

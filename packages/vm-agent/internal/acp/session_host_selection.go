@@ -201,7 +201,10 @@ func (h *SessionHost) beginAgentSelection(agentType, resumeAttemptID string) (pr
 	h.setStatusLocked(HostStarting)
 	h.statusErr = ""
 	h.selectionInProgress = true
-	h.selectionDone = make(chan struct{})
+	if h.selectionDone == nil {
+		h.selectionDone = make(chan struct{})
+	}
+	h.selectionsRunning++
 	h.resumeAttemptID = resumeAttemptID
 	h.resetStderrBuffer()
 	return previous, true
@@ -229,10 +232,14 @@ func (h *SessionHost) capturePreviousAgentSelection() previousAgentSelection {
 // finishAgentSelection releases the in-progress guard set by beginAgentSelection.
 func (h *SessionHost) finishAgentSelection() {
 	h.mu.Lock()
-	h.selectionInProgress = false
-	if h.selectionDone != nil {
-		close(h.selectionDone)
-		h.selectionDone = nil
+	h.selectionsRunning--
+	if h.selectionsRunning <= 0 {
+		h.selectionsRunning = 0
+		h.selectionInProgress = false
+		if h.selectionDone != nil {
+			close(h.selectionDone)
+			h.selectionDone = nil
+		}
 	}
 	h.mu.Unlock()
 }

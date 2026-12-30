@@ -232,6 +232,19 @@ func (s *Server) selectAgentForInitialPrompt(host *acp.SessionHost, input agentI
 		}
 	}
 
+	if input.queuedDeliveryID == "" && s.queuedStartUnderWay(workspaceID, sessionID) {
+		// A queued start of this chat carries the person's message as its first prompt. This start's
+		// prompt (SAM's recovery text, sent again in another shape) would answer that message too, so it
+		// leaves the chat to the queued start; if that start does not admit the message, SAM delivers it.
+		slog.Info("Agent start left to the queued start of this chat",
+			"workspace", workspaceID, "session", sessionID)
+		// The turn this start put on record is not run. A prompt already holding the host keeps its own.
+		host.UnlessPromptHeld(func() { s.rememberTurnEnded(sessionID, false) })
+		if observer != nil {
+			observer("error", errors.New("a queued start of this chat carries its message"))
+		}
+		return false
+	}
 	return true
 }
 
@@ -367,6 +380,19 @@ func (s *Server) beginQueuedStart(workspaceID, sessionID, deliveryID string) boo
 	}
 	s.queuedStarts[key] = struct{}{}
 	return true
+}
+
+// queuedStartUnderWay reports whether a queued start of this chat is under way (beginQueuedStart).
+func (s *Server) queuedStartUnderWay(workspaceID, sessionID string) bool {
+	prefix := workspaceID + ":" + sessionID + ":"
+	s.queuedStartsMu.Lock()
+	defer s.queuedStartsMu.Unlock()
+	for key := range s.queuedStarts {
+		if strings.HasPrefix(key, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) endQueuedStart(workspaceID, sessionID, deliveryID string) {
