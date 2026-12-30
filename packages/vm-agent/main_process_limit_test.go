@@ -178,6 +178,8 @@ func TestChatProcessLimitStopsNewProcessesAtTheCap(t *testing.T) {
 	if n, _ := strconv.Atoi(m[1]); n < 1 || n >= tries {
 		t.Fatalf("%d of %d sleeps started, want some and not all:\n%s", n, tries, got)
 	}
+	refusal := regexp.MustCompile(`(?m)^refused=true (.*)$`).FindStringSubmatch(got)
+	t.Logf("account had %d processes, limit %d; %s of %d sleeps started, then: %s", running, running+room, m[1], tries, refusal[1])
 }
 
 // The agent hands the configured value to the setter in standalone mode, and never calls it in
