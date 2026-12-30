@@ -548,8 +548,8 @@ claimed, so the agent never ran the message, and SAM sends it again (`UnclaimedR
 `apps/api/src/services/vm-prompt-delivery-adapter-schemas.ts`). An attention answer that is refused
 is released, so the person can send it again, and so is one that finds no agent yet (`404`;
 `apps/api/src/routes/chat-attention.ts`). A subtask message that is refused is put in the subtask
-chat's mailbox and delivered from there (`send-message-to-subtask.ts` in
-`apps/api/src/durable-objects/sam-session/tools/`). A stop or cancel that ends the prompt while its turn is being saved wins, and the turn
+chat's mailbox and delivered from there, unless that write fails, when the sender is told to try
+again (`send-message-to-subtask.ts` in `apps/api/src/durable-objects/sam-session/tools/`). A stop or cancel that ends the prompt while its turn is being saved wins, and the turn
 is not saved (`admitOnRecord` in `internal/acp/session_host_attempt.go`). SAM's own housekeeping
 question is not saved this way.
 
@@ -561,13 +561,15 @@ carries a queued message on a wake answers `202` at once and starts the agent; t
 when the agent takes it, before the receipt is claimed, and a failed save leaves the message open
 for SAM to send again. Until the agent takes it, SAM's own send of that message is refused as not
 ready, and afterwards it is answered as a duplicate. A repeat of the same queued start while the
-first is still running is answered `202` without starting a second agent (`beginQueuedStart`), and a
-start in another shape that arrives while the agent is still being selected leaves the outcome to
-the start already selecting it instead of reporting a failed start (`SelectAgent`'s result). A
+first is still running is answered `202` without starting a second agent (`beginQueuedStart`). A
+start that finds the agent already being started by something else (another start, the browser, a
+restart's resume or a restore) waits for that to finish and then goes on from the result: it sends
+its prompt if the agent came up and reports a failed start if it did not
+(`SessionHost.WaitForAgentSelection`). A
 chat that is not kept across restarts has no file to save to; a chat whose file could not be written
 when it began is kept, and its file is written with the turn or the message is refused.
 
-**Messages sent meanwhile.** A message that finds no agent gets `404`, and SAM sends it again, at
+**Messages sent meanwhile.** A queued message that finds no agent gets `404`, and SAM sends it again, at
 most 5 minutes apart, for 60 minutes (`DEFAULT_PROMPT_DELIVERY_TTL_MS`). With the default settings
 that is longer than the restart's attempts above take, so the message usually reaches a chat that
 comes back. A longer host setup or a shorter `PROMPT_DELIVERY_TTL_MS` can let it expire first. Then

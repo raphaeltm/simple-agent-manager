@@ -82,7 +82,13 @@ Follow-up to #3391 (merged as 0a52527e8), which keeps chats on rented VMs going 
       the outcome to that selection (`SelectAgent` reports whether it ran); an attention answer that finds
       no agent yet (`404`) is released; tests for the taken-elsewhere claim clear, a padded queued message,
       and a non-409 failure keeping its claim; docs on subtask messages corrected
-- [ ] Fresh review of the round 3 fix commit
+- [x] Fresh review of the round 3 fix commit fcec64fd9: cloudflare no CRITICAL/HIGH/MEDIUM; go one HIGH (the
+      quiet exit lost the start's prompt when the selection in progress was the browser's, a restart
+      resume or a restore)
+- [x] Round 4 fix: a start whose selection was skipped waits for the selection in progress
+      (`SessionHost.WaitForAgentSelection`) and goes on from its result, sending its prompt or reporting the
+      failure; tests drive a direct `SelectAgent` owner that succeeds and one that fails
+- [ ] Fresh review of the round 4 fix commit
 - [ ] Staging verification with video
 - [ ] CodeRabbit request
 
@@ -103,8 +109,8 @@ Follow-up to #3391 (merged as 0a52527e8), which keeps chats on rented VMs going 
       its agent starts; a queued start whose save fails leaves the message open.
 - [x] The runner marks the chat working for a duplicate only while its turn runs (unit and worker tests).
 - [x] A refused attention answer is released, one that may have run is kept (`chat-prompt-cancel.test.ts`).
-- [x] A start in another shape during selection is not a failed start
-      (`TestAStartInAnotherShapeWhileTheAgentStartsIsNotAFailedStart`).
+- [x] A start that finds another selection under way waits for it: its prompt runs when the agent comes up, the
+      failure is reported when it does not (`TestAStartWaitsForAnAgentSelectionItDidNotMake`).
 - [x] The refusal reaches SAM's real adapter and delivery runner in a fixed order (refused, then retried and
       accepted): no turn is stopped, the retry is a fresh submit, one accepted delivery
       (`durable-prompt-delivery.test.ts`; body checked against the shared fixture on both sides).

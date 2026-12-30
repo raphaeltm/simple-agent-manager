@@ -7,15 +7,32 @@ import (
 	"log/slog"
 )
 
-// SelectAgent handles agent selection requests from a browser.
-// It fetches credentials, installs the binary, starts the process,
-// and initializes the ACP session.
-// SelectAgent starts agentType on this host. It reports whether this call ran the selection: false
-// means another selection of the same agent already owns the start (or the agent already runs, or
-// the host is stopping), so the host's status afterwards is not this call's outcome.
+// SelectAgent starts agentType on this host: it fetches credentials, installs the binary, starts
+// the process and initializes the ACP session. It reports whether this call ran the selection.
+// False means it did not: another selection of the same agent was already in progress (see
+// WaitForAgentSelection), the agent already runs, ctx was cancelled, or the host is stopping or
+// fenced. The host's status afterwards is then not this call's outcome.
 func (h *SessionHost) SelectAgent(ctx context.Context, agentType string) bool {
 	ran, _ := h.selectAgentRan(ctx, agentType, false, "", "")
 	return ran
+}
+
+// WaitForAgentSelection returns once no agent selection is in progress on this host, or when ctx
+// or the host's lifecycle ends. The selection in progress may belong to anyone (a start, the
+// browser, a restart resume, a restore), so a caller reads the host's status afterwards rather
+// than assuming whose prompt follows.
+func (h *SessionHost) WaitForAgentSelection(ctx context.Context) {
+	h.mu.RLock()
+	done, lifecycle := h.selectionDone, h.lifecycleContext()
+	h.mu.RUnlock()
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+	case <-lifecycle.Done():
+	}
 }
 
 // RestoreAgent restores an exact prior ACP session. Unlike normal interactive
@@ -184,6 +201,7 @@ func (h *SessionHost) beginAgentSelection(agentType, resumeAttemptID string) (pr
 	h.setStatusLocked(HostStarting)
 	h.statusErr = ""
 	h.selectionInProgress = true
+	h.selectionDone = make(chan struct{})
 	h.resumeAttemptID = resumeAttemptID
 	h.resetStderrBuffer()
 	return previous, true
@@ -212,6 +230,10 @@ func (h *SessionHost) capturePreviousAgentSelection() previousAgentSelection {
 func (h *SessionHost) finishAgentSelection() {
 	h.mu.Lock()
 	h.selectionInProgress = false
+	if h.selectionDone != nil {
+		close(h.selectionDone)
+		h.selectionDone = nil
+	}
 	h.mu.Unlock()
 }
 
