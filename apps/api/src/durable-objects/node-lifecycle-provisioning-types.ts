@@ -24,4 +24,6 @@ export interface DirectProvisioningIntent {
   reportAttempts?: number;
   reportError?: string;
   lastError: string | null;
+  /** Last completed attempt proved a transient tunnel failure before any provider create. */
+  tunnelFailureBeforeVm?: boolean;
 }
