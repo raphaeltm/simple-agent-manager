@@ -218,7 +218,7 @@ func isFound(err error) bool {
 
 // leftovers says what of a user is still on this Mac: a process, a job, a System V object it made, a
 // mount, a file in the places open to every user, or an entry that lets it into SAM's folders. A number
-// with any of it goes to no new chat.
+// with any of it goes to no new chat; only what the user made (leftover) retires it.
 func (macJanitor) leftovers(ctx context.Context, a accountLauncher, number int, withFiles bool) error {
 	name, id := accountName(number), firstUserID+number
 	running, err := hostOutput(ctx, "/usr/bin/pgrep", "-U", strconv.Itoa(id))
@@ -261,7 +261,9 @@ func (macJanitor) leftovers(ctx context.Context, a accountLauncher, number int, 
 			return err
 		}
 		if slices.Contains(users, name) {
-			return leftover{fmt.Sprintf("%s may still open %s", name, path)}
+			// Only SAM gives an entry, and the clear took it away: one still there is SAM's to take away at
+			// the next try, not something the user made, so it never retires the number.
+			return fmt.Errorf("%s may still open %s: SAM could not take its entry away", name, path)
 		}
 	}
 	if !withFiles {

@@ -715,7 +715,8 @@ func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
 		{name: "a semaphore another chat gave it", check: onTheCheck{pgrepErr: none, ipcs: ipcsHeader + "s  65539 0x1 --ra-------  _samws2 staff _samws5 staff 1 no-entry 10:01:05\n"}},
 		{name: "a disk image it mounted", check: onTheCheck{pgrepErr: none, mounts: map[int][]mounted{firstUserID + 2: {{point: "/private/tmp/m", from: "/dev/disk5s1"}}}}, found: true},
 		{name: "a disk image another user mounted", check: onTheCheck{pgrepErr: none, mounts: map[int][]mounted{firstUserID + 5: {{point: "/private/tmp/m", from: "/dev/disk5s1"}}}}},
-		{name: "an entry on SAM's folder", check: onTheCheck{pgrepErr: none}, entry: true, found: true},
+		// SAM gives the entries and takes them away: one left is SAM's failure, which retires nothing.
+		{name: "an entry on SAM's folder", check: onTheCheck{pgrepErr: none}, entry: true, blind: true},
 		{name: "a file in a shared folder", check: onTheCheck{pgrepErr: none, files: "/private/tmp/x\n"}, planted: true},
 		{name: "mail another chat sent it", check: onTheCheck{pgrepErr: none}, mail: true},
 		{name: "a table for cron", check: onTheCheck{pgrepErr: none}, plant: filepath.Join("tabs", accountName(2)), found: true},
