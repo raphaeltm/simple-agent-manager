@@ -655,14 +655,23 @@ describe('runner budget (jobs a ready PR starts)', () => {
     expect(count(paths)).toBe(expected);
   });
 
+  // #3338 added a go:embed in VM agent Go source while the filter listed only the Makefile and
+  // go.mod, so Validate Deploy Scripts, whose tests read every embed, never ran. The job-count
+  // limits below are upper bounds and cannot see a job that stopped starting.
+  it('a VM agent Go source change runs Validate Deploy Scripts', () => {
+    const filters = filtersFor(['packages/vm-agent/internal/server/server.go']);
+    expect(simulate({ eventName: 'pull_request', filters }).get('deploy-scripts')).toBe('success');
+  });
+
   it('no single-area or shared-package PR starts more than 26 jobs', () => {
     for (const [, paths] of TABLE) expect(count(paths)).toBeLessThanOrEqual(26);
   });
 
   // Realistic multi-area PRs, with their limits. The four-area shape of baseline run
-  // 43734352275 is above 26: 23 before, 28 now, including the independent VM build. The seventh Workers shard
+  // 43734352275 is above 26: 23 before, 30 now, including the independent VM build. The seventh Workers shard
   // is what brings an API PR to about 10 min, since the Workers shards run alongside the
-  // 8.4 min Test api shards.
+  // 8.4 min Test api shards. Any VM agent path also starts Validate Deploy Scripts (+1 since
+  // 2026-12-29): its tests read the agent tree (go:embed directives, embedded scripts).
   it.each([
     [
       'API, web, VM agent and docs',
@@ -672,16 +681,13 @@ describe('runner budget (jobs a ready PR starts)', () => {
         'packages/vm-agent/main.go',
         'apps/www/src/content/docs/docs/index.mdx',
       ],
-      29,
+      30,
     ],
     [
       'shared package and VM agent',
       ['packages/shared/src/index.ts', 'packages/vm-agent/main.go'],
-      27,
+      28,
     ],
-    // 28: packages/vm-agent/go.mod also starts Validate Deploy Scripts, whose
-    // vm-agent-artifacts.test.ts pins the Go build image to the go directive (a real Go
-    // modules PR already did through go.sum).
     [
       'lockfile, VM agent and Go modules',
       ['pnpm-lock.yaml', 'packages/vm-agent/main.go', 'packages/vm-agent/go.mod'],

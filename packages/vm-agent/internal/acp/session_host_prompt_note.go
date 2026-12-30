@@ -12,6 +12,21 @@ type pendingPromptNote struct {
 	includeCommands bool
 }
 
+func (p *AcceptedPrompt) attachPendingPromptNote() {
+	h := p.host
+	// Admission can abort before Run. Consume only after its state preflight passes.
+	priorBlocks := len(p.request.blocks)
+	h.promptMu.Lock()
+	p.attempt.invoked = true
+	p.request.blocks = h.withNextPromptNote(p.request.blocks, p.request.firstTextContent)
+	h.promptMu.Unlock()
+	// Visible input was mirrored at admission. Only a newly attached startup block belongs here;
+	// optional machine notes remain hidden, and the original message identity is not reused.
+	if len(p.request.blocks) > priorBlocks && contentBlockOrigin(p.request.blocks[priorBlocks]) == OriginSystem {
+		h.injectUserMessageNotifications(p.request.sessionID, p.request.blocks[priorBlocks:], "")
+	}
+}
+
 // SetNextPromptNote gives the agent text with the next prompt it invokes, once. A resumed session
 // gets no prompt of its own, so this is how it learns something about its restored machine. The
 // optional note is not shown in the chat. Startup instructions accompany slash commands; optional

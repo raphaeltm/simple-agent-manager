@@ -379,6 +379,37 @@ still sets up the server finishes that first, or is ended after 90 seconds.
 If the agent ends while it clones a repository, the next build of that workspace clones again
 (`packages/vm-agent/internal/bootstrap/bootstrap.go:ensureRepositoryReady`).
 
+### Coding-agent state directories
+
+On rented VMs, injected runtime files under the configured container user's home are written as
+that user. This includes home-relative paths, a non-secret `HOME` override, and configured
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `XDG_DATA_HOME` roots outside HOME, from the image or runtime
+environment. System files still use the root writer. Existing owners and modes are not changed.
+Directory aliases into HOME or a configured state root also select the agent user. A prospective
+root write to an existing final-file symlink is refused with `unsupported_symlink`, leaving its
+target untouched; inject into the intended destination directly instead.
+
+Before Claude starts or receives a prompt, SAM checks that it can create a private directory and
+file in `${CLAUDE_CONFIG_DIR:-~/.claude}/projects`, using the agent's effective user and environment.
+It checks again after a prompt error, so a permission change during compaction is diagnosed too.
+ACP disconnects go directly to crash recovery; the replacement agent is checked at startup.
+The temporary entries are removed. A failure reports `agent_state_unwritable`, its phase (`startup`
+or `prompt`), a logical folder name and a filesystem category such as `permission_denied` or
+`not_directory`. It includes no file contents, environment values or raw stderr. If an injected
+runtime file encounters an already unwritable folder first, the bounded error instead names the
+`runtime_files` phase. SAM does not recursively change home-folder permissions to repair it.
+
+This check is shared by rented VMs, Instant, and workspaces on people's own Linux machines and
+Macs. Other harnesses do not write Claude's projects directory. A check that cannot run is
+reported as `agent_state_check_unavailable` at startup; it does not establish a denied folder and
+does not refuse the launch. The existing ACP initialization timeout bounds each check.
+
+If the agent is intentionally replaced before an accepted message reaches it, SAM leaves the
+task awaiting follow-up in both task and conversation modes and reports `agent_prompt_not_sent`.
+The fixed notice asks the person to send the message again; SAM does not resend it automatically
+or report a successful turn. The old request cannot publish prompting status for the replacement.
+An error from an already invoked prompt keeps its existing failure classification.
+
 ### Private state files
 
 At every start, just before the state store opens, the agent tightens its state folder, the

@@ -151,18 +151,15 @@ describe('no SonarCloud result on the head', () => {
     expect(result.output).toContain('SonarCloud exception: never ran');
   });
 
-  it('says "not started yet" inside the start window, and decides without waiting', async () => {
-    const result = await runGate({ runs: [] }, {}, T0 + 5 * MINUTE);
+  it('says "not started yet" inside the start window when it cannot wait (no workflow run id)', async () => {
+    // A manual run from a checkout has no run id, so no clock for the verdict wait
+    // (sonarcloud-verdict-wait.test.ts): it reads once and decides.
+    const result = await runGate({ runs: [] }, { GITHUB_RUN_ID: '' }, T0 + 5 * MINUTE);
     expect(result.exitCode).toBe(1);
     expect(result.output).toContain(
       'SonarCloud has not started on this commit yet (5 minutes after SonarCloud could start)'
     );
     expect(result.output).toContain('re-run this job');
-    expect(result.sleeps).toEqual([]);
-  });
-
-  it('never sleeps on the runner: one read of the check runs decides', async () => {
-    const result = await runGate({ runs: [runningRun()] });
     expect(result.sleeps).toEqual([]);
     expect(result.calls.filter((call) => call.includes('/check-runs'))).toHaveLength(1);
   });

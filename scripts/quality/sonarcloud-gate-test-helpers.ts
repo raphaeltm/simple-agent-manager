@@ -108,6 +108,11 @@ export interface SonarState {
 
 export interface GitHubState {
   runs: Run[];
+  /**
+   * Check runs that replace `runs` once the test clock reaches `at` (ms). The latest entry
+   * whose time has come wins, so a verdict can arrive while the gate waits.
+   */
+  runsFrom?: Array<{ at: number; runs: Run[] }>;
   /** SonarCloud suite creation; `null` = no suite. Defaults to PUSHED_AT. */
   suiteCreatedAt?: string | null;
   workflowRunCreatedAt?: string;
@@ -117,6 +122,8 @@ export interface GitHubState {
   unreadablePermissions?: string[];
   /** Number of initial check-run calls that fail with HTTP 502. */
   failingRunCalls?: number;
+  /** Test-clock windows [from, to) in which every check-run call fails with HTTP 502. */
+  checkRunsDown?: Array<{ from: number; to: number }>;
   /** The jobs listing of the workflow run fails. */
   jobsDown?: boolean;
   /** Every GraphQL comments call fails with this response. */
@@ -191,8 +198,13 @@ function sonarResponse(url: URL, sonar: SonarState): Response {
   }
 }
 
-export function fakeServices(state: GitHubState) {
+export function fakeServices(state: GitHubState, clock: () => number = () => T0) {
   const calls: string[] = [];
+  const runsNow = () =>
+    [...(state.runsFrom ?? [])]
+      .filter((step) => step.at <= clock())
+      .sort((a, b) => a.at - b.at)
+      .at(-1)?.runs ?? state.runs;
   let runCalls = 0;
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
@@ -201,7 +213,10 @@ export function fakeServices(state: GitHubState) {
     if (url.pathname === `/repos/o/r/commits/${HEAD}/check-runs`) {
       runCalls += 1;
       if (runCalls <= (state.failingRunCalls ?? 0)) return json({ message: 'bad gateway' }, 502);
-      return json({ check_runs: state.runs });
+      if (state.checkRunsDown?.some((w) => w.from <= clock() && clock() < w.to)) {
+        return json({ message: 'bad gateway' }, 502);
+      }
+      return json({ check_runs: runsNow() });
     }
     if (url.pathname === `/repos/o/r/commits/${HEAD}/check-suites`) {
       const created = state.suiteCreatedAt === undefined ? PUSHED_AT : state.suiteCreatedAt;
@@ -275,8 +290,8 @@ export async function runGate(
   env: Record<string, string | undefined> = {},
   now = T0 + MINUTE
 ) {
-  const services = fakeServices(state);
   let clock = now;
+  const services = fakeServices(state, () => clock);
   const lines: string[] = [];
   const sleeps: number[] = [];
   const outcome = await runSonarcloudGate({

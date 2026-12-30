@@ -117,6 +117,9 @@ func (h *SessionHost) beginCrashRecoveryWithPrerequisites(reqID json.RawMessage,
 
 	h.promptMu.Lock()
 	attempt := h.promptAttempt
+	// Admission precedes invocation. Pin this certainty to the recovery episode;
+	// a later prompt must not change the notice for this interrupted one.
+	h.crashPromptUnsent = attempt != nil && !attempt.invoked
 	h.promptMu.Unlock()
 	once := &sync.Once{}
 	notify := func(stopReason string, err error) {
@@ -170,6 +173,7 @@ type crashRecoverySnapshot struct {
 	sessionID      string
 	promptReqID    json.RawMessage
 	promptViewerID string
+	promptUnsent   bool
 }
 
 func (h *SessionHost) crashRecoverySnapshotLocked() crashRecoverySnapshot {
@@ -180,6 +184,7 @@ func (h *SessionHost) crashRecoverySnapshotLocked() crashRecoverySnapshot {
 		sessionID:      h.crashSessionID,
 		promptReqID:    append(json.RawMessage(nil), h.crashPromptReqID...),
 		promptViewerID: h.crashPromptViewerID,
+		promptUnsent:   h.crashPromptUnsent,
 	}
 }
 
@@ -190,6 +195,7 @@ func (h *SessionHost) clearCrashRecoveryLocked() {
 	h.crashSessionID = ""
 	h.crashPromptReqID = nil
 	h.crashPromptViewerID = ""
+	h.crashPromptUnsent = false
 }
 
 func (h *SessionHost) recoveryWatchdogTimeout() time.Duration {
@@ -301,6 +307,12 @@ func (h *SessionHost) crashReport(snapshot crashRecoverySnapshot, recovered bool
 	message := fmt.Sprintf("The %s agent crashed unexpectedly. SAM recovered your session automatically. You can continue your conversation.", displayName)
 	if !recovered {
 		message = fmt.Sprintf("The %s agent crashed unexpectedly. SAM could not recover the session automatically.", displayName)
+	}
+	if snapshot.promptUnsent {
+		message += " Your last message was not sent."
+		if recovered {
+			message += " Please send it again."
+		}
 	}
 
 	// snapshot.sessionID (the ACP session UUID) is intentionally NOT included in
