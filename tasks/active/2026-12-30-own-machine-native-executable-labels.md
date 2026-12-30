@@ -178,9 +178,22 @@ poison only the disposable SAM executable label, restart the actual service and
 observe `203/EXEC`, then reinstall from a freshly downloaded verified binary with
 no new join code. Verify installed-policy label, running service, renewed heartbeat
 and the same SAM machine identity, followed by another reply in its original chat.
-Publish exact download/install commands only after that real test. No server has
-been rented for this candidate; full CI, enforcing proof and annotated Library
-video remain blocking gates.
+The coordinator requested the complete guide procedure before staging so the
+recorded run tests those same instructions. The candidate guide now includes the
+trusted-directory inspection, stopping the failed service, independently pinned
+HTTPS download and checksum, version check, and installation with `--url` and no
+join code. Security and Go review caught and resolved trusted-parent validation
+and checksum readability under a restrictive sudo umask. The helper uses the same
+commands with additional automated identity, policy and fresh-AVC assertions.
+The guide Bash parses; website build, formatting and inspected desktop/phone
+captures pass. This does not claim that recovery has run successfully.
+
+CI run 52786617719 on `cacb2229be3112466807fdef35538a8c10ad3005`
+finished with all code jobs passing, including VM Agent Test and real Docker
+integration. Its remaining failed gate is the missing annotated staging video
+(and the aggregate that includes it). No server has been rented for this
+candidate; enforcing proof and annotated Library video remain blocking gates.
+The following guide-only commit still needs its own current-head CI reconciliation.
 
 ## CI fixture correction history
 

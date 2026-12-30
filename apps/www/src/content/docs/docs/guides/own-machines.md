@@ -53,11 +53,76 @@ Native agent updates also require a safe executable path and working installed S
 tools whenever the host uses SELinux, even if Docker does not. A refused version is tried again
 after six hours; the administrator must fix the reported path or policy lookup before updates
 can resume. Existing chats with Docker SELinux off keep working.
-If an older SAM release already left its service unable to execute, run the installer again
-from a freshly downloaded SAM binary; a service that cannot start cannot repair itself.
+If an older SAM release already left its service unable to execute, follow
+[Recover a service that cannot start](#recover-a-service-that-cannot-start). A service that
+cannot start cannot repair itself.
 Keep Docker's built-in seccomp profile. SAM refuses to start a chat with SELinux if that profile
 is missing or replaced. Each chat and its Docker helper keep their own private SELinux categories;
 SAM does not install a broader policy or disable label checks.
+
+### Recover a service that cannot start
+
+Use this on an already registered Linux machine when `sam-machine.service` fails with
+`203/EXEC` because SELinux denies execution of SAM's binary. Keep SELinux enforcing.
+The installer restores SAM's executable label from the machine's installed policy.
+It reuses the saved registration: **no join code is needed**. Do not remove
+`/opt/sam/state` or add a second machine in SAM.
+
+Ask your installation's administrator for its HTTPS API address, an immutable agent
+release containing this fix, and the verified SHA-256 for your machine's architecture.
+The release is a 40-character identifier, not the public SAM version tag; the checksum
+must come from the administrator's verified release, independently of this download.
+Use `amd64` for Intel/AMD or `arm64` for ARM. Replace the example values below first.
+First check the temporary download directory and each parent:
+
+```bash
+sudo namei -l /usr/local/bin
+```
+
+Every row, including `/`, must be a real directory owned by `root`, with no write
+permission for its group or other users. A symbolic link is not suitable. If any
+row fails that check, stop and have the machine administrator provide a safe real
+directory; do not download as root there or change parent permissions yourself.
+The commands below assume this check passed. Run the block in Bash; it stops at
+the first failed command.
+
+```bash
+(
+  set -eu
+  SAM_URL='https://sam.example.com'
+  SAM_RELEASE='REPLACE_WITH_VERIFIED_AGENT_RELEASE'
+  SAM_SHA256='REPLACE_WITH_VERIFIED_SHA256'
+  SAM_ARCH='amd64'
+
+  sudo systemctl stop sam-machine.service
+  sudo test ! -e /usr/local/bin/sam-recovery-proof
+  sudo test ! -L /usr/local/bin/sam-recovery-proof
+  sudo curl --disable --proto '=https' --proto-redir '=https' \
+    --fail --show-error --location \
+    "$SAM_URL/api/agent/download?os=linux&arch=$SAM_ARCH&release=$SAM_RELEASE" \
+    --output /usr/local/bin/sam-recovery-proof
+  printf '%s  %s\n' "$SAM_SHA256" /usr/local/bin/sam-recovery-proof \
+    | sudo sha256sum --check
+  sudo chmod 0755 /usr/local/bin/sam-recovery-proof
+  test "$(/usr/local/bin/sam-recovery-proof machine version)" = "$SAM_RELEASE"
+  sudo env -u SAM_JOIN_CODE /usr/local/bin/sam-recovery-proof \
+    machine install --url "$SAM_URL"
+  sudo systemctl is-active sam-machine.service
+  sudo rm -- /usr/local/bin/sam-recovery-proof
+)
+```
+
+Stopping the failed service first cancels its automatic restarts, so the installer
+can repair the existing installation. If the temporary download path already exists,
+stop and have the administrator inspect it before trying again. If a download or
+checksum check fails, leave that file unexecuted and ask the administrator to check
+the release and checksum. Do not bypass the check.
+
+Then open the existing machine in SAM. It should come online under the same name,
+without a second machine appearing. Send a new message in the chat you had open on
+it and check that it replies. If installation reports an unsafe parent path or
+missing policy tool, have the machine administrator fix that cause and repeat the
+recovery; SAM leaves existing parent directories alone.
 
 ### Prepare a Mac
 
