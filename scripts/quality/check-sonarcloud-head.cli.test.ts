@@ -10,7 +10,7 @@ import { resolve } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { failedRun, HEAD, sonarRun } from './sonarcloud-gate-test-helpers';
+import { failedRun, HEAD, PUSHED_AT, SONAR_APP, sonarRun } from './sonarcloud-gate-test-helpers';
 
 const SCRIPT = resolve(__dirname, 'check-sonarcloud-head.ts');
 const TSX = resolve(__dirname, '../../node_modules/.bin/tsx');
@@ -26,7 +26,7 @@ beforeAll(async () => {
     if (url.pathname === `/repos/o/r/commits/${HEAD}/check-runs`) {
       response.end(JSON.stringify({ check_runs: runs }));
     } else if (url.pathname === `/repos/o/r/commits/${HEAD}/check-suites`) {
-      response.end(JSON.stringify({ check_suites: [] }));
+      response.end(JSON.stringify({ check_suites: [{ app: SONAR_APP, created_at: PUSHED_AT }] }));
     } else if (url.pathname === '/graphql') {
       response.end(
         JSON.stringify({ data: { repository: { pullRequest: { comments: { nodes: [] } } } } })
@@ -69,6 +69,14 @@ describe('the CLI exit status', () => {
     runs = [failedRun()];
     const result = await runCli('block');
     expect(result.output).toContain('SonarCloud blocks this merge');
+    expect(result.output).toContain(`chance to run began: ${PUSHED_AT}`);
+    expect(result.status).toBe(1);
+  }, 60_000);
+
+  it('retains the wait clock when analysis is missing', async () => {
+    runs = [];
+    const result = await runCli('block');
+    expect(result.output).toContain(`chance to run began: ${PUSHED_AT}`);
     expect(result.status).toBe(1);
   }, 60_000);
 
@@ -83,6 +91,7 @@ describe('the CLI exit status', () => {
     runs = [sonarRun()];
     const result = await runCli('block');
     expect(result.output).toContain('Verdict: **pass**');
+    expect(result.output).not.toContain('chance to run began');
     expect(result.status).toBe(0);
   }, 60_000);
 });

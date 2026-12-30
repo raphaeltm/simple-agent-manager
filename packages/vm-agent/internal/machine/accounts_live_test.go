@@ -140,11 +140,11 @@ func TestAccountsOnARealMac(t *testing.T) {
 		out, err := command(id, script).Output()
 		return strings.TrimSpace(string(out)), err
 	}
-	first, err := l.Prepare(layout.SlotDir("LIVE1"))
+	first, err := l.Prepare(t.Context(), layout.SlotDir("LIVE1"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := l.Prepare(layout.SlotDir("LIVE2"))
+	second, err := l.Prepare(t.Context(), layout.SlotDir("LIVE2"))
 	if err != nil {
 		t.Fatal(err)
 	}

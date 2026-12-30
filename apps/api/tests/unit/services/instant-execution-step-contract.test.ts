@@ -26,11 +26,15 @@ function literalPropertyValue(
 }
 
 function findInstantRunningTaskUpdate(): ObjectLiteralExpression {
-  const sourcePath = path.join(SRC_ROOT, 'services/instant-session.ts');
+  const sourcePath = path.join(SRC_ROOT, 'services/instant-session-launch.ts');
   const project = new Project({ useInMemoryFileSystem: true });
-  const source = project.createSourceFile('instant-session.ts', readFileSync(sourcePath, 'utf8'), {
-    overwrite: true,
-  });
+  const source = project.createSourceFile(
+    'instant-session-launch.ts',
+    readFileSync(sourcePath, 'utf8'),
+    {
+      overwrite: true,
+    }
+  );
 
   const candidates = source
     .getDescendantsOfKind(SyntaxKind.CallExpression)

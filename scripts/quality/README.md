@@ -48,6 +48,9 @@ and #3314 changed job dependencies, so both retained staging.
 In PR edit history, five earlier video records preceded test or task-only
 commits (#3348, #3339, #3327, #3318, #3321). The check revalidates the record
 and every intervening commit. Keep private MP4 bytes and credentials out of CI.
+The [proof guide](staging-video.md) lists which quality tests select Validate
+Deploy Scripts and when a public prose edit can keep a receipt. Keep the
+selector's Satteri dependency aligned with Astro's Markdown processor.
 
 Smoke specs and helpers under `tests/smoke/` run through root `pnpm lint` and the
 blocking type-boundary ratchet, including specs normally excluded as test code. The
@@ -109,6 +112,12 @@ Boundary guidance and sanctioned Valibot patterns are in
 `packages/worker-core/src/runtime-validation.ts` and `apps/api/src/schemas/_validator.ts`.
 
 ## SonarCloud on PR head
+
+On ready PRs and main pushes, edits to `scripts/quality/sonarcloud*.ts` or
+`scripts/quality/check-sonarcloud-head*.ts` select Validate Deploy Scripts. That job
+runs the quality tests, including the gate tests. Secret Scan determines staging
+proof separately. On success, the summary omits “SonarCloud's chance to run began”.
+Other results retain that line. The check run's own timing remains visible.
 
 `pnpm quality:sonarcloud-head` (`check-sonarcloud-head.ts`; classification and verdict in
 `sonarcloud-head-gate.ts`, the verdict wait in `sonarcloud-verdict-wait.ts`, the exception in `sonarcloud-exception.ts`, API clients in

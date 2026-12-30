@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 
+import { AttachmentTransferBudgetExhausted } from '@simple-agent-manager/project-data/internal/do/prompt-attachment-budget';
 import Database from 'better-sqlite3';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,6 +11,7 @@ import {
   type VmPromptDeliveryAdapterInput,
 } from '../../../src/services/vm-prompt-delivery-adapter';
 import { createSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
+import { acceptedPromptResponse } from '../../helpers/vm-prompt-delivery-fixtures';
 
 const mocks = vi.hoisted(() => ({
   nodeAgentRequest: vi.fn(),
@@ -1461,6 +1463,61 @@ describe('attachment delivery ordering', () => {
     size: 4,
     contentType: 'image/png',
   };
+  it('records exhausted file work as terminal before reading R2 or sending', async () => {
+    vi.clearAllMocks();
+    const env = envWithTarget();
+    env.R2 = { head: vi.fn() } as unknown as R2Bucket;
+    const request = input(false);
+    request.claim.message.metadata = { attachments: [attachment] };
+    request.beforeAttachmentTransfer = () => {
+      throw new AttachmentTransferBudgetExhausted();
+    };
+    mocks.nodeAgentRequest.mockResolvedValue(promptProtocolCapabilities);
+    await expect(new DefaultVmPromptDeliveryAdapter(env).submit(request)).resolves.toMatchObject({
+      kind: 'failed',
+      reason: 'attachment_transfer',
+    });
+    expect(env.R2.head).not.toHaveBeenCalled();
+    expect(mocks.transferWorkspaceAttachments).not.toHaveBeenCalled();
+    expect(mocks.sendPromptToAgentOnNode).not.toHaveBeenCalled();
+  });
+  it.each([false, true])(
+    'requires current whole-batch completion before sending (owned=%s)',
+    async (owned) => {
+      vi.clearAllMocks();
+      const env = envWithTarget();
+      env.R2 = { head: vi.fn().mockResolvedValue({ size: 4 }) } as unknown as R2Bucket;
+      const request = input(false);
+      request.claim.message.metadata = { attachments: [attachment] };
+      request.beforeAttachmentTransfer = vi.fn(() => true);
+      request.afterAttachmentTransfer = vi.fn(() => owned);
+      mocks.nodeAgentRequest.mockResolvedValue(promptProtocolCapabilities);
+      mocks.transferWorkspaceAttachments.mockImplementation(async (transfer) => {
+        expect(request.beforeAttachmentTransfer).toHaveBeenCalledTimes(1);
+        expect(request.beforeAttachmentTransfer.mock.invocationCallOrder[0]).toBeLessThan(
+          vi.mocked(env.R2.head).mock.invocationCallOrder[0]!
+        );
+        expect(request.afterAttachmentTransfer).not.toHaveBeenCalled();
+        await transfer.beforeTransfer?.();
+      });
+      mocks.sendPromptToAgentOnNode.mockResolvedValue(
+        acceptedPromptResponse(
+          'acp-1',
+          request.claim.message.id,
+          String(promptProtocolCapabilities.runtimeIdentity),
+          Date.now()
+        )
+      );
+      const result = await new DefaultVmPromptDeliveryAdapter(env).submit(request);
+      expect(request.afterAttachmentTransfer).toHaveBeenCalledOnce();
+      expect(result.kind).toBe(owned ? 'accepted' : 'retry');
+      expect(mocks.sendPromptToAgentOnNode).toHaveBeenCalledTimes(owned ? 1 : 0);
+      if (owned)
+        expect(request.afterAttachmentTransfer.mock.invocationCallOrder[0]).toBeLessThan(
+          mocks.sendPromptToAgentOnNode.mock.invocationCallOrder[0]!
+        );
+    }
+  );
   it('copies owned staged files before sending an agent prompt and keeps bytes for retries', async () => {
     const env = envWithTarget();
     env.R2 = { head: vi.fn().mockResolvedValue({ size: 4 }) } as unknown as R2Bucket;
@@ -1482,18 +1539,52 @@ describe('attachment delivery ordering', () => {
       mocks.sendPromptToAgentOnNode.mock.invocationCallOrder.at(-1)!
     );
   });
-  it('does not submit the prompt if the file transfer fails', async () => {
+  it.each([false, true])('honors the attachment lease fence (owned=%s)', async (owned) => {
     vi.clearAllMocks();
     const env = envWithTarget();
     env.R2 = { head: vi.fn().mockResolvedValue({ size: 4 }) } as unknown as R2Bucket;
     const request = input(false);
     request.claim.message.metadata = { attachments: [attachment] };
+    request.beforeAttachmentTransfer = vi.fn(() => owned);
     mocks.nodeAgentRequest.mockResolvedValue(promptProtocolCapabilities);
-    mocks.transferWorkspaceAttachments.mockRejectedValue(new Error('transfer unavailable'));
+    mocks.transferWorkspaceAttachments.mockImplementation(async (transfer) => {
+      await transfer.beforeTransfer?.();
+    });
+    mocks.sendPromptToAgentOnNode.mockResolvedValue(
+      acceptedPromptResponse(
+        'acp-1',
+        request.claim.message.id,
+        String(promptProtocolCapabilities.runtimeIdentity),
+        Date.now()
+      )
+    );
     const result = await new DefaultVmPromptDeliveryAdapter(env).submit(request);
-    expect(result.kind).toBe('retry');
-    expect(mocks.sendPromptToAgentOnNode).not.toHaveBeenCalled();
+    expect(request.beforeAttachmentTransfer).toHaveBeenCalledTimes(owned ? 2 : 1);
+    expect(mocks.transferWorkspaceAttachments).toHaveBeenCalledTimes(owned ? 1 : 0);
+    expect(result.kind).toBe(owned ? 'accepted' : 'retry');
+    expect(mocks.sendPromptToAgentOnNode).toHaveBeenCalledTimes(owned ? 1 : 0);
   });
+
+  it.each([false, true])(
+    'does not submit when file transfer fails (permanent=%s)',
+    async (permanent) => {
+      vi.clearAllMocks();
+      const env = envWithTarget();
+      env.R2 = { head: vi.fn().mockResolvedValue({ size: 4 }) } as unknown as R2Bucket;
+      const request = input(false);
+      request.claim.message.metadata = { attachments: [attachment] };
+      mocks.nodeAgentRequest.mockResolvedValue(promptProtocolCapabilities);
+      mocks.transferWorkspaceAttachments.mockRejectedValue(
+        Object.assign(new Error('transfer unavailable'), { permanent })
+      );
+      const result = await new DefaultVmPromptDeliveryAdapter(env).submit(request);
+      expect(result).toMatchObject({
+        kind: permanent ? 'failed' : 'retry',
+        reason: 'attachment_transfer',
+      });
+      expect(mocks.sendPromptToAgentOnNode).not.toHaveBeenCalled();
+    }
+  );
   it('rejects attachments from a sender other than the workspace owner', async () => {
     vi.clearAllMocks();
     const request = input(false);

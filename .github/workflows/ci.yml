@@ -296,6 +296,9 @@ jobs:
               # The generated Worker config is built from wrangler.toml, so its text-binding
               # guard and effective-config tests must run when only wrangler.toml changes.
               - 'apps/api/wrangler.toml'
+              # Validate Deploy Scripts runs the quality suite, including the SonarCloud gate tests.
+              - 'scripts/quality/sonarcloud*.ts'
+              - 'scripts/quality/check-sonarcloud-head*.ts'
               - 'scripts/quality/deploy*.test.ts'
               - 'scripts/quality/claude-workflow.test.ts'
               - 'scripts/quality/sync-wrangler-config.test.ts'

@@ -40,9 +40,15 @@ export function deliveryUpdateMetadataPatch(
   update: PromptDeliveryUpdate
 ): Record<string, unknown> | null {
   if (update.steerOutcome) {
-    return { steerOutcome: update.steerOutcome, steerReason: update.steerReason };
+    return {
+      deliveryState: update.deliveryState,
+      steerOutcome: update.steerOutcome,
+      steerReason: update.steerReason,
+    };
   }
-  if (update.deliveryState === 'ambiguous') return { steerOutcome: 'unconfirmed' };
-  if (update.deliveryState === 'failed') return { steerOutcome: 'failed' };
-  return null;
+  if (update.deliveryState === 'ambiguous')
+    return { deliveryState: update.deliveryState, steerOutcome: 'unconfirmed' };
+  if (update.deliveryState === 'failed' || update.deliveryState === 'expired')
+    return { deliveryState: update.deliveryState, steerOutcome: 'failed' };
+  return update.deliveryState ? { deliveryState: update.deliveryState } : null;
 }

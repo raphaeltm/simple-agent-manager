@@ -795,6 +795,48 @@ describe('runner budget (jobs a ready PR starts)', () => {
     }
   });
 
+  it.each([
+    'sonarcloud-shipped-mode.test.ts',
+    'sonarcloud-verdict-wait.test.ts',
+    'sonarcloud-exception.test.ts',
+    'sonarcloud-verdict-wait.ts',
+    'check-sonarcloud-head.ts',
+    'check-sonarcloud-head.cli.test.ts',
+  ])('runs the quality suite for a SonarCloud change to %s alone', (file) => {
+    const filters = filtersFor([`scripts/quality/${file}`]);
+    for (const eventName of ['pull_request', 'push'] as const) {
+      expect(simulate({ eventName, filters }).get('deploy-scripts')).toBe('success');
+    }
+    expect(
+      simulate({ eventName: 'pull_request', filters, draft: true }).get('deploy-scripts')
+    ).toBe('skipped');
+  });
+
+  it('keeps unrelated quality scripts out of the SonarCloud selection', () => {
+    const filters = filtersFor(['scripts/quality/check-agent-context-budget.ts']);
+    expect(simulate({ eventName: 'pull_request', filters }).get('deploy-scripts')).toBe('skipped');
+  });
+
+  it('each quality test family used as deploy-scripts proof starts the suite on its own', () => {
+    const suite = loadWorkflow().jobs['deploy-scripts']!;
+    expect(suite.steps?.some((step) => !step.if && step.run === 'pnpm quality:scripts:test')).toBe(
+      true
+    );
+    for (const test of [
+      'deploy-reusable-workflow',
+      'release-commit-selection',
+      'check-worker-bundle',
+      'claude-workflow',
+      'sync-wrangler-config',
+      'do-migration-compatibility',
+    ]) {
+      const filters = filtersFor([`scripts/quality/${test}.test.ts`]);
+      expect(simulate({ eventName: 'pull_request', filters }).get('deploy-scripts'), test).toBe(
+        'success'
+      );
+    }
+  });
+
   it('Claude workflow and contract changes select their regression suite', () => {
     for (const path of [
       '.github/workflows/claude.yml',
