@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"sync/atomic"
 	"time"
+
+	acpsdk "github.com/coder/acp-go-sdk"
 )
 
 // --- Internal: helpers ---
@@ -178,6 +180,11 @@ func (h *SessionHost) watchPromptTimeout(
 func (h *SessionHost) finishPromptTimeout(attempt *promptAttempt, viewerID string, reqID json.RawMessage, message string) {
 	h.evictionDecisionMu.Lock()
 	defer h.evictionDecisionMu.Unlock()
+	h.finishPromptTimeoutLocked(attempt, viewerID, reqID, message)
+}
+
+// Caller owns evictionDecisionMu.
+func (h *SessionHost) finishPromptTimeoutLocked(attempt *promptAttempt, viewerID string, reqID json.RawMessage, message string) {
 	if attempt == nil || attempt.isTerminal() {
 		return
 	}
@@ -234,7 +241,7 @@ func (h *SessionHost) triggerPromptForceStopIfStuckLocked(attempt *promptAttempt
 	attempt.completeWith(h, fatalErrorStopReason, errors.New(reason), func() {
 		h.mu.Lock()
 		agentType := h.agentType
-		if h.status == HostPrompting {
+		if h.status == HostPrompting || (h.status == HostStarting && attempt.guardedCancel.Load()) {
 			h.setStatusLocked(HostError)
 			h.statusErr = reason
 		}
@@ -255,4 +262,54 @@ func (h *SessionHost) setStatus(status SessionHostStatus, errMsg string) {
 	h.setStatusLocked(status)
 	h.statusErr = errMsg
 	h.mu.Unlock()
+}
+
+func (h *SessionHost) publishPromptingForAttempt(attempt *promptAttempt, expectedConn *acpsdk.ClientSideConnection, sessionID acpsdk.SessionId) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if attempt != nil {
+		// Admission captured this exact peer. A completed restart or selection
+		// must not let an old request publish activity on its replacement.
+		if h.acpConn != expectedConn || h.sessionID != sessionID {
+			return false
+		}
+		// Match the existing eviction/steering lock order. No callbacks or I/O
+		// run here; completion releases terminalMu before publishing its verdict.
+		h.promptMu.Lock()
+		defer h.promptMu.Unlock()
+		attempt.terminalMu.Lock()
+		defer attempt.terminalMu.Unlock()
+		if h.promptAttempt != attempt || !h.promptInFlight || attempt.terminal {
+			return false
+		}
+		// A process monitor or teardown may own a transition before it completes
+		// this attempt. Preserve its starting/error/stopped state as well.
+		if h.status != HostReady && h.status != HostPrompting {
+			return false
+		}
+	}
+	h.setStatusLocked(HostPrompting)
+	h.statusErr = ""
+	return true
+}
+
+func (h *SessionHost) markPromptStarted(attempt *promptAttempt, expectedConn *acpsdk.ClientSideConnection, sessionID acpsdk.SessionId, blockCount int, viewerID string) bool {
+	if !h.publishPromptingForAttempt(attempt, expectedConn, sessionID) {
+		return false
+	}
+	h.broadcastControl(MsgSessionPrompting, nil)
+	h.reportActivity("prompting")
+	h.startPromptActivityRereport()
+
+	fields := attempt.logFields(map[string]interface{}{
+		"acpSessionId": string(sessionID),
+		"blockCount":   blockCount,
+		"viewerId":     viewerID,
+	})
+	if attempt != nil {
+		fields["promptId"] = attempt.id
+	}
+	slog.Info("ACP: sending Prompt", "sessionID", string(sessionID), "blockCount", blockCount, "promptId", fields["promptId"])
+	h.reportLifecycle("info", "ACP Prompt started", fields)
+	return true
 }

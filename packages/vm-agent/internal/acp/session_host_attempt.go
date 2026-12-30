@@ -27,6 +27,7 @@ type PromptCompletionContext struct {
 type promptAttempt struct {
 	// invoked is guarded by SessionHost.promptMu; admission alone has not consumed input.
 	invoked              bool
+	stateProbe           *agentStateProbe // promptMu: only the current filesystem check
 	id                   uint64
 	credentialGeneration int64
 	credentialReference  string

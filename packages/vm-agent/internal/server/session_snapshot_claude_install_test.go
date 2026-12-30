@@ -27,7 +27,7 @@ func TestSnapshotClaudeInstallDoesNotConsumeStateBudget(t *testing.T) {
 			}
 			var source snapshotHomeSource = localTestHome(home)
 			if runtime == "container" {
-				t.Setenv("HOME", home)
+				isolateStartupSnapshotHome(t, home)
 				source = containerSnapshotHomeSource{server: &Server{config: &config.Config{Role: config.RoleStandalone}}, target: &containerSnapshotTarget{}}
 			}
 			capture := func() (map[string]bool, savedTestHome) {

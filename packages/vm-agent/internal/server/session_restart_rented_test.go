@@ -813,7 +813,11 @@ func TestARetryLeavesAnAgentThatCameUpAlone(t *testing.T) {
 	if code := vm.prompt(after, "session", "live"); code != http.StatusAccepted {
 		t.Fatalf("prompt: %d", code)
 	}
-	waitUntil(t, func() bool { return host.PublishedStatus() == acp.HostPrompting }, "the live turn")
+	// Observe the actual saved marker as well as prompting before comparing
+	// this turn with the restart retry's later view.
+	waitUntil(t, func() bool {
+		return host.PublishedStatus() == acp.HostPrompting && vm.record(after, "session").TurnStartedAt != 0
+	}, "the persisted live turn")
 	live := vm.record(after, "session").TurnStartedAt
 
 	waitForResumes(t, after)
@@ -1650,6 +1654,11 @@ func TestAStartKeepsItsInteractionSettingsForLaterHosts(t *testing.T) {
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("start: %d %s", w.Code, w.Body)
 	}
+	// The accepted start runs asynchronously. Keep its registry writes inside the
+	// fixture's lifetime before cleanup stops the host and removes its state.
+	waitUntil(t, func() bool {
+		return vm.listed(s, "session") == "prompting" && vm.record(s, "session").TurnStartedAt != 0
+	}, "the persisted started turn")
 	s.sessionHostMu.Lock()
 	kept := s.sessionManualInteractionConfig["ws:session"]
 	s.sessionHostMu.Unlock()

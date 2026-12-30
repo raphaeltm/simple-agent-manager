@@ -161,21 +161,23 @@ type SessionHost struct {
 	config SessionHostConfig
 
 	// Agent state (guarded by mu)
-	mu                       sync.RWMutex
-	process                  agentProcess
-	secretExecContainerID    string
-	secretWorkMu             sync.Mutex
-	secretWork               map[string]secretExecutionWork
-	secretWorkObserved       bool
-	secretWorkProgressAt     time.Time
-	secretWorkReporterCancel context.CancelFunc
-	acpConn                  *acpsdk.ClientSideConnection
-	agentType                string
-	codexC2SelectionMu       sync.Mutex // independent: startup can hold mu
-	codexC2Selector          string     // explicit profile selector, guarded by codexC2SelectionMu
-	codexC2EffectiveSelector string     // executable selection latched for this host
-	codexC2SelectionLatched  bool
-	sessionID                acpsdk.SessionId
+	mu                        sync.RWMutex
+	process                   agentProcess
+	stateProbeExitedProcess   agentProcess // mu: genuine Wait proof, scoped to this process
+	stateProbeExitIntentional bool         // mu: factual cause of that same observed exit
+	secretExecContainerID     string
+	secretWorkMu              sync.Mutex
+	secretWork                map[string]secretExecutionWork
+	secretWorkObserved        bool
+	secretWorkProgressAt      time.Time
+	secretWorkReporterCancel  context.CancelFunc
+	acpConn                   *acpsdk.ClientSideConnection
+	agentType                 string
+	codexC2SelectionMu        sync.Mutex // independent: startup can hold mu
+	codexC2Selector           string     // explicit profile selector, guarded by codexC2SelectionMu
+	codexC2EffectiveSelector  string     // executable selection latched for this host
+	codexC2SelectionLatched   bool
+	sessionID                 acpsdk.SessionId
 
 	// Lock-free mirrors of sessionID/status, read ONLY by code reachable from
 	// the ACP SDK's single notification-processing goroutine
@@ -248,6 +250,8 @@ type SessionHost struct {
 	// Always nil in production.
 	processExitObservedHook func(agentProcess)
 	checkpointRollover      *checkpointRolloverEpisode
+	stateCheck              *agentStateCheck                // h.mu; immutable per-process probe configuration
+	stateFailure            atomic.Pointer[agentStateError] // safe startup diagnostic, also read by the server
 
 	// replaySuppressed is set while an ACP LoadSession is in flight. LoadSession
 	// makes the agent replay the entire transcript as session/update
@@ -402,6 +406,7 @@ type SessionHost struct {
 	crashSessionID          string
 	crashPromptReqID        json.RawMessage
 	crashPromptViewerID     string
+	crashPromptUnsent       bool
 
 	// Stderr collection
 	stderrMu  sync.Mutex
@@ -737,6 +742,8 @@ func (h *SessionHost) stopCurrentAgentLocked() {
 		_ = h.process.Stop()
 		h.process = nil
 	}
+	h.stateProbeExitedProcess = nil
+	h.stateProbeExitIntentional = false
 	h.acpConn = nil
 	h.setSessionIDLocked("")
 	h.agentSupportsLoadSession = false

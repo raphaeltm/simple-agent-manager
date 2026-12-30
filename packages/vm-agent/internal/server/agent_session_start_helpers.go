@@ -260,6 +260,9 @@ func (s *Server) reportInitialAgentStartFailure(host *acp.SessionHost, input age
 	// Fire the completion callback with error so the control plane
 	// can transition the task to failed.
 	promptErr := fmt.Errorf("%s: agent status is %s", errMsg, host.Status())
+	if stateErr := host.StateDirectoryFailure(); stateErr != nil {
+		promptErr = stateErr
+	}
 	if cb := host.OnPromptCompleteCallback(); cb != nil {
 		// Initial startup failure must reach bounded snapshot/sleep even in conversation mode.
 		// Agent history says nothing about filesystem work from terminals or other tools.
