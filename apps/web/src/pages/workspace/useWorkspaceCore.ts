@@ -5,6 +5,7 @@ import type {
   WorkspaceResponse,
 } from '@simple-agent-manager/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
 
 import { useBootLogStream } from '../../hooks/useBootLogStream';
 import { useTokenRefresh } from '../../hooks/useTokenRefresh';
@@ -13,6 +14,7 @@ import { useWorkspacePorts } from '../../hooks/useWorkspacePorts';
 import {
   getWorkspace,
   getWorkspaceConnectionToken,
+  isStopKeptChatSleeping,
   listAgentSessions,
   listAgentSessionsLive,
   listWorkspaceEvents,
@@ -29,6 +31,8 @@ export interface UseWorkspaceCoreResult {
   loading: boolean;
   error: string | null;
   setError: React.Dispatch<React.SetStateAction<string | null>>;
+  /** Shows an error that the next successful workspace read clears (session actions use it). */
+  showPassingError: (message: string | null) => void;
   actionLoading: boolean;
   connectionToken: string | null;
   connectionError: string | null;
@@ -65,6 +69,26 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
   // The polling interval reads current values via refs instead of depending on them.
   const loadWorkspaceStateRef = useRef<() => Promise<void>>(() => Promise.resolve());
   const workspaceStatusRef = useRef<string | undefined>(undefined);
+  // Set while a Stop request is in flight. On a person's own machine Stop ends the workspace
+  // while it answers, so a poll in that window can read a 404 and show it as an error.
+  const stopInFlightRef = useRef(false);
+  // True when `error` came from a failed read, which the next successful read may clear.
+  const errorFromLoadRef = useRef(false);
+  const navigate = useNavigate();
+
+  const showActionError = useCallback((err: unknown, fallback: string) => {
+    errorFromLoadRef.current = false;
+    setError(err instanceof Error ? err.message : fallback);
+  }, []);
+  // An action that starts again clears the message its last attempt left.
+  const clearActionError = useCallback(() => {
+    errorFromLoadRef.current = false;
+    setError(null);
+  }, []);
+  const showPassingError = useCallback((message: string | null) => {
+    errorFromLoadRef.current = message !== null;
+    setError(message);
+  }, []);
 
   const isRunning = isWorkspaceOperational(workspace?.status);
 
@@ -99,8 +123,15 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
     if (!id) return;
 
     try {
-      setError(null);
       const workspaceData = await getWorkspace(id);
+      // A successful read clears only an error an earlier read (or a session action) showed. A
+      // workspace action's error (a refused Stop says why and what to do instead) stays until
+      // the person dismisses it or starts an action again, or the 5 s poll would erase it
+      // before it can be read.
+      if (errorFromLoadRef.current) {
+        errorFromLoadRef.current = false;
+        setError(null);
+      }
       setWorkspace(workspaceData);
       workspaceStatusRef.current = workspaceData.status;
       setDisplayNameInput(workspaceData.displayName || workspaceData.name);
@@ -127,6 +158,10 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
       }
       setAgentSessions(sessionsData || []);
     } catch (err) {
+      // A read that lands while Stop is ending the workspace can see it already deleted; Stop's
+      // own answer decides what the page shows next.
+      if (stopInFlightRef.current) return;
+      errorFromLoadRef.current = true;
       setError(err instanceof Error ? err.message : 'Failed to load workspace');
     } finally {
       setLoading(false);
@@ -169,6 +204,7 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
   // feedback loop here is preserved.
   useVisibilityAwarePoll(
     () => {
+      if (stopInFlightRef.current) return;
       const status = workspaceStatusRef.current;
       if (
         status === 'creating' ||
@@ -221,13 +257,31 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
   // Workspace actions
   const handleStop = async () => {
     if (!id) return;
+    const projectId = workspace?.projectId ?? null;
     try {
+      clearActionError();
       setActionLoading(true);
-      await stopWorkspace(id);
+      stopInFlightRef.current = true;
+      const result = await stopWorkspace(id);
+      if (isStopKeptChatSleeping(result)) {
+        // The chat was saved as sleeping and its workspace is being ended, so this page has
+        // nothing left to show and must not poll the row, which is about to be deleted. Continue
+        // in the chat, which shows it as sleeping; the next message there wakes it.
+        workspaceStatusRef.current = 'sleeping';
+        setWorkspace((prev) => (prev ? { ...prev, status: 'sleeping' } : null));
+        navigate(
+          projectId
+            ? `/projects/${encodeURIComponent(projectId)}/chat/${encodeURIComponent(result.chatSessionId)}`
+            : '/dashboard',
+          { replace: true }
+        );
+        return;
+      }
       setWorkspace((prev) => (prev ? { ...prev, status: 'stopping' } : null));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to stop workspace');
+      showActionError(err, 'Failed to stop workspace');
     } finally {
+      stopInFlightRef.current = false;
       setActionLoading(false);
     }
   };
@@ -235,13 +289,14 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
   const handleRestart = async () => {
     if (!id) return;
     try {
+      clearActionError();
       setActionLoading(true);
       await restartWorkspace(id);
       setWorkspace((prev) =>
         prev ? { ...prev, status: 'creating', errorMessage: null, bootLogs: [] } : null
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to restart workspace');
+      showActionError(err, 'Failed to restart workspace');
     } finally {
       setActionLoading(false);
     }
@@ -252,13 +307,14 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
     const confirmed = window.confirm('This will rebuild the devcontainer from scratch. Continue?');
     if (!confirmed) return;
     try {
+      clearActionError();
       setActionLoading(true);
       await rebuildWorkspace(id);
       setWorkspace((prev) =>
         prev ? { ...prev, status: 'creating', errorMessage: null, bootLogs: [] } : null
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to rebuild workspace');
+      showActionError(err, 'Failed to rebuild workspace');
     } finally {
       setActionLoading(false);
     }
@@ -267,12 +323,13 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
   const handleRename = async () => {
     if (!id || !displayNameInput.trim()) return;
     try {
+      clearActionError();
       setRenaming(true);
       const updated = await updateWorkspace(id, { displayName: displayNameInput.trim() });
       setWorkspace(updated);
       setDisplayNameInput(updated.displayName || updated.name);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to rename workspace');
+      showActionError(err, 'Failed to rename workspace');
     } finally {
       setRenaming(false);
     }
@@ -283,6 +340,7 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
     loading,
     error,
     setError,
+    showPassingError,
     actionLoading,
     connectionToken,
     connectionError,

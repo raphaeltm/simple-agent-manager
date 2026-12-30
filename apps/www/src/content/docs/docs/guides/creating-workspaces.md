@@ -176,7 +176,7 @@ On a machine's page, each workspace has **Open** (or **Start**, when it's stoppe
 
 ### Stopping
 
-**Stop** a workspace to power down its environment while keeping the record so you can restart later. A stopped workspace no longer uses its machine, but the machine keeps billing while other workspaces run on it, and for its warm period after the last one stops (see [Warm reuse](/docs/guides/compute-pools/#warm-reuse)).
+**Stop** a workspace to power down its environment while keeping the record so you can restart later. A stopped workspace no longer uses its machine, but the machine keeps billing while other workspaces run on it, and for its warm period after the last one stops (see [Warm reuse](/docs/guides/compute-pools/#warm-reuse)). On [your own machine](/docs/guides/own-machines/#when-a-chat-sleeps), **Stop** puts the chat to sleep instead: there is no **Restart**, and you go on by sending a message.
 
 ### Restarting
 
