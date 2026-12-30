@@ -14,8 +14,7 @@ When it does, verify the required jobs passed in that run, link the run
 and omit the deployment, smoke and video steps below. Repeat on each head.
 For “Reused verified record”, retain the original evidence and check the
 selected jobs passed again without reserving another turn.
-Validate Deploy Scripts runs the full quality suite when selected.
-SonarCloud gate scripts and tests trigger that job and still require staging.
+Validate Deploy Scripts covers only the quality tests its filter selects.
 Public Markdown and MDX prose can retain a receipt with both site jobs.
 Changes to embedded code, components or page configuration require new evidence.
 

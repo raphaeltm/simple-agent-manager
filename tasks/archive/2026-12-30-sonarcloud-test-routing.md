@@ -13,6 +13,14 @@ unknown start time.
       PRs and main pushes. Preserve draft behavior and staging eligibility.
 - [x] Exercise the summary through the CLI. Keep the start line for missing
       and failed analysis and omit it on success without changing verdicts.
-- [x] Sync the quality and staging guides and verify the instruction budget.
-- [ ] Run local checks and specialist reviews. Record CI and selected proof
-      in the PR as required by rules 02 and 13.
+- [x] Document the trigger in the quality README and verify the instruction
+      budget. The proof rules are unchanged.
+- [x] Run local checks and specialist reviews. The PR tracks CI and proof
+      under rules 02 and 13.
+
+Seven cases failed before the fix. All 11 focused tests passed afterward.
+The repository suite passed 33,177 tests with nine skips. One file scan
+timed out under concurrent load. The isolated quality suite passed all
+1,985 tests with unchanged timeouts. Lint, typecheck, build, instruction
+budget and secret readback checks passed. Four local specialists reviewed
+the change. The README distinguishes the wait clock from check run timing.

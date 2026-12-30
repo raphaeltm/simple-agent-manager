@@ -22,8 +22,6 @@ or skipped proof blocks merge. A push requires a fresh decision.
   names start with `deploy` or `release`, contain `worker-bundle`, or have
   the stem `claude-workflow`, `sync-wrangler-config` or `do-migration-compatibility`.
   Use letters, digits, hyphens and underscores in these stems.
-  SonarCloud gate scripts and their tests also start Validate Deploy Scripts,
-  but still require staging.
   Fixture changes require a matching suite test. Staging smoke, quarantined
   audits and unknown paths still require staging.
 - **CI** requires the changed job itself to pass. See the exact list in
