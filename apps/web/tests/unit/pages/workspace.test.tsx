@@ -844,4 +844,43 @@ describe('Workspace page', () => {
       expect(screen.queryByRole('dialog', { name: 'Workspace menu' })).not.toBeInTheDocument();
     });
   });
+  it('drops a removed worktree from the list even when the refresh after it fails', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderWorkspace('/workspaces/ws-123');
+    fireEvent.click(
+      await screen.findByRole('button', { name: /Switch worktree/ }, { timeout: 5_000 })
+    );
+    const remove = await screen.findByRole(
+      'button',
+      { name: 'Remove feature/auth' },
+      { timeout: 5_000 }
+    );
+
+    // The machine removes it, then the read of the list that follows fails.
+    mocks.getWorktrees.mockRejectedValue(new Error('machine unreachable'));
+    const readsBefore = mocks.getWorktrees.mock.calls.length;
+    fireEvent.click(remove);
+
+    await waitFor(
+      () =>
+        expect(mocks.removeWorktree).toHaveBeenCalledWith(
+          'https://ws-ws-123.example.com',
+          'ws-123',
+          'tok_123',
+          '/workspaces/repo-wt-feature-auth',
+          false
+        ),
+      { timeout: 5_000 }
+    );
+    await waitFor(() => expect(mocks.getWorktrees.mock.calls.length).toBeGreaterThan(readsBefore), {
+      timeout: 5_000,
+    });
+    await waitFor(
+      () => expect(screen.queryByRole('button', { name: 'Remove feature/auth' })).toBeNull(),
+      { timeout: 5_000 }
+    );
+    // The primary worktree is still listed: the list was not emptied by the failed read.
+    expect(screen.getByText('primary')).toBeInTheDocument();
+    confirm.mockRestore();
+  });
 });

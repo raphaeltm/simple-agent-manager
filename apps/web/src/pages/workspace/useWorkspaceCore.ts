@@ -84,6 +84,9 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
   const [stopInFlight, setStopInFlight] = useState(false);
   // True when `error` came from a failed read, which the next successful read may clear.
   const errorFromLoadRef = useRef(false);
+  // The message on screen, for reads that must not replace an action's message (a refused Stop).
+  const errorRef = useRef(error);
+  errorRef.current = error;
   const navigate = useNavigate();
 
   const showActionError = useCallback((err: unknown, fallback: string) => {
@@ -173,6 +176,9 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
       // A read that lands while Stop is ending the workspace can see it already deleted; Stop's
       // own answer decides what the page shows next.
       if (stopInFlightRef.current) return;
+      // A failed read does not replace an action's message (a refused Stop says what to do
+      // instead); the next read tries again, and the person dismisses the message themselves.
+      if (errorRef.current !== null && !errorFromLoadRef.current) return;
       errorFromLoadRef.current = true;
       setError(err instanceof Error ? err.message : 'Failed to load workspace');
     } finally {

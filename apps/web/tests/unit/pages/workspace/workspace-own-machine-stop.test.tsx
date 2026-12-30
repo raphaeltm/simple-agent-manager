@@ -555,6 +555,29 @@ describe('Workspace page: Stop that keeps the chat as sleeping', () => {
     });
   });
 
+  it('keeps a refused Stop’s message through a failed poll read and the successful one after it', async () => {
+    const refusal = 'The machine is busy. Try again.';
+    mocks.stopWorkspace.mockRejectedValue(new Error(refusal));
+    renderWorkspace();
+    await pressStop();
+    expect(await findErrorBanner()).toHaveTextContent(refusal);
+
+    // A poll read fails while the refusal is on screen...
+    mocks.getWorkspace.mockRejectedValue(new Error('Network hiccup'));
+    const failedReads = mocks.getWorkspace.mock.calls.length;
+    await wait(POLL_TICKS_MS);
+    expect(mocks.getWorkspace.mock.calls.length).toBeGreaterThan(failedReads);
+    expect(queryErrorBanner()).toHaveTextContent(refusal);
+
+    // ...and the next one succeeds; neither replaces nor clears the refusal.
+    mocks.getWorkspace.mockResolvedValue(workspace());
+    const goodReads = mocks.getWorkspace.mock.calls.length;
+    await wait(POLL_TICKS_MS);
+    expect(mocks.getWorkspace.mock.calls.length).toBeGreaterThan(goodReads);
+    expect(queryErrorBanner()).toHaveTextContent(refusal);
+    expect(screen.getByRole('button', { name: 'Stop', exact: true })).toBeInTheDocument();
+  });
+
   it('a worktrees read that fails after a refused Stop keeps the worktrees shown', async () => {
     mocks.getWorktrees.mockResolvedValue({
       worktrees: [
