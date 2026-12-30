@@ -51,7 +51,8 @@ Follow-up to #3391 (merged as 0a52527e8), which keeps chats on rented VMs going 
 - [x] VM: `QueuedPrompt` start field, `agentStartReceiptFingerprint`, capability `queuedPromptStart`
 - [x] ProjectData: read-only queue-lane head (`fresh-start-queued-prompt.ts`), DO method, client
 - [x] API: VM fresh start and Instant fresh start carry the queued message; recovery text to injected instructions
-- [x] VM: `AcceptPromptRecorded`, `releaseUnadmitted`, `recordAcceptedTurn`; prompt delivery and both start paths
+- [x] VM: `AcceptPromptRecorded`, `admitOnRecord` (replaced `releaseUnadmitted`, which could close `done` twice),
+      `recordAcceptedTurn`; prompt delivery, the unversioned prompt path, and both start paths
 - [x] Refusal carries `reason: "turn_not_saved"`; the adapter maps it to a `not_ready` retry with ordinary
       backoff and no `onBusyTurn` (`vm-prompt-delivery-submit-conflict.ts`)
 - [x] Shared protocol fixture: `notSavedPrompt` and the `queuedPromptStart` capability
@@ -60,7 +61,13 @@ Follow-up to #3391 (merged as 0a52527e8), which keeps chats on rented VMs going 
 - [x] Verify #3378's v3 handoff assertions (review input only): its failed-save case is green here and red
       on the #3391 tree; completed and housekeeping pass; its after-marker case waits for a probe that exists
       only on #3378's branch and fails the same way on both trees
-- [ ] Specialist review
+- [x] Specialist review, round 1 (go, security, cloudflare, task-completion): findings fixed; see PR body
+- [x] Review fixes: queued start claimed at admission; untaken (`accepted`) receipt read as not taken and
+      resent; fresh-start guards (unissued head, no attachments, sender still has access); lookup failure
+      falls back to the wake's own prompt; failed chat save kept in memory (`unsavedSessions`); start
+      refusal and failed starts leave no marker; old-agent gate tested
+- [x] Flaky `TestARetryLeavesAnAgentThatCameUpAlone` (from #3391): test-only, see Notes
+- [ ] Specialist review of the fix commits
 - [ ] Staging verification with video
 - [ ] CodeRabbit request
 
@@ -83,3 +90,14 @@ Follow-up to #3391 (merged as 0a52527e8), which keeps chats on rented VMs going 
 
 - Merged main (with #3391) into the branch with a merge commit; the merged tree differs from main only by this
   branch's two commits.
+- `TestARetryLeavesAnAgentThatCameUpAlone` failed once under load on main. Cause: the test counted
+  "recovering" in the fake control plane's shared list. The earlier agent's chat had already put one there
+  (every agent start reports it), so the restart announcement alone met the count while host setup was still
+  running. Reproduced every time by holding host setup 300 ms (message "the first attempt left no agent host",
+  attempts = 0). Product order is sound: attempt 1 registers the host before starting the agent and reports
+  its failure after. Fix: the fake records the attempt each restart-path "recovering" names; the test holds
+  attempt 1 inside the agent start, checks the host is the registered one, releases, and waits for SAM to hear
+  attempt 1 failed. The sibling `TestAChatThatCameBackInAnotherCheckoutDoesNotContinueItsTurn` had the same
+  count and now waits the same way (it did not fail under the 300 ms hold).
+- A provider-limit integration fake answered with a receipt in state `accepted` after the agent took it; the
+  real VM says `in_flight` then. Fixed the fake.
