@@ -330,6 +330,11 @@
       "registryUrl": "https://pkg.go.dev/github.com/miekg/dns",
       "homepageUrl": "https://github.com/miekg/dns",
       "necessity": "sam-dns (self-host authoritative DNS, compose profile dns) needs a DNS wire-format server: UDP/TCP listeners, message parsing and truncation, and TSIG verification for the RFC 2136 updates Caddy sends; Caddy's own rfc2136 module uses the same library (main.go, handler.go, update.go)."
+    },
+    "github.com/opencontainers/selinux": {
+      "registryUrl": "https://pkg.go.dev/github.com/opencontainers/selinux",
+      "homepageUrl": "https://github.com/opencontainers/selinux",
+      "necessity": "Derives installed SELinux policy labels and scopes broker socket creation to a dedicated OS thread on owner-added Linux machines. Uses the standard container labeling library instead of copying policy discovery or disabling confinement; also validates workspace MCS contexts."
     }
   }
 }
