@@ -149,7 +149,9 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
       const currentToken = connectionTokenRef.current;
       const wsRunning = isWorkspaceOperational(workspaceData.status);
       let sessionsData: AgentSession[] = [];
-      if (wsRunning && workspaceData.url && currentToken) {
+      // A read that was already waiting when Stop was pressed must not go on to the machine:
+      // while Stop waits, only SAM's own record of the sessions is read.
+      if (wsRunning && workspaceData.url && currentToken && !stopInFlightRef.current) {
         try {
           const [liveSessions, cpSessions] = await Promise.all([
             listAgentSessionsLive(workspaceData.url, id, currentToken),
@@ -189,16 +191,18 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
   // The initial load (from the polling effect) may run before the token is ready,
   // causing it to fall back to CP-only sessions. This ensures live sessions are
   // fetched once the token arrives, without re-triggering on every token refresh.
+  // A token that arrives while Stop waits is used once Stop is answered, and only if the
+  // workspace is still running (a refused Stop): that read goes to the machine itself.
   const hasLoadedWithTokenRef = useRef(false);
   useEffect(() => {
-    if (connectionToken && !hasLoadedWithTokenRef.current) {
-      hasLoadedWithTokenRef.current = true;
-      void loadWorkspaceStateRef.current();
-    }
     if (!connectionToken) {
       hasLoadedWithTokenRef.current = false;
+      return;
     }
-  }, [connectionToken]);
+    if (hasLoadedWithTokenRef.current || stopInFlight || !isRunning) return;
+    hasLoadedWithTokenRef.current = true;
+    void loadWorkspaceStateRef.current();
+  }, [connectionToken, stopInFlight, isRunning]);
 
   // Load/reload workspace — depends ONLY on `id`.
   // The polling interval reads workspace status and loadWorkspaceState from refs,
