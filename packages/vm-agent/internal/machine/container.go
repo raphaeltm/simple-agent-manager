@@ -154,7 +154,9 @@ func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (address 
 			return "", err
 		}
 	}
-	if err := command(ctx, "docker", c.slotArgs(spec)...); err != nil {
+	if err := c.layout.withContainerBinary(ctx, spec.Binary, func() error {
+		return command(ctx, "docker", c.slotArgs(spec)...)
+	}); err != nil {
 		return "", err
 	}
 	// The workspace's agent waits for this route before it runs anything (awaitMetadataBlock).
@@ -220,7 +222,8 @@ func (c containerLauncher) slotArgs(spec launchSpec) []string {
 		"--volume", c.layout.Run() + ":" + c.layout.Run() + ":ro",
 		"--volume", filepath.Join(c.layout.Docker(), "cli-plugins") + ":" + dockerPlugins + ":ro",
 		"--workdir", slotInside}
-	for _, shared := range []string{spec.Binary, c.layout.Node(), c.layout.Agents(), c.layout.Docker(), acp.SharedCodexRuntimeRoot} {
+	args = append(args, "--volume", c.layout.containerBinary()+":"+spec.Binary+":ro")
+	for _, shared := range []string{c.layout.Node(), c.layout.Agents(), c.layout.Docker(), acp.SharedCodexRuntimeRoot} {
 		args = append(args, "--volume", shared+":"+shared+":ro")
 	}
 	if c.selinux {
@@ -401,7 +404,9 @@ func (c containerLauncher) warmShared(ctx context.Context, controlPlaneURL strin
 	if err := unlessMissing(command(ctx, "docker", "rm", "--force", warmContainer)); err != nil {
 		return err
 	}
-	return command(ctx, "docker", c.warmArgs(controlPlaneURL)...)
+	return c.layout.withContainerBinary(ctx, c.layout.Binary(), func() error {
+		return command(ctx, "docker", c.warmArgs(controlPlaneURL)...)
+	})
 }
 
 func (c containerLauncher) warmArgs(controlPlaneURL string) []string {
@@ -409,7 +414,7 @@ func (c containerLauncher) warmArgs(controlPlaneURL string) []string {
 	args := []string{"run", "--rm", "--name", warmContainer, "--label", machineLabel, "--log-driver", "none",
 		// Root, so that the agents belong to root and no workspace can change them.
 		"--user", "0:0", dockerDropCapabilities, "ALL", dockerSecurityOption, "no-new-privileges", dockerProcessLimit, slotProcessLimit,
-		"--volume", l.Binary() + ":" + l.Binary() + ":ro", "--volume", l.Node() + ":" + l.Node() + ":ro",
+		"--volume", l.containerBinary() + ":" + l.Binary() + ":ro", "--volume", l.Node() + ":" + l.Node() + ":ro",
 		"--volume", l.Agents() + ":" + l.Agents(), "--volume", acp.SharedCodexRuntimeRoot + ":" + acp.SharedCodexRuntimeRoot,
 		"--env", "HOME=/tmp/home", "--env", "NPM_CONFIG_PREFIX=" + l.Agents(), "--env", "NPM_CONFIG_CACHE=/tmp/npm",
 		"--env", "PATH=" + filepath.Join(l.Agents(), "bin") + ":" + filepath.Join(l.Node(), "bin") + ":/usr/local/bin:/usr/bin:/bin"}

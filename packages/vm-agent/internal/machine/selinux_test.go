@@ -248,7 +248,7 @@ func checkSELinuxStart(t *testing.T, tc selinuxStartCase) {
 	if tc.readFail {
 		t.Setenv("SAM_TEST_LABEL_READ_FAIL", "1")
 	}
-	layout := Layout{Root: t.TempDir()}
+	layout, _ := executableFixture(t)
 	c := containerLauncher{layout: layout, selinux: tc.enabled}
 	if tc.enabled {
 		t.Setenv("SAM_TEST_DOCKER_INFO", `["name=selinux","name=seccomp,profile=builtin"]`)

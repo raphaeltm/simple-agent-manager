@@ -48,6 +48,9 @@ func run(layout Layout) error {
 	if err := layout.create(); err != nil {
 		return err
 	}
+	if err := nativeExecutableLabel(ctx, layout.Binary(), layout.Binary()); err != nil {
+		return err
+	}
 	l, err := newLauncher(ctx, layout)
 	if err != nil {
 		return err

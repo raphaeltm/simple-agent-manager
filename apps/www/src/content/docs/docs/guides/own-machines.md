@@ -34,6 +34,9 @@ before you add one that holds something private.
 
 When Docker uses SELinux, SAM labels only its own folders that it shares with chats. It keeps
 SELinux on and leaves the labels of your home and other files alone.
+Chats and agent installation use a separate executable copy, so container labels cannot stop
+SAM's native background service or its update unit from starting. SAM repairs its own executable
+using your installed SELinux policy during installation, startup, upgrades and rollback.
 Keep Docker's built-in seccomp profile. SAM refuses to start a chat with SELinux if that profile
 is missing or replaced. Each chat and its Docker helper keep their own private SELinux categories;
 SAM does not install a broader policy or disable label checks.

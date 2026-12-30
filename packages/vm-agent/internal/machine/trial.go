@@ -51,6 +51,16 @@ func (l Layout) failedLately(version string) bool {
 func (l Layout) replaceBinary(next, version string) error {
 	hardening.Lock()
 	defer hardening.Unlock()
+	if err := nativeExecutableLabel(context.Background(), next, l.Binary()); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(l.Binary()); err == nil {
+		if err := nativeExecutableLabel(context.Background(), l.Binary(), l.Binary()); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	if err := os.Remove(l.previousBinary()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -95,6 +105,9 @@ func (l Layout) beginTrial(ctx context.Context, period time.Duration, undo func(
 func (l Layout) undoUpdate(why string) error {
 	hardening.Lock()
 	defer hardening.Unlock()
+	if err := nativeExecutableLabel(context.Background(), l.previousBinary(), l.Binary()); err != nil {
+		return err
+	}
 	slog.Error("machine: the update did not work, the version before it comes back", "version", sysinfo.Version, "why", why)
 	if err := os.Rename(l.previousBinary(), l.Binary()); err != nil {
 		slog.Error("machine: there is no version to go back to, this one goes on", "error", err)
