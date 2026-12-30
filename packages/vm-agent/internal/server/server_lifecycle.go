@@ -15,6 +15,7 @@ func (s *Server) Start() error {
 	s.startNodeHealthReporter()
 	s.startAcpHeartbeatReporter()
 	s.startResourceGuard()
+	s.startWorkspaceNetworkListener()
 	s.resourceHistoryStarted.Store(true)
 	s.startAllResourceHistoryCollectors()
 
@@ -101,8 +102,11 @@ func (s *Server) StopAllWorkspacesAndSessions() {
 	}
 	s.workspaceMu.Unlock()
 
+	if s.remembersSessions() {
+		s.beginEndingAgents()
+	}
 	for _, workspaceID := range workspaceIDs {
-		if s.config != nil && s.config.ResumeSessionsOnStart {
+		if s.remembersSessions() {
 			s.endAgentsUntilNextStart(workspaceID)
 			continue
 		}

@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	neturl "net/url"
 	"os"
@@ -37,6 +38,14 @@ type SamToolsConfig struct {
 	// would sit on the VM's own loopback, reachable by every host process. Empty means it could not
 	// be read, and every start falls back.
 	HostNamespaceID string
+	// SharedNamespaceID names a network namespace that containers of every workspace on the node
+	// can join: on a node whose workspaces run on the Docker user's daemon, that daemon's own
+	// namespace (RootlessKit's), which a host-networked devcontainer shares instead of the VM's. A
+	// listener there would be reachable from every other host-networked container on the node, so
+	// such a container falls back like one on the VM's network. It is a function because the
+	// namespace changes when the daemon restarts. Nil, or "", means the node has none; an error
+	// means it could not be read, and the start is withheld: the container might share it.
+	SharedNamespaceID func() (string, error)
 }
 
 // Reasons a start fell back to the direct SAM tools configuration. Each names one condition, so
@@ -204,6 +213,15 @@ func (s *samToolsState) ensure(ctx context.Context, cfg SamToolsConfig, proxyCfg
 	}
 	if ns.ID == cfg.HostNamespaceID {
 		return "", &samToolsFallbackError{reason: samToolsFallbackHostNetwork, err: errors.New("the devcontainer uses the VM's own network")}
+	}
+	if cfg.SharedNamespaceID != nil {
+		shared, err := cfg.SharedNamespaceID()
+		if err != nil {
+			return "", &samToolsFallbackError{reason: samToolsFallbackNamespaceUnresolved, err: fmt.Errorf("the Docker daemon's network namespace: %w", err)}
+		}
+		if shared != "" && ns.ID == shared {
+			return "", &samToolsFallbackError{reason: samToolsFallbackHostNetwork, err: errors.New("the devcontainer uses the Docker daemon's own network, shared by the node's workspaces")}
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

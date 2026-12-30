@@ -901,6 +901,43 @@ describe('live-runtime record: what kept the task, and why', () => {
     expect(result.candidatesScanned).toBe(1);
   });
 
+  /**
+   * A VM agent that restarted under a turn lists the chat as `starting` while it brings it back
+   * (`handleListAgentSessions`, `packages/vm-agent/internal/server/session_restart_resume.go`).
+   * The turn has been silent since the restart cut it off, and the task is far past every grace.
+   * The verdict reads the same listing the resumer writes (`.claude/rules/58`); the control is the
+   * same chat with no host listed, which is how an agent that has given the chat up answers.
+   */
+  it.each([
+    ['keeps a chat its restarted agent is bringing back', 'starting', 'in_progress'],
+    ['fails the same chat once its agent lists no host for it', undefined, 'failed'],
+  ])('%s', async (_name, hostStatus, expected) => {
+    seedTask({ startedAt: T0 - 9 * HOUR });
+    seedLiveRuntime({ generationStartedAt: T0 - 9 * HOUR, nodeHeartbeatAt: T0 - 30_000 });
+    seedAcpSession({ heartbeatAt: T0 - 20 * MINUTE });
+    upsertActivityState(doSql, ACP_ID, {
+      activity: 'prompting',
+      observedAt: T0 - 30 * MINUTE,
+      now: T0 - 30 * MINUTE,
+    });
+    fetchWithTimeoutMock.mockImplementation(async (url: string) =>
+      url.includes('/agent-sessions')
+        ? Response.json({
+            sessions: [{ id: ACP_ID, workspaceId: WORKSPACE_ID, status: 'running', hostStatus }],
+          })
+        : new Response(null, { status: 200 })
+    );
+
+    await recoverStuckTasks(env());
+
+    expect(taskRow().status).toBe(expected);
+    if (expected === 'failed') expect(taskRow().error_message).toContain('task_agent_host_stopped');
+    // The sweep reached the node: the listing decided, not a failed probe.
+    expect(
+      fetchWithTimeoutMock.mock.calls.some(([url]) => String(url).includes('/agent-sessions'))
+    ).toBe(true);
+  });
+
   /** An unreachable ProjectData object is unknown, never death evidence. */
   it('keeps a task when ProjectData cannot be reached', async () => {
     seedIdleConversation();

@@ -957,10 +957,22 @@ describe('ProjectData durable prompt delivery', () => {
       expiredWakeFailures: [],
     });
     expect(mailbox.getMessage(sql, 'delivery-1')?.deliveryState).toBe('retry_wait');
+    // The chat is awake, so the person's lost message is reported for the chat to say so.
     expect(expireDuePromptDeliveries(sql, config, 70_000)).toEqual({
       expired: 1,
       failed: 0,
-      expiredWakeFailures: [],
+      expiredWakeFailures: [
+        {
+          deliveryId: 'delivery-1',
+          targetSessionId: 'chat-1',
+          sourceTaskId: null,
+          lastError: 'replacement agent is still starting',
+          terminalReason: 'ttl_expired',
+          senderType: 'human',
+          awake: true,
+          maybeStarted: false,
+        },
+      ],
     });
     expect(mailbox.getMessage(sql, 'delivery-1')?.terminalReason).toBe('ttl_expired');
   });
@@ -1211,10 +1223,22 @@ describe('ProjectData durable prompt delivery', () => {
       config.maxAttempts
     );
 
+    // Only the TTL expiry is reported; the exhausted row fails without an expiry notice.
     expect(expireDuePromptDeliveries(sql, config, 10_100)).toEqual({
       expired: 1,
       failed: 1,
-      expiredWakeFailures: [],
+      expiredWakeFailures: [
+        {
+          deliveryId: 'ttl-delivery',
+          targetSessionId: 'chat-1',
+          sourceTaskId: null,
+          lastError: null,
+          terminalReason: 'ttl_expired',
+          senderType: 'human',
+          awake: true,
+          maybeStarted: false,
+        },
+      ],
     });
     expect(mailbox.getMessage(sql, 'ttl-delivery')?.deliveryState).toBe('expired');
     expect(mailbox.getMessage(sql, 'attempt-delivery')?.deliveryState).toBe('failed');

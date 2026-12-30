@@ -8,6 +8,11 @@ import { normalizePlacementHostSignals } from '@simple-agent-manager/scheduler-c
 import { log } from '../../lib/logger';
 import { isNodeAgentVersionCompatible } from '../../services/node-agent-compatibility';
 import {
+  NODE_DOCKER_MODE_COLUMNS_SQL,
+  nodeDockerModeRefusal,
+  type NodeDockerModeState,
+} from '../../services/node-docker-mode';
+import {
   pastLifetimeAdmissionCutoffColumnSql,
   resolvePlacementAdmissionPolicy,
 } from '../../services/node-lifetime-admission';
@@ -278,6 +283,7 @@ export async function tryClaimWarmNode(
        last_metrics AS lastMetrics,
        last_heartbeat_at AS lastHeartbeatAt,
        agent_version AS agentVersion,
+       ${NODE_DOCKER_MODE_COLUMNS_SQL},
        ${warmLifetimeCutoff.sql}
      FROM nodes
      WHERE user_id = ? AND status = 'running' AND warm_since IS NOT NULL AND node_role = 'workspace'
@@ -286,7 +292,8 @@ export async function tryClaimWarmNode(
   )
     .bind(...warmLifetimeCutoff.binds, state.userId)
     .all<
-      NodePlacementFields & { agentVersion: string | null; pastLifetimeAdmissionCutoff: number }
+      NodePlacementFields &
+        NodeDockerModeState & { agentVersion: string | null; pastLifetimeAdmissionCutoff: number }
     >();
 
   if (!warmNodes.results.length) return null;
@@ -313,6 +320,7 @@ export async function tryClaimWarmNode(
       if (!isNodeAgentVersionCompatible(node.agentVersion, rc.env.VM_AGENT_REQUIRED_VERSION)) {
         return drop('agent_version_incompatible');
       }
+      if (nodeDockerModeRefusal(node)) return drop('docker_mode_refused');
       if (!nodeSatisfiesTaskResources(node, state)) return drop('insufficient_resources');
       const selection = resolveReusableNodeSelection(state, node);
       if (!selection) return drop('selection_unresolved');
@@ -374,27 +382,34 @@ export async function tryClaimWarmNode(
            placement_explanation_json AS placementExplanationJson,
            last_metrics AS lastMetrics,
            last_heartbeat_at AS lastHeartbeatAt,
-           agent_version AS agentVersion
+           agent_version AS agentVersion,
+           ${NODE_DOCKER_MODE_COLUMNS_SQL}
          FROM nodes WHERE id = ? AND status = 'running' AND warm_since IS NOT NULL
            AND ${requiredOsConditionSql(warmReservation.requiredOs)}`
       )
         .bind(warmNode.id)
         .first<
-          | (NodePlacementFields & {
-              status: string;
-              warmSince: string | null;
-              agentVersion: string | null;
-            })
+          | (NodePlacementFields &
+              NodeDockerModeState & {
+                status: string;
+                warmSince: string | null;
+                agentVersion: string | null;
+              })
           | null
         >();
 
       const compatible =
         fresh && isNodeAgentVersionCompatible(fresh.agentVersion, rc.env.VM_AGENT_REQUIRED_VERSION);
-      const selection = fresh && compatible ? resolveReusableNodeSelection(state, fresh) : null;
+      const dockerModeRefused = fresh ? nodeDockerModeRefusal(fresh) !== null : false;
+      const selection =
+        fresh && compatible && !dockerModeRefused
+          ? resolveReusableNodeSelection(state, fresh)
+          : null;
       if (!fresh || !selection) {
         let reason: TaskRunnerWarmRefusalReason = 'selection_unresolved';
         if (!fresh) reason = 'node_no_longer_warm';
         else if (!compatible) reason = 'agent_version_incompatible';
+        else if (dockerModeRefused) reason = 'docker_mode_refused';
         await noteWarmClaimRefused(state, rc, warmNode.id, { reason, recorded: false });
         continue;
       }

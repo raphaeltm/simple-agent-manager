@@ -100,6 +100,7 @@ func (s *Server) sendNodeHeartbeat() bool {
 		"nodeId":             s.config.NodeID,
 		"agentVersion":       sysinfo.Version,
 	}
+	s.addDockerMode(context.Background(), payload)
 
 	if s.config.Role == config.RoleDeployment {
 		payload["deployment"] = s.deploymentHeartbeatPayload()

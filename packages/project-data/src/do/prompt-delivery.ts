@@ -14,6 +14,7 @@ import { ulid } from '@simple-agent-manager/worker-core';
 import type { DurableExecutionConfig } from './durable-execution-config';
 import * as mailbox from './mailbox';
 import * as messages from './messages';
+import { type ExpiredWakeDelivery, listExpiringWakeDeliveries } from './prompt-delivery-expiry';
 import { parseMailboxMessageRow } from './row-schemas';
 import { promptDeliveryToolMetadata } from './sam-notice-metadata';
 import type { Env } from './types';
@@ -193,45 +194,6 @@ export function expireDuePromptDeliveries(
   }
   for (const row of [...expired, ...failed]) onRetired?.(String(row.id));
   return { expired: expired.length, failed: failed.length, expiredWakeFailures };
-}
-
-export interface ExpiredWakeDelivery {
-  deliveryId: string;
-  targetSessionId: string;
-  sourceTaskId: string | null;
-  lastError: string | null;
-  terminalReason: string;
-  /** `human` for a person's message, which a provider-limit hold keeps rather than expires. */
-  senderType: string;
-}
-
-function listExpiringWakeDeliveries(sql: SqlStorage, now: number): ExpiredWakeDelivery[] {
-  return sql
-    .exec(
-      `SELECT inbox.id AS delivery_id,
-              inbox.target_session_id,
-              inbox.source_task_id,
-              inbox.last_error,
-              inbox.sender_type,
-              'ttl_expired' AS terminal_reason
-         FROM session_inbox inbox INDEXED BY idx_inbox_active_expiry
-         JOIN chat_sessions session ON session.id = inbox.target_session_id
-        WHERE inbox.delivery_state IN ('queued', 'retry_wait', 'delivering')
-          AND inbox.expires_at IS NOT NULL
-          AND inbox.expires_at <= ?
-          AND inbox.source_kind IN ('user_followup', 'inbox_reply', 'parent_wakeup', 'project_event_wake', 'github_trigger', 'scheduled_action', 'operations_decision', 'secret_request', 'inbox_ask', 'checkpoint_continuation')
-          AND session.status = 'sleeping'`,
-      now
-    )
-    .toArray()
-    .map((row) => ({
-      deliveryId: String(row.delivery_id),
-      targetSessionId: String(row.target_session_id),
-      sourceTaskId: typeof row.source_task_id === 'string' ? row.source_task_id : null,
-      lastError: typeof row.last_error === 'string' ? row.last_error : null,
-      terminalReason: String(row.terminal_reason),
-      senderType: String(row.sender_type),
-    }));
 }
 
 export function failParentWakeDeliveries(

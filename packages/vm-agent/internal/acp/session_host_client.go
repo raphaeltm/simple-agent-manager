@@ -114,7 +114,7 @@ func (c *sessionHostClient) ReadTextFile(ctx context.Context, params acpsdk.Read
 	execCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	content, stderr, err := execInContainer(execCtx, containerID, c.host.config.ContainerUser, "", "cat", params.Path)
+	content, stderr, err := execInContainer(execCtx, containerID, c.host.config.ContainerUser, "", "cat", "--", params.Path)
 	if err != nil {
 		slog.Error("ReadTextFile error", "path", params.Path, "error", err, "stderr", stderr)
 		return acpsdk.ReadTextFileResponse{}, fmt.Errorf("failed to read file %q: %v", params.Path, err)
@@ -165,7 +165,7 @@ func (c *sessionHostClient) WriteTextFile(ctx context.Context, params acpsdk.Wri
 	if c.host.config.ContainerUser != "" {
 		dockerArgs = append(dockerArgs, "-u", c.host.config.ContainerUser)
 	}
-	dockerArgs = append(dockerArgs, containerID, "tee", params.Path)
+	dockerArgs = append(dockerArgs, containerID, "tee", "--", params.Path)
 
 	cmd := exec.CommandContext(execCtx, "docker", dockerArgs...)
 	cmd.Stdin = strings.NewReader(params.Content)

@@ -4,6 +4,7 @@ import type {
   ProjectScheduleMutationResult,
   SchedulePromptAuthor,
 } from '@simple-agent-manager/shared';
+import { PROJECT_EVENT_SCHEDULE_RETAINED_WINDOW_MS } from '@simple-agent-manager/shared';
 import * as v from 'valibot';
 
 import type { ProjectEventScheduleEnv } from './project-event-schedules-config';
@@ -269,17 +270,18 @@ export function createSchedule(
       );
     return result(mapSchedule(existing), false, true);
   }
-  // Existing project/recent covering index bounds the retained-history probe.
-  // Replays return above this guard; retention never discards idempotency identities.
+  // Only recent records count: old finished ones are kept for idempotency and must not block new
+  // work for good. The project/recent index bounds the probe. Replays return above this guard.
   const retained = sql
     .exec(
-      `SELECT id FROM project_schedules WHERE project_id = ? LIMIT ?`,
+      `SELECT id FROM project_schedules WHERE project_id = ? AND created_at > ? LIMIT ?`,
       projectId,
+      now - PROJECT_EVENT_SCHEDULE_RETAINED_WINDOW_MS,
       limits.maxRetainedSchedules
     )
     .toArray();
   if (retained.length >= limits.maxRetainedSchedules)
-    throw new ProjectEventLimitExceededError('Retained schedule capacity reached');
+    throw new ProjectEventLimitExceededError('Too many schedules created in the last 24 hours');
   const active = sql
     .exec(
       `SELECT id FROM project_schedules INDEXED BY idx_project_schedules_active_capacity

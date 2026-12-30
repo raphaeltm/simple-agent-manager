@@ -2,7 +2,7 @@
 import { resolveDurableExecutionConfig } from '@simple-agent-manager/project-data/internal/do/durable-execution-config';
 import { expireDuePromptDeliveries } from '@simple-agent-manager/project-data/internal/do/prompt-delivery';
 import { buildVmPromptDeliveryCapabilitiesPath } from '@simple-agent-manager/shared';
-import { env, runInDurableObject } from 'cloudflare:test';
+import { env, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { drizzle } from 'drizzle-orm/d1';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -215,6 +215,155 @@ describe('follow-ups before first VM placement', () => {
     expect(await runDueDelivery(f, expiry + 1)).toBeNull();
   });
 
+  it('tells the person when their message expires in a chat that is awake', async () => {
+    const f = await startingConversation();
+    await queueFollowup(f);
+    // An agent's mailbox message expires without a line: no person waits for its answer.
+    await projectData.acceptPromptDelivery(testEnv, f.projectId, {
+      targetSessionId: f.chatSessionId,
+      displayContent: 'From another agent',
+      senderType: 'agent',
+      senderId: 'peer',
+      messageClass: 'deliver',
+      sourceKind: 'agent_mailbox',
+      ttlMs: config.ttlMs,
+    });
+    await runInDurableObject(f.stub, async (_instance, state) => {
+      state.storage.sql.exec(
+        `UPDATE session_inbox SET expires_at = 1, last_error = 'the agent is starting'`
+      );
+      await state.storage.setAlarm(Date.now());
+    });
+    await runDurableObjectAlarm(f.stub);
+    const notices = async () =>
+      (await f.stub.getMessages(f.chatSessionId, 20)).messages
+        .filter((message) => message.role === 'system')
+        .map((message) => message.content)
+        .filter((content) => content.includes('did not reach the agent'));
+    await vi.waitFor(async () =>
+      expect(await notices()).toEqual([
+        'Your last message did not reach the agent in time (the agent is starting). Send it again.',
+      ])
+    );
+  });
+
+  it('does not ask for a resend when the message may already be running', async () => {
+    const f = await startingConversation();
+    const vm = await readyRuntime(f);
+    vm.finishFirstTurn();
+    // Hold the VM's answer to the prompt: the message is handed over, and the agent may be
+    // running it, while SAM has no answer yet.
+    const fetchSpy = vi.mocked(globalThis.fetch);
+    const answer = fetchSpy.getMockImplementation()!;
+    // Flags, not promises: a promise resolved from the test cannot wake the object's own request.
+    const gate = { entered: false, released: false };
+    fetchSpy.mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith('/prompt')) {
+        gate.entered = true;
+        while (!gate.released) await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      return answer(input, init);
+    });
+    await queueFollowup(f);
+    const running = runDueDelivery(f).catch(() => null);
+    await vi.waitFor(() => expect(gate.entered).toBe(true));
+    const [row] = await sqlRows<{ delivery_state: string; prompt_delivery_phase: string | null }>(
+      f.stub,
+      'SELECT delivery_state, prompt_delivery_phase FROM session_inbox WHERE target_session_id = ?',
+      f.chatSessionId
+    );
+    expect(row).toMatchObject({
+      delivery_state: 'delivering',
+      prompt_delivery_phase: 'submitting',
+    });
+    await runInDurableObject(f.stub, async (_instance, state) => {
+      state.storage.sql.exec(
+        `UPDATE session_inbox SET expires_at = 1, last_error = 'no answer yet'`
+      );
+      await state.storage.setAlarm(Date.now());
+    });
+    await runDurableObjectAlarm(f.stub);
+    const notices = async () =>
+      (await f.stub.getMessages(f.chatSessionId, 20)).messages
+        .filter((message) => message.role === 'system')
+        .map((message) => String(message.content))
+        .filter((content) => content.includes('your last message'));
+    await vi.waitFor(async () =>
+      expect(await notices()).toEqual([
+        'SAM could not confirm in time that your last message reached the agent (no answer yet). If the agent does not answer it, send it again.',
+      ])
+    );
+    gate.released = true;
+    await running;
+    expect(await notices()).toHaveLength(1);
+  });
+
+  it('shows no secret that the reason of an expired message quotes', async () => {
+    const f = await startingConversation();
+    await queueFollowup(f);
+    const token = `ghp_${'b'.repeat(36)}`;
+    await runInDurableObject(f.stub, async (_instance, state) => {
+      state.storage.sql.exec(
+        `UPDATE session_inbox SET expires_at = 1, last_error = ?`,
+        `fetch https://ws.example/prompt?sig=abc123 failed with ${token}`
+      );
+      await state.storage.setAlarm(Date.now());
+    });
+    await runDurableObjectAlarm(f.stub);
+    await vi.waitFor(async () => {
+      const shown = (await f.stub.getMessages(f.chatSessionId, 20)).messages
+        .map((message) => String(message.content))
+        .filter((content) => content.includes('did not reach the agent'));
+      expect(shown).toHaveLength(1);
+      expect(shown[0]).toContain('https://ws.example/prompt?[REDACTED]');
+      expect(shown[0]).not.toContain(token);
+      expect(shown[0]).not.toContain('abc123');
+    });
+  });
+
+  it('says nothing in an awake chat when a wake no person sent expires', async () => {
+    const f = await startingConversation();
+    // A parent wake is a kind the expiry sweep reports for a sleeping chat; in an awake one no
+    // person waits for it, so it expires without a line.
+    await projectData.acceptPromptDelivery(testEnv, f.projectId, {
+      targetSessionId: f.chatSessionId,
+      displayContent: 'Your subtask finished',
+      senderType: 'agent',
+      senderId: 'peer',
+      messageClass: 'deliver',
+      sourceKind: 'parent_wakeup',
+      ttlMs: config.ttlMs,
+    });
+    const expireAll = async (error: string) => {
+      await runInDurableObject(f.stub, async (_instance, state) => {
+        state.storage.sql.exec(
+          `UPDATE session_inbox SET expires_at = 1, last_error = ?
+            WHERE delivery_state IN ('queued', 'retry_wait', 'delivering')`,
+          error
+        );
+        await state.storage.setAlarm(Date.now());
+      });
+      await runDurableObjectAlarm(f.stub);
+    };
+    await expireAll('the wake expired');
+    await vi.waitFor(async () => expect((await inbox(f)).delivery_state).toBe('expired'));
+    // A person's message expiring afterwards is still reported, and it is the only line: the
+    // wake above left none (each alarm reports a chat once, so they cannot share one line).
+    await queueFollowup(f);
+    await expireAll('the agent is starting');
+    await vi.waitFor(async () =>
+      expect(
+        (await f.stub.getMessages(f.chatSessionId, 20)).messages
+          .filter((message) => message.role === 'system')
+          .map((message) => message.content)
+          .filter((content) => content.includes('did not reach the agent'))
+      ).toEqual([
+        'Your last message did not reach the agent in time (the agent is starting). Send it again.',
+      ])
+    );
+  });
+
   it.each(['in_progress', 'awaiting_followup', 'completed', 'failed', 'cancelled', 'sleeping'])(
     'keeps missing-runtime diagnostics for %s',
     async (status) => {
@@ -222,10 +371,52 @@ describe('follow-ups before first VM placement', () => {
       expect(await resolve(f)).toMatchObject({
         kind: 'failed',
         reason: 'wake_refused',
-        error: expect.stringContaining('sleeping_snapshot_missing'),
+        error: expect.stringContaining('never_slept'),
       });
     }
   );
+
+  it('still says so when a chat did sleep and its saved state is gone', async () => {
+    const f = await startingConversation('sleeping');
+    const now = new Date().toISOString();
+    await drizzle(env.DATABASE, { schema })
+      .insert(schema.sessionSnapshots)
+      .values({
+        id: `snapshot-${f.id}`,
+        chatSessionId: f.chatSessionId,
+        projectId: f.projectId,
+        userId: f.userId,
+        runtime: 'vm',
+        manifestR2Key: `manifest-${f.id}`,
+        expiresAt: now,
+        sleepingAt: now,
+      });
+    expect(await resolve(f)).toMatchObject({
+      error: expect.stringContaining('sleeping_snapshot_missing'),
+    });
+  });
+
+  it("does not read another project's snapshot of the same chat id as this chat's sleep", async () => {
+    const f = await startingConversation('sleeping');
+    const now = new Date().toISOString();
+    // A snapshot outside this project (its project deleted, so set null) names the same chat id.
+    await drizzle(env.DATABASE, { schema })
+      .insert(schema.sessionSnapshots)
+      .values({
+        id: `snapshot-elsewhere-${f.id}`,
+        chatSessionId: f.chatSessionId,
+        projectId: null,
+        userId: f.userId,
+        runtime: 'vm',
+        manifestR2Key: `manifest-elsewhere-${f.id}`,
+        expiresAt: now,
+        sleepingAt: now,
+      });
+    expect(await resolve(f)).toMatchObject({
+      kind: 'failed',
+      error: expect.stringContaining('never_slept'),
+    });
+  });
 
   it("does not treat another project or another chat's queued task as startup", async () => {
     const f = await startingConversation();

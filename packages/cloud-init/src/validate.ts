@@ -34,6 +34,7 @@ const SAFE_TOKEN_RE = /^[a-zA-Z0-9_.\-/+=]+$/;
 
 /** Boolean strings accepted by the VM agent config loader. */
 const BOOLEAN_RE = /^(true|false)$/;
+const DOCKER_MODE_RE = /^rootless$/;
 
 /** Simple email syntax for ACME account contact, excluding whitespace/control chars. */
 const SAFE_EMAIL_RE = /^[a-zA-Z0-9.!#$%&*+/=?^_`{|}~-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
@@ -158,6 +159,7 @@ export function validateCloudInitVariables(variables: CloudInitVariables): void 
     'be a JSON fragment containing valid quoted IPv4 addresses'
   );
   optional('devcontainerCacheEnabled', BOOLEAN_RE, 'be "true" or "false"');
+  optional('dockerMode', DOCKER_MODE_RE, 'be "rootless"');
   range('workspaceBuildQueueDepth', 1, WORKSPACE_BUILD_QUEUE_DEPTH_MAX);
   optional('originCaCertificateUrl', SAFE_URL_RE, 'be a valid HTTPS URL');
   range('swapSizeMb', 0, 65536);

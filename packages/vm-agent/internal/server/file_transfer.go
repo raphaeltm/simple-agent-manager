@@ -177,7 +177,7 @@ func (s *Server) handleFileUpload(w http.ResponseWriter, r *http.Request) {
 		destDir := filepath.Dir(destPath)
 
 		// Step 1: Create destination directory (no shell interpolation of user paths)
-		mkdirCmd, cmdErr := s.workspaceExecCommand(ctx, containerID, user, workDir, "mkdir", "-p", destDir)
+		mkdirCmd, cmdErr := s.workspaceExecCommand(ctx, containerID, user, workDir, "mkdir", "-p", "--", destDir)
 		if cmdErr != nil {
 			writeError(w, http.StatusInternalServerError, "failed to create destination command")
 			return
@@ -257,7 +257,7 @@ func (s *Server) handleFileDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	workDir, err = s.resolveWorktreeWorkDir(r, workspaceID, containerID, user, workDir)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeConfinementError(w, err)
 		return
 	}
 
