@@ -487,6 +487,10 @@ sudo rm /opt/sam/state/clearing/<number>   # a waiting number: try again now
 sudo rm /opt/sam/state/retired/<number>    # a retired number: give it back
 ```
 
+If macOS answers "Operation not permitted", the program you run them from needs Full Disk Access:
+allow Terminal as above, or run them over ssh where remote logins have that
+access, then run them again.
+
 Give a retired number back only once nothing of its last chat is left.
 
 You can also do these things [through the API](/docs/reference/api/#machines-you-add-yourself).
