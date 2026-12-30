@@ -615,6 +615,16 @@ ten-minute lease, and persistent failures back off roughly doubling until they r
 Missing or unreadable age uses the cap, while the lease always remains the floor. Keys stay
 durably queued for automatic retry; permanent D1/R2 failures have no finite completion guarantee.
 
+## Ended Instant chats
+
+When an Instant chat ends, SAM destroys its container and then unloads the Cloudflare object that
+belongs to it (`unloadAfterDestroy` in `apps/api/src/durable-objects/vm-agent-container.ts`). While
+that object is loaded, Cloudflare can give it an empty machine, which holds one of your container
+slots. `operations.instantUnloadDelayMs` sets how many milliseconds SAM waits between the two, so that
+the answer to the stop arrives first. The default is 1,000; admins can set a whole number from 500 to
+3,000. SAM never unloads the object before the end of the chat is stored, whatever you set. If the
+setting cannot be read within the default time, the default applies.
+
 ## Archiving ended chats
 
 Each project keeps its chats in one store with a hard size limit. A scheduled sweep moves ended

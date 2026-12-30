@@ -207,7 +207,14 @@ async function signalAgentStopBestEffort(
     // — so inheriting the 30s interactive budget would add up to a minute of
     // latency to a foreground archive precisely when the node is unreachable,
     // which is the case where the signal cannot land anyway (.claude/rules/47).
-    const requestTimeoutMs = getNodeAgentBackgroundRequestTimeoutMs(env);
+    //
+    // Nor may a signal start or recover the container that the teardown below destroys: that
+    // recovery holds the container's lifecycle lock, and the teardown would wait for it.
+    const signalOptions = {
+      requestTimeoutMs: getNodeAgentBackgroundRequestTimeoutMs(env),
+      noWakeContainer: true,
+      recoverContainerOnTimeout: false,
+    };
 
     // Cancel first so an in-flight prompt is interrupted rather than left to
     // race the stop, then stop the session host itself.
@@ -218,7 +225,7 @@ async function signalAgentStopBestEffort(
       agentSession.id,
       env,
       context.userId,
-      { requestTimeoutMs }
+      signalOptions
     );
     await context.assertEffectAllowed?.();
     await stopAgentSessionOnNode(
@@ -227,7 +234,7 @@ async function signalAgentStopBestEffort(
       agentSession.id,
       env,
       context.userId,
-      { requestTimeoutMs }
+      signalOptions
     );
   } catch (err) {
     log.info('chat.stop_agent_signal_skipped', {

@@ -33,6 +33,11 @@ import {
 } from './admin-setting-definitions';
 import { AGENT_EMAIL_SETTINGS } from './agent-email/setting-definitions';
 import {
+  CF_CONTAINER_UNLOAD_DELAY_MAX_MS,
+  CF_CONTAINER_UNLOAD_DELAY_MIN_MS,
+  DEFAULT_CF_CONTAINER_UNLOAD_DELAY_MS,
+} from './cf-container-timeouts';
+import {
   DEFAULT_AUTH_READ_ATTEMPTS,
   DEFAULT_CONFIG_READ_TIMEOUT_MS,
   MAX_CONFIG_READ_TIMEOUT_MS,
@@ -244,6 +249,13 @@ export const FEATURE_SETTINGS: AdminSettingDefinition[] = [
     'Operations',
     'Maximum milliseconds for GitHub installation discovery.',
     { min: 100, max: 120_000 }
+  ),
+  integerDefinition(
+    'operations.instantUnloadDelayMs',
+    DEFAULT_CF_CONTAINER_UNLOAD_DELAY_MS,
+    'Operations',
+    'Milliseconds between the end of an Instant (Cloudflare container) chat and unloading its container object, which frees its container slot for good. The answer to the stop travels in that time.',
+    { min: CF_CONTAINER_UNLOAD_DELAY_MIN_MS, max: CF_CONTAINER_UNLOAD_DELAY_MAX_MS }
   ),
   integerDefinition(
     'performance.userAccessTokenLockTimeoutMs',

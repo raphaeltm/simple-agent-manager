@@ -6,6 +6,7 @@
  */
 
 import { isTransientDurableObjectError } from '../../services/durable-object-retry';
+import { NodeTunnelSetupRetryableError } from '../../services/node-tunnel-provisioning-failure';
 import type { SessionRecoverySourceTaskGuard } from '../../services/session-recovery-authority';
 import type { TaskRunnerState } from './types';
 
@@ -49,6 +50,10 @@ export function computeBackoffMs(
  */
 export function isTransientError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
+
+  // This type carries provisionNode's positive pre-VM proof. Do not let incidental words
+  // in Cloudflare's bounded detail (e.g. "invalid") override the typed recovery action.
+  if (err instanceof NodeTunnelSetupRetryableError) return true;
 
   // Check explicit permanent flag set via Object.assign(new Error(...), { permanent: true })
   if ((err as Error & { permanent?: boolean }).permanent === true) {
