@@ -36,15 +36,15 @@ packages/vm-agent/internal/machine/testdata/NativeExecutableCopy.tla` from the
 repository root. Run the negative control from a scratch config with only the
 boolean changed; keep generated traces out of the repository.
 
-| Event                              | Preconditions                                                        | Durable effect and result                                                  |
-| ---------------------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Ordinary or warm SELinux launch    | Trusted native file and directories; copy succeeds                   | Fresh distinct inode is bound; native inode never receives Docker relabel  |
-| Ordinary or warm non-SELinux launch | Docker reports SELinux off | Existing read-only native bind; no new copy or copy-path refusal |
-| Concurrent launch/replacement      | Existing hardening lock                                              | Complete old or new executable copy; mounted old inode remains immutable   |
-| Startup from old relabeled install | Working native process; policy available                             | Repair only fixed native executable before launches                        |
-| Install or upgrade                 | Verified executable staged; final-path policy lookup succeeds        | Label staged inode before publication; failure preserves installed version |
-| Rollback                           | Previous inode exists and policy repair succeeds                     | Repaired previous version atomically replaces current                      |
-| New install, upgrade or SELinux container-copy publication | Unsafe path or repair failure | Refuse new publication; startup and legacy rollback follow the compatibility table below |
+| Event                                                      | Preconditions                                                 | Durable effect and result                                                                |
+| ---------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Ordinary or warm SELinux launch                            | Trusted native file and directories; copy succeeds            | Fresh distinct inode is bound; native inode never receives Docker relabel                |
+| Ordinary or warm non-SELinux launch                        | Docker reports SELinux off                                    | Existing read-only native bind; no new copy or copy-path refusal                         |
+| Concurrent launch/replacement                              | Existing hardening lock                                       | Complete old or new executable copy; mounted old inode remains immutable                 |
+| Startup from old relabeled install                         | Working native process; policy available                      | Repair only fixed native executable before launches                                      |
+| Install or upgrade                                         | Verified executable staged; final-path policy lookup succeeds | Label staged inode before publication; failure preserves installed version               |
+| Rollback                                                   | Previous inode exists and policy repair succeeds              | Repaired previous version atomically replaces current                                    |
+| New install, upgrade or SELinux container-copy publication | Unsafe path or repair failure                                 | Refuse new publication; startup and legacy rollback follow the compatibility table below |
 
 An already stopped service whose executable is denied needs installer recovery;
 startup code cannot repair a program the kernel refuses to execute.
@@ -59,12 +59,24 @@ version, restore previous, publish stale failed version). A controlled native
 repair/rollback test exercises this lock and final executable bytes. This model
 omits policy/kernel failures and filesystem durability; those remain test gates.
 
-Guard-removal controls on the prior candidate independently failed behavioral
-assertions for both native bind builders, ordinary consume exclusion, warming
-responsiveness, raw policy lookup, fresh-inode repair, path substitution refusal,
-repair verification, and all four lifecycle policy guards (12 controls). The
-isolated mutation checkout is restored after each control; no mutated source is
-published. Refresh controls for the startup serialization change before ready.
+Twenty-one adapted controls on `f268f9d4c` independently fail behavioral assertions:
+source/parent group write checks; ordinary/warm SELinux bind sources; ordinary
+consume exclusion; warm responsiveness; raw policy lookup; fresh-inode repair;
+path substitution refusal; repair readback; install/upgrade publication guards;
+startup/rollback repair attempts; startup/rollback failure continuation;
+ordinary/warm non-SELinux compatibility; ordinary/warm SELinux copy guards; and
+startup/rollback exclusion. No compile error, missing test or timeout counts.
+The isolated checkout was restored and removed; no mutated source was published.
+
+Current local verification passes: complete machine race suite (254.837s), focused
+startup/trial and actual launcher/warm compatibility race tests, integration
+compilation, Go vet, full Go build, Darwin arm64 test compilation, website lint,
+template typecheck, build and all 74 tests. Go, security, test, doc-sync and
+task-completion reviewers approve the compatibility correction for readiness;
+exact-head full CI, enforcing proof, recovery commands and Library video remain
+unchecked gates. The finite ordering models are unchanged and apply to the
+guarded SELinux path; repair-failure liveness is covered by the transition table
+and production-triggered tests below, not by those earlier models.
 
 ## Checklist
 
@@ -97,12 +109,12 @@ also prevented the previous version's rename after the trial limit. Both Go and
 security reviewers agree to keep repair fail-closed while preserving the original
 startup and rollback behavior around that optional repair.
 
-| Trigger | Repair result | Required observable behavior |
-| --- | --- | --- |
-| `run`, valid identity, pending trial | Error | Log path/error, continue to launcher; do not replace current bytes |
-| `run`, trial start limit exceeded | Error | Log error, perform original previous-version rename, record failed trial, return `errUpdated` |
-| `beginTrial`, deadline reached | Error | Perform the same rollback and deliver `errUpdated` |
-| New install or upgrade | Error | Refuse new native publication |
+| Trigger                              | Repair result | Required observable behavior                                                                  |
+| ------------------------------------ | ------------- | --------------------------------------------------------------------------------------------- |
+| `run`, valid identity, pending trial | Error         | Log path/error, continue to launcher; do not replace current bytes                            |
+| `run`, trial start limit exceeded    | Error         | Log error, perform original previous-version rename, record failed trial, return `errUpdated` |
+| `beginTrial`, deadline reached       | Error         | Perform the same rollback and deliver `errUpdated`                                            |
+| New install or upgrade               | Error         | Refuse new native publication                                                                 |
 
 The two new regressions first failed against the previous implementation: real
 `run` stopped at repair and the real trial deadline never restored the previous
