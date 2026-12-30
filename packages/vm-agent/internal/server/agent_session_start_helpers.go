@@ -265,7 +265,8 @@ func (s *Server) reportInitialAgentStartFailure(host *acp.SessionHost, input age
 	}
 	if cb := host.OnPromptCompleteCallback(); cb != nil {
 		// Initial startup failure must reach bounded snapshot/sleep even in conversation mode.
-		// Agent history says nothing about filesystem work from terminals or other tools.
+		// Agent history says nothing about filesystem work from terminals or other tools. The name can
+		// also follow a repeated start, so the callback carries priorPromptAccepted beside it.
 		stopReason := fatalErrorStopReason
 		if freshWorkspace {
 			stopReason = agentStartupFailedStopReason

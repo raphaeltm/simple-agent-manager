@@ -9,19 +9,23 @@
  * - the machine answered that launch with `agent_start_failed`, which it sends only when an agent
  *   selection for a session launched as fresh failed before any prompt (vm-agent
  *   `reportInitialAgentStartFailure`);
+ * - the same callback says `priorPromptAccepted: false`: no agent in the workspace ever accepted a
+ *   prompt (vm-agent `Server.priorPromptAccepted`). Only an exact `false` ends a workspace;
  * - nothing else ever used the workspace: no save of the chat or workspace exists (a wake would
  *   have restored one), no other agent session was opened in it, the machine never reported a
  *   prompt running in the chat (`chatPromptEverReported`), the chat holds no agent output, and the
  *   task and workspace name the same chat.
  *
- * They can differ. A machine program that ignores the flag keeps reporting `agent_prompt_failed`,
- * and those workspaces stay as before. The machine keeps the flag on the live session until it
- * restarts (`session_restart_memory.go` clears only the remembered copy), so a repeated start of a
- * session that already ran a turn can also report the name, before that turn's messages reach the
- * chat. The machine's report that a prompt ran, sent when the turn began, is what keeps that
- * workspace. Files someone adds from a terminal or an upload before the failure lands are not
- * seen by any of these checks. Any read that fails or answers something unexpected keeps the
- * workspace (today's path).
+ * The name alone is not the condition. The machine keeps the fresh flag on the live session until it
+ * restarts (`session_restart_memory.go` clears only the remembered copy), and the TaskRunner repeats a
+ * start whose answer it did not get, so a session that already ran a turn can report it too. The
+ * machine's `priorPromptAccepted` is what tells the two apart, and it travels with the failure itself.
+ * The turn report and the chat's output say the same later and separately, and stay as backstops.
+ *
+ * A machine program that predates the field sends none, and one that ignores the flag reports
+ * `agent_prompt_failed`: both keep their workspaces. Files someone adds from a terminal or an upload
+ * before the failure lands are not seen by any of these checks. Any read that fails or answers
+ * something unexpected keeps the workspace (today's path).
  */
 import type { drizzle } from 'drizzle-orm/d1';
 
@@ -89,6 +93,8 @@ function recordedFreshLaunch(
 
 type KeepReason =
   | 'not_start_failure'
+  | 'prompt_state_not_reported'
+  | 'prompt_accepted'
   | 'not_own_machine'
   | 'chat_was_saved'
   | 'earlier_agent'
@@ -142,6 +148,9 @@ async function startFailureKeepReason(
   ) {
     return 'not_start_failure';
   }
+  // Only an exact false: a machine program that sends no field, or anything else, says nothing.
+  if (input.priorPromptAccepted === true) return 'prompt_accepted';
+  if (input.priorPromptAccepted !== false) return 'prompt_state_not_reported';
   const chatSessionId = task.chatSessionId ?? workspace.chatSessionId;
   if (!workspace.nodeId || !chatSessionId) return 'launch_mismatch';
   if (
@@ -170,9 +179,8 @@ async function startFailureKeepReason(
   ) {
     return 'launch_mismatch';
   }
-  // A turn that ran and wrote files may not have reached the chat yet (its messages wait in the
-  // machine's outbox), and a repeated start of that session still reports the start-failure
-  // name. The machine's own report that a prompt ran is the earlier, separate record of it.
+  // Backstops to the machine's answer above. Its turn report was sent when the turn began, and a
+  // turn's messages can still wait in the machine's outbox when this callback lands.
   if (await projectDataService.chatPromptEverReported(env, task.projectId, chatSessionId)) {
     return 'prompt_ran';
   }
@@ -195,6 +203,8 @@ interface StartFailureInput {
   };
   workspace: schema.Workspace;
   startupAgentSessionId?: string;
+  /** From the callback, unchecked (`UpdateTaskStatusSchema`). */
+  priorPromptAccepted?: unknown;
   signedStartupFailure: boolean;
 }
 

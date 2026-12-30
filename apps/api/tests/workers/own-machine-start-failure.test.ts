@@ -299,9 +299,11 @@ async function fixture(options: FixtureOptions = {}) {
     requests.length = 0;
   }
 
+  /** `priorPrompt` is what the machine says beside a start failure; `{}` is an older machine program. */
   async function failedCallback(
     errorMessage = 'agent_start_failed',
-    startupAgentSessionId: string | null = agent
+    startupAgentSessionId: string | null = agent,
+    priorPrompt: { priorPromptAccepted?: unknown } = { priorPromptAccepted: false }
   ) {
     const execution = createExecutionContext();
     const response = await app.request(
@@ -316,6 +318,7 @@ async function fixture(options: FixtureOptions = {}) {
           ...(errorMessage === 'agent_start_failed' && startupAgentSessionId
             ? { startupAgentSessionId }
             : {}),
+          ...(errorMessage === 'agent_start_failed' ? priorPrompt : {}),
         }),
       },
       routeEnv,
@@ -384,6 +387,16 @@ async function expectKept(f: Awaited<ReturnType<typeof fixture>>) {
   expect(await f.workspaceRow()).not.toBeNull();
 }
 
+/** Why SAM kept a workspace after a start failure (`own_machine_start_failure.kept`). */
+function recordKeptReasons(): () => string[] {
+  const written = vi.spyOn(console, 'log');
+  return () =>
+    written.mock.calls
+      .map(([line]) => String(line))
+      .filter((line) => line.includes('own_machine_start_failure.kept'))
+      .map((line) => (JSON.parse(line) as { reason: string }).reason);
+}
+
 describe('failed callback for an own-machine task whose agent never started', () => {
   it('ends the workspace with the deletion a person’s Delete requests', async () => {
     const f = await fixture();
@@ -420,6 +433,44 @@ describe('failed callback for an own-machine task whose agent never started', ()
   // save wait; the decision is taken before that save, so the order does not matter.
   it('ends the workspace even when the callback arrives before the session’s error report', async () => {
     const f = await fixture({ agentStatus: 'running' });
+
+    expect((await f.failedCallback()).status).toBe(200);
+    expect(f.deletions()).toHaveLength(1);
+    expect(await f.workspaceRow()).toBeNull();
+  });
+
+  // Only an exact `false` ends a workspace. A machine program from before the field sends none (rule
+  // 54), and the report is still accepted: the task fails with its reason either way.
+  it.each([
+    ['is missing', {}, 'prompt_state_not_reported'],
+    ['is null', { priorPromptAccepted: null }, 'prompt_state_not_reported'],
+    ['is the text "false"', { priorPromptAccepted: 'false' }, 'prompt_state_not_reported'],
+    ['is 0', { priorPromptAccepted: 0 }, 'prompt_state_not_reported'],
+    ['is true', { priorPromptAccepted: true }, 'prompt_accepted'],
+  ])(
+    'keeps the workspace when the machine’s word on earlier prompts %s',
+    async (_name, priorPrompt, reason) => {
+      const f = await fixture();
+      const keptReasons = recordKeptReasons();
+
+      const response = await f.failedCallback('agent_start_failed', f.agent, priorPrompt);
+
+      expect(response.status, response.text).toBe(200);
+      expect(keptReasons()).toEqual([reason]);
+      await expectTodaysPath(f);
+      expect(await f.taskRow()).toMatchObject({
+        status: 'failed',
+        error_message: 'agent_start_failed',
+      });
+    }
+  );
+
+  // The machine's answer is lost on the way back, and it repeats the report after the task failed.
+  it('ends the workspace for a repeated report of the same start failure', async () => {
+    const f = await fixture();
+    await env.DATABASE.prepare("UPDATE tasks SET status='failed', error_message=? WHERE id=?")
+      .bind('agent_start_failed', f.task)
+      .run();
 
     expect((await f.failedCallback()).status).toBe(200);
     expect(f.deletions()).toHaveLength(1);
@@ -557,9 +608,7 @@ describe('failed callback for an own-machine task whose agent never started', ()
     }
   );
 
-  // Divergence (rule 74): a repeated start of a session that already ran a turn still reports the
-  // start-failure name (the machine keeps the fresh flag on the live session), and that turn's
-  // messages may still be in the machine's outbox. Its own report that a prompt ran keeps the files.
+  // Backstop: the machine's turn report keeps the files even beside `priorPromptAccepted: false`.
   it('keeps today’s path when the machine reported a prompt running in this chat', async () => {
     const f = await fixture({ activityReported: 'prompt' });
 
@@ -609,6 +658,7 @@ describe('failed callback for an own-machine task whose agent never started', ()
     await cleanupTerminalTaskResources(testEnv, f.task, {
       status: 'failed',
       startupAgentSessionId: f.agent,
+      priorPromptAccepted: false,
     });
     await expectTodaysPath(f);
   });
@@ -660,6 +710,7 @@ describe('own-machine start failure pieces against real D1', () => {
         status: 'failed',
         signedStartupFailure: true,
         startupAgentSessionId: f.agent,
+        priorPromptAccepted: false,
         requiredUserId: `someone-else-${crypto.randomUUID()}`,
       })
     ).rejects.toThrow('owner mismatch');
@@ -681,6 +732,7 @@ describe('own-machine start failure pieces against real D1', () => {
       status: 'failed',
       signedStartupFailure: true,
       startupAgentSessionId: f.agent,
+      priorPromptAccepted: false,
       requiredUserId: owner!.user_id,
     });
     expect(f.deletions()).toHaveLength(1);

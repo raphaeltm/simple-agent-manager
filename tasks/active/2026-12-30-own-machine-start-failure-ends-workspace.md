@@ -39,6 +39,10 @@ kept running and the machine's slot stayed taken. Seen on staging2 at 16:50Z on 
   an automatic deletion), as a person's Delete.
 - Attachments sent with the first message are copied into the workspace (`#3393`,
   `transferWorkspaceAttachments` removes the staged copy), so only the workspace holds them.
+- The name `agent_start_failed` and the server's own records do not prove that no agent worked in the
+  workspace: a start can be repeated, and the machine's other reports travel separately. The failure
+  report itself has to say it. The machine knows from the text it records when a prompt is accepted
+  (`persistLastPrompt`: the session in memory, the chat tab in SQLite, so it survives a restart).
 
 ## Checklist
 
@@ -65,7 +69,17 @@ kept running and the machine's slot stayed taken. Seen on staging2 at 16:50Z on 
       the real activity callback and an idle-only control (test review and completion check, HIGH)
 - [x] Tests pin each half of the save check, every agent output role, the fresh-launch read
       against real D1, the last check before deletion, a fenced deletion and the caller scope
-- [ ] Each guard deleted once again at bc6c04e85 (`~/keep/faileddoor/discriminate3.py`, 27 deletions)
+- [x] The machine sends a boolean `priorPromptAccepted` on every `agent_start_failed` callback,
+      read again for each delivery attempt; anything it cannot read counts as accepted
+      (`Server.priorPromptAccepted`, vm-agent `agent_start_failure_evidence.go`)
+- [x] The server ends the workspace only on an exact `false`; `true` keeps it as `prompt_accepted`,
+      anything else, or no field (an older machine program), as `prompt_state_not_reported`. The
+      prompt-report and output checks stay as backstops
+- [x] Tests: through the real callback route (missing, null, wrong type, true, false); in Go through
+      the real create and start handlers (first start fails, repeated start fails after a prompt)
+- [x] The own-machine lookup waits beside the step write, so a start waits for no extra D1 read
+      (`task-runner-start-legs`, `task-runner-start-round-trips`: budgets unchanged)
+- [x] Each new guard deleted once (8 in Go, 3 in the API); each turned its intended test red
 - [x] Docs: `guides/own-machines.md`
 - [ ] Staging2 + Mac: a first-launch task with the default agent fails at start → 0 processes, slot
       free, Mac log; control: a normal chat starts and stops as before
@@ -75,6 +89,7 @@ kept running and the machine's slot stayed taken. Seen on staging2 at 16:50Z on 
 - A first-launch own-machine task whose agent cannot start leaves no processes and no slot.
 - Rented VMs, wakes, first messages with attachments, failures after the agent ran, and older
   machine programs that ignore the flag keep today's behaviour.
+- A workspace whose machine does not say `priorPromptAccepted: false` is never ended this way.
 
 ## Still open (part 2, idea `01MB3B9HHZZZT67PS9ZPNC69BH`)
 

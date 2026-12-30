@@ -38,6 +38,8 @@ export interface TerminalTaskCleanupOptions {
    */
   signedStartupFailure?: boolean;
   startupAgentSessionId?: string;
+  /** The machine's own word, as received: an own machine's workspace ends only on an exact `false`. */
+  priorPromptAccepted?: unknown;
   /** Callback paths revalidate the exact workspace immediately before each side effect. */
   beforeSideEffect?: () => Promise<unknown>;
 }
@@ -204,6 +206,7 @@ export async function cleanupTerminalTaskResources(
         },
         workspace,
         startupAgentSessionId: options.startupAgentSessionId,
+        priorPromptAccepted: options.priorPromptAccepted,
         signedStartupFailure: options.signedStartupFailure === true,
       }));
   }

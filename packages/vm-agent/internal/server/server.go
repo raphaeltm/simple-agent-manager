@@ -43,16 +43,19 @@ type profileOverrides struct {
 // that owns a specific agent session. It must be session-scoped: nodes can host
 // multiple workspaces over their lifetime.
 type taskCallbackContext struct {
-	ProjectID      string
-	TaskID         string
-	WorkspaceID    string
-	TaskMode       string
-	FreshWorkspace bool // Initial launch failure classification only; never authorizes discarding workspace data.
+	ProjectID   string
+	TaskID      string
+	WorkspaceID string
+	TaskMode    string
+	// FreshWorkspace only names a failed start (agent_start_failed). It stays set for a repeated start
+	// of the same session, so on its own it never authorizes discarding workspace data.
+	FreshWorkspace bool
 }
 
 const fatalErrorStopReason = acp.FatalErrorStopReason
 
-// Protocol code consumed by API startup-failure preservation; never deletion authority.
+// Protocol code consumed by the API's startup-failure handling. It is not deletion authority on its own:
+// on a person's own machine the API also needs priorPromptAccepted to be exactly false, and its own checks.
 const agentStartupFailedStopReason = "agent_start_failed"
 
 var safePromptTimeoutMessage = regexp.MustCompile(`^Prompt timed out after [0-9hms.µ]+$`)
