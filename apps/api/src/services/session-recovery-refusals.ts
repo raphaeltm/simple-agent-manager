@@ -64,6 +64,12 @@ const SESSION_RECOVERY_REFUSALS: Record<string, SessionRecoveryRefusalClassifica
     description:
       'The sleeping container runtime is gone and cannot wake in place. Your message and this conversation are saved: fork this chat or start a new one to continue.',
   },
+  // Its workspace ended without a sleep: there is no saved state to look for, and none was lost.
+  never_slept: {
+    action: 'report',
+    description:
+      'The workspace of this chat ended before it was put to sleep, so there is nothing to wake. Your message and this conversation are saved: fork this chat or start a new one to continue.',
+  },
   sleeping_snapshot_missing: {
     action: 'report',
     description: 'SAM could not find the retained sleep snapshot for this conversation.',

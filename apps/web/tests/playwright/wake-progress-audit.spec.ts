@@ -115,6 +115,12 @@ async function setupApiMocks(
     recoveryStatus?: string;
     waitReason?: string;
     waitRetryAt?: string;
+    /**
+     * An awake chat: `restart` is recovering from a restart of its VM agent (the restart
+     * report's marker is set), `start` is recovering without it (a first start or the end of
+     * a wake), `prompting` is working.
+     */
+    awake?: 'restart' | 'start' | 'prompting';
   } = { wakePhase: null }
 ) {
   const recoveryStatus = options.recoveryStatus ?? 'waking';
@@ -125,11 +131,11 @@ async function setupApiMocks(
   // ProvisioningIndicator for a sleeping session even though its task is
   // `queued`, or both progress blocks render at once. An empty `{}` here
   // fakes an undefined-status task — a mock artifact, not real UI.
-  const restored = recoveryStatus !== 'waking';
+  const restored = Boolean(options.awake) || recoveryStatus !== 'waking';
   await setupSleepingChatMocks(page, {
     user: MOCK_USER,
     project: MOCK_PROJECT,
-    session: makeSleepingSession(),
+    session: makeSleepingSession(options.awake ? { status: 'active' } : {}),
     messages: MESSAGES,
     // Session detail state — the shape wake-state.ts produces mid-wake.
     state: makeIdleSessionState({
@@ -137,6 +143,16 @@ async function setupApiMocks(
       wakePhase: options.wakePhase,
       waitReason: options.waitReason ?? null,
       waitRetryAt: options.waitRetryAt ?? null,
+      ...(options.awake
+        ? {
+            recoveryStatus: null,
+            activity: options.awake === 'prompting' ? 'prompting' : 'recovering',
+            // A restart keeps the start of the turn it cut off, here 45 minutes old; the
+            // restart capsule counts from the restart itself.
+            promptStartedAt: Date.now() - (options.awake === 'restart' ? 45 * 60_000 : 42_000),
+            agentRestartStartedAt: options.awake === 'restart' ? Date.now() - 42_000 : null,
+          }
+        : {}),
     }),
     ownTask: {
       id: 'task-session-1',
@@ -236,6 +252,26 @@ for (const viewport of [
       );
       await assertNoOverflow(page);
     });
+
+    // Every agent start reports `recovering`; only a restart of the VM agent says so.
+    for (const awake of ['restart', 'start', 'prompting'] as const) {
+      test(`says that the agent restarts only while it does: ${awake}`, async ({ page }) => {
+        await dismissOnboarding(page);
+        await setupApiMocks(page, { wakePhase: null, awake });
+        await page.goto('/projects/proj-test-1/chat/session-1');
+        await expect(page.getByText('Looking into it now.')).toBeVisible();
+        await expect(page.getByText('Agent restarting. Messages will wait.')).toHaveCount(
+          awake === 'restart' ? 1 : 0
+        );
+        if (awake === 'restart') {
+          const capsule = page.getByText('Agent restarting. Messages will wait.').locator('../..');
+          await expect(capsule).toContainText(/\(4\ds\)/);
+          await expect(capsule).not.toContainText('45m');
+        }
+        await assertNoOverflow(page);
+        await screenshot(page, `agent-${awake}-${viewport.name.toLowerCase()}`);
+      });
+    }
 
     test('hides the banner once the wake is restored', async ({ page }) => {
       // Discriminating control: proves the banner is driven by the wake signal

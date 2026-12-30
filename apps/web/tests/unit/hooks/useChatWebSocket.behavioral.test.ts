@@ -772,10 +772,36 @@ describe('useChatWebSocket (behavioral)', () => {
     });
 
     expect(onAgentActivity).toHaveBeenCalledTimes(4);
-    expect(onAgentActivity).toHaveBeenNthCalledWith(1, 'prompting', 123, undefined);
-    expect(onAgentActivity).toHaveBeenNthCalledWith(2, 'recovering', 123, undefined);
-    expect(onAgentActivity).toHaveBeenNthCalledWith(3, 'error', 123, undefined);
-    expect(onAgentActivity).toHaveBeenNthCalledWith(4, 'idle', 123, undefined);
+    expect(onAgentActivity).toHaveBeenNthCalledWith(1, 'prompting', 123, undefined, null);
+    expect(onAgentActivity).toHaveBeenNthCalledWith(2, 'recovering', 123, undefined, null);
+    expect(onAgentActivity).toHaveBeenNthCalledWith(3, 'error', 123, undefined, null);
+    expect(onAgentActivity).toHaveBeenNthCalledWith(4, 'idle', 123, undefined, null);
+  });
+
+  it('forwards the agent restart marker only when the restart report carried one', () => {
+    const onAgentActivity = vi.fn();
+    renderHook(() => useChatWebSocket({ ...defaultProps, onAgentActivity }));
+
+    act(() => {
+      MockWebSocket.instances[0]!.simulateOpen();
+      MockWebSocket.instances[0]!.simulateMessage({
+        type: 'session.activity',
+        sessionId: 'sess-1',
+        activity: 'recovering',
+        promptStartedAt: null,
+        agentRestartStartedAt: 456,
+      });
+      MockWebSocket.instances[0]!.simulateMessage({
+        type: 'session.activity',
+        sessionId: 'sess-1',
+        activity: 'recovering',
+        promptStartedAt: null,
+        agentRestartStartedAt: null,
+      });
+    });
+
+    expect(onAgentActivity).toHaveBeenNthCalledWith(1, 'recovering', null, undefined, 456);
+    expect(onAgentActivity).toHaveBeenNthCalledWith(2, 'recovering', null, undefined, null);
   });
 
   it('forwards steering support from session.activity only when the server sent it', () => {
@@ -1697,7 +1723,7 @@ describe('useChatWebSocket (behavioral)', () => {
     });
 
     expect(onAgentActivity).toHaveBeenCalledOnce();
-    expect(onAgentActivity).toHaveBeenCalledWith('prompting', null, undefined);
+    expect(onAgentActivity).toHaveBeenCalledWith('prompting', null, undefined, null);
   });
 
   it('calls onAgentActivity with "idle" on session.activity event', () => {
@@ -1719,7 +1745,7 @@ describe('useChatWebSocket (behavioral)', () => {
     });
 
     expect(onAgentActivity).toHaveBeenCalledOnce();
-    expect(onAgentActivity).toHaveBeenCalledWith('idle', null, undefined);
+    expect(onAgentActivity).toHaveBeenCalledWith('idle', null, undefined, null);
   });
 
   it('ignores session.activity for different sessions', () => {

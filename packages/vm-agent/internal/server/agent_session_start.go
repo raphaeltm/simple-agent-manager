@@ -86,7 +86,7 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 		if !accepted {
 			return
 		}
-		host.ConfigureAcpInteractions(body.AcpInteractions)
+		s.configureStartInteractions(host, workspaceID, sessionID, body.AcpInteractions)
 		host.SetNextPromptNote(body.InjectedInstructions, true)
 		observer := s.promptReceiptObserver(workspaceID, sessionID, body.DeliveryID)
 		go s.startAgentWithPromptObserved(host, agentInitialPrompt{workspaceID, sessionID, body.AgentType, body.InitialPrompt, "", body.MessageID}, observer, startFingerprint)
@@ -98,7 +98,7 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 
 	// Start agent and send initial prompt in a background goroutine.
 	// The endpoint returns 202 immediately — the agent runs asynchronously.
-	host.ConfigureAcpInteractions(body.AcpInteractions)
+	s.configureStartInteractions(host, workspaceID, sessionID, body.AcpInteractions)
 	// Publish before asynchronous selection can make the host ready. A queued wake message
 	// can win admission before the bootstrap prompt; it must receive these instructions too.
 	// In particular this carries failedRestoreAgentInstructions from the existing API path.
@@ -109,6 +109,21 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 		"status":    "starting",
 		"sessionId": sessionID,
 	})
+}
+
+// configureStartInteractions gives the host the start's interaction settings, and keeps them for
+// every later host of the chat (a wake, a host made after a restart), so none of them gets older ones.
+func (s *Server) configureStartInteractions(host *acp.SessionHost, workspaceID, sessionID string, interactions acp.AcpInteractionRuntimeConfig) {
+	// One unit under sessionHostMu, so two overlapping starts cannot leave the host and the kept
+	// settings with different values. The host factory calls ConfigureAcpInteractions under the same
+	// lock, so the order is the existing one.
+	s.sessionHostMu.Lock()
+	defer s.sessionHostMu.Unlock()
+	host.ConfigureAcpInteractions(interactions)
+	if s.sessionManualInteractionConfig == nil {
+		s.sessionManualInteractionConfig = make(map[string]acp.AcpInteractionRuntimeConfig)
+	}
+	s.sessionManualInteractionConfig[workspaceID+":"+sessionID] = interactions
 }
 
 func buildInitialPromptParams(initialPrompt, injectedInstructions string) ([]byte, error) {

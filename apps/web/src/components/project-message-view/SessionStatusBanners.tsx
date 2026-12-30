@@ -185,7 +185,8 @@ export function SessionStatusBanners({
 
 /**
  * Transient states as capsules floating over the top of the conversation: the chat socket's
- * connection, an Instant session resuming, and a slept session waking. Renders nothing when
+ * connection, an Instant session resuming, an agent restarting, and a slept session waking.
+ * Renders nothing when
  * none applies.
  */
 export function SessionStatusCapsules({ lc }: Readonly<{ lc: UseSessionLifecycleResult }>) {
@@ -206,7 +207,13 @@ export function SessionStatusCapsules({ lc }: Readonly<{ lc: UseSessionLifecycle
   const providerHeld = Boolean(lc.taskEmbed?.providerLimitReason);
   const showWake =
     !providerHeld && lc.sessionState === 'sleeping' && (lc.isWaking || lc.agentActivity !== 'idle');
-  if (!showConnection && !lc.isResuming && !showWake) return null;
+  // Its VM agent restarted: the workspace is there and the chat comes back. `recovering` alone
+  // also covers every agent start (a wake, a first start), so the restart report's marker decides.
+  // The marker alone: the server clears it with any activity but `recovering`, while a message
+  // sent meanwhile sets the local activity to `prompting` though it only waits in the queue.
+  const restartStartedAt = lc.agentRestartStartedAt;
+  const showRestart = !lc.isResuming && lc.sessionState === 'active' && restartStartedAt != null;
+  if (!showConnection && !lc.isResuming && !showWake && !showRestart) return null;
 
   return (
     <StatusCapsuleSlot>
@@ -221,6 +228,11 @@ export function SessionStatusCapsules({ lc }: Readonly<{ lc: UseSessionLifecycle
           <span role="status" aria-label="Agent resume status">
             Waking and restoring Instant session...
           </span>
+        </StatusCapsule>
+      )}
+      {showRestart && (
+        <StatusCapsule tone="progress" trailing={<ElapsedTime startedAt={restartStartedAt} />}>
+          <span role="status">Agent restarting. Messages will wait.</span>
         </StatusCapsule>
       )}
       {showWake && (

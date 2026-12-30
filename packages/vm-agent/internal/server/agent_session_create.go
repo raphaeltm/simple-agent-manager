@@ -29,14 +29,19 @@ func (s *Server) handleListAgentSessions(w http.ResponseWriter, r *http.Request)
 
 		hostKey := workspaceID + ":" + session.ID
 		s.sessionHostMu.Lock()
-		host := s.sessionHosts[hostKey]
+		host, resuming := s.sessionHosts[hostKey], s.resumingSessions[hostKey]
 		s.sessionHostMu.Unlock()
 
 		if host != nil {
-			status := string(host.Status())
+			status := string(host.PublishedStatus())
 			viewers := host.ViewerCount()
 			enriched[i].HostStatus = &status
 			enriched[i].ViewerCount = &viewers
+			resuming = resuming && status != string(acp.HostReady) && status != string(acp.HostPrompting)
+		}
+		if resuming { // SAM gives a chat up when its agent is gone, and this one is on its way
+			status := string(acp.HostStarting)
+			enriched[i].HostStatus = &status
 		}
 	}
 
