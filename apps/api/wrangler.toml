@@ -33,6 +33,7 @@ cpu_ms = 30000
 "unicorn-magic" = "./src/shims/unicorn-magic.ts"
 
 [vars]
+CALLBACK_TOKEN_EXPIRY_MS = "7200000"
 # Only values that DIFFER from the code default belong here. Every entry is a plain-text binding on
 # every deployed API Worker, and Cloudflare caps a Worker's text bindings; the deploy fails above the
 # guard in `assertWorkerTextBindingLimit` (`scripts/deploy/sync-wrangler-config.ts`). A var omitted
