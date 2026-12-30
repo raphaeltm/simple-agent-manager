@@ -60,6 +60,12 @@ kept running and the machine's slot stayed taken. Seen on staging2 at 16:50Z on 
 - [x] Tests for every guard, the callback race, a woken chat with kept files, end state (task,
       chat, notice, row, slot), an unconfirmed deletion and a failed read
 - [x] Each guard deleted once (16); each turned its intended test red
+- [x] A repeated start of a session that already ran a turn keeps its workspace: the machine's
+      prompt report (`chatPromptEverReported`, ProjectData `session_state`), with its test through
+      the real activity callback and an idle-only control (test review and completion check, HIGH)
+- [x] Tests pin each half of the save check, every agent output role, the fresh-launch read
+      against real D1, the last check before deletion, a fenced deletion and the caller scope
+- [ ] Each guard deleted once again at bc6c04e85 (`~/keep/faileddoor/discriminate3.py`, 27 deletions)
 - [x] Docs: `guides/own-machines.md`
 - [ ] Staging2 + Mac: a first-launch task with the default agent fails at start → 0 processes, slot
       free, Mac log; control: a normal chat starts and stops as before
