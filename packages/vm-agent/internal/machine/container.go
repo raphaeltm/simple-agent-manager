@@ -114,7 +114,7 @@ func loadInnerProfile(ctx context.Context) (string, error) {
 func slotContainer(workspaceID string) string { return "sam-ws-" + strings.ToLower(workspaceID) }
 func innerDocker(workspaceID string) string   { return slotContainer(workspaceID) + "-docker" }
 
-func (c containerLauncher) Prepare(dir string) (place, error) {
+func (c containerLauncher) Prepare(_ context.Context, dir string) (place, error) {
 	return place{Dir: slotInside, UserID: slotUserID, Ports: containerPorts,
 		Path: []string{filepath.Join(c.layout.Docker(), "bin")},
 		Env:  []string{"DOCKER_HOST=" + innerDockerHost(slotInside), "LANG=C.UTF-8", ownNetworkEnv + "=true", "USER=" + slotUserName},

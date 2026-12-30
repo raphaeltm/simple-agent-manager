@@ -82,7 +82,7 @@ func TestDockerOnARealMac(t *testing.T) {
 			logs, _ := os.ReadFile(layout.SlotLog(id))
 			t.Fatalf("%v\n%s", err, logs)
 		}
-		at, err := l.Prepare(layout.SlotDir(id))
+		at, err := l.Prepare(t.Context(), layout.SlotDir(id))
 		if err != nil {
 			t.Fatal(err)
 		}
