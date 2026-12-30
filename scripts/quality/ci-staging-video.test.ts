@@ -232,13 +232,25 @@ it.skipIf(spawnSync('/usr/bin/ffmpeg', ['-version']).status !== 0)(
   30000
 );
 
-it('runs the actual gate from an event and rejects a live edit removing evidence', async () => {
+it(
+  'runs the actual gate from an event and rejects a live edit removing evidence',
+  () => exerciseReceipt('history'),
+  30000
+);
+it(
+  'checks public content and test changes with a real receipt',
+  () => exerciseReceipt('pages'),
+  30000
+);
+
+async function exerciseReceipt(scenario: 'pages' | 'history') {
   const cwd = mkdtempSync(join(tmpdir(), 'proof-cli-'));
   const git = (...args: string[]) =>
     execFileSync('/usr/bin/git', args, { cwd, encoding: 'utf8' }).trim();
   let body = '',
     sha = '';
   let priorPr = 73;
+  let expired = false;
   let origin = '',
     receipt = '',
     workflowPath = '.github/workflows/ci.yml';
@@ -248,7 +260,7 @@ it('runs the actual gate from an event and rejects a live edit removing evidence
       return res.end(
         JSON.stringify({
           artifacts: match
-            ? [{ name: receipt, expired: false, workflow_run: { id: 5, head_sha: origin } }]
+            ? [{ name: receipt, expired, workflow_run: { id: 5, head_sha: origin } }]
             : [],
         })
       );
@@ -283,6 +295,14 @@ it('runs the actual gate from an event and rejects a live edit removing evidence
       return git('rev-parse', 'HEAD');
     };
     const base = commit();
+    const content = 'apps/www/src/content/docs/docs/';
+    const page = content + 'guides/setup.mdx';
+    const links = content + 'links.md';
+    const references = '[Read][start] ![Image][start]\n\n[start]: /start\n[other]: /other';
+    const setup = "import Help from './Help.astro'\n\n<Help />\n\nStart here.";
+    mkdirSync(join(cwd, content, 'guides'), { recursive: true });
+    writeFileSync(join(cwd, page), setup);
+    writeFileSync(join(cwd, links), references);
     writeFileSync(join(cwd, 'backend.go'), 'package main');
     sha = commit();
     server.listen(0, '127.0.0.1');
@@ -326,14 +346,55 @@ it('runs the actual gate from an event and rejects a live edit removing evidence
     expect(receipt).toMatch(/^staging-73-[a-f0-9]{64}$/);
     expect(readFileSync(env.GITHUB_OUTPUT, 'utf8')).toContain('receipt=' + receipt);
     body = videoRecord({ ...report, head: recorded });
-    const push = (path: string, value: string) => {
-      writeFileSync(join(cwd, path), value);
+    const push = (path: string, value: string, mode = 0o644) => {
+      writeFileSync(join(cwd, path), value, { mode });
       sha = commit();
       writeFileSync(
         event,
         JSON.stringify({ pull_request: { number: 73, base: { sha: base }, head: { sha } } })
       );
     };
+    if (scenario === 'pages') {
+      mkdirSync(join(cwd, content, 'architecture'), { recursive: true });
+      const security = content + 'architecture/security.md';
+      push(security, 'Read the guide.');
+      const siteProof = 'secret-scan, test-packages, workspace-quality-surfaces';
+      expect((await run()).stdout).toContain(siteProof);
+      expired = true;
+      await expect(run()).rejects.toThrow(/No matching prior receipt/);
+      expired = false;
+      push(page, setup.replace('Start here.', 'Read this first.'));
+      expect((await run()).stdout).toContain(siteProof);
+      mkdirSync(join(cwd, 'scripts/quality'), { recursive: true });
+      push('scripts/quality/deploy-reusable-workflow.test.ts', 'test');
+      expect((await run()).stdout).toContain('deploy-scripts, ' + siteProof);
+      expect(readFileSync(env.GITHUB_OUTPUT, 'utf8').trim().split('\n').at(-1)).toBe(
+        'proof=' + JSON.stringify(['deploy-scripts', ...siteProof.split(', ')])
+      );
+      const refused: [string, string, number?][] = [
+        [links, references.replace('[Read][start]', '[Read][other]')],
+        [links, references.replace('[Image][start]', '[Image][other]')],
+        [content + 'help.astro', 'component'],
+        ['apps/www/astro.config.ts', 'config'],
+        ['apps/www/src/help.md', 'outside content'],
+        [page, setup.replace('Help.astro', 'Other.astro')],
+        [page, setup.replace('<Help />', '<Help active />')],
+        [page, setup + '\n\n{load()}'],
+        [security, '<script>load()</script>'],
+        [security, '```mermaid\ngraph LR\nA --> B\n```'],
+        [security, ':::note\nMessage\n:::'],
+        [security, 'Executable', 0o755],
+        [security, '---\ninteractive: scheduler\n---\nContent'],
+        [security, '[Read](javascript:load)'],
+      ];
+      for (const [index, [path, value, mode]] of refused.entries()) {
+        git('switch', '-q', '-c', 'new-proof-' + index, recorded);
+        mkdirSync(join(cwd, content, 'architecture'), { recursive: true });
+        push(path, value, mode);
+        await expect(run(), path).rejects.toThrow(/recording must cover/);
+      }
+      return;
+    }
     push('README.md', 'documentation');
     expect((await run()).stdout).toContain('Reused');
     body = videoRecord({ ...report, head: recorded, sha256: 'f'.repeat(64) });
@@ -378,4 +439,4 @@ it('runs the actual gate from an event and rejects a live edit removing evidence
     server.close();
     rmSync(cwd, { recursive: true, force: true });
   }
-}, 30000);
+}

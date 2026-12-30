@@ -28,12 +28,11 @@ func stubCollector(loadAvg1, memPercent, diskPercent float64) *sysinfo.Collector
 		},
 		StatFSFunc: func(_ string) (*syscall.Statfs_t, error) {
 			totalBlocks := uint64(1000000)
-			bsize := int64(4096)
 			usedBlocks := uint64(float64(totalBlocks) * diskPercent / 100)
 			freeBlocks := totalBlocks - usedBlocks
 			return &syscall.Statfs_t{
 				Blocks: totalBlocks,
-				Bsize:  bsize,
+				Bsize:  4096, // untyped: Statfs_t.Bsize is int64 on linux, uint32 on darwin
 				Bfree:  freeBlocks,
 				Bavail: freeBlocks,
 			}, nil

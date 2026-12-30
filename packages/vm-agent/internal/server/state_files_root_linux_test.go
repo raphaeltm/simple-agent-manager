@@ -194,8 +194,9 @@ func TestStateFiles_RestartOverLooseFilesMakesThemPrivate(t *testing.T) {
 			t.Fatalf("precondition: a killed old agent's %s-wal should be 0644, got %v", filepath.Base(path), info)
 		}
 	}
-	// Spool folders an earlier agent left loose, with a file another account could read by name.
-	spooled := []string{filepath.Join(dir, "resource-history", "sample.json"), filepath.Join(dir, "diagnostic-incidents", "incident.json")}
+	// Spool folders and a remembered-chats folder an earlier agent left loose, with a file another
+	// account could read by name.
+	spooled := []string{filepath.Join(dir, "resource-history", "sample.json"), filepath.Join(dir, "diagnostic-incidents", "incident.json"), filepath.Join(dir, "sessions", "chat.json")}
 	for _, p := range spooled {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -204,7 +205,7 @@ func TestStateFiles_RestartOverLooseFilesMakesThemPrivate(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !runAsNobody(t, nobody, "cat", msgPath+"-wal") || !runAsNobody(t, nobody, "cat", spooled[0]) {
+	if !runAsNobody(t, nobody, "cat", msgPath+"-wal") || !runAsNobody(t, nobody, "cat", spooled[0]) || !runAsNobody(t, nobody, "cat", spooled[2]) {
 		t.Fatal("precondition: the loose files should be readable before the fix runs")
 	}
 

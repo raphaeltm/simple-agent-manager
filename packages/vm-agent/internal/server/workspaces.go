@@ -81,14 +81,16 @@ func (s *Server) stopSessionHostsForWorkspaceWith(workspaceID string, stop func(
 	s.cancelGitHubCLIInstall(workspaceID) // deletion, eviction and shutdown
 	prefix := workspaceID + ":"
 
-	var hosts []*acp.SessionHost
+	var keys []string
 	s.sessionHostMu.Lock()
-	for key, host := range s.sessionHosts {
+	hosts := s.takeSessionHostsLocked(func(key string) bool {
 		if !strings.HasPrefix(key, prefix) {
-			continue
+			return false
 		}
-		hosts = append(hosts, host)
-		delete(s.sessionHosts, key)
+		keys = append(keys, key)
+		return true
+	})
+	for _, key := range keys {
 		delete(s.sessionMcpServers, key)
 		delete(s.sessionProfileOvr, key)
 		delete(s.sessionTaskCtx, key)
@@ -97,6 +99,7 @@ func (s *Server) stopSessionHostsForWorkspaceWith(workspaceID string, stop func(
 	s.sessionHostMu.Unlock()
 	for _, host := range hosts {
 		stop(host)
+		s.stoppedSessionHost(host)
 	}
 
 	// Clean up all persisted MCP servers for this workspace (best-effort).

@@ -19,13 +19,13 @@ export function currentPlanToPlanItem(plan: Array<{ content: string; status: str
   };
 }
 
-/** Live elapsed-time display since prompt started. */
+/** Live elapsed-time display since `startedAt`. A start ahead of this clock (another machine's) shows 0s. */
 export const ElapsedTime: FC<{ startedAt: number }> = ({ startedAt }) => {
   const [elapsed, setElapsed] = useState('');
 
   useEffect(() => {
     const update = () => {
-      const seconds = Math.floor((Date.now() - startedAt) / 1000);
+      const seconds = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
       const minutes = Math.floor(seconds / 60);
       const remainder = seconds % 60;
       setElapsed(minutes > 0 ? `${minutes}m ${remainder}s` : `${remainder}s`);

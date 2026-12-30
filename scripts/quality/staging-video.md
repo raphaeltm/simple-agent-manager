@@ -17,6 +17,11 @@ or skipped proof blocks merge. A push requires a fresh decision.
 - **Tests** require the corresponding passing suite. Recognized paths include
   API and web unit and integration tests, Workers tests, selected Playwright
   audits, ordinary VM agent and CLI Go tests and listed CI wiring tests.
+  Code Quality Checks covers its listed `ci-*.test.ts` files. Validate
+  Deploy Scripts covers top-level `scripts/quality/*.test.ts` files whose
+  names start with `deploy` or `release`, contain `worker-bundle`, or have
+  the stem `claude-workflow`, `sync-wrangler-config` or `do-migration-compatibility`.
+  Use letters, digits, hyphens and underscores in these stems.
   Fixture changes require a matching suite test. Staging smoke, quarantined
   audits and unknown paths still require staging.
 - **CI** requires the changed job itself to pass. See the exact list in
@@ -52,10 +57,19 @@ On the new head Secret Scan checks the
 live PR and requires the recorded commit to be on this PR's first-parent
 history after it diverged from the base. Every subsequent commit must
 contain only recognized tests, root README or Markdown under docs, specs
-and tasks. The affected suites must pass again. Skipping CI never counts.
+and tasks, or public prose as described below. The affected suites must
+pass again. Skipping CI never counts.
+
+Non-executable Markdown and MDX prose under `apps/www/src/content/docs/`
+or `apps/www/src/content/blog/` can retain a receipt. Both site jobs must
+pass. Secret Scan parses both versions without executing them. Keep
+frontmatter, links and images (including labels, alt text and references),
+code blocks, directives, components, imports and expressions unchanged.
+Raw HTML in Markdown requires a fresh
+recording, as do edits the parser cannot classify.
 
 Redo staging for any other change, even if later reverted. Merges,
-unrelated histories, changes to rules, CI, marketing and runtime files
+unrelated histories, changes to rules, workflows, other site files and runtime files
 all need a new recording. A new commit on main alone does not change the
 PR head. Reviewers must check the linked bytes and recorded commit. CI
 validates the visible record and Git history, not private Library contents.
