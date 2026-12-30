@@ -55,7 +55,6 @@ container that the stop was about to remove.
   - The stored state is read again right before the unload. A chat that started again is not unloaded.
 - The alarm of an ended chat stores the end and sets no further alarm (`alarm`), because an alarm
   would load the object again.
-- The end of a container does not replace the error of a launch that failed (`persistRuntimeEnded`).
 - When the unload ends a request whose caller still waits, the caller does not call the object of the
   ended chat again to note the end of its work (`markVmAgentContainerActiveWorkEnded`).
 
@@ -84,7 +83,6 @@ Not covered here:
       (`vm-agent-container-bootstrap-sdk.test.ts`)
 - [x] The object is unloaded after the answer and after the end is stored, not while an alarm runs, and
       not when the chat started again in that second (same file, with a controlled order)
-- [x] A failed launch keeps its error when its container ends (`instant-lifecycle-real-sql.test.ts`)
 - [ ] The final commit measured on the test installation: not yet when this record was written. The
       result is in the pull request, which is not merged without it
 

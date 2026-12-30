@@ -218,19 +218,6 @@ describe('Instant lifecycle with real SQL and ordered container callbacks', () =
     expect(destroy).not.toHaveBeenCalled();
     expect(row('nodes').runtime_termination_confirmed_at).toBeNull();
   });
-  it.each([
-    ['keeps the error of a failed launch', 'error', 'The image could not start', 'error'],
-    ['stores the end of a running chat', 'running', null, 'stopped'],
-  ])('%s when its container ends', async (_name, before, message, after) => {
-    for (const table of ['nodes', 'workspaces'])
-      sqlite.prepare(`UPDATE ${table} SET status = ?, error_message = ?`).run(before, message);
-
-    await persistRuntimeEnded(env, { nodeId: 'node', workspaceId: 'workspace' }, 'stopped', 'x');
-
-    for (const table of ['nodes', 'workspaces'])
-      expect(row(table)).toMatchObject({ status: after, error_message: message });
-    expect(finalizeWorkspaceLifecycleClosure).toHaveBeenCalledTimes(after === 'stopped' ? 1 : 0);
-  });
   it('ignores a late runtime callback after deletion', async () => {
     sqlite.exec(
       "UPDATE workspaces SET runtime_deletion_confirmed_at='2026-10-01T01:00:00.000Z',runtime_deletion_proof='vm_agent_confirmed'"

@@ -535,7 +535,7 @@ export class VmAgentContainer extends Container<Env> {
     await this.destroy();
     this.ctx.waitUntil(
       this.unloadAfterDestroy().catch((error: unknown) => {
-        // The caller of the teardown stores the end of the chat. Only the machine may come back.
+        // The alarm is still set and stores the end if that failed. Only the machine may come back.
         log.warn('vm_agent_container_unload_failed', {
           errorName: error instanceof Error ? error.name : 'unknown',
         });
