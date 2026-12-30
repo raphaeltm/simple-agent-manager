@@ -58,8 +58,11 @@ func checkExecutablePathKind(path string, missing, directory bool) error {
 			return errors.New("SAM executable path has an unexpected owner")
 		}
 		wantDirectory := at != path || directory
-		if info.Mode()&os.ModeSymlink != 0 || (wantDirectory && !info.IsDir()) || (!wantDirectory && !info.Mode().IsRegular()) {
-			return errors.New("SAM executable path is not a regular file in real directories")
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("SAM executable path %q is a symbolic link. The machine owner must install SAM through real directories", at)
+		}
+		if (wantDirectory && !info.IsDir()) || (!wantDirectory && !info.Mode().IsRegular()) {
+			return fmt.Errorf("SAM executable path %q is not a regular file in real directories", at)
 		}
 		stickyRoot := wantDirectory && stat.Uid == 0 && info.Mode()&os.ModeSticky != 0
 		if info.Mode().Perm()&0o022 != 0 && !stickyRoot {

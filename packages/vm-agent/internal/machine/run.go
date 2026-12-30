@@ -49,7 +49,9 @@ func run(layout Layout) error {
 		return err
 	}
 	if err := layout.restoreNativeExecutable(ctx); err != nil {
-		return err
+		// This process has already executed. An optional repair must not stop
+		// an existing machine or prevent its trial from reaching rollback.
+		slog.Error("machine: native executable label not repaired; this running version continues", "path", layout.Binary(), "error", err)
 	}
 	l, err := newLauncher(ctx, layout)
 	if err != nil {

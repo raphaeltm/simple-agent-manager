@@ -103,14 +103,9 @@ func newContainerProof(t *testing.T) *containerProof {
 	requireLiveSELinuxMode(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	t.Cleanup(cancel)
-	// Hosted CI makes /opt writable by other users. Without SELinux, use the
-	// root-owned sticky temporary directory rather than changing host permissions.
-	// Enforcing-host proofs retain /opt and its real native execution policy.
-	parent := "/opt"
-	if !selinux.GetEnabled() {
-		parent = "/tmp"
-	}
-	root, err := os.MkdirTemp(parent, "sam-test-")
+	// Retain the real install parent, including CI's group-writable /opt.
+	// Non-SELinux Docker must preserve the existing read-only native mount.
+	root, err := os.MkdirTemp("/opt", "sam-test-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,11 +124,17 @@ func newContainerProof(t *testing.T) *containerProof {
 	if err := os.Chmod(layout.Binary(), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkExecutablePath(layout.Binary(), false); err != nil {
-		t.Fatalf("native executable fixture is not in a trusted path: %v", err)
-	}
-	if err := nativeExecutableLabel(ctx, layout.Binary(), layout.Binary()); err != nil {
+	labels, err := dockerUsesSELinux(ctx)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if labels {
+		if err := checkExecutablePath(layout.Binary(), false); err != nil {
+			t.Fatalf("native executable fixture is not in a trusted path: %v", err)
+		}
+		if err := nativeExecutableLabel(ctx, layout.Binary(), layout.Binary()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := layout.prepareDocker(ctx); err != nil {
 		t.Fatal(err)

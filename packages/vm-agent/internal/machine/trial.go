@@ -106,7 +106,9 @@ func (l Layout) undoUpdate(why string) error {
 	hardening.Lock()
 	defer hardening.Unlock()
 	if err := nativeExecutableLabel(context.Background(), l.previousBinary(), l.Binary()); err != nil {
-		return err
+		// Keep the pre-repair rollback behavior if policy tools or a legacy
+		// path cannot be repaired. The repair itself still refuses unsafe writes.
+		slog.Error("machine: previous executable label not repaired; attempting the original rollback", "path", l.previousBinary(), "error", err)
 	}
 	slog.Error("machine: the update did not work, the version before it comes back", "version", sysinfo.Version, "why", why)
 	if err := os.Rename(l.previousBinary(), l.Binary()); err != nil {

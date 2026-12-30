@@ -27,13 +27,16 @@ func TestContainersNeverRelabelTheNativeExecutable(t *testing.T) {
 			found := false
 			for _, mount := range values(args, "--volume") {
 				parts := strings.Split(mount, ":")
-				if parts[0] == l.Binary() {
+				if enabled && parts[0] == l.Binary() {
 					t.Errorf("%s mounts the native executable: %s", name, mount)
 				}
 				if len(parts) >= 3 && parts[1] == l.Binary() {
 					want := filepath.Join(l.Root, "container-bin", "vm-agent")
 					if name == "warm" {
 						want = l.warmBinary()
+					}
+					if !enabled {
+						want = l.Binary()
 					}
 					if parts[0] != want || parts[2] != map[bool]string{false: "ro", true: "ro,z"}[enabled] {
 						t.Errorf("%s executable mount: %s", name, mount)
