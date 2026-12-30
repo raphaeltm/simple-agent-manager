@@ -289,6 +289,23 @@ describe('resolveChatAgentState — response equivalence', () => {
     expect(result.state?.activity).toBe('prompting');
   });
 
+  // The plan merge rebuilds the snapshot field by field; a field it forgets is lost for
+  // every chat with a plan. The restart marker is what says "Agent restarting".
+  it('keeps the agent restart marker through the plan merge', async () => {
+    setupDo({
+      states: {
+        [ACP_SESSION_ID]: snapshot({ activity: 'recovering', agentRestartStartedAt: 999 }),
+      },
+      plan: { currentPlan: [{ content: 'Plan', status: 'pending' }], planUpdatedAt: 3 },
+    });
+
+    const result = await resolve();
+
+    expect(result.state?.currentPlan).toEqual([{ content: 'Plan', status: 'pending' }]);
+    expect(result.state?.activity).toBe('recovering');
+    expect(result.state?.agentRestartStartedAt).toBe(999);
+  });
+
   it('preserves optional snapshot members when no plan merge happens', async () => {
     const state = snapshot({ activitySource: 'agent', activityReason: 'end_turn' });
     setupDo({ states: { [ACP_SESSION_ID]: state } });

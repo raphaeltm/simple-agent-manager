@@ -8,13 +8,22 @@ If staging behavior is wrong, **READ THE LOGS before changing any code** — nev
 
 ## This Is a Merge-Blocking Requirement
 
-Every PR that changes code MUST:
+Before reserving, read Secret Scan in the ready PR run. Only the complete
+diff can qualify for [CI proof](../../../scripts/quality/staging-video.md).
+When it does, verify the required jobs passed in that run, link the run
+and omit the deployment, smoke and video steps below. Repeat on each head.
+For “Reused verified record”, retain the original evidence and check the
+selected jobs passed again without reserving another turn.
+
+Every other PR must:
 
 1. Deploy successfully to staging through its installation service (`scripts/deploy/staging-service.mjs deploy ... --wait` exits 0)
 2. Be verified on the live staging app using Playwright and test credentials
 3. Confirm that the new feature works AND existing workflows are not broken
 
-**No exceptions. No self-exemptions. No "it's just a small change."** If you write code, you deploy it and test it live before merge.
+The author cannot waive staging with a label or PR description.
+
+For a millisecond collision agents cannot arrange live, see [rule 30](../../../.claude/rules/30-never-ship-broken-features.md#a-millisecond-collision-that-cannot-be-arranged-live). Keep the live run and video.
 
 ## Staging vs Production Domains
 
@@ -509,15 +518,18 @@ See `.claude/rules/30-never-ship-broken-features.md` for the full anti-rationali
 - "Staging is currently broken by something else" → distinguish your changes from pre-existing issues; your PR must not make it worse
 - "This is the fix for the broken staging" → that's the STRONGEST reason to verify — confirm your fix actually works
 
-## Annotated MP4 required before merge
+## Annotated MP4 for PRs requiring staging
 
 Plan the recording before the live test. Include real staging evidence for backend work too.
 Follow [the video guide](../../../scripts/quality/staging-video.md) for capture, privacy,
 zoom, annotation, verification and the PR timeline. Keep the existing UI screenshots.
+Keep the original receipt on a later head only when Secret Scan verifies that
+every intervening commit changed only docs, tests or notes. Merge commits
+require fresh proof.
 
 ## PR Template Checkboxes
 
-The PR template includes mandatory staging verification checkboxes. These are not ceremonial — they represent actual verification that was performed:
+For PRs requiring staging, the template includes mandatory staging verification checkboxes. These are not ceremonial — they represent actual verification that was performed:
 
 - `Staging deployment green` — the installation service deploy of your branch completed (`deploy --wait` or `job --wait` exited 0)
 - `Live app verified via Playwright` — you logged in and tested

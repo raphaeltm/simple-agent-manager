@@ -11,6 +11,7 @@ import {
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { parsePositiveInt } from '../lib/route-helpers';
+import type { AgentRestartReport } from './agent-restart-report';
 import { recordAcpActivityCallbackMetric } from './telemetry';
 
 export type AcpActivityName = 'prompting' | 'idle' | 'recovering' | 'error';
@@ -28,6 +29,8 @@ export interface AcpActivityCallbackReport {
   runtimeWorkSource?: string;
   runtimeWorkProgressAt?: number;
   steeringSupported?: boolean;
+  /** How the chat came back after a restart of its VM agent. */
+  agentRestart?: AgentRestartReport;
 }
 
 export interface AcpActivityBinding {
@@ -179,6 +182,7 @@ export function getAcpActivityAdmissionConfig(
 }
 
 export function isIntermediateAcpActivityReport(report: AcpActivityCallbackReport): boolean {
+  if (report.agentRestart) return false; // each one is acted on, none may be merged with the next
   if (report.activity === 'prompting' || report.activity === 'recovering') return true;
   return (
     report.activity === 'idle' &&

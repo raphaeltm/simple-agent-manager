@@ -1,6 +1,14 @@
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -45,7 +53,11 @@ describe('staging proof on the required merge path', () => {
     }
     expect(step.env?.GITHUB_TOKEN).toBe('${{ github.token }}');
     expect(step.env?.SAM_VIDEO_LIBRARY).toContain('/library');
-    expect(job).toHaveProperty('permissions', { contents: 'read', 'pull-requests': 'read' });
+    expect(job).toHaveProperty('permissions', {
+      actions: 'read',
+      contents: 'read',
+      'pull-requests': 'read',
+    });
     expect(job.steps![0]).toHaveProperty(['with', 'fetch-depth'], 0);
   });
 
@@ -226,7 +238,31 @@ it('runs the actual gate from an event and rejects a live edit removing evidence
     execFileSync('/usr/bin/git', args, { cwd, encoding: 'utf8' }).trim();
   let body = '',
     sha = '';
+  let priorPr = 73;
+  let origin = '',
+    receipt = '',
+    workflowPath = '.github/workflows/ci.yml';
   const server = createServer((req, res) => {
+    if (req.url?.startsWith('/repos/owner/repo/actions/artifacts?name=')) {
+      const match = req.url.endsWith(receipt) && receipt;
+      return res.end(
+        JSON.stringify({
+          artifacts: match
+            ? [{ name: receipt, expired: false, workflow_run: { id: 5, head_sha: origin } }]
+            : [],
+        })
+      );
+    }
+    if (req.url === '/repos/owner/repo/actions/runs/5') {
+      return res.end(
+        JSON.stringify({
+          event: 'pull_request',
+          path: workflowPath,
+          head_sha: origin,
+          pull_requests: [{ number: priorPr }],
+        })
+      );
+    }
     if (req.url !== '/repos/owner/repo/pulls/73') res.statusCode = 404;
     res.end(JSON.stringify({ head: { sha }, body }));
   });
@@ -253,7 +289,7 @@ it('runs the actual gate from an event and rejects a live edit removing evidence
     await once(server, 'listening');
     const addr = server.address();
     if (!addr || typeof addr === 'string') throw new Error('HTTP fixture missing');
-    const event = join(cwd, 'event.json');
+    const event = join(cwd, '.git', 'event.json');
     body = videoRecord({ ...report, head: sha });
     writeFileSync(
       event,
@@ -265,6 +301,8 @@ it('runs the actual gate from an event and rejects a live edit removing evidence
       GITHUB_REPOSITORY: 'owner/repo',
       GITHUB_API_URL: 'http://127.0.0.1:' + addr.port,
       GITHUB_EVENT_PATH: event,
+      GITHUB_OUTPUT: join(cwd, '.git', 'output'),
+      RUNNER_TEMP: join(cwd, '.git'),
       SAM_VIDEO_LIBRARY: library,
     };
     const run = () =>
@@ -280,8 +318,64 @@ it('runs the actual gate from an event and rejects a live edit removing evidence
     expect((await run()).stdout).toContain('Verified staging MP4');
     body = 'No UI';
     await expect(run()).rejects.toThrow(/Staging video required/);
+
+    // Every run reads the live body, never the author's event snapshot.
+    const recorded = sha;
+    origin = recorded;
+    receipt = readFileSync(join(env.RUNNER_TEMP, 'staging-receipt.txt'), 'utf8');
+    expect(receipt).toMatch(/^staging-73-[a-f0-9]{64}$/);
+    expect(readFileSync(env.GITHUB_OUTPUT, 'utf8')).toContain('receipt=' + receipt);
+    body = videoRecord({ ...report, head: recorded });
+    const push = (path: string, value: string) => {
+      writeFileSync(join(cwd, path), value);
+      sha = commit();
+      writeFileSync(
+        event,
+        JSON.stringify({ pull_request: { number: 73, base: { sha: base }, head: { sha } } })
+      );
+    };
+    push('README.md', 'documentation');
+    expect((await run()).stdout).toContain('Reused');
+    body = videoRecord({ ...report, head: recorded, sha256: 'f'.repeat(64) });
+    await expect(run()).rejects.toThrow(/No matching prior receipt/);
+    body = videoRecord({ ...report, head: recorded });
+    workflowPath = '.github/workflows/other.yml';
+    await expect(run()).rejects.toThrow(/not recorded by PR CI/);
+    workflowPath = '.github/workflows/ci.yml';
+    priorPr = 74;
+    await expect(run()).rejects.toThrow(/not recorded by PR CI/);
+    priorPr = 73;
+    origin = base;
+    await expect(run()).rejects.toThrow(/No matching prior receipt/);
+    origin = recorded;
+    mkdirSync(join(cwd, 'apps/web/tests/unit'), { recursive: true });
+    push('apps/web/tests/unit/example.test.ts', 'test');
+    expect((await run()).stdout).toContain('test-web');
+    body = videoRecord({ ...report, head: base });
+    await expect(run()).rejects.toThrow(/recording must cover/);
+    body = videoRecord({ ...report, head: recorded, pr: 74 });
+    await expect(run()).rejects.toThrow(/Staging video required/);
+    body = videoRecord({ ...report, head: recorded });
+    push('backend.go', 'runtime change');
+    await expect(run()).rejects.toThrow(/Staging video required/);
+    push('backend.go', 'package main');
+    await expect(run()).rejects.toThrow(/Staging video required/);
+
+    git('switch', '-q', '-c', 'topic', recorded);
+    push('README.md', 'one');
+    const topic = sha;
+    git('switch', '-q', '-c', 'other', recorded);
+    push('AGENTS.md', 'policy');
+    await expect(run()).rejects.toThrow(/Staging video required/);
+    git('switch', '-q', '-c', 'notes', recorded);
+    mkdirSync(join(cwd, 'tasks'));
+    push('tasks/task.md', 'notes');
+    expect((await run()).stdout).toContain('Reused');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'merge', '-q', topic);
+    push('README.md', 'two');
+    await expect(run()).rejects.toThrow(/recording must cover/);
   } finally {
     server.close();
     rmSync(cwd, { recursive: true, force: true });
   }
-}, 15000);
+}, 30000);

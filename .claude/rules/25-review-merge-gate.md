@@ -56,7 +56,7 @@ A CodeRabbit review is **not** a hard merge requirement. The requirement is to *
    gh run list --workflow coderabbit-bot-review.yml --limit 3
    ```
 
-   The label alone triggers nothing. Confirm the run naming your PR succeeded; if not, read its log and retry once. Dispatch from `main`, never the PR branch. Never post `@coderabbitai review` with an agent token: CodeRabbit ignores bot-authored commands.
+   The label triggers nothing. Confirm your PR's run succeeded; on failure, inspect logs and retry once. Dispatch from `main` only. The owner manages the PAT in main-only Environment `coderabbit-review`. Never post `@coderabbitai review` with an agent token: CodeRabbit ignores bot-authored commands.
 
 2. **Wait about 15 minutes from the request for a response.** The wait runs alongside CI, reviewers and staging, so it rarely delays the merge. Watch the PR's reviews, review comments, and CodeRabbit's check and status comment. If CodeRabbit has visibly started a review that is still in progress, wait for it to finish, up to about 45 minutes in total. Past that, treat it as no review. **The wait ends at once** when CodeRabbit replies with a rate-limit, quota or `Review skipped` notice, or the request still fails after step 1's retry: do not sit out the timer.
 
