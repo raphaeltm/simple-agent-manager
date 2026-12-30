@@ -21,10 +21,11 @@ no Full Disk Access, and SAM does not ask for it. The code change was reverted o
 - Only an administrator session (ssh) can make one for a chat's account.
 - Such a job keeps the account's number waiting. After an hour of tries that all found it, the
   number was retired, with its reason in `machine accounts` (16:47:56Z).
-- An administrator cleared it with `sudo crontab -u _samwsN -r` or `sudo atrm <job>`, then deleted
+- An administrator cleared it with `sudo crontab -u _samwsN -r` or `sudo atrm` (job number from `sudo atq`), then deleted
   the number's note in `/opt/sam/state/clearing/` or `/opt/sam/state/retired/`.
-- A chat whose account holds such a job when it goes to sleep stays on "stopping", and a wake is
-  refused until a try finds the job gone.
+- A chat whose account holds such a job when it goes to sleep stays on "stopping" until a try finds
+  the job gone, or for about an hour, until the number is retired; then it finishes going to sleep
+  and keeps that number (read from code: `settle` and `retire`, and the doc review).
 - Inferred, not seen: a chat whose agent outlives a service restart is no longer the service's
   child; that case was not tested.
 

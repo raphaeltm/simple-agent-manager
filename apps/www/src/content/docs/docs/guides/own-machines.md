@@ -262,8 +262,9 @@ jobs, so nothing it scheduled runs while it sleeps. SAM cannot remove such a job
 the extra access that would allow it. Only an administrator of the Mac, such as over ssh, can make one for
 a chat's account. If one is there when the chat goes to sleep, the chat stays on "stopping", its files
 stay, and you cannot write in it. The machine service tries again after 1, 2, 4, 8 and 16 minutes, then
-every 30 minutes, and the chat finishes going to sleep at the first try that finds the job gone. The
-commands to remove it are below, under the accounts SAM reuses.
+every 30 minutes. The chat finishes going to sleep at the first try that finds the job gone, or after
+about an hour, when the account's number is retired: the chat keeps that number and its files. The
+commands to remove the job are below, under the accounts SAM reuses.
 
 SAM also keeps a small backup of a sleeping chat. On a Mac the backup has nothing from the account's
 `Library` folder, where Xcode keeps simulators, build output and signing keys. If the machine is off or
@@ -474,14 +475,14 @@ Terminal under **Privacy & Security**, **Full Disk Access** in System Settings, 
 
 Before an account goes to another chat, SAM clears what was left there. If an administrator made a
 scheduled job for the account, SAM cannot remove it: the account's number waits, and after an hour of tries
-that all find the job, it is retired and goes to no chat again. The chat itself can still be deleted.
-`sudo /opt/sam/bin/vm-agent machine accounts` lists waiting and retired numbers, with what holds them. To
-clear the job, run these as an administrator on the Mac, with the account (`_samws<number>`) and the job's
-name from that list:
+that all find the job, it is retired and goes to no chat again. Deleting the chat finishes once the job is
+gone or the number is retired. `sudo /opt/sam/bin/vm-agent machine accounts` lists waiting and retired
+numbers, with what holds them. To clear the job, run these as an administrator on the Mac, with the
+account (`_samws<number>`) from that list and, for an `at` job, the job number `sudo atq` shows:
 
 ```bash
 sudo crontab -u _samws<number> -r      # its cron jobs
-sudo atrm <job>                        # an at job
+sudo atrm <job number>                 # an at job
 sudo rm /opt/sam/state/clearing/<number>   # a waiting number: try again now
 sudo rm /opt/sam/state/retired/<number>    # a retired number: give it back
 ```
