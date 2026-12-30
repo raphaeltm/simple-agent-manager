@@ -391,6 +391,31 @@ describe('POST /api/workspaces/:id/stop on an own machine', () => {
     }
   );
 
+  it.each([
+    ['a network failure', () => new TypeError('fetch failed')],
+    [
+      'an aborted request',
+      () => Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }),
+    ],
+  ])(
+    'says it could not reach the machine when the save request after the pause gets %s, with a 503',
+    async (_case, makeError) => {
+      ownMachine();
+      mocks.hibernateAgentSessionOnNode.mockRejectedValue(makeError());
+      const response = await stop();
+
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({
+        error: 'SERVICE_UNAVAILABLE',
+        message: `SAM could not reach your machine to save the chat. Check that it is online and try again. ${DELETE_HINT}`,
+      });
+      // The pause was answered; only the save request that followed it failed.
+      expect(mocks.cancelAgentSession).toHaveBeenCalled();
+      expect(mocks.hibernateAgentSessionOnNode).toHaveBeenCalledOnce();
+      expect(mocks.stopWorkspaceOnNode).not.toHaveBeenCalled();
+    }
+  );
+
   it('says the chat is saved when only the machine-side stop failed, and leaves it for the sweep', async () => {
     ownMachine();
     mocks.stopWorkspaceOnNode.mockRejectedValue(new NodeAgentHttpError(502, 'bad gateway'));

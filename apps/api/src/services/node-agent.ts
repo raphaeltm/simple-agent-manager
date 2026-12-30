@@ -116,7 +116,8 @@ export class NodeAgentFetchError extends Error {
   }
 }
 
-function isNodeAgentTransportError(err: unknown): boolean {
+/** A request that never got an HTTP answer from the node agent (network failure, abort, timeout). */
+export function isNodeAgentTransportError(err: unknown): boolean {
   if (err instanceof TypeError) return true;
   if (!(err instanceof Error)) return false;
   if (err.name === 'AbortError') return true;

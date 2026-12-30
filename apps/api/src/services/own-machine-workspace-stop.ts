@@ -112,6 +112,12 @@ function ownMachineSleepFailure(error: unknown, savedPendingStop: boolean): AppE
       `SAM could not reach your machine to save the chat. Check that it is online and try again. ${OWN_MACHINE_STOP_DELETE_HINT}`
     );
   }
+  if (error.name === 'NodeAgentFetchError') {
+    // No HTTP answer at all: the request to the machine failed on the network or was aborted.
+    return errors.serviceUnavailable(
+      `SAM could not reach your machine to save the chat. Check that it is online and try again. ${OWN_MACHINE_STOP_DELETE_HINT}`
+    );
+  }
   if (error.message === SLEEP_WORKSPACE_MISSING_OWNERSHIP_MESSAGE) {
     return errors.conflict(`This workspace has no chat to keep. ${OWN_MACHINE_STOP_DELETE_HINT}`);
   }

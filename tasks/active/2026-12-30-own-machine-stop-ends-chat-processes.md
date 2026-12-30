@@ -108,6 +108,12 @@ Own Linux machines get the same change: they share the machine service, routes a
   - [x] no agent session, hung save, turn not ended, runtime changed → 409 with the hint, nothing
         stopped; `creating` / `error` / `stopping` / `stopped` → 409 with what to do, no node call
   - [x] unrelated fault → 500
+  - [x] review fix: the save request after a successful pause that gets no HTTP answer (network
+        failure or abort) → 503 "could not reach your machine" with the hint, not 500. The DO
+        names it `NodeAgentFetchError` (`session-sleep-request.ts`, existing
+        `isNodeAgentTransportError`) so it survives the NodeLifecycle RPC; the chat Sleep route
+        still answers 500 for it. Disabling the naming, or the 503 mapping, turns exactly the two
+        new cases red
   - [x] rented VM control: `{status:'stopping'}`, no save, node stop with the eviction generation
   - [x] proven discriminating: branch disabled → 10 of 11 red (all but the VM control); branch
         forced on every node → only the VM control red
@@ -157,7 +163,9 @@ callers of the Stop endpoint use it:
   trigger one reload that reads the machine (same as main; seen once in four early-Stop runs; own
   PR next); one 400 on the token request seen once after an early Stop, not reproduced in three
   captured runs; panels opened by the person during the wait, and an in-flight branch-list read,
-  are not paused.
+  are not paused. Two review findings on the web side move to that PR: a failed poll read after a
+  refused Stop replaces its message (and the next good read clears it), and a removed worktree stays
+  listed when the refresh after the removal fails.
 
 ## References
 

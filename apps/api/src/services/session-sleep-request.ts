@@ -3,7 +3,7 @@ import type { NodeLifecycle } from '../durable-objects/node-lifecycle';
 import type { Env } from '../env';
 import { parseJsonRecord } from '../lib/runtime-validation';
 import { AppError } from '../middleware/error';
-import { getNodeAgentRequestTimeoutMs } from './node-agent';
+import { getNodeAgentRequestTimeoutMs, isNodeAgentTransportError } from './node-agent';
 import { SessionSleepError, type SessionSleepErrorKind } from './session-sleep-errors';
 import { isSafeSleepDeferral, sleepWorkspaceSession } from './session-sleep-execution';
 import type { SleepWorkspaceSessionResult } from './session-sleep-teardown';
@@ -25,6 +25,7 @@ export const SESSION_SLEEP_NAMED_FAILURES = [
   'RequiredSleepTurnEndError',
   'SessionSleepRuntimeChangedError',
   'NodeAgentHttpError',
+  'NodeAgentFetchError',
 ] as const;
 export type SessionSleepNamedFailure = (typeof SESSION_SLEEP_NAMED_FAILURES)[number];
 
@@ -83,6 +84,14 @@ export function runSessionSleepRequest(
         };
       if (isNamedSleepFailure(error))
         return { status: 'failed', name: error.name, message: error.message };
+      // A node-agent call with no HTTP answer (the save request after a successful pause, for
+      // example) would otherwise cross the RPC unnamed and read as a server fault.
+      if (isNodeAgentTransportError(error))
+        return {
+          status: 'failed',
+          name: 'NodeAgentFetchError',
+          message: error instanceof Error ? error.message : String(error),
+        };
       throw error;
     }
   );
