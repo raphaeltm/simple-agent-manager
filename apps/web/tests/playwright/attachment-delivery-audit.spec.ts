@@ -61,7 +61,15 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(page.getByTestId('user-message-delivery').last()).toContainText('Not delivered');
     await assertNoOverflow(page);
     await page.waitForTimeout(600);
-    await page.getByTestId('user-message-delivery').last().scrollIntoViewIfNeeded();
+    // Chromium's nearest-edge scroll rounds a fractional bottom position, leaving
+    // 0.234px of the chip border outside the scroller on iPhone 14. Center the row
+    // before capturing it; retain the strict full-visibility assertion below.
+    await page
+      .getByTestId('user-message-delivery')
+      .last()
+      .evaluate((element) => {
+        element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+      });
     await expect(page.getByTestId('user-message-delivery').last()).toBeInViewport({ ratio: 1 });
     await screenshot(page, `attachment-status-${theme}`, { scopeToProject: true });
     // Initial-prompt metadata is not a durable mailbox row, but has the same truthful label.

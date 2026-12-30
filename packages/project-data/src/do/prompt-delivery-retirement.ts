@@ -2,6 +2,10 @@ import type { DurableExecutionConfig } from './durable-execution-config';
 import { PROMPT_DELIVERY_LEASE_DEADLINE_SQL } from './prompt-delivery-lease';
 import { labelPromptDeliveryStateOnTranscript } from './prompt-delivery-transcript';
 
+// Frozen SQL syntax only; caller values are always bound parameters.
+const POSSIBLE_PROMPT_SEND_SQL = `delivery_state IN ('delivering', 'retry_wait')
+    AND prompt_delivery_phase IS NOT 'preparing'`;
+
 export function expireDuePromptDeliveries(
   sql: SqlStorage,
   config: DurableExecutionConfig,
@@ -15,14 +19,12 @@ export function expireDuePromptDeliveries(
   const expiredWakeFailures = listExpiringWakeDeliveries(sql, now);
   // TTL cannot prove non-delivery after a possible send, including legacy unknown phases.
   // A retry after an inconclusive receipt lookup must preserve that uncertainty too.
-  const possibleSend = `delivery_state IN ('delivering', 'retry_wait')
-    AND prompt_delivery_phase IS NOT 'preparing'`;
   const expired = sql
     .exec(
       `UPDATE session_inbox INDEXED BY idx_inbox_active_expiry
-     SET delivery_state = CASE WHEN ${possibleSend} THEN 'ambiguous' ELSE 'expired' END,
+     SET delivery_state = CASE WHEN ${POSSIBLE_PROMPT_SEND_SQL} THEN 'ambiguous' ELSE 'expired' END,
          terminal_reason = 'ttl_expired',
-         last_error = CASE WHEN ${possibleSend}
+         last_error = CASE WHEN ${POSSIBLE_PROMPT_SEND_SQL}
            THEN 'Prompt receipt could not be confirmed before delivery TTL expired'
            ELSE COALESCE(last_error, 'Prompt delivery TTL expired') END
      WHERE delivery_state IN ('queued', 'retry_wait', 'delivering')
@@ -34,9 +36,9 @@ export function expireDuePromptDeliveries(
   const exhausted = sql
     .exec(
       `UPDATE session_inbox INDEXED BY idx_inbox_pending_attempts
-     SET delivery_state = CASE WHEN ${possibleSend} THEN 'ambiguous' ELSE 'failed' END,
+     SET delivery_state = CASE WHEN ${POSSIBLE_PROMPT_SEND_SQL} THEN 'ambiguous' ELSE 'failed' END,
          terminal_reason = 'max_attempts_exceeded',
-         last_error = CASE WHEN ${possibleSend}
+         last_error = CASE WHEN ${POSSIBLE_PROMPT_SEND_SQL}
            THEN 'Prompt receipt could not be confirmed after maximum attempts'
            ELSE COALESCE(last_error, 'Prompt delivery maximum attempts exceeded') END
      WHERE delivery_state IN ('queued', 'retry_wait')

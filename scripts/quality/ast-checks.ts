@@ -59,7 +59,8 @@ type Rule = {
 // Frozen module SQL fragments that may be interpolated into sql.exec() text, mapped to the
 // number of `?` placeholders each one adds. All live in
 // packages/project-data/src/do/project-events-wake-config.ts, links.ts,
-// anchored-comment-scope.ts, anchored-comment-store.ts or prompt-delivery-cancellation.ts,
+// anchored-comment-scope.ts, anchored-comment-store.ts, prompt-delivery-cancellation.ts,
+// prompt-delivery-lease.ts or prompt-delivery-retirement.ts,
 // and are static strings built at
 // module load, so no caller value reaches the SQL text. When a
 // fragment's placeholder count changes, update it here or parameterized-sql flags its callers.
@@ -74,6 +75,8 @@ const SAFE_SQL_FRAGMENT_PLACEHOLDERS: ReadonlyMap<string, number> = new Map([
   ['ANCHOR_SCOPE_PREDICATE', 2],
   ['THREAD_SELECT_COLUMNS', 0],
   ['UNISSUED_PROMPT_DELIVERY_SQL', 0],
+  ['PROMPT_DELIVERY_LEASE_DEADLINE_SQL', 1],
+  ['POSSIBLE_PROMPT_SEND_SQL', 0],
 ]);
 
 // --- Rules ---
