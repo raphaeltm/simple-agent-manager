@@ -91,10 +91,39 @@ describe('the gate as ci.yml ships it', () => {
     expect(result.output).toContain(author.login);
   });
 
-  it('only warns when SonarCloud posted no result at all', async () => {
+  it('clears a red head with no push: post the exception, then re-run the same job', async () => {
+    // The gate reads the PR's comments when it runs, so the re-run of the same CI run on the
+    // same head sees a comment posted after the first attempt failed.
+    const state: GitHubState = {
+      runs: [failedRun()],
+      comments: [],
+      sonar: redWithException({ login: 'simple-agent-manager', type: 'Bot' }).sonar,
+    };
+    const first = await runGate(state, shippedSwitches(), T0 + MINUTE);
+    expect(first.exitCode).toBe(1);
+    expect(first.decision?.verdict).toBe('block');
+    expect(first.output).toContain('gh run rerun 42 --job 4242');
+
+    state.comments = [
+      comment({
+        login: 'simple-agent-manager',
+        type: 'Bot',
+        body: findingIncorrect(LINES),
+        createdAt: '2026-12-29T10:30:00Z',
+      }),
+    ];
+    const rerun = await runGate(state, shippedSwitches(), T0 + 31 * MINUTE);
+    expect(rerun.exitCode).toBe(0);
+    expect(rerun.decision?.verdict).toBe('pass-with-exception');
+  });
+
+  it('only warns when SonarCloud posted no result at all, and says so differently', async () => {
     const result = await runGate({ runs: [] }, shippedSwitches(), T0 + 120 * MINUTE);
     expect(result.exitCode).toBe(0);
     expect(result.output).toContain('::warning title=SonarCloud (report-only)::');
+    // "Never analysed" must not read like "analysed and failed".
+    expect(result.output).toContain('SonarCloud has not analysed this commit');
+    expect(result.output).not.toContain('quality gate failed');
   });
 
   it('control: a green head passes', async () => {
