@@ -24,9 +24,9 @@ import {
 import { useSessionDraft } from './session-drafts';
 import { parsePlanContent, useSessionStatusPush } from './session-lifecycle-helpers';
 import { ownedWorkspaceId, resolveSessionViewerCapabilities } from './session-viewer-access';
-import type { AgentActivityState } from './types';
 import { deriveSessionState, IDLE_TIMEOUT_MS, isWorkingActivity } from './types';
 import { useActivityVerifyTimer } from './useActivityVerifyTimer';
+import { useAgentActivityState } from './useAgentActivityState';
 import { useCancelAgentPrompt } from './useCancelAgentPrompt';
 import { useCompletionDockWorking } from './useCompletionDockWorking';
 import { useConnectionRecovery } from './useConnectionRecovery';
@@ -81,26 +81,23 @@ export function useSessionLifecycle(
   const draft = useSessionDraft(sessionId);
   const { text: followUp, setText: setFollowUp } = draft;
   const [sendingFollowUp, setSendingFollowUp] = useState(false);
-  const [agentActivity, setAgentActivity] = useState<AgentActivityState>('idle');
+  const {
+    agentActivity,
+    setAgentActivity,
+    promptStartedAt,
+    setPromptStartedAt,
+    steeringSupported,
+    setSteeringSupported,
+    agentRestartStartedAt,
+    setAgentRestartStartedAt,
+    clearActivity,
+    currentPlan,
+    setCurrentPlan,
+    hydratePlan,
+  } = useAgentActivityState();
   const completionDockWorking = useCompletionDockWorking(agentActivity);
   const sleepingWakePendingRef = useRef(false);
-  const [currentPlan, setCurrentPlan] = useState<SessionStateSnapshot['currentPlan']>(null);
-  const [promptStartedAt, setPromptStartedAt] = useState<number | null>(null);
   const [staleNotice, setStaleNotice] = useState(false);
-  // Whether the agent's adapter can take a message mid-turn. Null until the VM agent says;
-  // older VM agents never do, so null keeps Steer on offer as before.
-  const [steeringSupported, setSteeringSupported] = useState<boolean | null>(null);
-  const clearActivity = useCallback(() => {
-    setAgentActivity('idle');
-    setPromptStartedAt(null);
-  }, []);
-  // Every state snapshot (load, fallback poll, activity verification) also carries the
-  // agent's steering capability; a snapshot without it leaves the known value alone.
-  const hydratePlan = useCallback((s: SessionStateSnapshot | null | undefined) => {
-    if (!s) return;
-    setCurrentPlan(s.currentPlan ?? null);
-    if (typeof s.steeringSupported === 'boolean') setSteeringSupported(s.steeringSupported);
-  }, []);
   const handleVerifiedStale = useCallback(() => setStaleNotice(true), []);
   const dismissStaleNotice = useCallback(() => setStaleNotice(false), []);
   const { startVerifyDecayTimer, stopVerifyDecayTimer } = useActivityVerifyTimer({
@@ -129,6 +126,9 @@ export function useSessionLifecycle(
       // same commit that flips activity to 'recovering'.
       if (isCurrent('wake')) hydrateWakeProgress(s);
       if (isCurrent('activity')) {
+        setAgentRestartStartedAt(
+          typeof s.agentRestartStartedAt === 'number' ? s.agentRestartStartedAt : null
+        );
         if (isWorkingActivity(s.activity)) {
           setAgentActivity(s.activity);
           setPromptStartedAt(s.promptStartedAt ?? null);
@@ -247,10 +247,16 @@ export function useSessionLifecycle(
       (
         activity: 'prompting' | 'idle' | 'recovering' | 'error',
         promptStartedAt?: number | null,
-        reportedSteeringSupported?: boolean
+        reportedSteeringSupported?: boolean,
+        agentRestartStartedAt?: number | null
       ) => {
         if (reportedSteeringSupported !== undefined)
           setSteeringSupported(reportedSteeringSupported);
+        setAgentRestartStartedAt(
+          activity === 'recovering' && typeof agentRestartStartedAt === 'number'
+            ? agentRestartStartedAt
+            : null
+        );
         const working = activity === 'prompting' || activity === 'recovering';
         setAgentActivity(working ? activity : 'idle');
         setPromptStartedAt(working ? (promptStartedAt ?? Date.now()) : null);
@@ -462,6 +468,7 @@ export function useSessionLifecycle(
     retryWs,
     agentActivity,
     steeringSupported,
+    agentRestartStartedAt,
     completionDockWorking,
     /** True while a wake is in flight (hydrated from D1 or pushed over the socket). */
     isWaking: wake.isWaking,

@@ -16,17 +16,18 @@ import { createModuleLogger } from '../lib/logger';
 import { commitContainerWake } from './container-wake-commit';
 import { rejectInboxReplyPermission } from './inbox/reject-reply-permission';
 import { NodeAgentHttpError, sendPromptToAgentOnNode } from './node-agent';
-import { transferPromptAttachments } from './prompt-attachments';
 import { SubmitResponseSchema } from './vm-prompt-delivery-adapter-schemas';
 import {
   checkpointVmPromptSubmission,
   prepareVmPromptDelivery,
   PromptDeliveryGuardError,
+  transferPreparedPromptAttachments,
 } from './vm-prompt-delivery-preparation';
 import {
   errorMessage,
   getDeliveryCapabilities,
   httpStatus,
+  isMissingActiveAgentSession,
   lookupDeliveryReceipt,
   runSideEffectGuard,
 } from './vm-prompt-delivery-runtime-queries';
@@ -46,14 +47,6 @@ export type { VmPromptDeliverySourceTaskGuard, VmPromptDeliveryTarget };
 export type { VmPromptDeliveryAdapter, VmPromptDeliveryAdapterInput };
 
 const log = createModuleLogger('vm_prompt_delivery_adapter');
-
-function isMissingActiveAgentSession(error: unknown): boolean {
-  return (
-    error instanceof NodeAgentHttpError &&
-    error.statusCode === 404 &&
-    error.responseBody.toLowerCase().includes('no active agent session found')
-  );
-}
 
 export class DefaultVmPromptDeliveryAdapter implements VmPromptDeliveryAdapter {
   constructor(private readonly env: Env) {}
@@ -178,15 +171,18 @@ export class DefaultVmPromptDeliveryAdapter implements VmPromptDeliveryAdapter {
     // File transfer has its own bounded transport timeout. Do not squeeze it
     // into the short capability/readiness probe deadline.
     try {
-      await transferPromptAttachments(this.env, input.claim, target, async () => {
-        const denied = await runSideEffectGuard(input);
-        if (denied) throw new PromptDeliveryGuardError(denied);
-      });
+      await transferPreparedPromptAttachments(this.env, input, target, capabilities);
     } catch (error) {
       if (error instanceof PromptDeliveryGuardError) return error.result;
       return {
-        kind: 'retry',
-        reason: 'not_ready',
+        kind:
+          error !== null &&
+          typeof error === 'object' &&
+          'permanent' in error &&
+          error.permanent === true
+            ? 'failed'
+            : 'retry',
+        reason: 'attachment_transfer',
         error: `Attachment transfer failed: ${errorMessage(error)}`,
         runtimeIdentity: target.runtimeIdentity,
         capabilities,

@@ -22,7 +22,9 @@ export type SessionRecoveryAuthorityCheck =
   /** ProjectData refused the project-event wake (`validateProjectEventWakeRecoveryAuthority`). */
   | 'project_event_wake_authority'
   /** The guarded wake's source task no longer authorizes it (`isSessionRecoverySourceTaskGuardValid`). */
-  | 'source_task_guard';
+  | 'source_task_guard'
+  /** The source workspace was explicitly restarted into another eviction generation. */
+  | 'eviction_generation';
 
 export class SessionRecoveryAuthorityRevokedError extends Error {
   readonly permanent = true;

@@ -224,13 +224,13 @@ an agent's credentials.
 - **Checking a one-time run from an agent:** `schedules_write` method `reconcile` with `expectedVersion`
   checks the result again, and `retrySubmission: true` tries submitting again, with the same rules
   as the buttons.
-- **How much history a project keeps.** SAM keeps the history of one-time runs and watches. By
-  default a project can keep 4,096 one-time runs and 256 watches in total, of which 128 runs and 64
-  watches can be active or paused at once. Cancelling frees an active place but not a kept one,
-  and old history isn't pruned yet. At the limit, new ones are refused, though repeating the same
-  create request returns the original. Operators can raise the limits (see the
-  [configuration reference](/docs/reference/configuration/)) after checking the project's storage.
-  These limits never delete chat text.
+- **How many a project can create.** By default a project can create 4,096 one-time runs and 256
+  watches in any 24 hours, and 128 runs can be open and 64 watches active or paused at once.
+  Cancelling frees an open place, but the run still counts for its 24 hours. At a limit, new ones
+  are refused, though repeating the same create request returns the original. Older ones don't
+  count, but SAM keeps their history and doesn't prune it yet. Operators can raise the limits (see
+  the [configuration reference](/docs/reference/configuration/)) after checking the project's
+  storage. These limits never delete chat text.
 - **Prompt size.** A scheduled message has a size limit in bytes, and a new chat's instructions are
   checked against the task prompt limit when you save, so a prompt that's too long is refused
   straight away. Long chat titles are shortened; the full reason stays in the history.

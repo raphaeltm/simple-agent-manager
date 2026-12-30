@@ -336,7 +336,7 @@ func TestSessionHost_CodexCrashRecoveryStopsInterruptedPromptReports(t *testing.
 	if !ok {
 		t.Fatal("initial prompt was not admitted")
 	}
-	host.markPromptStarted(attempt, "acp-session-1", 1, "viewer-1")
+	host.markPromptStarted(attempt, host.acpConn, "acp-session-1", 1, "viewer-1")
 	waitFor(t, time.Second, func() bool { return reports.count() >= 2 })
 	var starts atomic.Int32
 	completed := startRecoveryMonitor(t, host, oldProc, "openai-codex", countingSpawn(t, &starts))

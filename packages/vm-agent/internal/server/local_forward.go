@@ -103,6 +103,7 @@ func (s *Server) serveLocalForwardProxy(w http.ResponseWriter, r *http.Request, 
 	}
 
 	proxy := &httputil.ReverseProxy{
+		Transport: s.workspaceProxyTransport(),
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(targetURL)
 			setEscapedLocalForwardPath(pr.Out.URL, escapedForwardPath)

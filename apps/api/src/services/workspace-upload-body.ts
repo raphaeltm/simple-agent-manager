@@ -9,7 +9,11 @@ interface MultipartBody {
 }
 
 /** Standard multipart encoding, without a file-sized Blob/FormData backing copy. */
-function multipartBody(data: ArrayBuffer, filename: string, destination: string): MultipartBody {
+function multipartBody(
+  data: ArrayBuffer | ReadableStream<Uint8Array>,
+  filename: string,
+  destination: string
+): MultipartBody {
   const boundary = `sam-${crypto.randomUUID()}`;
   const encoder = new TextEncoder();
   // WHATWG multipart escaping prevents a filename from creating another header or part.
@@ -19,13 +23,15 @@ function multipartBody(data: ArrayBuffer, filename: string, destination: string)
     return '%22';
   });
   const normalizedDestination = destination.replace(/\r\n|\r|\n/g, '\r\n');
-  const segments = [
+  const source = data instanceof ArrayBuffer ? null : data.getReader();
+  // A null segment pulls the source only when the transport asks for bytes.
+  const segments: Array<Uint8Array | null> = [
     encoder.encode(
       `--${boundary}\r\nContent-Disposition: form-data; name="destination"\r\n\r\n${normalizedDestination}\r\n` +
         `--${boundary}\r\nContent-Disposition: form-data; name="files"; filename="${escapedFilename}"\r\n` +
         'Content-Type: application/octet-stream\r\n\r\n'
     ),
-    new Uint8Array(data),
+    data instanceof ArrayBuffer ? new Uint8Array(data) : null,
     encoder.encode(`\r\n--${boundary}--\r\n`),
   ];
   let offset = 0;
@@ -42,6 +48,7 @@ function multipartBody(data: ArrayBuffer, filename: string, destination: string)
     failure = error;
     // No source closure keeps the whole plaintext after completion/error/cancellation.
     segments.length = 0;
+    if (source) void source.cancel(error).catch(() => undefined);
     complete();
   };
   const body = new ReadableStream(
@@ -50,24 +57,42 @@ function multipartBody(data: ArrayBuffer, filename: string, destination: string)
       start(active) {
         controller = active;
       },
-      pull(active) {
-        while (segments[0]?.byteLength === offset) {
-          segments.shift();
-          offset = 0;
-        }
-        const segment = segments[0];
-        if (!segment) {
-          // Close on the EOF read, after the consumer has requested the last chunk.
-          active.close();
-          active.byobRequest?.respond(0);
-          terminate();
+      async pull(active) {
+        while (!terminated) {
+          while (segments[0]?.byteLength === offset) {
+            segments.shift();
+            offset = 0;
+          }
+          if (segments.length === 0) {
+            // Close on the EOF read, after the consumer has requested the last chunk.
+            active.close();
+            active.byobRequest?.respond(0);
+            terminate();
+            return;
+          }
+          if (segments[0] === null) {
+            try {
+              if (!source) throw new Error('Workspace upload source is missing');
+              const next = await source.read();
+              if (terminated) return;
+              if (next.done) segments.shift();
+              else segments.unshift(next.value);
+            } catch (error) {
+              active.error(error);
+              terminate(error);
+              return;
+            }
+            continue;
+          }
+          const segment = segments[0];
+          if (!segment) throw new Error('Workspace upload segment is missing');
+          const end = Math.min(offset + 64 * 1024, segment.byteLength);
+          // The byte stream transfers this bounded COPY to its consumer. Never detach or
+          // reuse consumer-owned chunks; opaque container RPCs may retain them after timeout.
+          active.enqueue(segment.slice(offset, end));
+          offset = end;
           return;
         }
-        const end = Math.min(offset + 64 * 1024, segment.byteLength);
-        // The byte stream transfers this bounded COPY to its consumer. Never detach or
-        // reuse consumer-owned chunks; opaque container RPCs may retain them after timeout.
-        active.enqueue(segment.slice(offset, end));
-        offset = end;
       },
       cancel(reason) {
         terminate(reason ?? new Error('Workspace upload body cancelled'));
@@ -93,7 +118,7 @@ function multipartBody(data: ArrayBuffer, filename: string, destination: string)
  * The existing transfer budget also stops an early-response or stalled request body.
  */
 export async function sendWorkspaceMultipart(
-  data: ArrayBuffer,
+  data: ArrayBuffer | ReadableStream<Uint8Array>,
   filename: string,
   destination: string,
   timeoutMs: number,

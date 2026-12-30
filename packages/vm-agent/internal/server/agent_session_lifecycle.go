@@ -87,15 +87,19 @@ func (s *Server) handleStopAgentSession(w http.ResponseWriter, r *http.Request) 
 
 // suspendSessionHost suspends a SessionHost: stops the agent process but
 // preserves the AcpSessionID for later resumption via LoadSession.
+//
+// The caller holds the workspace lifecycle lock, so no host for this chat is made meanwhile. Suspend
+// runs outside sessionHostMu, as a stop does: it waits for an agent start, which may take minutes
+// while a chat comes back after a restart, and every chat on the node needs that lock.
 func (s *Server) suspendSessionHost(workspaceID, sessionID string) (acpSessionID string, agentType string) {
 	hostKey := workspaceID + ":" + sessionID
 	s.sessionHostMu.Lock()
-	existing := s.sessionHosts[hostKey]
-	if existing != nil {
-		acpSessionID, agentType = existing.Suspend()
-		delete(s.sessionHosts, hostKey)
-	}
+	taken := s.takeSessionHostsLocked(func(key string) bool { return key == hostKey })
 	s.sessionHostMu.Unlock()
+	for _, existing := range taken {
+		acpSessionID, agentType = existing.Suspend()
+		s.stoppedSessionHost(existing)
+	}
 	return acpSessionID, agentType
 }
 
@@ -252,14 +256,19 @@ var restoreResumedSessionAgent = func(ctx context.Context, host *acp.SessionHost
 
 // Keep the session's immutable routing and startup inputs while releasing all
 // process-owned work. Full workspace/session teardown uses stopSessionHost.
+//
+// Callers hold the workspace lifecycle lock, so no host for this chat is made while this one stops.
+// The stop itself runs outside sessionHostMu: it waits for an agent start, which may take minutes,
+// and every chat on the node needs that lock to be listed or reached.
 func (s *Server) stopResumableAgentProcess(workspaceID, sessionID string) {
 	key := workspaceID + ":" + sessionID
 	s.sessionHostMu.Lock()
-	if host := s.sessionHosts[key]; host != nil {
-		host.Stop()
-		delete(s.sessionHosts, key)
-	}
+	taken := s.takeSessionHostsLocked(func(k string) bool { return k == key })
 	s.sessionHostMu.Unlock()
+	for _, host := range taken {
+		host.Stop()
+		s.stoppedSessionHost(host)
+	}
 	s.cancelSecretExecutionsForOwner(workspaceID, sessionID)
 }
 

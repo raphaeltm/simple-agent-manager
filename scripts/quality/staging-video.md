@@ -1,6 +1,82 @@
-# Show what the PR fixed
+# Choose evidence before reserving staging
 
-Before merging, leave one short, annotated MP4 in the project Library. A reviewer
+Read **Secret Scan** on the ready PR. It uses the event's base and head,
+the entire Git diff from their common ancestor and both paths of moves.
+“Reused verified record” means keep the existing staging evidence and
+check the selected jobs again without reserving another turn.
+“No staging turn” replaces the deployment, smoke and video with CI proof.
+Link that CI run and the selected jobs in the PR. The required Durable
+Object Workers gate checks each result in the same run. Missing, failed
+or skipped proof blocks merge. A push requires a fresh decision.
+
+- **Repository prose** passes Git's whitespace and conflict-marker check.
+  This covers non-executable Markdown under docs, specs, tasks and agent
+  guidance, root README/AGENTS/CLAUDE, app and package AGENTS files, the PR
+  template and the two quality guides. Run `pnpm quality:agent-context-budget --check`
+  for steering changes.
+- **Tests** require the corresponding passing suite. Recognized paths include
+  API and web unit and integration tests, Workers tests, selected Playwright
+  audits, ordinary VM agent and CLI Go tests and listed CI wiring tests.
+  Code Quality Checks covers its listed `ci-*.test.ts` files. Validate
+  Deploy Scripts covers top-level `scripts/quality/*.test.ts` files whose
+  names start with `deploy` or `release`, contain `worker-bundle`, or have
+  the stem `claude-workflow`, `sync-wrangler-config` or `do-migration-compatibility`.
+  Use letters, digits, hyphens and underscores in these stems.
+  Fixture changes require a matching suite test. Staging smoke, quarantined
+  audits and unknown paths still require staging.
+- **CI** requires the changed job itself to pass. See the exact list in
+  [staging-proof.ts](staging-proof.ts). Only mapped CI tools and edits to
+  runner or timeout settings of known jobs in `ci.yml` qualify. Commands,
+  job graph changes and tools shared with deployments require staging.
+  Only `coderabbit-bot-review.yml` has a dispatch-only exception. Secret
+  Scan compares the parsed workflow with the base. Only known runner or
+  timeout edits and adding the `coderabbit-review` environment qualify.
+  The PR owner must link and report the first real dispatch from main after
+  merge. All other workflows and changes to the selector require staging.
+- **Marketing site** changes under `apps/www/{src,tests,public}` need
+  successful Workspace Quality Surfaces and Test other packages jobs.
+  The site ships separately to Pages. Verify lint, types, build, links
+  and desktop/mobile browser evidence. The installer also copies the
+  Chillax variable font, favicon and SAM head image. Those files, package
+  inputs, build scripts and Pages controls under `public/_*` still need staging.
+
+Combine these categories only when every path qualifies. Labels and PR
+text cannot select a category. Shipped content, handlers, config, migrations,
+cloud-init, deployment changes and any uncertainty require staging. Resolve
+Git or validation errors before proceeding.
+
+## Reusing a recording on the same PR
+
+Keep the original verified block unchanged, including its recorded SHA,
+Library link, digest and timeline. When Secret Scan verifies an exact-head
+record, it saves only a fingerprint of that block as a GitHub Actions
+artifact. Reuse requires an unexpired matching fingerprint from PR CI at
+the recorded SHA. A missing receipt (including one predating this check)
+or an unavailable lookup requires fresh proof or a successful retry.
+On the new head Secret Scan checks the
+live PR and requires the recorded commit to be on this PR's first-parent
+history after it diverged from the base. Every subsequent commit must
+contain only recognized tests, root README or Markdown under docs, specs
+and tasks, or public prose as described below. The affected suites must
+pass again. Skipping CI never counts.
+
+Non-executable Markdown and MDX prose under `apps/www/src/content/docs/`
+or `apps/www/src/content/blog/` can retain a receipt. Both site jobs must
+pass. Secret Scan parses both versions without executing them. Keep
+frontmatter, links and images (including labels, alt text and references),
+code blocks, directives, components, imports and expressions unchanged.
+Raw HTML in Markdown requires a fresh
+recording, as do edits the parser cannot classify.
+
+Redo staging for any other change, even if later reverted. Merges,
+unrelated histories, changes to rules, workflows, other site files and runtime files
+all need a new recording. A new commit on main alone does not change the
+PR head. Reviewers must check the linked bytes and recorded commit. CI
+validates the visible record and Git history, not private Library contents.
+
+## Show what the PR fixed
+
+For staging, leave one short, annotated MP4 in the project Library. A reviewer
 should understand the problem, how you changed the solution and the decisive
 result on mute. Nobody needs to wait for Raphaël to watch.
 
@@ -114,8 +190,8 @@ small text or uncovered private data before upload.
    Do not handwrite the record. A reviewer should open the linked file,
    check the digest and match each claim to the visible result. If the
    file is missing, inaccessible or misleading, stop the merge.
-4. After a push, retest changed behavior and regenerate evidence for the
-   new head. After a body edit, wait for the fresh required check. A draft
+4. After a push, retest changed behavior. Regenerate evidence unless
+   the reuse check above accepts the original record. After a body edit, wait for the fresh required check. A draft
    can be prepared without evidence. A ready PR stays blocked until attached.
 
 The required workflow checks the current PR number, commit, installation,
@@ -124,8 +200,4 @@ It cannot authenticate to the private Library or judge accuracy. Never put
 Library credentials in Actions. Fork maintainers can set repository variable
 `SAM_VIDEO_LIBRARY` to their HTTPS project Library URL without a query string.
 
-Only repository Markdown at the root, under docs, specs, tasks and agent
-guidance directories, or named AGENTS.md is exempt. Shipped site content,
-scripts, tests, configuration and mixed changes require evidence. A maintainer
-can supply it on a bot or contributor PR. No label, checklist classification
-or lack of UI waives the gate.
+A maintainer can supply evidence on a bot or contributor PR.

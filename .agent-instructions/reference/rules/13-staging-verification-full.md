@@ -8,13 +8,25 @@ If staging behavior is wrong, **READ THE LOGS before changing any code** — nev
 
 ## This Is a Merge-Blocking Requirement
 
-Every PR that changes code MUST:
+Before reserving, read Secret Scan in the ready PR run. Only the complete
+diff can qualify for [CI proof](../../../scripts/quality/staging-video.md).
+When it does, verify the required jobs passed in that run, link the run
+and omit the deployment, smoke and video steps below. Repeat on each head.
+For “Reused verified record”, retain the original evidence and check the
+selected jobs passed again without reserving another turn.
+Validate Deploy Scripts covers only the quality tests its filter selects.
+Public Markdown and MDX prose can retain a receipt with both site jobs.
+Changes to embedded code, components or page configuration require new evidence.
+
+Every other PR must:
 
 1. Deploy successfully to staging through its installation service (`scripts/deploy/staging-service.mjs deploy ... --wait` exits 0)
 2. Be verified on the live staging app using Playwright and test credentials
 3. Confirm that the new feature works AND existing workflows are not broken
 
-**No exceptions. No self-exemptions. No "it's just a small change."** If you write code, you deploy it and test it live before merge.
+The author cannot waive staging with a label or PR description.
+
+For a millisecond collision agents cannot arrange live, see [rule 30](../../../.claude/rules/30-never-ship-broken-features.md#a-millisecond-collision-that-cannot-be-arranged-live). Keep the live run and video.
 
 ## Staging vs Production Domains
 
@@ -108,9 +120,10 @@ All checks — including **SonarCloud Code Analysis** — MUST pass before merge
 
 CI reads SonarCloud's result for you. The `SonarCloud on PR head` job (`scripts/quality/check-sonarcloud-head.ts`) runs on every ready PR after the rest of the suite, reads the SonarCloud app's check run on the exact head commit, and the required `Durable Object Workers` gate depends on it. Do not report "SonarCloud passed" from memory or from an older commit: quote that job's summary, which names the check run, its conclusion and completion time.
 
-- **Red, still running, or ended without a verdict (cancelled, neutral):** governed by `SONARCLOUD_GATE_ON_FAILURE` in ci.yml. The newest SonarCloud run on the head decides: a re-analysis still running after an earlier green one is not green, and a newer run without a verdict never hides an earlier failure. Fix the findings and push. For a run that was still going, re-run this one job once it finishes; its summary prints the command (`gh run rerun <run-id> --job <job-id>`, which re-runs the merge gate too). `gh run rerun --failed` does not re-run it just because it warned; it re-runs it only when a job it depends on failed.
+- **Red, still running, or ended without a verdict (cancelled, neutral):** governed by `SONARCLOUD_GATE_ON_FAILURE` in ci.yml. The newest SonarCloud run on the head decides: a re-analysis still running after an earlier green one is not green, and a newer run without a verdict never hides an earlier failure. Fix the findings and push, or, when a finding is wrong, post a `finding incorrect` exception (below) and re-run the job: no push is needed. The job waits for a result still being analysed, or not yet posted, until at most 25 minutes after its workflow run was created (`SONARCLOUD_GATE_VERDICT_WAIT_SECONDS`, clamped to 30; a posted result is decided at once). For a run still going after that, re-run this one job once it finishes; its summary prints the command (`gh run rerun <run-id> --job <job-id>`, which re-runs the merge gate too). `gh run rerun --failed` does not re-run it just because it warned; it re-runs it only when a job it depends on failed.
 - **No result:** SonarCloud skips some pushes (about a quarter in December 2026) and posts nothing. Governed by `SONARCLOUD_GATE_ON_MISSING`. Re-run the job if a result appears later, or push a new commit.
-- **Both switches are `report` for now** (warning only) until the owner decides on the measured noise. A warning from this job still means SonarCloud is not green on this commit, and the rule above still applies. A `could not decide` warning means the result is unknown: read the SonarCloud check yourself. Report-only is not a documented non-blocking exception: a warning from this job blocks merge the way a red check does, unless an exception was accepted.
+- **`SONARCLOUD_GATE_ON_FAILURE` is `block`; `SONARCLOUD_GATE_ON_MISSING` is `report`.** The job fails, and with it the required gate, on a red result, on an analysis still running after the verdict wait, on a run that ended without a verdict (cancelled, neutral, timed out), and when it cannot read the result (`could not decide`), unless an exception is accepted. A red clears with a fix and push, or with an accepted exception and a re-run of the job (no push). The others clear by re-running the job once SonarCloud has a verdict or GitHub answers; a run that never gives one is the `never ran` case. A missing result only warns, but a warning still means SonarCloud is not green on this commit and the rule above still applies: it blocks merge the way a red check does, unless an exception was accepted.
+- **No `SonarCloud on PR head` job in the PR's checks:** the run used a merge ref built before the job existed (it runs the workflow in `refs/pull/N/merge`, which a body edit or a re-run does not rebuild), so the required gate passed without it. Update the branch or push to get the job, or run its script on the head and quote the verdict in a PR comment (`scripts/quality/README.md`, "A PR whose CI has no `SonarCloud on PR head` job"). Never merge on the required check alone in that state.
 
 #### SonarCloud exception (agent-written)
 
@@ -509,15 +522,18 @@ See `.claude/rules/30-never-ship-broken-features.md` for the full anti-rationali
 - "Staging is currently broken by something else" → distinguish your changes from pre-existing issues; your PR must not make it worse
 - "This is the fix for the broken staging" → that's the STRONGEST reason to verify — confirm your fix actually works
 
-## Annotated MP4 required before merge
+## Annotated MP4 for PRs requiring staging
 
 Plan the recording before the live test. Include real staging evidence for backend work too.
 Follow [the video guide](../../../scripts/quality/staging-video.md) for capture, privacy,
 zoom, annotation, verification and the PR timeline. Keep the existing UI screenshots.
+Keep the original receipt on a later head only when Secret Scan verifies that
+every intervening commit changed only docs, tests or notes. Merge commits
+require fresh proof.
 
 ## PR Template Checkboxes
 
-The PR template includes mandatory staging verification checkboxes. These are not ceremonial — they represent actual verification that was performed:
+For PRs requiring staging, the template includes mandatory staging verification checkboxes. These are not ceremonial — they represent actual verification that was performed:
 
 - `Staging deployment green` — the installation service deploy of your branch completed (`deploy --wait` or `job --wait` exited 0)
 - `Live app verified via Playwright` — you logged in and tested

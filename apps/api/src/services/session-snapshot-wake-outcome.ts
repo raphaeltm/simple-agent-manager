@@ -139,20 +139,9 @@ export async function completeSessionSnapshotRecoveryGeneration(
       recoveryWorkspaceId: workspaceId,
       recoveryError: null,
       recoveryClaimedAt: null,
-      sleepStatus: null,
-      sleepAfter: null,
-      sleepAttempts: 0,
-      sleepError: null,
-      sleepStoppingSince: null,
-      // The wake ends any sleep-failure episode and consumes the fallback record the
-      // wake prompt was built from (`session-sleep-episode.ts`).
-      sleepEpisodeStartedAt: null,
-      sleepEpisodeFailures: 0,
-      sleepFallbackJson: null,
-      sleepingAt: null,
-      startupFailureIntentJson: null,
-      recoveryAttempts: 0,
-      recoveryFailedAt: null,
+      // Files restored is not an agent handoff. Keep sleep eligibility and the
+      // spent wake budget until sessionSnapshotWakeCommitStatement runs in the
+      // task's atomic in_progress batch; a failure here must still re-sleep.
       // Set when the claim turns into a restore, never on a retry: the wake's commit starts
       // its task after this, and a later rewrite would read as an uncommitted restore
       // (`evictionWakeCommittedSql`).

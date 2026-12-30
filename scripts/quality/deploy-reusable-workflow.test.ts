@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import * as TOML from '@iarna/toml';
@@ -761,18 +761,18 @@ describe('deploy reusable workflow', () => {
         'internal/acp/opencode_install.go://go:embed opencode_install.sh',
         'internal/acp/uv_install.go://go:embed patch-acp-amp.py',
         'internal/acp/uv_install.go://go:embed uv_install.sh',
+        'internal/rootlessdocker/host.go://go:embed setup.sh',
       ]);
+      // Each embedded script, at its real path: the directory of the Go file that embeds it.
+      const scripts = embeds.map((embed) => {
+        const [goFile, script] = embed.split('://go:embed ');
+        return join(dirname(goFile), script);
+      });
       withAgentReleaseRepo((repo) => {
         const seen = [releaseOf(repo.directory, repo.workerOnlyCommit).release];
-        for (const script of [
-          'codex_runtime_installer.sh',
-          'network_relay.cjs',
-          'opencode_install.sh',
-          'antigravity_install.sh',
-          'uv_install.sh',
-          'patch-acp-amp.py',
-        ]) {
-          const path = join(repo.directory, 'packages/vm-agent/internal/acp', script);
+        for (const script of scripts) {
+          const path = join(repo.directory, 'packages/vm-agent', script);
+          mkdirSync(dirname(path), { recursive: true });
           writeFileSync(path, 'updated embedded script\n');
           execFileSync('git', ['add', '.'], { cwd: repo.directory });
           execFileSync('git', ['commit', '-m', `embedded script change: ${script}`], {

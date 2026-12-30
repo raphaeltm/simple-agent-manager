@@ -24,6 +24,7 @@ jobs:
   request-review:
     name: Request CodeRabbit review
     runs-on: ubuntu-24.04
+    environment: coderabbit-review
     steps:
       - name: Resolve pull request
         id: pr

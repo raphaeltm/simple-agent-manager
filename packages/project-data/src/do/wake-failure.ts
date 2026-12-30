@@ -1,4 +1,8 @@
-import { createModuleLogger, serializeError } from '@simple-agent-manager/worker-core';
+import {
+  createModuleLogger,
+  redactCredentialTokens,
+  serializeError,
+} from '@simple-agent-manager/worker-core';
 
 import * as activity from './activity';
 import { createAttentionMarker } from './attention';
@@ -8,6 +12,67 @@ import type { Env } from './types';
 
 const log = createModuleLogger('project_data.wake_failure');
 export const WAKE_FAILED_ATTENTION_KIND = 'wake_failed';
+
+type Broadcast = (type: string, payload: Record<string, unknown>, sessionId?: string) => void;
+
+function announce(
+  sessionId: string,
+  content: string,
+  persisted: NonNullable<ReturnType<typeof persistSystemMessage>>,
+  broadcastEvent: Broadcast
+): void {
+  broadcastEvent(
+    'message.new',
+    {
+      sessionId,
+      messageId: persisted.id,
+      role: 'system',
+      content,
+      toolMetadata: null,
+      createdAt: persisted.now,
+      sequence: persisted.sequence,
+    },
+    sessionId
+  );
+}
+
+/**
+ * A person's message expired in a chat that was not asleep, for example because its agent did not
+ * come back after a VM agent restart. Without this line the message would just never be answered.
+ */
+export function showUndeliveredMessage(
+  sql: SqlStorage,
+  expired: {
+    targetSessionId: string;
+    deliveryId: string;
+    lastError: string | null;
+    maybeStarted: boolean;
+  },
+  broadcastEvent: Broadcast
+): void {
+  const { targetSessionId: sessionId, deliveryId } = expired;
+  // The reason can quote what the VM answered or a transport error; it is shown in the chat.
+  const lastError = expired.lastError
+    ? redactCredentialTokens(expired.lastError, '[REDACTED]').replace(
+        /(https?:\/\/[^\s"'<>?#]+)\?[^\s"'<>#]*/gi,
+        '$1?[REDACTED]'
+      )
+    : null;
+  const reason = lastError ? ` (${lastError})` : '';
+  // A message the VM was being handed may already be running, and an answer arriving after the
+  // expiry is refused (`prompt-delivery-results.ts`), so this line cannot be corrected later.
+  const content = expired.maybeStarted
+    ? `SAM could not confirm in time that your last message reached the agent${reason}. If the agent does not answer it, send it again.`
+    : `Your last message did not reach the agent in time${reason}. Send it again.`;
+  const persisted = persistSystemMessage(sql, sessionId, content);
+  if (persisted) announce(sessionId, content, persisted, broadcastEvent);
+  log.warn('prompt_delivery.undelivered_visible', {
+    sessionId,
+    deliveryId,
+    lastError,
+    maybeStarted: expired.maybeStarted,
+  });
+}
 
 /**
  * A failed wake is one inbox error item in D1 `asks` (inbox slice E, dedupe key
@@ -28,7 +93,7 @@ export async function raiseSessionWakeFailure(
   env: Env,
   projectId: string | null,
   input: RaiseSessionWakeFailureInput,
-  broadcastEvent: (type: string, payload: Record<string, unknown>, sessionId?: string) => void
+  broadcastEvent: Broadcast
 ): Promise<{ askId: string | null; messageId: string | null; inserted: boolean }> {
   const session = sql
     .exec(
@@ -142,21 +207,7 @@ export async function raiseSessionWakeFailure(
     },
     input.sessionId
   );
-  if (persisted) {
-    broadcastEvent(
-      'message.new',
-      {
-        sessionId: input.sessionId,
-        messageId: persisted.id,
-        role: 'system',
-        content: message,
-        toolMetadata: null,
-        createdAt: persisted.now,
-        sequence: persisted.sequence,
-      },
-      input.sessionId
-    );
-  }
+  if (persisted) announce(input.sessionId, message, persisted, broadcastEvent);
 
   log.warn('wake_failure.visible', {
     sessionId: input.sessionId,

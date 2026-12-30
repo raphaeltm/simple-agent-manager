@@ -52,6 +52,11 @@ export interface UseSessionLifecycleResult {
    * reports it (older agents never do).
    */
   steeringSupported: boolean | null;
+  /**
+   * When the chat began coming back from a restart of its VM agent (not a wake or a first start),
+   * by the VM agent's clock; null when it is not restarting.
+   */
+  agentRestartStartedAt: number | null;
   /** Debounced working signal used only by CompletionDock to swallow brief idle reversals. */
   completionDockWorking: boolean;
   /** True while a wake is in flight (hydrated from D1 or pushed over the socket). */
