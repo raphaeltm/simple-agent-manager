@@ -93,7 +93,15 @@ printf 'write-refused\n'`
 		t.Fatal("host core_pattern changed")
 	}
 	if runErr != nil || string(bytes) != "nested-started\n"+string(before)+"write-refused\n" {
-		t.Fatal("actual nested process did not read and refuse the host control write")
+		exitCode := 0
+		if runErr != nil {
+			exitCode = -1
+			var exit *exec.ExitError
+			if errors.As(runErr, &exit) {
+				exitCode = exit.ExitCode()
+			}
+		}
+		t.Fatalf("actual nested process did not read and refuse the host control write: exit=%d, output=%q", exitCode, bytes[:min(len(bytes), 4096)])
 	}
 }
 
