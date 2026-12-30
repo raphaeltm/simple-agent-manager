@@ -145,6 +145,20 @@ callers of the Stop endpoint use it:
       read and no console error after Stop, chat shown as sleeping; controls keep today's behaviour
 - [x] Docs: `own-machines.md` says what each page shows after Stop
 
+- [x] While Stop waits, the reads the workspace page schedules to the machine are paused (ports,
+      events, git status, worktrees) and resume at once if Stop is refused; what is on screen stays.
+      Tests: per-reader tests in `workspace-own-machine-stop.test.tsx`, resume tests in
+      `workspace-own-machine-stop-resume.test.tsx`, `useWorkspacePorts.test.ts`,
+      `workspace-machine-read-signal.test.ts`; each guard was removed once and its test went red.
+- [x] Live on staging2 tree `a7a82deb7` (this PR's `cf61cd296` with main and #3371): Mac Stop with the
+      page open 45 s, Stop refused while the machine service was down, Stop after it came back, wake;
+      rented-VM Stops with the page open 45 s and within 3 s of load, fresh open and wake.
+- Known limits (follow-ups): a connection token that first arrives during the Stop wait can still
+  trigger one reload that reads the machine (same as main; seen once in four early-Stop runs; own
+  PR next); one 400 on the token request seen once after an early Stop, not reproduced in three
+  captured runs; panels opened by the person during the wait, and an in-flight branch-list read,
+  are not paused.
+
 ## References
 
 - `.claude/rules/58-terminal-verdicts-must-match-the-resumer.md`
