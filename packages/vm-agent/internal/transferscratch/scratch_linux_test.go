@@ -9,6 +9,9 @@ import (
 	"time"
 )
 
+// Bind mounts (syscall.Mount, MS_BIND) exist only on Linux, where the VM agent's transfer scratch
+// sweep runs against mounted archives.
+
 func TestMountedArchiveProtected(t *testing.T) {
 	c := testConfig(t)
 	c.DryRun = false

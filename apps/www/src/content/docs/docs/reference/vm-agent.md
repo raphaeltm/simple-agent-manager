@@ -379,6 +379,37 @@ still sets up the server finishes that first, or is ended after 90 seconds.
 If the agent ends while it clones a repository, the next build of that workspace clones again
 (`packages/vm-agent/internal/bootstrap/bootstrap.go:ensureRepositoryReady`).
 
+### Coding-agent state directories
+
+On rented VMs, injected runtime files under the configured container user's home are written as
+that user. This includes home-relative paths, a non-secret `HOME` override, and configured
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `XDG_DATA_HOME` roots outside HOME, from the image or runtime
+environment. System files still use the root writer. Existing owners and modes are not changed.
+Directory aliases into HOME or a configured state root also select the agent user. A prospective
+root write to an existing final-file symlink is refused with `unsupported_symlink`, leaving its
+target untouched; inject into the intended destination directly instead.
+
+Before Claude starts or receives a prompt, SAM checks that it can create a private directory and
+file in `${CLAUDE_CONFIG_DIR:-~/.claude}/projects`, using the agent's effective user and environment.
+It checks again after a prompt error, so a permission change during compaction is diagnosed too.
+ACP disconnects go directly to crash recovery; the replacement agent is checked at startup.
+The temporary entries are removed. A failure reports `agent_state_unwritable`, its phase (`startup`
+or `prompt`), a logical folder name and a filesystem category such as `permission_denied` or
+`not_directory`. It includes no file contents, environment values or raw stderr. If an injected
+runtime file encounters an already unwritable folder first, the bounded error instead names the
+`runtime_files` phase. SAM does not recursively change home-folder permissions to repair it.
+
+This check is shared by rented VMs, Instant, and workspaces on people's own Linux machines and
+Macs. Other harnesses do not write Claude's projects directory. A check that cannot run is
+reported as `agent_state_check_unavailable` at startup; it does not establish a denied folder and
+does not refuse the launch. The existing ACP initialization timeout bounds each check.
+
+If the agent is intentionally replaced before an accepted message reaches it, SAM leaves the
+task awaiting follow-up in both task and conversation modes and reports `agent_prompt_not_sent`.
+The fixed notice asks the person to send the message again; SAM does not resend it automatically
+or report a successful turn. The old request cannot publish prompting status for the replacement.
+An error from an already invoked prompt keeps its existing failure classification.
+
 ### Private state files
 
 At every start, just before the state store opens, the agent tightens its state folder, the
@@ -441,6 +472,42 @@ requires a configured callback credential file. Reachable transport and usable
 JWKS remain prerequisites; this action cannot repair an expired origin TLS
 certificate or an unreachable host.
 
+## Credential lookup and sleeping-chat recovery
+
+`SessionHost.fetchAgentKey` retries a temporary control-plane failure using
+`callbackretry.Do`: at most six attempts within 30 seconds, with a five-second
+per-request timeout. Backoff before attempts 2–6 is 1–1.5, 2–3, 4–6, 5–7.5 and
+5–7.5 seconds (including jitter); the total deadline cancels requests and waits.
+Missing credentials and authorization/resource refusals (401, 403, 404, 410)
+stop immediately. The service settings `AGENT_CREDENTIAL_RETRY_TIMEOUT`,
+`AGENT_CREDENTIAL_REQUEST_TIMEOUT`, `AGENT_CREDENTIAL_RETRY_INITIAL_DELAY`,
+`AGENT_CREDENTIAL_RETRY_MAX_DELAY` and `AGENT_CREDENTIAL_RETRY_MAX_ATTEMPTS`
+override those defaults when the VM agent starts.
+
+If the lookup still cannot finish during a saved-session restore, the restore
+endpoint returns HTTP 503 with `status: temporary_failure` and
+`reason: agent_credential_unavailable`. It retains the saved ACP session and
+caches that outcome; repeating the request does not reapply saved files or start
+a fresh conversation. The VM TaskRunner ends that wake attempt and returns the
+chat to sleep with the save and queued wake intact. Ordinary first starts share
+the credential retries and retain their existing startup-failure policy when
+there is no saved workspace.
+
+The control plane holds queued delivery through startup error reports until the
+VM handoff commits (`resolveVmPromptDeliveryTarget`). File restoration alone
+does not clear sleep markers or replenish the wake budget: the guarded
+`transitionToInProgress` transaction does both. Failed wakes remain subject to
+the existing three-attempt burst limit, clean-failure cooldown and snapshot
+expiry (`session-snapshot-recovery-budget.ts`). A spent burst ends the delivery
+with a visible failure while retaining the event and save.
+
+Existing VM agents receive the control-plane delivery hold and safe handoff
+rollback; credential retries and saved-context preservation require a newly
+provisioned node with the new agent. Busy nodes are not updated in place.
+Instant's standalone agent also receives the credential retries and explicit
+temporary restore response. Its container recovery owner still counts a longer
+outage against its separate recovery limit and may fail the task on exhaustion;
+the Instant re-sleep follow-up is tracked separately.
 ## Chats after an agent restart
 
 A workspace outlives its VM agent: after a restart (Operations, a crash that systemd restarts, a

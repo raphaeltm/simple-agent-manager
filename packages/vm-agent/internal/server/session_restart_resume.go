@@ -495,6 +495,9 @@ func (s *Server) resumeFromMemory(m rememberedSession, last bool, cutOffNoted *b
 var startResumedSessionAgent = func(ctx context.Context, host *acp.SessionHost, agentType string) error {
 	host.SelectAgent(ctx, agentType)
 	if status := host.Status(); status != acp.HostReady && status != acp.HostPrompting {
+		if stateErr := host.StateDirectoryFailure(); stateErr != nil {
+			return stateErr
+		}
 		return fmt.Errorf("the coding agent did not start: %s", status)
 	}
 	return nil
