@@ -229,18 +229,29 @@ Address every bug or correctness issue raised. Push fixes and re-run quality che
 
 ---
 
-## Phase 6: Staging Verification (BLOCKING — DO NOT SKIP)
+## Phase 6: Verify the selected proof (blocking)
 
 > **Checkpoint**: Before entering Phase 6, re-read `.do-state.md` and verify the "Phase 5: Review Tracker" has ZERO reviewers with status `PENDING`. Every reviewer must show `PASS` or `ADDRESSED`. If any reviewer is still outstanding, STOP — go back to Phase 5 and wait for it. If you have lost track of reviewer status due to context compaction, assume they are NOT complete — re-read `.do-state.md` to recover state. If `.do-state.md` is also incomplete, add `needs-human-review` label and do NOT merge.
 
-Deploy and verify the branch before merging. Skip this phase only for repository Markdown
-listed in `scripts/quality/staging-video.md`. Plan and record the real staging run, including
+Before reserving, read Secret Scan on the ready PR. If it selects CI proof per
+`scripts/quality/staging-video.md`, confirm the selected jobs passed in that run,
+link the run in the PR and finish Phase 6 without a staging turn. A skipped or
+missing proof job blocks merge. Recheck the selection after each push.
+If Secret Scan reports “Reused verified record”, keep the original evidence,
+verify all selected jobs passed again and take no new turn.
+For quality tests check the selected Code Quality Checks or Validate Deploy Scripts job.
+For public Markdown or MDX prose check both site jobs, including on reuse.
+
+Otherwise deploy and verify the branch. Plan and record the real staging run, including
 non-UI changes. Explain the problem, relevant iterations and outcome in the MP4. Zoom in and
 highlight decisive details. Review the downloaded Library copy and paste the verified block
-into the PR before merge. Refresh evidence on a new head. Keep screenshot checks.
+into the PR before merge. Keep the original recording after docs, tests or notes only when
+Secret Scan verifies the intervening history. Keep screenshot checks.
 No owner viewing pause is required.
 
-### 6a. Standard Verification (All Code Changes)
+For a millisecond collision agents cannot arrange live, see [rule 30](../rules/30-never-ship-broken-features.md#a-millisecond-collision-that-cannot-be-arranged-live). Keep the live run and video.
+
+### 6a. Standard verification for staging
 
 Staging deploys go through each installation's **installation service**; there is no GitHub
 Actions staging deploy. There are two installations, `staging` (`sammy.party`) and `staging2`
@@ -371,7 +382,7 @@ The PR is open as a draft from Phase 3 and ready from Phase 4, so CI and CodeRab
 
    Do not re-trigger CodeRabbit in a loop (the one retry of a failed request run is not a re-trigger); request again only for a materially new ready state. A review that lands after you stopped waiting but before merge is binding. One that lands after merge goes through a follow-up PR.
 
-6. **Once CI is green and the CodeRabbit step is complete** (its feedback resolved, or no review arrived within the wait), merge the PR. Only `SonarCloud Code Analysis` may be other than green, and only under an accepted exception: red under `finding incorrect`, or with no result under `never ran`. Green CI is not enough for SonarCloud while its job only warns: read the `SonarCloud on PR head` job summary on the final head and merge only if its verdict is `pass` or `pass-with-exception`, the latter meaning it accepted a `SonarCloud exception:` comment (staging reference, "SonarCloud exception"; for "never ran", re-run that job right before merging and merge only on that run). If it says `could not decide`, the job could not read the result: re-run that job, and merge only once it says `pass` or `pass-with-exception`. Then:
+6. **Once CI is green and the CodeRabbit step is complete** (its feedback resolved, or no review arrived within the wait), merge the PR. Only `SonarCloud Code Analysis` may be other than green, and only under an accepted exception: red under `finding incorrect`, or with no result under `never ran`. Green CI is not enough for SonarCloud, because its job only warns on a missing result: read the `SonarCloud on PR head` job summary on the final head and merge only if its verdict is `pass` or `pass-with-exception`, the latter meaning it accepted a `SonarCloud exception:` comment (staging reference, "SonarCloud exception"; for "never ran", re-run that job right before merging and merge only on that run). If it failed with `could not decide`, the job could not read the result: re-run that job, and merge only once it says `pass` or `pass-with-exception`. Then:
 
    ```
    gh pr merge <pr-number> --squash --delete-branch

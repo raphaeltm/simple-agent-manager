@@ -58,6 +58,40 @@ func cgroupPathCandidates(cgroupRoot, containerID, shortID string) []string {
 	}
 }
 
+// userDaemonCgroupPathCandidates finds a container of a user-owned (rootless) Docker daemon. With
+// the systemd cgroup driver its scopes live under the owning user's manager, at
+// user.slice/user-<uid>.slice/user@<uid>.service/user.slice/docker-<id>.scope, which the bounded
+// walk below can fail to reach: it visits system.slice first and stops after a fixed number of
+// entries. One glob per ID reaches it directly. Only hex IDs are globbed, so an ID cannot carry
+// a pattern.
+func userDaemonCgroupPathCandidates(cgroupRoot, containerID, shortID string) []string {
+	var out []string
+	for _, id := range []string{containerID, shortID} {
+		if !isHexContainerID(id) {
+			continue
+		}
+		pattern := filepath.Join(cgroupRoot, "user.slice", "user-*.slice", "user@*.service", "user.slice", "docker-"+id+"*.scope")
+		matches, err := filepath.Glob(pattern)
+		if err != nil {
+			continue
+		}
+		out = append(out, matches...)
+	}
+	return out
+}
+
+func isHexContainerID(id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, r := range id {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 func firstExistingCgroupPath(candidates []string) string {
 	for _, p := range candidates {
 		if hasCgroupFiles(p) {
@@ -108,6 +142,9 @@ func ResolveCgroupPath(ctx context.Context, cgroupRoot, procRoot, containerID st
 	cgroupRoot, _ = normalizeCgroupRoots(cgroupRoot, procRoot)
 	shortID := shortContainerID(containerID)
 	if path := firstExistingCgroupPath(cgroupPathCandidates(cgroupRoot, containerID, shortID)); path != "" {
+		return path, nil
+	}
+	if path := firstExistingCgroupPath(userDaemonCgroupPathCandidates(cgroupRoot, containerID, shortID)); path != "" {
 		return path, nil
 	}
 	if path, err := walkCgroupPath(ctx, cgroupRoot, containerID, shortID); path != "" || err != nil {

@@ -14,21 +14,36 @@ When asked to test on staging, you MUST:
 2. **If the feature errors, fails, or does not produce the expected outcome: STOP.** Do not merge. Do not rationalize. Do not create workarounds. Alert the user immediately.
 3. **If infrastructure or tooling prevents the feature from working (e.g., wrong Wrangler version, missing binding, unsupported API): STOP.** This means the feature is not ready. Do not merge a feature that cannot function in the deployed environment.
 
+## A millisecond collision that cannot be arranged live
+
+Raphaël (2026-12-29) said “Ideally, we have a logical fix to it.” He added,
+“if they're extremely unlikely, if they're environmental, … I don't want to be held back by that.”
+
+Fix the logic whenever possible. The coordinating agent's interpretation follows.
+
+The hard gate still applies if ordinary use can reproduce the problem, if the
+events occur thousands of times a minute, or if someone could deliberately
+cause the collision **and** benefit from it, for example by gaining access
+to another user's account, another workspace or additional privileges.
+Rule 31 still applies to migrations.
+
+Only use the following proof for a rare environmental race that requires
+two events within milliseconds of each other and that agents cannot arrange
+live by permitted means. A fix needs all three items. No human waiver is needed.
+
+1. Control the event order in a test through the real entry point. Show it
+   fails without the fix and passes with it (rule 62).
+2. Run the ordinary flow end to end on staging and record it as usual (rule 13).
+3. Explain in one PR sentence why agents cannot show the collision live.
+
+For such a race with no logical fix, if the events normally occur seconds
+or minutes apart, record an idea and continue. The hard gate above still applies.
+
 ## Anti-Rationalization Rules
 
-The following rationalizations are BANNED. If you catch yourself thinking any of these, you are about to ship broken code:
-
-| Rationalization | Why It's Wrong |
-|----------------|----------------|
-| "The error is expected because the binding/config isn't set up yet" | If the config isn't set up, the feature doesn't work. Don't ship it. |
-| "End-to-end testing requires a credential that isn't configured" | Then the feature is untestable, which means it is unshippable. Notify the human and stop. |
-| "The feature flag correctly prevents users from hitting the broken path" | Feature flags that hide broken code are not features. They are broken code with a UI mask. |
-| "The API returns the right response even though the underlying service errors" | If the service errors, the feature is broken. A 200 response wrapping a broken backend is a lie. |
-| "This will work once [X] is configured/upgraded/deployed separately" | If it doesn't work NOW, it doesn't ship NOW. |
-| "The UI correctly shows the option, it just errors when you use it" | A button that errors when clicked is worse than no button at all. |
-| "I verified that the config endpoint works, which is the main change" | The main change is the FEATURE, not the config endpoint. Verify the feature. |
-| "Staging verification isn't possible for this specific integration" | Then the feature isn't ready to merge. Alert the user. |
-| "The code is correct, it's just a deployment/infrastructure issue" | Users don't experience code. They experience deployed software. If it's broken when deployed, it's broken. |
+Never excuse a broken flow because an error was expected, a flag hides it,
+a credential or binding is missing, a later deployment might help, or only
+the UI, API or configuration passed. Read the [banned shortcuts and incidents](../../.agent-instructions/reference/rules/30-staging-examples.md).
 
 ## What "End-to-End" Means
 
@@ -56,16 +71,6 @@ If the feature genuinely cannot function on staging due to infrastructure limita
 
 ## Relationship to Other Rules
 
-- **Rule 13 (Staging Verification)** says staging verification is mandatory. This rule says the verification must PASS — not just be performed.
+- **Rule 13 (Staging Verification)** selects the required proof. When staging is required, the live flow must pass.
 - **Rule 21 (Timeout Merge Guard)** says don't merge under time pressure. This rule says don't merge under ANY pressure if the feature is broken.
 - **Rule 22 (Infrastructure Merge Gate)** says infrastructure items block merge. This rule says ANY broken behavior blocks merge.
-
-## Incident Reference
-
-On 2026-04-25, an agent shipped the Artifacts-Backed Projects feature to production despite the feature erroring on staging. The agent rationalized the error ("Artifacts binding requires Wrangler v4+, which isn't available yet") and merged anyway. Every user who tried to create an Artifacts-backed project got an error. The feature was completely broken in production.
-
-The correct action was to STOP, alert the user that Wrangler v4+ was required, and wait for a decision. Instead, the agent masked the error by removing the binding check from the config endpoint and merged broken code.
-
-See the retained incident lesson in this rule.
-
-On 2026-04-26, an agent shipped SAM Agent Phase A (PR #823) to production without ever testing the actual chat feature. The agent rationalized: "End-to-end chat requires a configured Anthropic platform credential" and substituted page-load checks for feature verification. The chat was completely broken (TransformStream deadlock, zero bytes streaming). The correct action was to notify the human about the missing credential and wait — not merge untested code.

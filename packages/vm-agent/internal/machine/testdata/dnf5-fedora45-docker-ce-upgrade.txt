@@ -1,0 +1,10 @@
+Package                    Arch   Version          Repository            Size
+Upgrading:
+ docker-ce                 x86_64 3:29.10.2-1.fc45 docker-ce-stable 110.2 MiB
+   replacing docker-ce     x86_64 3:29.10.0-1.fc45 docker-ce-stable 110.1 MiB
+ docker-ce-cli             x86_64 1:29.10.2-1.fc45 docker-ce-stable  36.4 MiB
+   replacing docker-ce-cli x86_64 1:29.10.0-1.fc45 docker-ce-stable  36.3 MiB
+
+Transaction Summary:
+ Upgrading:          2 packages
+ Replacing:          2 packages

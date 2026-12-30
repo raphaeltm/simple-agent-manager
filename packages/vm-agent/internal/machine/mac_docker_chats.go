@@ -132,9 +132,14 @@ func (d macDocker) endContainers(ctx context.Context, number int, workspaceID st
 		return
 	}
 	note := d.note(number)
-	// There may still be one of an earlier time.
+	// There may still be one of an earlier time. A deletion that is tried again asks again, and the
+	// project is listed once.
 	before, _ := os.ReadFile(note)
-	err := errors.Join(os.MkdirAll(d.unfinished(), 0o700), os.WriteFile(note, append(before, composeProject(workspaceID)+"\n"...), 0o600))
+	project := composeProject(workspaceID)
+	var err error
+	if !slices.Contains(strings.Fields(string(before)), project) {
+		err = errors.Join(os.MkdirAll(d.unfinished(), 0o700), os.WriteFile(note, append(before, project+"\n"...), 0o600))
+	}
 	d.finish(ctx, number)
 	if err != nil {
 		slog.Warn("machine: what a chat left in Docker is not noted", "error", err)

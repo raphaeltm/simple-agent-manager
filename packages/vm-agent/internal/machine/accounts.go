@@ -49,6 +49,10 @@ const (
 // service starts.
 var sharedFolders = []string{"/private/tmp", "/private/var/tmp", "/Users/Shared", "/Library/Caches", "/private/var/db"}
 
+// ownersSharedFolders are those of them that hold no files of the system, where an owner may remove
+// their own files.
+var ownersSharedFolders = []string{"/private/tmp", "/private/var/tmp", "/Users/Shared"}
+
 // accountLauncher runs a slot on a Mac as a hidden user of its own, alone in its own group, because
 // apps for Apple's devices cannot be built in a container. There is no Seatbelt sandbox around it:
 // Xcode runs every Swift macro, #Preview and @Observable included, in a sandbox of its own, and
@@ -117,10 +121,21 @@ func (accountLauncher) number(slotDir string) (int, error) {
 	return number, nil
 }
 
-func (a accountLauncher) Prepare(slotDir string) (place, error) {
+func (a accountLauncher) Prepare(ctx context.Context, slotDir string) (place, error) {
 	number, err := a.number(slotDir)
-	if errors.Is(err, os.ErrNotExist) {
-		number, err = a.claim(slotDir)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		number, err = a.claimCleared(ctx, slotDir)
+	case err == nil && exists(a.layout.checking(number)):
+		// The service stopped while it checked the number for this chat, which never started. When the
+		// check gave the number up, the chat tries others; a number it could not retire stays linked.
+		if err = a.checkClaimed(ctx, slotDir, number); err != nil && !exists(slotDir) {
+			number, err = a.claimCleared(ctx, slotDir)
+		}
+	case err == nil:
+		// The chat runs again on its number, such as after it woke: what a later try finds is its new
+		// work, so the tries before do not count towards retiring the number.
+		a.layout.ranAgain(number)
 	}
 	if err != nil {
 		return place{}, err
@@ -149,25 +164,54 @@ var numbering sync.Mutex
 
 // claim gives a new chat the lowest number that is free. A chat has its number for as long as there is a
 // link to its folder, and the link goes last (deleteSlotDir). So a stop halfway keeps no number.
-func (a accountLauncher) claim(slotDir string) (int, error) {
+// A number that waits for its next try, that a walk for the files of released numbers may still
+// delete files of (covers), or that this start tried already (tried), is not free.
+// withNoted: of the numbers below the lowest free one with no note whose waiting note is due, the one
+// whose last try is the oldest is given (dueLongestUntried), so numbers kept back take turns and one
+// held for good never hides a clear one behind it; hadNote says whether the number given has one.
+func (a accountLauncher) claim(slotDir string, tried map[int]bool, withNoted bool) (number int, hadNote bool, err error) {
 	numbering.Lock()
 	defer numbering.Unlock()
 	taken, err := a.taken()
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	number := freeNumber(taken, macDocker{a.layout}.mayHold)
+	now := time.Now()
+	refused := func(number int) bool {
+		return tried[number] || macDocker{a.layout}.mayHold(number) || a.layout.isRetired(number) || files.covers(number) || foreign(number)
+	}
+	// The lowest free number with no note; with withNoted, a due noted number below it may go instead.
+	number = freeNumber(taken, func(number int) bool {
+		return refused(number) || a.layout.noted(number)
+	})
+	if withNoted {
+		below := func(n int) bool {
+			return refused(n) || (number >= 0 && n >= number) || !samToolsBlockFree(n)
+		}
+		if pick := a.layout.dueLongestUntried(taken, below, now); pick >= 0 {
+			number = pick
+		} else if number < 0 {
+			// Every number is noted or refused, and each due one has ports held: one of those goes,
+			// as freeNumber gives out a held block last, so no program can refuse every new chat.
+			number = a.layout.dueLongestUntried(taken, refused, now)
+		}
+	}
 	if number < 0 {
-		return 0, errors.New("this Mac has no room for another workspace")
+		return 0, false, a.noRoom(len(taken))
 	}
+	hadNote = a.layout.noted(number)
 	folder := filepath.Join(a.layout.Chats(), strconv.Itoa(number))
+	// The note goes first: a chat whose link is there and the note too is checked before it starts.
+	if err := writeNote(a.layout.checking(number), accountNote{Since: time.Now(), Reason: "checked before a new workspace has it"}); err != nil {
+		return 0, false, err
+	}
 	if err := errors.Join(os.MkdirAll(folder, 0o700), os.Symlink(folder, slotDir)); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	// The block's rules, before its account runs anything. If they cannot be loaded, the
 	// workspace still starts, without SAM tools, and the reason is recorded (GuardSamTools).
 	reloadSamToolsRulesLocked(context.Background(), a.layout)
-	return number, nil
+	return number, hadNote, nil
 }
 
 // taken are the numbers that chats have. The caller holds numbering.
@@ -293,7 +337,7 @@ func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, er
 	}
 	ctx, cancel := context.WithTimeout(ctx, containerStartTimeout)
 	defer cancel()
-	at, err := a.Prepare(a.layout.SlotDir(spec.WorkspaceID))
+	at, err := a.Prepare(ctx, a.layout.SlotDir(spec.WorkspaceID))
 	if err != nil {
 		return "", err
 	}
@@ -494,6 +538,10 @@ func (a accountLauncher) Stop(ctx context.Context, workspaceID string) error {
 }
 
 func (a accountLauncher) Remove(ctx context.Context, workspaceID string) error {
+	return a.remove(ctx, workspaceID, false)
+}
+
+func (a accountLauncher) remove(ctx context.Context, workspaceID string, keep bool) error {
 	ctx, cancel := context.WithTimeout(ctx, containerRemoveTimeout)
 	defer cancel()
 	number, err := a.number(a.layout.SlotDir(workspaceID))
@@ -503,19 +551,83 @@ func (a accountLauncher) Remove(ctx context.Context, workspaceID string) error {
 	if err != nil {
 		return err
 	}
-	if err := a.kill(ctx, number); err != nil {
+	// Until the user is clear the chat is not over, and its number goes to no other. SAM asks again
+	// every few seconds; a number that is not clear is tried again only when its next try is due. The
+	// wait is for the next check only: a chat that is stopped has its processes ended now, such as one
+	// that woke while its number still waited.
+	if note, waiting := a.layout.waiting(number, time.Now()); waiting {
+		notClear := fmt.Errorf("%s is not clear yet (%s, %d tries), and is tried again at %s: %s", accountName(number), note.State, note.Attempts, note.nextTry().UTC().Format(time.RFC3339), note.Reason)
+		return errors.Join(notClear, a.endWhatRuns(ctx, workspaceID, number))
+	}
+	released := a.release(ctx, workspaceID, number, keep)
+	if keep && onlyHeldByLaunchd(released) {
+		// A chat that sleeps keeps its number, so launchd's record keeps nothing back from anyone: no note,
+		// and the release when the chat ends looks again.
+		return a.layout.settle(number, nil, time.Now())
+	}
+	err = a.layout.settle(number, released, time.Now())
+	if onlyHeldByLaunchd(err) {
+		// Nothing else of the user is left: the chat goes, and its note keeps the number from the next
+		// chat until a try finds launchd's record clear.
+		slog.Warn("machine: launchd keeps a workspace account's number back, and the workspace goes", "user", accountName(number), "error", err)
+		return nil
+	}
+	return err
+}
+
+// endWhatRuns ends the processes and containers of a chat whose number waits for its next check. A
+// release ended them already unless the chat ran again since. The kill runs when the user has a
+// process, and first, as in release, so that none starts a container after they went. Containers go
+// when the chat ran again since the note (RanAgain), a process of it ran, Docker did not finish an
+// earlier ask (its note for the number), or the note cannot be read: a woken chat's may run with no
+// process of its user, and a try's release clears RanAgain whatever Docker did. RanAgain is cleared
+// once the kill and Docker both finished, so Docker is asked once per run, not at every retry.
+func (a accountLauncher) endWhatRuns(ctx context.Context, workspaceID string, number int) error {
+	var err error
+	running := false
+	if found, listErr := userProcesses(firstUserID + number); listErr != nil || len(found) > 0 {
+		running, err = true, a.kill(ctx, number)
+	}
+	note, ok := readNote(a.layout.clearing(number))
+	d := macDocker{a.layout}
+	if ok && !note.RanAgain && !running && !d.mayHold(number) {
 		return err
 	}
+	// The chat ran again, something of it ran, Docker did not finish an earlier ask, or the note
+	// cannot be read.
+	d.endContainers(ctx, number, workspaceID)
+	if !ok || !note.RanAgain || err != nil || d.mayHold(number) {
+		return err // asked again at the next retry while a kill failed or Docker did not finish
+	}
+	note.RanAgain = false
+	if writeErr := writeNote(a.layout.clearing(number), note); writeErr != nil {
+		slog.Warn("machine: a workspace account's note is not updated after its containers were ended", "user", accountName(number), "error", writeErr)
+	}
+	return err
+}
+
+// RemoveKeepingFiles ends a chat that goes to sleep: its number stays its own, with its files, for
+// the chat that wakes. The walk for files of the user waits until the number is given up.
+func (a accountLauncher) RemoveKeepingFiles(ctx context.Context, workspaceID string) error {
+	return a.remove(ctx, workspaceID, true)
+}
+
+func (a accountLauncher) release(ctx context.Context, workspaceID string, number int, keep bool) error {
+	// The user and its jobs go first, so none runs while the rest is cleared.
+	steps := janitor.clear(ctx, a, number)
 	macDocker{a.layout}.endContainers(ctx, number, workspaceID)
 	a.leaveBuilds(ctx, workspaceID, number)
-	if err := a.clearAccount(ctx, number); err != nil {
-		return err
+	// A chat that sleeps keeps its number, so nobody else can reach what it left: its files stay, in
+	// the shared places too (a clone in /tmp with names in the chat's own folder), until it is given up.
+	// Then the walk deletes them, once the user's processes are certainly gone: one still running
+	// could make files behind it.
+	if !keep && steps == nil {
+		steps = files.try(ctx, a, number)
 	}
 	// What a chat locked, even root cannot delete, and not all of it stays while the chat sleeps. find
 	// complains about folders of the user's settings, which macOS lets no service open.
 	dir := filepath.Dir(filepath.Dir(a.socket(number)))
 	_ = command(ctx, "/usr/bin/find", "-P", "-x", dir, "-path", filepath.Join(dir, "work"), "-prune", "-o",
 		"-uid", strconv.Itoa(firstUserID+number), "-flags", "+uchg,uappnd", "-exec", "/usr/bin/chflags", "-h", "nouchg,nouappnd", "{}", "+")
-	// Until this is done the chat is not over, and its number goes to no other.
-	return a.access().dismiss(ctx, number)
+	return decide(ctx, a, number, errors.Join(steps, a.access().dismiss(ctx, number)), !keep)
 }

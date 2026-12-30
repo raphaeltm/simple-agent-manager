@@ -2,9 +2,12 @@ package acp
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	acpsdk "github.com/coder/acp-go-sdk"
 )
 
 // PromptTerminalObserver receives the terminal state of one accepted prompt.
@@ -24,6 +27,7 @@ type PromptCompletionContext struct {
 type promptAttempt struct {
 	// invoked is guarded by SessionHost.promptMu; admission alone has not consumed input.
 	invoked              bool
+	stateProbe           *agentStateProbe // promptMu: only the current filesystem check
 	id                   uint64
 	credentialGeneration int64
 	credentialReference  string
@@ -216,11 +220,57 @@ func (a *promptAttempt) completeCheckpoint(h *SessionHost, stopReason string, pr
 	return true
 }
 
+// errPromptEndedBeforeAdmission refuses a reserved prompt that a stop, cancel, process exit or
+// checkpoint ended before its turn was put on record. Its own completion already released the host.
+var errPromptEndedBeforeAdmission = errors.New("prompt ended before admission")
+
+// admitOnRecord puts a reserved prompt's turn on record while the attempt is still open, under
+// terminalMu, so the write and any completion are ordered. A completion that came first wins: record
+// is not called, the attempt is left to it, and the caller is refused. A record that fails closes the
+// attempt here and gives the host back. Nothing of the prompt was mirrored or reported, so no
+// completion is published; a completion that comes later finds the attempt terminal. Either way the
+// attempt is closed once, and a cancelled turn is never left on record.
+func (a *promptAttempt) admitOnRecord(h *SessionHost, record func() error) error {
+	a.terminalMu.Lock()
+	if a.terminal || a.checkpointOwned {
+		a.terminalMu.Unlock()
+		return errPromptEndedBeforeAdmission
+	}
+	if err := record(); err != nil {
+		a.terminal = true
+		a.terminalMu.Unlock()
+		h.releasePrompt(a)
+		close(a.done)
+		return err
+	}
+	a.terminalMu.Unlock()
+	return nil
+}
+
+// noteTurnStarted tells the host's owner that a turn began, only while the attempt is open. A process
+// exit or a cancel can complete it first; its OnTurnEnded has then run already, and a later start
+// would stay on record as a turn in progress. Under terminalMu, a completion that comes later waits,
+// and its OnTurnEnded follows this.
+func (a *promptAttempt) noteTurnStarted(h *SessionHost) {
+	cb := h.config.OnTurnStarted
+	if cb == nil || a.housekeeping.Load() {
+		return
+	}
+	a.terminalMu.Lock()
+	defer a.terminalMu.Unlock()
+	if !a.terminal {
+		cb()
+	}
+}
+
 func (a *promptAttempt) publishCompletion(h *SessionHost, stopReason string, promptErr error, finalize func()) {
 	// Release the admission gate before publishing the terminal status. The
 	// public AcceptPrompt path also requires HostReady, so the intermediate
 	// prompting/starting/error status cannot admit a new prompt.
 	completion := PromptCompletionContext{AgentSessionID: h.config.SessionID, CredentialGeneration: a.credentialGeneration, PromptAttemptID: a.id, StartedAt: a.startedAt.UnixMilli(), Housekeeping: a.housekeeping.Load()}
+	if cb := h.config.OnTurnEnded; cb != nil && !a.housekeeping.Load() {
+		cb(promptErr == nil && stopReason == string(acpsdk.StopReasonEndTurn))
+	}
 	h.releasePrompt(a)
 	if finalize != nil {
 		finalize()

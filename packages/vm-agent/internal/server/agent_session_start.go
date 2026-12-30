@@ -59,7 +59,7 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	startFingerprint := evictionStartFingerprint(*body)
-	if s.respondToEvictionOwnedStart(w, workspaceID, sessionID, startFingerprint, body.ProtocolVersion, body.DeliveryID, agentStartDeliveryFingerprint(body.ProtocolVersion, body.MessageID, body.InitialPrompt, body.InjectedInstructions, body.AcpInteractions)) {
+	if s.respondToEvictionOwnedStart(w, workspaceID, sessionID, startFingerprint, body.ProtocolVersion, body.DeliveryID, agentStartReceiptFingerprint(body)) {
 		return
 	}
 	if !s.registerAgentStartContext(w, workspaceID, sessionID, runtime.ProjectID, body) {
@@ -82,14 +82,18 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 	})
 
 	if body.DeliveryID != "" {
-		receipt, accepted := s.claimAgentSessionStart(w, workspaceID, sessionID, body)
+		receipt, accepted := s.claimAgentSessionStart(w, host, workspaceID, sessionID, body)
 		if !accepted {
 			return
 		}
-		host.ConfigureAcpInteractions(body.AcpInteractions)
+		s.configureStartInteractions(host, workspaceID, sessionID, body.AcpInteractions)
 		host.SetNextPromptNote(body.InjectedInstructions, true)
 		observer := s.promptReceiptObserver(workspaceID, sessionID, body.DeliveryID)
-		go s.startAgentWithPromptObserved(host, agentInitialPrompt{workspaceID, sessionID, body.AgentType, body.InitialPrompt, "", body.MessageID}, observer, startFingerprint)
+		input := agentInitialPrompt{workspaceID, sessionID, body.AgentType, body.InitialPrompt, "", body.MessageID, ""}
+		if body.QueuedPrompt {
+			input.queuedDeliveryID = body.DeliveryID
+		}
+		go s.startAgentWithPromptObserved(host, input, observer, startFingerprint)
 		writeJSON(w, http.StatusAccepted, versionedPromptResponse{
 			Status: "accepted", SessionID: sessionID, Receipt: receipt,
 		})
@@ -98,17 +102,39 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 
 	// Start agent and send initial prompt in a background goroutine.
 	// The endpoint returns 202 immediately — the agent runs asynchronously.
-	host.ConfigureAcpInteractions(body.AcpInteractions)
+	s.configureStartInteractions(host, workspaceID, sessionID, body.AcpInteractions)
 	// Publish before asynchronous selection can make the host ready. A queued wake message
 	// can win admission before the bootstrap prompt; it must receive these instructions too.
 	// In particular this carries failedRestoreAgentInstructions from the existing API path.
 	host.SetNextPromptNote(body.InjectedInstructions, true)
+	// SAM takes the 202 as the first message delivered; a restart from here on continues it.
+	if err := s.recordAcceptedTurn(sessionID); err != nil {
+		slog.Error("Agent start refused: its first turn could not be put on record",
+			"workspace", workspaceID, "session", sessionID, "error", err)
+		writeError(w, http.StatusServiceUnavailable, "the chat's first turn could not be saved")
+		return
+	}
 	go s.startAgentWithPrompt(host, workspaceID, sessionID, body.AgentType, body.InitialPrompt, "", startFingerprint)
 
 	writeJSON(w, http.StatusAccepted, map[string]interface{}{
 		"status":    "starting",
 		"sessionId": sessionID,
 	})
+}
+
+// configureStartInteractions gives the host the start's interaction settings, and keeps them for
+// every later host of the chat (a wake, a host made after a restart), so none of them gets older ones.
+func (s *Server) configureStartInteractions(host *acp.SessionHost, workspaceID, sessionID string, interactions acp.AcpInteractionRuntimeConfig) {
+	// One unit under sessionHostMu, so two overlapping starts cannot leave the host and the kept
+	// settings with different values. The host factory calls ConfigureAcpInteractions under the same
+	// lock, so the order is the existing one.
+	s.sessionHostMu.Lock()
+	defer s.sessionHostMu.Unlock()
+	host.ConfigureAcpInteractions(interactions)
+	if s.sessionManualInteractionConfig == nil {
+		s.sessionManualInteractionConfig = make(map[string]acp.AcpInteractionRuntimeConfig)
+	}
+	s.sessionManualInteractionConfig[workspaceID+":"+sessionID] = interactions
 }
 
 func buildInitialPromptParams(initialPrompt, injectedInstructions string) ([]byte, error) {
@@ -135,19 +161,30 @@ func buildInitialPromptParamsWithMessageID(initialPrompt, injectedInstructions, 
 type agentInitialPrompt struct {
 	workspaceID, sessionID, agentType              string
 	initialPrompt, injectedInstructions, messageID string
+	// queuedDeliveryID is the queued message's delivery when the start carries it (queuedPrompt).
+	// Its receipt is claimed only when the prompt is admitted, after its turn is on record, so a
+	// start that fails or is overtaken leaves the delivery open for SAM to send again.
+	queuedDeliveryID string
 }
 
 // startAgentWithPrompt runs SelectAgent and then sends the initial prompt.
 // Called as a goroutine from handleStartAgentSession.
 func (s *Server) startAgentWithPrompt(host *acp.SessionHost, workspaceID, sessionID, agentType, initialPrompt, injectedInstructions string, fingerprints ...string) {
-	s.startAgentWithPromptObserved(host, agentInitialPrompt{workspaceID, sessionID, agentType, initialPrompt, injectedInstructions, ""}, nil, fingerprints...)
+	s.startAgentWithPromptObserved(host, agentInitialPrompt{workspaceID, sessionID, agentType, initialPrompt, injectedInstructions, "", ""}, nil, fingerprints...)
 }
 
 func (s *Server) startAgentWithPromptObserved(host *acp.SessionHost, input agentInitialPrompt, observer acp.PromptTerminalObserver, fingerprints ...string) {
 	workspaceID, sessionID, agentType := input.workspaceID, input.sessionID, input.agentType
 	initialPrompt, injectedInstructions, messageID := input.initialPrompt, input.injectedInstructions, input.messageID
 	ctx := context.Background()
-	if !s.selectAgentForInitialPrompt(host, input, observer) {
+	// Until a queued message is admitted nothing has taken it: a failure before that leaves its
+	// receipt open instead of completing it, so SAM's own delivery runs it later.
+	preAdmission := observer
+	if input.queuedDeliveryID != "" {
+		preAdmission = nil
+		defer s.endQueuedStart(workspaceID, sessionID, input.queuedDeliveryID)
+	}
+	if !s.selectAgentForInitialPrompt(host, input, preAdmission) {
 		return
 	}
 
@@ -169,8 +206,11 @@ func (s *Server) startAgentWithPromptObserved(host *acp.SessionHost, input agent
 	promptParams, err := buildInitialPromptParamsWithMessageID(initialPrompt, injectedInstructions, messageID)
 	if err != nil {
 		slog.Error("Failed to encode initial prompt", "workspace", workspaceID, "session", sessionID, "error", err)
-		if observer != nil {
-			observer("error", err)
+		if input.queuedDeliveryID == "" {
+			s.rememberTurnEnded(sessionID, false) // the first turn never began
+		}
+		if preAdmission != nil {
+			preAdmission("error", err)
 		}
 		if cb := host.OnPromptCompleteCallback(); cb != nil {
 			cb("error", err)
@@ -178,6 +218,10 @@ func (s *Server) startAgentWithPromptObserved(host *acp.SessionHost, input agent
 		return
 	}
 	syntheticReqID, _ := json.Marshal("server-initiated-1")
+	if input.queuedDeliveryID != "" {
+		s.admitQueuedInitialPrompt(ctx, host, input, syntheticReqID, promptParams, observer, fingerprints...)
+		return
+	}
 
 	// HandlePrompt blocks until the agent completes. The OnPromptComplete
 	// callback fires automatically, reporting task status without publishing repository changes.
@@ -185,6 +229,10 @@ func (s *Server) startAgentWithPromptObserved(host *acp.SessionHost, input agent
 	// legitimate origin=system producer (the injected instructions block).
 	accepted, ok := host.AcceptPrompt(ctx, syntheticReqID, promptParams, "server", true, "", observer)
 	if !ok {
+		// A prompt that holds the host (a wake message admitted first, running or not yet) owns the
+		// chat's turn on record, and its own turn end clears it. Otherwise the first turn never began
+		// and is not continued.
+		host.UnlessPromptHeld(func() { s.rememberTurnEnded(sessionID, false) })
 		if observer == nil {
 			return
 		}

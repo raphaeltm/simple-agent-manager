@@ -13,7 +13,6 @@ export interface WorkspaceHeaderProps {
   isMobile: boolean;
   isRunning: boolean;
   connectionToken: string | null;
-  error: string | null;
   gitChangeCount: number;
   gitStatusStale: boolean;
   worktrees: WorktreeInfo[];
@@ -22,7 +21,6 @@ export interface WorkspaceHeaderProps {
   remoteBranches: Array<{ name: string }>;
   remoteBranchesLoading: boolean;
   onBack: () => void;
-  onClearError: () => void;
   onOpenFileBrowser: () => void;
   onOpenGitChanges: () => void;
   onOpenCommandPalette: () => void;
@@ -42,7 +40,6 @@ export function WorkspaceHeader({
   isMobile,
   isRunning,
   connectionToken,
-  error,
   gitChangeCount,
   gitStatusStale,
   worktrees,
@@ -51,7 +48,6 @@ export function WorkspaceHeader({
   remoteBranches,
   remoteBranchesLoading,
   onBack,
-  onClearError,
   onOpenFileBrowser,
   onOpenGitChanges,
   onOpenCommandPalette,
@@ -188,32 +184,6 @@ export function WorkspaceHeader({
           onRemove={onRemoveWorktree}
           onRequestBranches={onRequestBranches}
         />
-      )}
-
-      {/* Error inline (desktop only) */}
-      {!isMobile && error && (
-        <span
-          style={{
-            fontSize: 'var(--sam-type-caption-size)',
-            color: 'var(--sam-color-danger-fg)',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {error}
-          <button
-            onClick={onClearError}
-            style={{
-              background: 'none',
-              border: 'none',
-              color: 'var(--sam-color-danger-fg)',
-              cursor: 'pointer',
-              marginLeft: '4px',
-              fontSize: 'var(--sam-type-caption-size)',
-            }}
-          >
-            x
-          </button>
-        </span>
       )}
 
       {/* File browser button */}

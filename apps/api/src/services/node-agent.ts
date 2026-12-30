@@ -1,5 +1,8 @@
 // FILE SIZE EXCEPTION: Cross-boundary node-agent request layer marginally over the limit; interactive/background timeout tiers and cf-container interruption classification are one cohesive concern. Split candidate if it grows further. See .claude/rules/18-file-size-limits.md
-import type { McpServerEntry } from '@simple-agent-manager/shared';
+import {
+  type McpServerEntry,
+  VM_PROMPT_DELIVERY_PROTOCOL_VERSION,
+} from '@simple-agent-manager/shared';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 
@@ -23,6 +26,7 @@ import {
   waitForNodeAgentReadyWith,
 } from './node-agent-readiness';
 import { resolveNodeAgentRoute, retargetNodeAgentUrl } from './node-agent-route';
+import { nodeDockerModeDispatchRefusal } from './node-docker-mode';
 import { recordNodeRoutingMetric } from './telemetry';
 import {
   fetchVmAgentContainer,
@@ -54,6 +58,14 @@ interface NodeAgentRequestOptions extends RequestInit {
   recoverContainerOnTimeout?: boolean;
   /** Route an Instant request only to an already-running container. */
   noWakeContainer?: boolean;
+  /** The request makes the agent start a container: refuse a node whose Docker mode does not accept work. */
+  startsContainer?: boolean;
+  /**
+   * Report a request that got no HTTP answer as `NodeAgentFetchError`, so callers can tell "the
+   * machine could not be reached" from a server fault. Only the request itself is covered, not the
+   * token signing before it; a timeout keeps its own `IoTimeoutError`.
+   */
+  namesTransportFailure?: boolean;
 }
 
 interface FetchNodeAgentControls {
@@ -63,6 +75,7 @@ interface FetchNodeAgentControls {
   beforeExternalMutation?: () => Promise<void>;
   recoverContainerOnTimeout?: boolean;
   noWakeContainer?: boolean;
+  startsContainer?: boolean;
 }
 
 export interface GuardedNodeAgentMutationOptions {
@@ -194,6 +207,8 @@ export async function nodeAgentRequest(
     beforeExternalMutation,
     recoverContainerOnTimeout = true,
     noWakeContainer = false,
+    startsContainer = false,
+    namesTransportFailure = false,
     ...requestOptions
   } = options;
   const { token } = await signNodeManagementToken(userId, nodeId, workspaceId, env);
@@ -221,14 +236,32 @@ export async function nodeAgentRequest(
   );
 
   const requestTimeoutMs = configuredRequestTimeoutMs ?? getNodeAgentRequestTimeoutMs(env);
-  const response = await fetchNodeAgent(
-    nodeId,
-    env,
-    url,
-    { ...requestOptions, headers },
-    requestTimeoutMs,
-    { sourceTaskGuard, beforeExternalMutation, recoverContainerOnTimeout, noWakeContainer }
-  );
+  let response: Response;
+  try {
+    response = await fetchNodeAgent(
+      nodeId,
+      env,
+      url,
+      { ...requestOptions, headers },
+      requestTimeoutMs,
+      {
+        sourceTaskGuard,
+        beforeExternalMutation,
+        recoverContainerOnTimeout,
+        noWakeContainer,
+        startsContainer,
+      }
+    );
+  } catch (err) {
+    if (
+      !namesTransportFailure ||
+      err instanceof IoTimeoutError ||
+      !isNodeAgentTransportError(err)
+    ) {
+      throw err;
+    }
+    throw new NodeAgentFetchError(err instanceof Error ? err.message : String(err));
+  }
 
   recordNodeRoutingMetric(
     {
@@ -310,6 +343,7 @@ export async function fetchNodeAgent(
     recoverContainerOnTimeout = true,
     noWakeContainer = false,
     allowApplicationRedirects = false,
+    startsContainer = false,
   } = controls;
   if (!env.DATABASE || typeof env.DATABASE.prepare !== 'function') {
     await beforeExternalMutation?.();
@@ -321,10 +355,22 @@ export async function fetchNodeAgent(
 
   const db = drizzle(env.DATABASE, { schema });
   const node = await db
-    .select({ runtime: schema.nodes.runtime, transport: schema.nodes.transport })
+    .select({
+      runtime: schema.nodes.runtime,
+      transport: schema.nodes.transport,
+      dockerMode: schema.nodes.dockerMode,
+      dockerModeApplied: schema.nodes.dockerModeApplied,
+      dockerModeProblem: schema.nodes.dockerModeProblem,
+    })
     .from(schema.nodes)
     .where(eq(schema.nodes.id, nodeId))
     .get();
+  // Paths that skip the placement gates (a node turning ready with pending workspaces, a
+  // restart, a rebuild) still cannot start a container on a refused Docker daemon.
+  if (startsContainer && node) {
+    const refusal = nodeDockerModeDispatchRefusal(nodeId, node);
+    if (refusal) throw refusal;
+  }
 
   // Same single node read as before; only an installed build transport adds its own lookup.
   const route = await resolveNodeAgentRoute(env, nodeId, node);
@@ -449,6 +495,7 @@ export async function createWorkspaceOnNode(
   const internalGitUrl = await ensureInternalRemote(env, { workspaceId: workspace.workspaceId });
   return nodeAgentRequest(nodeId, env, '/workspaces', {
     method: 'POST',
+    startsContainer: true,
     userId,
     workspaceId: workspace.workspaceId,
     body: JSON.stringify({ ...workspace, internalGitUrl }),
@@ -528,6 +575,7 @@ export async function restartWorkspaceOnNode(
 ): Promise<unknown> {
   return nodeAgentRequest(nodeId, env, `/workspaces/${workspaceId}/restart`, {
     method: 'POST',
+    startsContainer: true,
     ...workspaceReprovisionBody(options),
     userId,
     workspaceId,
@@ -657,12 +705,27 @@ export async function startAgentSessionOnNode(
   taskContext?: AgentSessionTaskContext,
   injectedInstructions?: string,
   options?: GuardedNodeAgentMutationOptions,
-  acpInteractions?: ReturnType<typeof buildAcpInteractionRuntimeConfig>
+  acpInteractions?: ReturnType<typeof buildAcpInteractionRuntimeConfig>,
+  /**
+   * The queued prompt delivery `initialPrompt` is (a wake's fresh start, idea
+   * 01MB1T41694KACJRHEJ6ZA4E5B). The VM agent claims it when the fresh agent admits the prompt, after
+   * the turn is on record: the delivery runner's own submit is refused `not_ready` before that and is
+   * a duplicate after it. Only for agents advertising `queuedPromptStart`.
+   */
+  queuedPrompt?: { deliveryId: string; messageId: string }
 ): Promise<unknown> {
   const body: Record<string, unknown> = {
     settingsResolved: overrides?.settingsResolved,
     agentType,
     initialPrompt,
+    ...(queuedPrompt
+      ? {
+          protocolVersion: VM_PROMPT_DELIVERY_PROTOCOL_VERSION,
+          deliveryId: queuedPrompt.deliveryId,
+          messageId: queuedPrompt.messageId,
+          queuedPrompt: true,
+        }
+      : {}),
     acpInteractions:
       acpInteractions ?? buildAcpInteractionRuntimeConfig(env, taskContext?.taskMode),
   };
@@ -787,6 +850,12 @@ export {
   restoreAgentSessionOnNode,
 } from './node-agent-session-snapshots';
 
+/** How to signal an agent session, and what the signal may do to an Instant container. */
+type AgentSessionSignalOptions = Pick<
+  NodeAgentRequestOptions,
+  'requestTimeoutMs' | 'noWakeContainer' | 'recoverContainerOnTimeout'
+>;
+
 /**
  * Cancel a running prompt on an agent session.
  * Returns { success, status } instead of throwing on non-2xx responses,
@@ -798,7 +867,7 @@ export async function cancelAgentSessionOnNode(
   sessionId: string,
   env: Env,
   userId: string,
-  options?: { requestTimeoutMs?: number }
+  options?: AgentSessionSignalOptions
 ): Promise<{ success: boolean; status: number }> {
   try {
     await nodeAgentRequest(
@@ -809,7 +878,7 @@ export async function cancelAgentSessionOnNode(
         method: 'POST',
         userId,
         workspaceId,
-        requestTimeoutMs: options?.requestTimeoutMs,
+        ...options,
       }
     );
     await markVmAgentContainerActiveWorkEndedBestEffort(env, nodeId, 'cancel_agent_session');
@@ -836,7 +905,7 @@ export async function stopAgentSessionOnNode(
   sessionId: string,
   env: Env,
   userId: string,
-  options?: { requestTimeoutMs?: number }
+  options?: AgentSessionSignalOptions
 ): Promise<unknown> {
   try {
     return await nodeAgentRequest(
@@ -847,7 +916,7 @@ export async function stopAgentSessionOnNode(
         method: 'POST',
         userId,
         workspaceId,
-        requestTimeoutMs: options?.requestTimeoutMs,
+        ...options,
       }
     );
   } finally {
@@ -1039,6 +1108,7 @@ export async function rebuildWorkspaceOnNode(
 ): Promise<unknown> {
   return nodeAgentRequest(nodeId, env, `/workspaces/${workspaceId}/rebuild`, {
     method: 'POST',
+    startsContainer: true,
     ...workspaceReprovisionBody(options),
     userId,
     workspaceId,

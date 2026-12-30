@@ -38,7 +38,8 @@
       "version": 1
     },
     "callbackTokenRotation": true,
-    "samToolsLocalAddress": true
+    "samToolsLocalAddress": true,
+    "queuedPromptStart": true
   },
   "newPrompt": {
     "status": "accepted",
@@ -73,6 +74,18 @@
       "completedAt": null
     }
   },
+  "notSavedPrompt": {
+    "status": "not_ready",
+    "sessionId": "session-01",
+    "receipt": {
+      "deliveryId": "delivery-01",
+      "state": "accepted",
+      "runtimeIdentity": "runtime-vm-01",
+      "acceptedAt": 1786312800123,
+      "completedAt": null
+    },
+    "reason": "turn_not_saved"
+  },
   "conflictPrompt": {
     "status": "conflict",
     "sessionId": "session-01",
@@ -90,6 +103,13 @@
     "runtimeIdentity": "runtime-vm-01",
     "acceptedAt": 1786312800123,
     "completedAt": 1786312801123
+  },
+  "unclaimedReceipt": {
+    "deliveryId": "delivery-01",
+    "state": "accepted",
+    "runtimeIdentity": "",
+    "acceptedAt": 1786312800123,
+    "completedAt": null
   },
   "notFoundReceipt": {
     "deliveryId": "delivery-01",

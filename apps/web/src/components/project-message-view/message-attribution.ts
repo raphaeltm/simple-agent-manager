@@ -34,14 +34,19 @@ function steerFallbackReason(value: unknown): UserMessageDelivery['reason'] {
 /**
  * What became of a message sent with "Steer now", from the server-written transcript
  * metadata (`deliveryIntent`, then `steerOutcome` once the runtime answered). Queued
- * messages carry no delivery chip.
+ * messages carry no pending chip, but terminal delivery failure uses the same feedback.
  */
 export function userMessageDelivery(
   message: Pick<ChatMessageResponse, 'role' | 'toolMetadata'>
 ): UserMessageDelivery | undefined {
   if (message.role !== 'user') return undefined;
   const meta = maybeJsonRecord(message.toolMetadata);
-  if (!meta || meta.deliveryIntent !== 'steer') return undefined;
+  if (!meta) return undefined;
+  if (meta.deliveryState === 'failed' || meta.deliveryState === 'expired') {
+    return { status: 'not_delivered' };
+  }
+  if (meta.deliveryState === 'ambiguous') return { status: 'unconfirmed' };
+  if (meta.deliveryIntent !== 'steer') return undefined;
   switch (meta.steerOutcome) {
     case 'steered':
       return { status: 'steered' };

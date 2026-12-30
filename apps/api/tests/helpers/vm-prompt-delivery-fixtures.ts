@@ -38,6 +38,10 @@ export function missingPromptReceipt(
   };
 }
 
+/**
+ * The VM's 202 for a prompt its agent took. The receipt is already claimed, so it is `in_flight`,
+ * as in the shared fixture's `newPrompt`; an `accepted` receipt is one the agent never took.
+ */
 export function acceptedPromptResponse(
   sessionId: string,
   deliveryId: string,
@@ -49,7 +53,7 @@ export function acceptedPromptResponse(
     sessionId,
     receipt: {
       deliveryId,
-      state: 'accepted',
+      state: 'in_flight',
       runtimeIdentity,
       acceptedAt,
       completedAt: null,

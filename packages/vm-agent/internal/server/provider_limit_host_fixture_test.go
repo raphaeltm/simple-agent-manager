@@ -31,6 +31,7 @@ func TestProviderLimitACPFixtureProcess(t *testing.T) {
 		os.Exit(2)
 	}
 	decoder, encoder := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
+	prompts := 0
 	for {
 		var request struct {
 			ID     json.RawMessage `json:"id"`
@@ -50,9 +51,32 @@ func TestProviderLimitACPFixtureProcess(t *testing.T) {
 		case "initialize":
 			response["result"] = map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true}}
 		case "session/new":
+			if string(wire) == "hangnew" { // a first start that never finishes
+				continue
+			}
 			response["result"] = map[string]any{"sessionId": "fixture-provider-session"}
+			if string(wire) == "lost" {
+				response["result"] = map[string]any{"sessionId": "fixture-new-session"}
+			}
+		case "session/load":
+			if string(wire) == "hangload" { // a conversation that never opens
+				continue
+			}
+			response["result"] = map[string]any{}
+			if string(wire) == "lost" {
+				delete(response, "result")
+				response["error"] = map[string]any{"code": -32603, "message": "no such conversation"}
+			}
 		case "session/prompt":
-			if string(wire) == "success" {
+			prompts++
+			if string(wire) == "hang" || string(wire) == "oncethenhang" && prompts > 1 { // oncethenhang: the first turn ends, later ones never do
+				continue
+			}
+			if string(wire) == "oncethenhang" {
+				response["result"] = map[string]any{"stopReason": "end_turn"}
+				break
+			}
+			if string(wire) == "success" || string(wire) == "lost" {
 				response["result"] = map[string]any{"stopReason": "end_turn"}
 			} else {
 				response["error"] = json.RawMessage(wire)

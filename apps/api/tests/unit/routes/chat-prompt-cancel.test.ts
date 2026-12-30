@@ -659,6 +659,65 @@ describe('POST /sessions/:sessionId/attention/:markerId/resolve', () => {
     expect(projectDataService.releaseAttentionAnswer).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ['its turn could not be saved', 409, { status: 'not_ready', reason: 'turn_not_saved' }],
+    ['another prompt holds the agent', 409, { status: 'busy' }],
+    ['the chat has no session host yet', 404, { error: 'no active agent session found' }],
+  ])(
+    'releases the answer for a retry when the agent refused it before running it (%s)',
+    async (_name, status, refusal) => {
+      // The VM agent's own 409 and its missing-host 404 on the unversioned prompt path come before
+      // it dispatches anything (handleSendPrompt), so the answer did not run.
+      const { NodeAgentHttpError } = await vi.importActual<
+        typeof import('../../../src/services/node-agent')
+      >('../../../src/services/node-agent');
+      const refused = new NodeAgentHttpError(status, JSON.stringify(refusal));
+      mocks.sendPromptToAgentOnNode.mockRejectedValueOnce(refused);
+      await expect(
+        answerAttention(
+          { DATABASE: {} } as Env,
+          'user-1',
+          'proj-1',
+          'chat-1',
+          'marker-1',
+          'Approve'
+        )
+      ).rejects.toBe(refused);
+      expect(projectDataService.releaseAttentionAnswer).toHaveBeenCalledOnce();
+      expect(projectDataService.completeAttentionAnswer).not.toHaveBeenCalled();
+      expect(takeRejectedBeforeEffects(refused)).toBe(true);
+    }
+  );
+
+  it.each([
+    ['the agent failed after taking it', 500, { error: 'internal error' }],
+    ['the gateway lost the answer', 502, { error: 'bad gateway' }],
+    ['some other route was not found', 404, { error: 'workspace not found' }],
+  ])(
+    'keeps the answer claimed when the agent may have run it (%s)',
+    async (_name, status, body) => {
+      const { NodeAgentHttpError } = await vi.importActual<
+        typeof import('../../../src/services/node-agent')
+      >('../../../src/services/node-agent');
+      const uncertain = new NodeAgentHttpError(status, JSON.stringify(body));
+      mocks.sendPromptToAgentOnNode.mockRejectedValueOnce(uncertain);
+      await expect(
+        answerAttention(
+          { DATABASE: {} } as Env,
+          'user-1',
+          'proj-1',
+          'chat-1',
+          'marker-1',
+          'Approve'
+        )
+      ).rejects.toBe(uncertain);
+      expect(mocks.sendPromptToAgentOnNode).toHaveBeenCalledOnce();
+      expect(projectDataService.releaseAttentionAnswer).not.toHaveBeenCalled();
+      expect(projectDataService.completeAttentionAnswer).not.toHaveBeenCalled();
+      expect(takeRejectedBeforeEffects(uncertain)).toBe(false);
+    }
+  );
+
   it('forwards an allowed answer before finalizing the marker', async () => {
     const response = await postAnswer();
 

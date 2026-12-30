@@ -188,6 +188,11 @@ export interface VmPromptDeliveryResponse {
   status: 'accepted' | 'duplicate' | 'not_ready' | 'conflict';
   sessionId: string;
   receipt: VmPromptDeliveryReceipt;
+  /**
+   * Narrows a `not_ready`. `turn_not_saved`: no turn is running; the VM refused the prompt because
+   * it could not put the turn on record, and the receipt stays open for a retry.
+   */
+  reason?: string;
 }
 
 export const VM_STEER_RECEIPT_STATES = [
@@ -261,6 +266,19 @@ export interface AgentMailboxMessage {
   deliveryIntent: PromptDeliveryIntent;
   steerOutcome: SteerOutcome | null;
   steerReason: string | null;
+}
+
+/**
+ * Whether a queued message is a person's reply that answers a permission request. Such a reply is
+ * checked against its request before it is sent (`rejectInboxReplyPermission`), so only the
+ * delivery runner sends it, never a fresh start.
+ */
+export function answersPermissionRequest(
+  message: Pick<AgentMailboxMessage, 'sourceKind' | 'metadata'>
+): boolean {
+  return (
+    message.sourceKind === 'inbox_reply' && message.metadata?.inboxReplyPermission !== undefined
+  );
 }
 
 // ─── API request/response shapes ───────────────────────────────────────────

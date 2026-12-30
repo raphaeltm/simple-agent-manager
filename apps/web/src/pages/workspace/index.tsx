@@ -58,7 +58,8 @@ export function Workspace() {
     searchParams,
     core.workspace?.url,
     core.connectionToken,
-    core.isRunning
+    core.isRunning,
+    core.machineReadsPaused
   );
 
   // ── UI state ──
@@ -83,7 +84,7 @@ export function Workspace() {
     core.isRunning,
     core.agentSessions,
     core.setAgentSessions,
-    core.setError,
+    core.showPassingError,
     core.loadWorkspaceState,
     nav.activeWorktree,
     chatSessionRefs,
@@ -289,7 +290,6 @@ export function Workspace() {
         isMobile={isMobile}
         isRunning={core.isRunning}
         connectionToken={core.connectionToken}
-        error={core.error}
         gitChangeCount={nav.gitChangeCount}
         gitStatusStale={nav.gitStatusStale}
         worktrees={nav.worktrees}
@@ -302,7 +302,6 @@ export function Workspace() {
             ? navigate(`/projects/${core.workspace.projectId}`)
             : navigate('/dashboard')
         }
-        onClearError={() => core.setError(null)}
         onOpenFileBrowser={nav.handleOpenFileBrowser}
         onOpenGitChanges={nav.handleOpenGitChanges}
         onOpenCommandPalette={() => setShowCommandPalette(true)}
@@ -338,9 +337,7 @@ export function Workspace() {
           </Alert>
         )}
 
-      {isMobile && core.error && (
-        <MobileErrorBanner error={core.error} onClear={() => core.setError(null)} />
-      )}
+      {core.error && <MobileErrorBanner error={core.error} onClear={() => core.setError(null)} />}
 
       {core.isRunning && sessions.orphanedSessions.length > 0 && !sessions.dismissedOrphans && (
         <OrphanedSessionsBanner
@@ -540,7 +537,11 @@ export function Workspace() {
                 isRunning={core.isRunning}
                 isMobile={isMobile}
                 actionLoading={core.actionLoading}
-                onStop={core.handleStop}
+                onStop={() => {
+                  // The menu shows Stop's progress; close it once Stop has answered so its
+                  // reason for refusing, shown below the header, is not hidden.
+                  void core.handleStop().finally(() => setMobileMenuOpen(false));
+                }}
                 onRestart={core.handleRestart}
                 onRebuild={core.handleRebuild}
                 displayNameInput={core.displayNameInput}

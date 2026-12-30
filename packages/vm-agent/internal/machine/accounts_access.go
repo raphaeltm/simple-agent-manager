@@ -186,13 +186,25 @@ func (a accountLauncher) closeChats(ctx context.Context) error {
 
 // running are the numbers of the chats that have a process: one with the chat's user ID as its real,
 // effective or saved one, from the same list kill reads (processUsers). It does not ask which chats
-// there are, so a slot that cannot be read keeps no other chat out.
+// there are, so a slot that cannot be read keeps no other chat out. A retired number that no chat holds
+// is no chat's any more, even if a process of its user survived: its Remove is over, and nothing would
+// take its entries away again. One whose chat sleeps keeps it, for the chat that wakes.
 func (a accountLauncher) running() ([]int, error) {
 	users, err := processUsers()
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(runningNumbers(users), foreign), nil
+	return slices.DeleteFunc(runningNumbers(users), func(number int) bool {
+		return foreign(number) || (a.layout.isRetired(number) && !a.holds(number))
+	}), nil
+}
+
+// holds says whether a chat has the number. One that cannot be told holds none.
+func (a accountLauncher) holds(number int) bool {
+	numbering.Lock()
+	defer numbering.Unlock()
+	taken, err := a.taken()
+	return err == nil && taken[number]
 }
 
 func runningNumbers(users []int) []int {

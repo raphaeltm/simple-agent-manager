@@ -249,7 +249,7 @@ describe('busy target through the delivery alarm', () => {
     response.resolve(busy);
     await drain();
     expect(db.prepare('SELECT * FROM prompt_delivery_target_backoff').get()).toEqual(before);
-    expect(rows()).toEqual([{ id: 'first', delivery_state: 'retry_wait', delivery_attempts: 1 }]);
+    expect(rows()).toEqual([{ id: 'first', delivery_state: 'retry_wait', delivery_attempts: 2 }]);
   });
 
   it('limits each alarm batch and reaches recipients beyond a full busy batch', async () => {

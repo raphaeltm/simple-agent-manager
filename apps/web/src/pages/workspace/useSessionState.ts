@@ -47,7 +47,7 @@ export function useSessionState(
   isRunning: boolean,
   agentSessions: AgentSession[],
   setAgentSessions: React.Dispatch<React.SetStateAction<AgentSession[]>>,
-  setError: React.Dispatch<React.SetStateAction<string | null>>,
+  setError: (message: string | null) => void,
   loadWorkspaceState: () => Promise<void>,
   activeWorktree: string | null,
   chatSessionRefs: React.RefObject<Map<string, ChatSessionHandle>>,

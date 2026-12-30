@@ -1,23 +1,51 @@
 /**
  * CI entry point for the SonarCloud head gate (job `SonarCloud on PR head` in ci.yml).
  *
- * Reads SonarCloud's result on the PR head commit ONCE and passes, reports, or fails
- * according to `decide()` in `sonarcloud-head-gate.ts`, after checking any exception
- * comment (`sonarcloud-exception.ts`). It never waits for SonarCloud on a runner: the job
- * runs after the rest of the suite (ci.yml `needs`), by which time SonarCloud has
- * normally finished, and re-running this one job is the retry when it has not.
+ * Reads SonarCloud's result on the PR head commit and passes, reports, or fails according
+ * to `decide()` in `sonarcloud-head-gate.ts`, after checking any exception comment
+ * (`sonarcloud-exception.ts`). A posted result (green, red, or any other conclusion) is
+ * decided at once.
  *
- * The start window N (rule 81, rule 74), measured over 860 SonarCloud analyses of PR
- * pushes, 2026-12-20..29: the check run appeared a median 17 s after the push (p99
- * 838 s, max 878 s) and took a median 497 s to finish (p99 879 s, max 885 s). N = 20
- * minutes exceeds the maximum of EACH leg on its own: SonarCloud gets N to start,
- * measured from the push, and N to finish, measured from its own start. Do not sum the
- * legs or halve N; neither matches what is measured.
+ * Bounded verdict wait (rule 74, rule 81). The job runs after the rest of the suite (ci.yml
+ * `needs`), but on a quiet queue a path-filtered PR's suite can finish before SonarCloud
+ * does: on the 45 completed ready-PR runs of 2026-12-28 the job would have started a
+ * median 26 minutes after its run was created (fastest quarter 14 minutes or less), and 3
+ * of the 45 heads still had SonarCloud analysing at that moment. All three ended green, so
+ * deciding at once would have blocked three good PRs on "not finished yet" rather than on
+ * a red result. So while SonarCloud is still analysing, or has not posted yet, the job
+ * re-reads every `SONARCLOUD_GATE_VERDICT_POLL_SECONDS` (never more often than every
+ * 30 s) until a verdict or until `SONARCLOUD_GATE_VERDICT_WAIT_SECONDS` after this
+ * workflow run was created, then decides as before. The clock is the run's creation time
+ * from the API, never a commit date (a rebased or old commit would spend the wait at
+ * once); a re-run keeps the original creation time, so its wait is already spent. The
+ * wait is clamped to `MAX_VERDICT_WAIT_SECONDS` (`sonarcloud-verdict-wait.ts`), so a bad setting cannot hold a
+ * runner longer. Without a workflow run id (a manual run from a checkout) it does not wait.
  *
- * Cost: one job of about a minute (checkout, cached install, 1 API call when green; a
- * few more when not, plus at most 6 SonarCloud reads, made once per run, when a "finding
- * incorrect" comment is examined) per ready-PR run, with no waiting. Only the newest 100
- * PR comments are read for exceptions.
+ * Default wait: over the last 100 merged PR heads (merged 2026-12-25..30), SonarCloud
+ * analysed 93; its check run completed a median 535 s, p90 816 s and p99 1494 s (also the
+ * maximum) after the head's first pull_request CI run was created. Rounded up: 25 minutes.
+ * Cost: a job that starts later than that, or finds a result already posted, waits
+ * nothing; one that starts at minute m with no result yet waits until the result or at
+ * most (25 - m) minutes, on the runner it already holds. On 2026-12-28 that was 3 of 45
+ * runs still being analysed, which would have waited 2, 3 and 6 minutes. A head SonarCloud
+ * never analyses (7 of the last 100 merged heads; about a quarter of all pushes) waits the
+ * full (25 - m) for a result that never comes, whenever the job starts before minute 25
+ * (21 of those 45 runs did): between about 1 run in 30 and 1 in 8. A new run on an old skipped head (a body edit, marking ready)
+ * waits again, because the clock is the run's creation. A fork without SonarCloud would
+ * wait on every ready PR.
+ *
+ * The start window N (`SONARCLOUD_GATE_START_WAIT_SECONDS`) is a different thing: it only
+ * words a missing result as "not started yet" or "skipped" and decides when a "never ran"
+ * exception may count. Measured over 860 SonarCloud analyses of PR pushes,
+ * 2026-12-20..29: the check run appeared a median 17 s after the push (p99 838 s, max
+ * 878 s) and took a median 497 s to finish (p99 879 s, max 885 s). N = 20 minutes
+ * exceeds the maximum of EACH leg on its own: SonarCloud gets N to start, measured from
+ * the push, and N to finish, measured from its own start. Do not sum the legs or halve N;
+ * neither matches what is measured.
+ *
+ * API cost: 1 call when green; a few more when not, plus one check-run read per poll
+ * while waiting, plus at most 6 SonarCloud reads, made once per run, when a "finding
+ * incorrect" comment is examined. Only the newest 100 PR comments are read for exceptions.
  */
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, readFileSync } from 'node:fs';
@@ -44,6 +72,14 @@ import {
   parseGateMode,
   type SonarState,
 } from './sonarcloud-head-gate';
+import {
+  noVerdictYet,
+  positiveInt,
+  verdictDeadline,
+  verdictPollSeconds,
+  verdictWaitSeconds,
+  waitForVerdict,
+} from './sonarcloud-verdict-wait';
 
 export const DEFAULT_START_WAIT_SECONDS = 20 * 60;
 export const DEFAULT_EXCEPTION_BOTS = 'simple-agent-manager';
@@ -70,11 +106,6 @@ export interface GateOutcome {
   decision: GateDecision | null;
   state: SonarState | null;
   exception: ExceptionEvaluation | null;
-}
-
-function positiveInt(value: string | undefined, fallback: number): number {
-  const parsed = Number.parseInt(value ?? '', 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
@@ -146,7 +177,9 @@ function renderSummary(input: SummaryInput): string[] {
     '',
     `- Head commit: \`${input.headSha}\``,
     `- SonarCloud check run: ${describeRun(state)}`,
-    `- SonarCloud's chance to run began: ${input.waitStartedAt ?? 'unknown'}`,
+    ...(state.kind === 'success'
+      ? []
+      : [`- SonarCloud's chance to run began: ${input.waitStartedAt ?? 'unknown'}`]),
     `- Verdict: **${decision.verdict}**. ${decision.headline}`,
   ];
   if (exception.grant) {
@@ -240,6 +273,8 @@ export async function runSonarcloudGate(runtime: GateRuntime): Promise<GateOutco
     const retryDelayMs = positiveInt(env.SONARCLOUD_API_RETRY_DELAY_MS, DEFAULT_API_RETRY_DELAY_MS);
     const timeoutMs = positiveInt(env.SONARCLOUD_API_TIMEOUT_MS, DEFAULT_API_TIMEOUT_MS);
     const runId = env.GITHUB_RUN_ID?.trim() || undefined;
+    const verdictWaitMs = verdictWaitSeconds(env.SONARCLOUD_GATE_VERDICT_WAIT_SECONDS) * 1000;
+    const pollMs = verdictPollSeconds(env.SONARCLOUD_GATE_VERDICT_POLL_SECONDS) * 1000;
 
     const github = new GitHubReader({
       token: required(env, 'GITHUB_TOKEN'),
@@ -268,11 +303,24 @@ export async function runSonarcloudGate(runtime: GateRuntime): Promise<GateOutco
       }
     };
 
-    const state = classifySonarRuns(
-      await withRetry(() => github.listCheckRuns(headSha, identity)),
-      headSha,
-      identity
-    );
+    const readState = async () =>
+      classifySonarRuns(
+        await withRetry(() => github.listCheckRuns(headSha, identity)),
+        headSha,
+        identity
+      );
+    let state = await readState();
+    // This workflow run's creation: the verdict wait's clock, and the start window's
+    // fallback when SonarCloud has no suite. Read at most once.
+    let runCreated: Promise<string> | null = null;
+    const runCreatedAt = (id: string) => {
+      runCreated ??= withRetry(() => github.workflowRunCreatedAt(id));
+      return runCreated;
+    };
+    if (noVerdictYet(state) && runId) {
+      const deadline = verdictDeadline(await runCreatedAt(runId), verdictWaitMs);
+      state = await waitForVerdict(state, { readState, deadline, pollMs, now, sleep, log });
+    }
     // When SonarCloud's chance to run began: the later of the push and the PR's creation
     // (a head pushed long before its PR was opened is analysed when the PR opens). The
     // push is when GitHub created SonarCloud's suite; with no suite at all, this workflow
@@ -282,8 +330,7 @@ export async function runSonarcloudGate(runtime: GateRuntime): Promise<GateOutco
     let readProblem: string | null = null;
     if (state.kind !== 'success') {
       const suiteCreated = await withRetry(() => github.sonarSuiteCreatedAt(headSha, identity));
-      const pushed =
-        suiteCreated ?? (runId ? await withRetry(() => github.workflowRunCreatedAt(runId)) : null);
+      const pushed = suiteCreated ?? (runId ? await runCreatedAt(runId) : null);
       waitStartedAt = pushed ? latest(pushed, env.SONARCLOUD_PR_CREATED_AT) : null;
 
       // Read once per run, and only if a "finding incorrect" comment is examined.

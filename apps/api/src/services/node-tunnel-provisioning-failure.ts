@@ -4,8 +4,18 @@
  * stopped and why, in a structured log and on the journal row, before the caller rethrows.
  */
 import { log } from '../lib/logger';
+import type { CloudflareTunnelApiError } from './cloudflare-tunnel-api';
+import { NodeAllocationUncertainError } from './node-allocation-recovery';
 import { recordNodeTunnelProvisioningError } from './node-tunnel-journal';
 import type { NodeTunnelProvisioningPhase } from './node-tunnel-provisioning';
+
+/** Minted only at provisionNode's boundary after proving no provider create was sent. */
+export class NodeTunnelSetupRetryableError extends NodeAllocationUncertainError {
+  constructor(cause: CloudflareTunnelApiError) {
+    super(cause.message, { cause });
+    this.name = 'NodeTunnelSetupRetryableError';
+  }
+}
 
 export interface TunnelProvisioningFailure {
   nodeId: string;
@@ -18,7 +28,8 @@ export interface TunnelProvisioningFailure {
 }
 
 /** JWT-shaped values (three base64url segments) and long opaque tokens, as a last line. */
-const TOKEN_SHAPED = /\b[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b|\b[A-Za-z0-9+/_=-]{64,}\b/g;
+const TOKEN_SHAPED =
+  /\b[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b|\b[A-Za-z0-9+/_=-]{64,}\b/g;
 
 /**
  * The cause text that is persisted and logged. Producers must not put secrets in messages;

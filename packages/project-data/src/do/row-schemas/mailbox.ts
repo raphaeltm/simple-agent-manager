@@ -8,15 +8,15 @@ import {
   STEER_OUTCOMES,
   VM_PROMPT_RECEIPT_STATES,
 } from '@simple-agent-manager/shared';
-import { expectJsonRecord } from '@simple-agent-manager/worker-core';
+import { expectJsonRecord, maybeJsonRecord } from '@simple-agent-manager/worker-core';
 import * as v from 'valibot';
 
+import { withoutAttachmentTransferBudget } from '../prompt-attachment-budget';
 import { parseRow, safeParseJson } from './core';
 
 // =============================================================================
 // Agent Mailbox row schemas (extended from session_inbox via migration 017)
 // =============================================================================
-
 
 /** Full mailbox message row — includes all columns from migration 015 + 017 */
 const MailboxMessageRowSchema = v.object({
@@ -72,7 +72,9 @@ export function parseMailboxMessageRow(row: unknown): AgentMailboxMessage {
     messageClass: r.message_class,
     deliveryState: r.delivery_state,
     content: r.content,
-    metadata: r.metadata ? expectJsonRecord(safeParseJson(r.metadata), 'mailbox_message.metadata') : null,
+    metadata: withoutAttachmentTransferBudget(
+      r.metadata ? expectJsonRecord(safeParseJson(r.metadata), 'mailbox_message.metadata') : null
+    ),
     ackRequired: r.ack_required === 1,
     ackTimeoutMs: r.ack_timeout_ms,
     deliveryAttempts: r.delivery_attempts,
@@ -124,6 +126,8 @@ export function parseInboxMessageRow(row: unknown): {
   metadata: unknown;
 } {
   const r = parseRow(MailboxMessageRowSchema, row, 'inbox_message');
+  const metadata = safeParseJson(r.metadata);
+  const record = maybeJsonRecord(metadata);
   return {
     id: r.id,
     targetSessionId: r.target_session_id,
@@ -143,6 +147,6 @@ export function parseInboxMessageRow(row: unknown): {
     expiresAt: r.expires_at,
     deliveryAttempts: r.delivery_attempts,
     lastDeliveryAt: r.last_delivery_at,
-    metadata: safeParseJson(r.metadata),
+    metadata: record ? withoutAttachmentTransferBudget(record) : metadata,
   };
 }

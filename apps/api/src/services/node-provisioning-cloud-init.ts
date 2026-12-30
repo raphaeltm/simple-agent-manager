@@ -8,6 +8,7 @@ import { type TaskMode } from '@simple-agent-manager/shared';
 
 import type { Env } from '../env';
 import { isDevcontainerCacheEnabled } from './devcontainer-cache';
+import type { RecordedDockerMode } from './node-docker-mode';
 import type { NodeBootRenderer } from './node-transport-extension';
 import { nodeTunnelBootVariables } from './node-tunnel-config';
 import type { NodeTunnelProvisioning } from './node-tunnel-provisioning';
@@ -29,6 +30,8 @@ export interface NodeCloudInitInput {
   /** Present only for tunnel-transport workspace nodes. */
   tunnel?: NodeTunnelProvisioning | null;
   renderCloudInit?: NodeBootRenderer;
+  /** Recorded Docker mode of this incarnation (`node-docker-mode.ts`); null is the root daemon. */
+  dockerMode?: RecordedDockerMode;
 }
 
 export async function buildNodeCloudInit(input: NodeCloudInitInput): Promise<string> {
@@ -73,6 +76,7 @@ export async function buildNodeCloudInit(input: NodeCloudInitInput): Promise<str
     heartbeatWorkspaceMetricsMaxContainers: env.HEARTBEAT_WORKSPACE_METRICS_MAX_CONTAINERS,
     heartbeatWorkspaceMetricsMaxOutputBytes: env.HEARTBEAT_WORKSPACE_METRICS_MAX_OUTPUT_BYTES,
     devcontainerCacheEnabled: String(await isDevcontainerCacheEnabled(env)),
+    dockerMode: input.dockerMode ?? undefined,
     workspaceBuildQueueDepth: env.WORKSPACE_BUILD_QUEUE_DEPTH,
     swapSizeMb: env.SWAP_SIZE_MB,
     swapSwappiness: env.SWAP_SWAPPINESS,

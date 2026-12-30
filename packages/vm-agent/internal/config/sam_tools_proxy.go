@@ -13,6 +13,11 @@ const (
 	// DefaultSamToolsProxyEnabled: SAM_TOOLS_PROXY_ENABLED=false gives every new agent start the
 	// direct configuration, token included, as before the proxy.
 	DefaultSamToolsProxyEnabled = true
+	// DefaultSamAIProxyLocalEnabled: SAM_AI_PROXY_LOCAL_ENABLED=false gives every new agent start in
+	// SAM AI proxy mode the workspace credential as its AI key, as before the local route, and
+	// records each such start. Temporary, for rolling back the route alone; removing it is tracked by
+	// tasks/backlog/2026-12-28-remove-ai-proxy-local-switch.md.
+	DefaultSamAIProxyLocalEnabled = true
 	// DefaultSamToolsProxyResponseHeaderTimeout bounds the wait for the control plane's response
 	// headers. SAM tool calls that wait on work (exec_with_secrets, subtask waits) answer within the
 	// Worker's own request limit, well under this.
