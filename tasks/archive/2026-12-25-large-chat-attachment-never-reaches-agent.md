@@ -295,3 +295,17 @@ The API remains wire-compatible with older VM receivers, which retain their old 
 and publication behavior until their nodes are replaced. Instant used the new standalone
 receiver and passed the exact 50 MiB proof. No production deployment was run. After the
 human-approved release, check that no message with files remains delivering without a result.
+
+## Final CI follow-up: wait for the audit target before its gesture
+
+The final documentation-only CI run passed 31 other checks, including all Workers shards,
+VM checks, source tests, Sonar and evidence reuse, but failed an unchanged inbox image audit.
+Local reproduction confirmed its helper pressed Shift before the SPA item response arrived,
+so the gesture could precede installation of the opening scroll hold. The helper now waits
+for its target to render before pressing Shift. No product code, fixture, decoded-pixel
+assertion or timeout changed. Removing this wait produces two assertion failures in four
+runs; restoring it passes all 20 repetitions. The full affected audit file passes all 76
+cases across the four configured viewport projects. ESLint, Prettier and whitespace checks
+pass, and read-only review approved this two-line test-only correction without findings.
+[Sanitized reproduction and validation proof](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MB3928VNN3AE17EW8X77EA41). The verified staging video block is
+unchanged; the final current-head CI and evidence-reuse checks remain required before merge.
