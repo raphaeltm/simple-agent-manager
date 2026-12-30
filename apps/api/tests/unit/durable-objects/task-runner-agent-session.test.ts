@@ -979,19 +979,29 @@ describe("handleAgentSession on a person's own machine", () => {
 
   it.each([
     ['a rented VM', { liveOwnMachine: false }, {}],
-    ['a wake from a snapshot', { liveOwnMachine: true }, { resume: true }],
+    // A wake whose restore fell short starts a fresh agent in the workspace that holds the person's
+    // kept files: the one start failure that must never end it.
+    [
+      'a wake that starts a fresh agent over kept files',
+      { liveOwnMachine: true },
+      { resume: true },
+    ],
     ['a first message with attachments', { liveOwnMachine: true }, { attachments: true }],
   ])('sends no fresh launch for %s', async (_case, context, kind) => {
     const state = makeState();
     if (!('attachments' in kind)) state.config.attachments = null;
-    if ('resume' in kind) state.config.resumeSnapshotChatSessionId = 'chat-1';
+    if ('resume' in kind) {
+      state.config.resumeSnapshotChatSessionId = 'chat-1';
+      restoreAgentSessionOnNodeMock.mockResolvedValueOnce({ status: 'degraded' });
+    }
     const { rc } = makeContext(context);
 
-    await handleAgentSession(state, rc).catch(() => undefined);
+    await handleAgentSession(state, rc);
 
-    if (startAgentSessionOnNodeMock.mock.calls.length > 0) {
-      expect(sentTaskContext()?.freshWorkspace).toBe(false);
-    }
+    // The launch happened, without the flag.
+    expect(startAgentSessionOnNodeMock).toHaveBeenCalledTimes(1);
+    expect(restoreAgentSessionOnNodeMock).toHaveBeenCalledTimes('resume' in kind ? 1 : 0);
+    expect(sentTaskContext()?.freshWorkspace).toBe(false);
     expect(state.stepResults.ownMachineFreshLaunch ?? false).toBe(false);
   });
 });

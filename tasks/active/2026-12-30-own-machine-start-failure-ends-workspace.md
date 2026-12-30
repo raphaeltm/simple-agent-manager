@@ -21,8 +21,18 @@ kept running and the machine's slot stayed taken. Seen on staging2 at 16:50Z on 
   (vm-agent `agent_session_start_helpers.go`) sends `agent_start_failed` when the first agent
   selection fails before any prompt, but only when the launch said `freshWorkspace`. Only Instant
   launches sent it, so a VM or own-machine start failure arrived as `agent_prompt_failed`
-  (`taskCallbackErrorMessage`). The machine clears the flag once the agent has run
-  (`session_restart_memory.go`).
+  (`taskCallbackErrorMessage`). The machine clears the flag only on the remembered copy of the
+  session (`session_restart_memory.go`); the live session keeps it until the program restarts, so
+  a repeated start request can report the name too. The server-side checks on the workspace, not
+  the name, are what keep earlier work.
+- The failed-task save (`preserveFailedTaskWork`) waits while the agent session is `running`. The
+  machine reports the session's error separately and concurrently (`applyErrorFailureFanout`), so
+  a decision taken after the save depends on which callback lands first (cloudflare review).
+- A wake restores the saved runtime contract; the bootstrap forces `freshWorkspace` off whenever a
+  snapshot is restored (`agent-session-bootstrap.ts`), including a degraded restore that starts a
+  fresh agent over kept files.
+- `insights-flow-stop-reasons.ts` counted `agent_prompt_failed%` as `agent_stopped`; the new name
+  needs the same rule, and `classifyFailure` had no rule for `agent_start_failed` (Instant too).
 - `queueInstantStartupFailureSleep` (the Instant startup branch) refuses any node that is not a
   cf-container, and sleeps rather than ends.
 - An explicit deletion keeps no files on an own machine (vm-agent `machine/server.go`, kept only for
@@ -41,7 +51,15 @@ kept running and the machine's slot stayed taken. Seen on staging2 at 16:50Z on 
       (`endOwnMachineStartFailure`); anything else or any read error takes today's path
 - [x] Workers test through the real callback with real D1, ProjectData, NodeLifecycle and
       TaskRunner state; rented-VM control; divergence case (`agent_prompt_failed` before any output)
-- [x] Each guard deleted once; exactly one test went red for each
+- [x] Decide before the failed-task save, so the order of the machine's two callbacks does not
+      matter; skip the "could not preserve" notice when ending
+- [x] One D1 read of workspace facts: live own machine of the workspace's owner, no save of the chat
+      or workspace, no other agent session in it; keep when task and workspace name different chats
+- [x] The caller's ownership recheck runs right before the deletion
+- [x] `classifyFailure` rule "Agent failed to start" (`packages/shared`), Insights stop reason
+- [x] Tests for every guard, the callback race, a woken chat with kept files, end state (task,
+      chat, notice, row, slot), an unconfirmed deletion and a failed read
+- [x] Each guard deleted once (16); each turned its intended test red
 - [x] Docs: `guides/own-machines.md`
 - [ ] Staging2 + Mac: a first-launch task with the default agent fails at start → 0 processes, slot
       free, Mac log; control: a normal chat starts and stops as before

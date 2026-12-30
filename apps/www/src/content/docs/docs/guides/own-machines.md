@@ -278,10 +278,12 @@ The files of a sleeping chat are deleted:
   is then gone.
 
 If a workspace stops or fails before SAM could save all of it, its files stay until you delete it.
-One exception: when a task's agent cannot start at all, for example because it has no provider
-connection, SAM deletes the workspace straight away. It holds nothing but SAM's copy of the
-repository then. The chat says why the agent did not start. If the task's first message had files
-attached, the workspace stays until you delete it.
+One exception: when a new task's agent cannot start at all, for example because it has no provider
+connection, SAM deletes the workspace straight away. Nothing has run in it then: it holds SAM's copy
+of the repository and anything you changed from its terminal in those first seconds. The chat says
+why the agent did not start. The workspace stays until you delete it if the task's first message had
+files attached, if the chat was ever saved (a chat woken from sleep), or if another agent was opened
+in it. Machines that have not updated to SAM's newer machine program keep their workspace as before.
 
 SAM never deletes files of a chat you are using, or anything of your own. The machine's page shows how
 many chats sleep there and how much disk they take.

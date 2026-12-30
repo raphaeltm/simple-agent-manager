@@ -47,9 +47,29 @@ interface MachineRequest {
 
 interface FixtureOptions {
   nodeClass?: 'managed' | 'user-owned';
-  /** What the TaskRunner recorded at launch; `undefined` leaves no TaskRunner state at all. */
-  launch?: { fresh: boolean; agentSessionId?: string } | null;
+  nodeStatus?: string;
+  /** The machine belongs to someone other than the workspace's owner. */
+  foreignMachine?: boolean;
+  /** What the TaskRunner recorded at launch; `null` leaves no TaskRunner state at all. */
+  launch?: {
+    fresh: boolean;
+    agentSessionId?: string;
+    workspaceId?: string;
+    nodeId?: string;
+  } | null;
   agentOutput?: boolean;
+  /** The agent session's D1 status when the callback lands; the machine's activity report sets `error`. */
+  agentStatus?: string;
+  /** A save of this chat exists: it slept with its files kept on the machine, and this is a wake. */
+  savedBefore?: boolean;
+  /** Another agent session was opened in this workspace before (or beside) the one that failed. */
+  earlierAgent?: boolean;
+  /** The workspace names a different chat than the task does. */
+  workspaceChat?: string;
+  /** Reading the launch record fails. */
+  launchReadFails?: boolean;
+  /** How the machine answers the deletion request. */
+  deletionAnswer?: 'confirmed' | 'error';
 }
 
 async function fixture(options: FixtureOptions = {}) {
@@ -63,7 +83,12 @@ async function fixture(options: FixtureOptions = {}) {
   await seedUser(user);
   await seedInstallation(`install-${suffix}`, user);
   await seedProject(project, user, `install-${suffix}`);
-  await seedNode(node, user, { status: 'running', nodeClass: options.nodeClass ?? 'user-owned' });
+  const machineOwner = options.foreignMachine ? `owner-${suffix}` : user;
+  if (options.foreignMachine) await seedUser(machineOwner);
+  await seedNode(node, machineOwner, {
+    status: options.nodeStatus ?? 'running',
+    nodeClass: options.nodeClass ?? 'user-owned',
+  });
   await env.DATABASE.prepare('UPDATE nodes SET runtime_incarnation_id=? WHERE id=?')
     .bind(`incarnation-${suffix}`, node)
     .run();
@@ -77,7 +102,7 @@ async function fixture(options: FixtureOptions = {}) {
   );
   await seedWorkspace(workspace, node, user, {
     projectId: project,
-    chatSessionId: chat,
+    chatSessionId: options.workspaceChat ?? chat,
     status: 'running',
   });
   await seedTask(task, project, user, {
@@ -89,7 +114,35 @@ async function fixture(options: FixtureOptions = {}) {
     .bind(chat, task)
     .run();
   // The machine marks the agent session failed when its selection fails (`MarkError`).
-  await seedAgentSession(agent, workspace, user, { status: 'error', agentType: 'opencode' });
+  await seedAgentSession(agent, workspace, user, {
+    status: options.agentStatus ?? 'error',
+    agentType: 'opencode',
+  });
+  if (options.earlierAgent) {
+    await seedAgentSession(`earlier-${suffix}`, workspace, user, {
+      status: 'stopped',
+      agentType: 'claude-code',
+    });
+  }
+  if (options.savedBefore) {
+    // What a sleep records (`session_snapshots`), on an own machine with the files kept there.
+    await env.DATABASE.prepare(
+      `INSERT INTO session_snapshots (id, project_id, workspace_id, node_id, user_id, chat_session_id,
+         runtime, status, manifest_r2_key, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'node', 'ready', ?, ?)`
+    )
+      .bind(
+        `snapshot-${suffix}`,
+        project,
+        workspace,
+        node,
+        user,
+        chat,
+        `snapshots/${suffix}/manifest.json`,
+        new Date(Date.now() + 86_400_000).toISOString()
+      )
+      .run();
+  }
   // What a person and the machine write before any agent runs: the task's message and the notice.
   await projectData.persistMessage(
     testEnv,
@@ -120,8 +173,8 @@ async function fixture(options: FixtureOptions = {}) {
         userId: user,
         config: {},
         stepResults: {
-          nodeId: node,
-          workspaceId: workspace,
+          nodeId: launch.nodeId ?? node,
+          workspaceId: launch.workspaceId ?? workspace,
           chatSessionId: chat,
           agentSessionId: launch.agentSessionId ?? agent,
           agentStarted: true,
@@ -141,6 +194,9 @@ async function fixture(options: FixtureOptions = {}) {
       requests.push({ method: request.method, path, body: await request.clone().text() });
       if (request.method === 'DELETE' && path === `/workspaces/${workspace}/physical-deletion`) {
         // The machine confirms the exact incarnation it was asked to delete.
+        if (options.deletionAnswer === 'error') {
+          return Response.json({ error: 'busy' }, { status: 503 });
+        }
         const asked = (await request.json()) as Record<string, unknown>;
         return Response.json({ ...asked, success: true, physicalDeleted: true });
       }
@@ -148,6 +204,19 @@ async function fixture(options: FixtureOptions = {}) {
     })
   );
 
+  const routeEnv: Env = options.launchReadFails
+    ? ({
+        ...testEnv,
+        TASK_RUNNER: {
+          idFromName: (name: string) => testEnv.TASK_RUNNER.idFromName(name),
+          get: () => ({
+            getStatus: async () => {
+              throw new Error('launch record read failed');
+            },
+          }),
+        },
+      } as unknown as Env)
+    : testEnv;
   const token = await signCallbackToken(workspace, testEnv, { callbackGeneration: null });
   const app = new Hono<{ Bindings: Env }>();
   app.onError((error, c) => handleAppError(error, c));
@@ -155,7 +224,7 @@ async function fixture(options: FixtureOptions = {}) {
 
   async function failedCallback(
     errorMessage = 'agent_start_failed',
-    startupAgentSessionId = agent
+    startupAgentSessionId: string | null = agent
   ) {
     const execution = createExecutionContext();
     const response = await app.request(
@@ -167,10 +236,12 @@ async function fixture(options: FixtureOptions = {}) {
           toStatus: 'failed',
           reason: 'Agent failed to start',
           errorMessage,
-          ...(errorMessage === 'agent_start_failed' ? { startupAgentSessionId } : {}),
+          ...(errorMessage === 'agent_start_failed' && startupAgentSessionId
+            ? { startupAgentSessionId }
+            : {}),
         }),
       },
-      testEnv,
+      routeEnv,
       execution
     );
     const text = await response.text();
@@ -191,7 +262,35 @@ async function fixture(options: FixtureOptions = {}) {
   const stops = () =>
     requests.filter((r) => r.method === 'POST' && r.path === `/workspaces/${workspace}/stop`);
 
-  return { project, chat, task, agent, workspace, failedCallback, workspaceRow, deletions, stops };
+  async function taskRow() {
+    return env.DATABASE.prepare('SELECT status, error_message FROM tasks WHERE id=?')
+      .bind(task)
+      .first<{ status: string; error_message: string | null }>();
+  }
+
+  /** Workspace rows left on the machine. */
+  async function machineWorkspaces() {
+    const row = await env.DATABASE.prepare(
+      "SELECT count(*) AS n FROM workspaces WHERE node_id=? AND status NOT IN ('deleted')"
+    )
+      .bind(node)
+      .first<{ n: number }>();
+    return row?.n ?? -1;
+  }
+
+  return {
+    project,
+    chat,
+    task,
+    agent,
+    workspace,
+    failedCallback,
+    workspaceRow,
+    taskRow,
+    machineWorkspaces,
+    deletions,
+    stops,
+  };
 }
 
 /** Today's path: the old stop request, a stopped workspace, and no deletion yet. */
@@ -199,6 +298,12 @@ async function expectTodaysPath(f: Awaited<ReturnType<typeof fixture>>) {
   expect(f.stops()).toHaveLength(1);
   expect(f.deletions()).toHaveLength(0);
   expect(await f.workspaceRow()).toMatchObject({ status: 'stopped', runtime_deletion_proof: null });
+}
+
+/** Kept: no deletion was asked of the machine, so its files stay, and the row stays. */
+async function expectKept(f: Awaited<ReturnType<typeof fixture>>) {
+  expect(f.deletions()).toHaveLength(0);
+  expect(await f.workspaceRow()).not.toBeNull();
 }
 
 describe('failed callback for an own-machine task whose agent never started', () => {
@@ -215,9 +320,102 @@ describe('failed callback for an own-machine task whose agent never started', ()
     expect(f.stops()).toHaveLength(0);
     // Confirmed: the row goes, as after a person's Delete (`cleanupWorkspaceForDeletion`).
     expect(await f.workspaceRow()).toBeNull();
-    // The chat still says what happened.
+    // The slot is free: no workspace row is left on the machine.
+    expect(await f.machineWorkspaces()).toBe(0);
+    // The task is failed, with the machine's reason.
+    expect(await f.taskRow()).toMatchObject({
+      status: 'failed',
+      error_message: 'agent_start_failed',
+    });
+    // The chat is failed and still readable, with the reason the agent did not start.
     const session = await projectData.getSession(testEnv, f.project, f.chat);
     expect(session?.status).toBe('failed');
+    const { messages } = await projectData.getMessages(testEnv, f.project, f.chat, 50);
+    const texts = messages.map((m: { content: string }) => m.content);
+    expect(texts).toContain('Agent startup failed because its provider connection is missing.');
+    // Nothing was lost, so the chat does not say so.
+    expect(texts.some((t: string) => t.includes('could not preserve'))).toBe(false);
+  });
+
+  // The machine reports the session's error separately and concurrently (`applyErrorFailureFanout`).
+  // When this callback lands first the agent session is still `running`, which makes the failed-task
+  // save wait; the decision is taken before that save, so the order does not matter.
+  it('ends the workspace even when the callback arrives before the session’s error report', async () => {
+    const f = await fixture({ agentStatus: 'running' });
+
+    expect((await f.failedCallback()).status).toBe(200);
+    expect(f.deletions()).toHaveLength(1);
+    expect(await f.workspaceRow()).toBeNull();
+  });
+
+  // The one outcome this change must make impossible: an explicit, files-not-kept deletion of a
+  // workspace holding earlier work. A wake restores a saved chat, so a save marks earlier work
+  // whatever the launch record says (here it claims fresh, the worst case).
+  it('keeps a woken chat’s workspace and its files even if the launch record says fresh', async () => {
+    const f = await fixture({ savedBefore: true });
+
+    expect((await f.failedCallback()).status).toBe(200);
+    await expectTodaysPath(f);
+  });
+
+  it('keeps a workspace another agent session used, even if the launch record says fresh', async () => {
+    const f = await fixture({ earlierAgent: true });
+
+    expect((await f.failedCallback()).status).toBe(200);
+    await expectTodaysPath(f);
+  });
+
+  it('keeps the workspace when its machine is not its owner’s', async () => {
+    const f = await fixture({ foreignMachine: true });
+
+    expect((await f.failedCallback()).status).toBe(200);
+    // Today's path: the workspace is marked stopped, with no deletion queued. (The machine is
+    // sent nothing either way: SAM asks nothing of a machine its workspace's owner does not own.)
+    expect(f.deletions()).toHaveLength(0);
+    expect(await f.workspaceRow()).toMatchObject({ status: 'stopped' });
+  });
+
+  // The route refuses a callback from a machine being removed before cleanup runs, so the facts
+  // read's own status check is a second line behind it.
+  it('keeps the workspace when its machine is being removed', async () => {
+    const f = await fixture({ nodeStatus: 'destroying' });
+
+    expect((await f.failedCallback()).status).toBe(410);
+    await expectKept(f);
+  });
+
+  it('keeps the workspace when the workspace and the task name different chats', async () => {
+    const f = await fixture({ workspaceChat: `other-chat-${crypto.randomUUID()}` });
+
+    expect((await f.failedCallback()).status).toBe(200);
+    await expectKept(f);
+  });
+
+  it.each([
+    ['workspace', { fresh: true, workspaceId: 'another-workspace' }],
+    ['machine', { fresh: true, nodeId: 'another-node' }],
+  ])('keeps today’s path when the launch record names another %s', async (_name, launch) => {
+    const f = await fixture({ launch });
+
+    expect((await f.failedCallback()).status).toBe(200);
+    await expectTodaysPath(f);
+  });
+
+  it('keeps the workspace when the launch record cannot be read', async () => {
+    const f = await fixture({ launchReadFails: true });
+
+    expect((await f.failedCallback()).status).toBe(200);
+    await expectKept(f);
+  });
+
+  // A deletion the machine has not confirmed stays queued with its retries; today's stop is not
+  // sent on top of it.
+  it('leaves an unconfirmed deletion to its retries', async () => {
+    const f = await fixture({ deletionAnswer: 'error' });
+
+    expect((await f.failedCallback()).status).toBe(200);
+    expect(f.deletions().length).toBeGreaterThanOrEqual(1);
+    expect(f.stops()).toHaveLength(0);
   });
 
   it('keeps today’s path on a rented VM with the same callback and launch record', async () => {
@@ -248,6 +446,17 @@ describe('failed callback for an own-machine task whose agent never started', ()
 
     expect((await f.failedCallback()).status).toBe(200);
     await expectTodaysPath(f);
+  });
+
+  // The field is optional in the callback schema, but the machine always sends it with this name
+  // (`reportInitialAgentStartFailure`). Without it the existing Instant check refuses the callback
+  // before anything here runs (`queueInstantStartupFailureSleep`), and nothing is deleted.
+  it('deletes nothing for a start failure that names no agent session', async () => {
+    const f = await fixture();
+
+    expect((await f.failedCallback('agent_start_failed', null)).status).toBe(500);
+    expect(f.deletions()).toHaveLength(0);
+    expect(await f.workspaceRow()).not.toBeNull();
   });
 
   it('keeps today’s path when the chat holds agent output', async () => {

@@ -12,7 +12,7 @@ import {
   withholdsFailedTaskTeardown,
 } from './failed-task-preservation';
 import { queueInstantStartupFailureSleep } from './instant-startup-preservation';
-import { endOwnMachineStartFailure } from './own-machine-start-failure';
+import { endOwnMachineStartFailure, ownMachineStartFailureEnds } from './own-machine-start-failure';
 import * as projectDataService from './project-data';
 import { queueWorkspaceSessionSleep } from './session-sleep';
 import { retireTaskCancellationPrompts } from './task-cancellation-prompts';
@@ -32,10 +32,11 @@ export interface TerminalTaskCleanupOptions {
   /** Archive/delete intent: discard the restore state. */
   destructiveSessionEnd?: boolean;
   /**
-   * Trusted runtime callback only; persisted/user-supplied error text cannot grant fresh-harness
-   * preservation, nor end an own machine's workspace (`own-machine-start-failure.ts`).
+   * Set only by the signed runtime callback naming `agent_start_failed` (`routes/tasks/callback.ts`),
+   * for any runtime. Persisted or user-supplied error text grants neither the Instant startup
+   * preservation nor the end of an own machine's workspace (`own-machine-start-failure.ts`).
    */
-  freshInstantStartupFailure?: boolean;
+  signedStartupFailure?: boolean;
   startupAgentSessionId?: string;
   /** Callback paths revalidate the exact workspace immediately before each side effect. */
   beforeSideEffect?: () => Promise<unknown>;
@@ -170,7 +171,7 @@ export async function cleanupTerminalTaskResources(
   if (
     options.status === 'failed' &&
     !options.destructiveSessionEnd &&
-    options.freshInstantStartupFailure === true &&
+    options.signedStartupFailure === true &&
     task.errorMessage === AGENT_START_FAILED &&
     workspace
   ) {
@@ -183,11 +184,30 @@ export async function cleanupTerminalTaskResources(
       return;
   }
 
+  // An own machine's start failure is decided before the save below: that save waits for the
+  // machine's separate activity report, which races this callback (`own-machine-start-failure.ts`).
+  let endsStartFailure = false;
   if (options.status === 'failed' && !options.destructiveSessionEnd) {
     if (options.requireStopAcknowledgement) {
       throw new Error('Work preservation cannot acknowledge a SAM stop');
     }
     await options.beforeSideEffect?.();
+    endsStartFailure =
+      !!workspace &&
+      (!options.requiredUserId || options.requiredUserId === workspace.userId) &&
+      (await ownMachineStartFailureEnds(env, {
+        task: {
+          id: task.id,
+          projectId: task.projectId,
+          errorMessage: task.errorMessage,
+          chatSessionId: task.chatSessionId ?? null,
+        },
+        workspace,
+        startupAgentSessionId: options.startupAgentSessionId,
+        signedStartupFailure: options.signedStartupFailure === true,
+      }));
+  }
+  if (options.status === 'failed' && !options.destructiveSessionEnd && !endsStartFailure) {
     const source =
       typeof options.logContext?.source === 'string' ? options.logContext.source : null;
     const preservation = await preserveFailedTaskWork(env, {
@@ -269,24 +289,19 @@ export async function cleanupTerminalTaskResources(
     }
   }
 
-  await options.beforeSideEffect?.();
   if (
-    options.status === 'failed' &&
-    !options.destructiveSessionEnd &&
-    !options.requireStopAcknowledgement &&
+    endsStartFailure &&
     workspace &&
-    (!options.requiredUserId || options.requiredUserId === workspace.userId) &&
     (await endOwnMachineStartFailure(env, db, {
-      task: { id: task.id, projectId: task.projectId, errorMessage: task.errorMessage },
+      task: { id: task.id },
       workspace,
-      chatSessionId: task.chatSessionId ?? workspace.chatSessionId ?? null,
-      startupAgentSessionId: options.startupAgentSessionId,
-      signedStartupFailure: options.freshInstantStartupFailure === true,
+      beforeSideEffect: options.beforeSideEffect,
       logContext: options.logContext,
     }))
   ) {
     return;
   }
+  await options.beforeSideEffect?.();
   if (options.requireStopAcknowledgement) {
     await cleanupTaskRun(taskId, env, undefined, options.requiredUserId, {
       requireStopAcknowledgement: true,

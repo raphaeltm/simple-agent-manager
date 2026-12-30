@@ -324,7 +324,7 @@ describe('task callback recoverable errors', () => {
       expect(cleanupTerminalTaskResourcesOrThrow).toHaveBeenCalledWith(
         expect.anything(),
         'task-recoverable',
-        expect.objectContaining({ freshInstantStartupFailure: true })
+        expect.objectContaining({ signedStartupFailure: true })
       );
       await flushWaitUntil();
     }
@@ -343,7 +343,7 @@ describe('task callback recoverable errors', () => {
     expect(cleanupTerminalTaskResourcesOrThrow).toHaveBeenCalledWith(
       expect.anything(),
       'task-recoverable',
-      expect.not.objectContaining({ freshInstantStartupFailure: true })
+      expect.not.objectContaining({ signedStartupFailure: true })
     );
     await flushWaitUntil();
   });

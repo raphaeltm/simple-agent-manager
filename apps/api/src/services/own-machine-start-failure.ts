@@ -6,15 +6,19 @@
  * - the API itself launched the agent as fresh (`ownMachineFreshLaunch`, recorded in the
  *   TaskRunner's state before the launch): an own machine, not a wake from a snapshot, and no
  *   attachments with the first message (these are copied into the workspace and nowhere else);
- * - the machine answered that launch with `agent_start_failed`, which it sends only when its first
- *   agent selection failed before any prompt (vm-agent `reportInitialAgentStartFailure`), and
- *   never once the agent has run (`session_restart_memory.go` clears the flag);
- * - the chat holds no agent output (second guard).
+ * - the machine answered that launch with `agent_start_failed`, which it sends only when an agent
+ *   selection for a session launched as fresh failed before any prompt (vm-agent
+ *   `reportInitialAgentStartFailure`);
+ * - nothing else ever used the workspace: no save of the chat or workspace exists (a wake would
+ *   have restored one), no other agent session was opened in it, the chat holds no agent output,
+ *   and the task and workspace name the same chat.
  *
- * They can differ: a machine program that ignores the flag keeps reporting `agent_prompt_failed`,
- * and those workspaces stay as before. Output that reaches the chat late does not matter, because
- * an agent that produced output was selected, and then the machine does not send the start-failure
- * name. Any read that fails or answers something unexpected keeps the workspace (today's path).
+ * They can differ. A machine program that ignores the flag keeps reporting `agent_prompt_failed`,
+ * and those workspaces stay as before. The machine keeps the flag on the live session until it
+ * restarts (`session_restart_memory.go` clears only the remembered copy), so a repeated start
+ * request for the same session can also report the name; the checks on the workspace above, not
+ * the name, are what keep earlier work. Any read that fails or answers something unexpected keeps
+ * the workspace (today's path).
  */
 import type { drizzle } from 'drizzle-orm/d1';
 
@@ -83,21 +87,48 @@ function recordedFreshLaunch(
 type KeepReason =
   | 'not_start_failure'
   | 'not_own_machine'
+  | 'chat_was_saved'
+  | 'earlier_agent'
   | 'not_launched_fresh'
   | 'launch_mismatch'
   | 'agent_output_present'
   | 'lookup_failed';
 
+/**
+ * What D1 says about the workspace, in one read: whether its machine is the owner's own and still
+ * in SAM, and whether anything but this launch ever used it. Earlier work can be in this workspace
+ * only if the chat or the workspace was saved (a sleep or a wake) or another agent ran here.
+ */
+async function workspaceFacts(
+  env: Env,
+  input: {
+    nodeId: string;
+    userId: string;
+    chatSessionId: string;
+    workspaceId: string;
+    agentSessionId: string;
+  }
+): Promise<{ ownMachine: boolean; saved: boolean; otherAgents: boolean }> {
+  const row = await env.DATABASE.prepare(
+    `SELECT
+       EXISTS (SELECT 1 FROM nodes n WHERE n.id = ?1 AND n.user_id = ?2 AND ${liveMachineSql('n')}) AS ownMachine,
+       EXISTS (SELECT 1 FROM session_snapshots s WHERE s.chat_session_id = ?3 OR s.workspace_id = ?4) AS saved,
+       EXISTS (SELECT 1 FROM agent_sessions a WHERE a.workspace_id = ?4 AND a.id != ?5) AS otherAgents`
+  )
+    .bind(input.nodeId, input.userId, input.chatSessionId, input.workspaceId, input.agentSessionId)
+    .first<{ ownMachine: number; saved: number; otherAgents: number }>();
+  if (!row) throw new Error('workspace facts read returned no row');
+  return {
+    ownMachine: row.ownMachine === 1,
+    saved: row.saved !== 0,
+    otherAgents: row.otherAgents !== 0,
+  };
+}
+
 /** Every condition, in order; the first that does not hold keeps the workspace. */
 async function startFailureKeepReason(
   env: Env,
-  input: {
-    task: { id: string; projectId: string; errorMessage: string | null };
-    workspace: schema.Workspace;
-    chatSessionId: string | null;
-    startupAgentSessionId?: string;
-    signedStartupFailure: boolean;
-  }
+  input: StartFailureInput
 ): Promise<KeepReason | null> {
   const { task, workspace } = input;
   if (
@@ -107,8 +138,25 @@ async function startFailureKeepReason(
   ) {
     return 'not_start_failure';
   }
-  if (!workspace.nodeId || !input.chatSessionId) return 'launch_mismatch';
-  if (!(await isLiveOwnMachine(env, workspace.nodeId))) return 'not_own_machine';
+  const chatSessionId = task.chatSessionId ?? workspace.chatSessionId;
+  if (!workspace.nodeId || !chatSessionId) return 'launch_mismatch';
+  if (
+    task.chatSessionId &&
+    workspace.chatSessionId &&
+    task.chatSessionId !== workspace.chatSessionId
+  ) {
+    return 'launch_mismatch';
+  }
+  const facts = await workspaceFacts(env, {
+    nodeId: workspace.nodeId,
+    userId: workspace.userId,
+    chatSessionId,
+    workspaceId: workspace.id,
+    agentSessionId: input.startupAgentSessionId,
+  });
+  if (!facts.ownMachine) return 'not_own_machine';
+  if (facts.saved) return 'chat_was_saved';
+  if (facts.otherAgents) return 'earlier_agent';
   const launch = recordedFreshLaunch(await getTaskRunnerStatus(env, task.id));
   if (!launch) return 'not_launched_fresh';
   if (
@@ -121,29 +169,34 @@ async function startFailureKeepReason(
   const output = await projectDataService.getMessageCount(
     env,
     task.projectId,
-    input.chatSessionId,
+    chatSessionId,
     AGENT_OUTPUT_ROLES
   );
   if (output !== 0) return 'agent_output_present';
   return null;
 }
 
-/**
- * End a failed own-machine task's workspace when its agent never started: the deletion a person's
- * Delete requests (explicit, files not kept), so its processes end and the machine's slot is free.
- * Returns false whenever anything is unsure; the caller then takes today's path.
- */
-export async function endOwnMachineStartFailure(
-  env: Env,
-  db: ReturnType<typeof drizzle<typeof schema>>,
-  input: {
-    task: { id: string; projectId: string; errorMessage: string | null };
-    workspace: schema.Workspace;
+interface StartFailureInput {
+  task: {
+    id: string;
+    projectId: string;
+    errorMessage: string | null;
     chatSessionId: string | null;
-    startupAgentSessionId?: string;
-    signedStartupFailure: boolean;
-    logContext?: Record<string, unknown>;
-  }
+  };
+  workspace: schema.Workspace;
+  startupAgentSessionId?: string;
+  signedStartupFailure: boolean;
+}
+
+/**
+ * Whether a failed own-machine task's workspace ends because its agent never started. Decided
+ * before the failed-task save (`preserveFailedTaskWork`), which waits for the machine's separate
+ * activity report: that report and this callback race, and the decision must not depend on which
+ * lands first. Returns false whenever anything is unsure; the caller then takes today's path.
+ */
+export async function ownMachineStartFailureEnds(
+  env: Env,
+  input: StartFailureInput
 ): Promise<boolean> {
   let keep: KeepReason | null;
   try {
@@ -156,17 +209,36 @@ export async function endOwnMachineStartFailure(
     });
     keep = 'lookup_failed';
   }
-  if (keep) {
-    // Rented VMs and ordinary failures land here too; only own-machine start failures are logged.
-    if (keep !== 'not_start_failure' && keep !== 'not_own_machine') {
-      log.info('own_machine_start_failure.kept', {
-        taskId: input.task.id,
-        workspaceId: input.workspace.id,
-        reason: keep,
-      });
-    }
-    return false;
+  if (!keep) return true;
+  // Rented VMs and ordinary failures land here too; only own-machine start failures are logged.
+  if (keep !== 'not_start_failure' && keep !== 'not_own_machine') {
+    log.info('own_machine_start_failure.kept', {
+      taskId: input.task.id,
+      workspaceId: input.workspace.id,
+      reason: keep,
+    });
   }
+  return false;
+}
+
+/**
+ * End the workspace `ownMachineStartFailureEnds` chose: the deletion a person's Delete requests
+ * (explicit, files not kept), so its processes end and the machine's slot is free. Returns false
+ * only when the deletion was fenced (the workspace changed hands meanwhile); the caller then takes
+ * today's path for what is there now. A deletion not yet confirmed stays queued with its retries.
+ */
+export async function endOwnMachineStartFailure(
+  env: Env,
+  db: ReturnType<typeof drizzle<typeof schema>>,
+  input: {
+    task: { id: string };
+    workspace: schema.Workspace;
+    /** The caller's check that it still owns this cleanup, run right before the deletion. */
+    beforeSideEffect?: () => Promise<unknown>;
+    logContext?: Record<string, unknown>;
+  }
+): Promise<boolean> {
+  await input.beforeSideEffect?.();
   const outcome = await cleanupWorkspaceForDeletion({
     db,
     env,
@@ -175,8 +247,6 @@ export async function endOwnMachineStartFailure(
     mode: 'explicit',
     logContext: { ...input.logContext, closePath: 'own_machine_start_failure' },
   });
-  // A deletion that is not yet confirmed stays queued with its retries. A fenced one changed
-  // hands meanwhile: today's path handles what is there now.
   log.info('own_machine_start_failure.ended', {
     taskId: input.task.id,
     workspaceId: input.workspace.id,
