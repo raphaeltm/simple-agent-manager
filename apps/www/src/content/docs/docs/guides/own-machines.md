@@ -41,6 +41,9 @@ before you add one that holds something private.
 - **Close the home folders of the people who use it.** On a new Mac they are closed to other users. That of
   an older account can be open, and then chats can look into it too. The command that adds the Mac names
   such a folder and says how to close it.
+- **Do not give Full Disk Access to programs that chats run**, such as `node`, `git` or Xcode's tools,
+  in System Settings under **Privacy & Security**. Chats run them too, and would then reach what macOS
+  otherwise keeps from them. A terminal app you use yourself is fine.
 - **Leave it on mains power.** SAM keeps such a Mac awake, but not one that runs on its battery or whose
   lid is closed.
 - **Turn on starting up after a power failure** in System Settings, under Energy. If FileVault is on, a
