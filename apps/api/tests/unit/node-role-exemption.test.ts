@@ -178,15 +178,14 @@ describe('workspace creation node quota — node_role filtering', () => {
   it('workspace CRUD node count excludes deployment nodes', async () => {
     const fs = await import('fs');
     const source = fs.readFileSync(
-      path.join(SRC_DIR, 'routes/workspaces/workspace-create.ts'),
+      path.join(SRC_DIR, 'routes/workspaces/workspace-create-helpers.ts'),
       'utf-8'
     );
 
     // The node count for workspace creation quota must filter by nodeRole
-    const countSection = source.slice(
-      source.indexOf('userNodeCount'),
-      source.indexOf('userNodeCountVal')
-    );
+    const countStart = source.indexOf('export async function countActiveRentedWorkspaceNodes');
+    expect(countStart).toBeGreaterThan(-1);
+    const countSection = source.slice(countStart, source.indexOf('return row?.count', countStart));
     expect(countSection).toContain('nodeRole');
     expect(countSection).toContain("'workspace'");
   });

@@ -6,6 +6,11 @@ import {
 import { log } from '../../lib/logger';
 import { isNodeAgentVersionCompatible } from '../../services/node-agent-compatibility';
 import {
+  NODE_DOCKER_MODE_COLUMNS_SQL,
+  nodeDockerModeRefusal,
+  type NodeDockerModeState,
+} from '../../services/node-docker-mode';
+import {
   pastLifetimeAdmissionCutoffColumnSql,
   resolvePlacementAdmissionPolicy,
 } from '../../services/node-lifetime-admission';
@@ -91,6 +96,7 @@ export async function findNodeWithCapacity(
        last_metrics AS lastMetrics,
        last_heartbeat_at AS lastHeartbeatAt,
        agent_version AS agentVersion,
+       ${NODE_DOCKER_MODE_COLUMNS_SQL},
        ${lifetimeCutoff.sql}
      FROM nodes
      WHERE user_id = ? AND status = 'running' AND health_status != 'unhealthy' AND node_role = 'workspace'
@@ -98,46 +104,48 @@ export async function findNodeWithCapacity(
        AND ${requiredOsConditionSql(requestedReservation.requiredOs)}`
   )
     .bind(...lifetimeCutoff.binds, state.userId)
-    .all<{
-      id: string;
-      vmSize: string;
-      vmLocation: string;
-      cloudProvider: string | null;
-      capacityPoolId: string | null;
-      capacityPoolScope: string | null;
-      capacityPoolRevision: number | null;
-      capacitySourceId: string | null;
-      capacityPoolCandidateId: string | null;
-      placementCredentialSource: string | null;
-      placementCredentialReference: string | null;
-      placementCredentialVersion: number | null;
-      capacityPoolProjectId: string | null;
-      workloadRole: string | null;
-      nodeClass: string | null;
-      providerInstanceId: string | null;
-      observedProviderInstanceType: string | null;
-      observedProviderInstanceVcpuCount: number | null;
-      observedProviderInstanceMemoryMb: number | null;
-      observedProviderInstanceDiskGb: number | null;
-      observedHardwareSource: string | null;
-      providerInstanceType: string | null;
-      providerInstanceVcpuCount: number | null;
-      providerInstanceMemoryMb: number | null;
-      providerInstanceDiskGb: number | null;
-      providerInstanceBootDiskSizeGb: number | null;
-      providerInstanceImage: string | null;
-      providerInstanceArchitecture: string | null;
-      providerInstancePriceDisplay: string | null;
-      providerInstancePriceCurrency: string | null;
-      providerInstancePriceMonthlyCents: number | null;
-      providerInstancePriceHourlyMicros: number | null;
-      placementExplanationJson: string | null;
-      healthStatus: string;
-      lastMetrics: string | null;
-      lastHeartbeatAt: string | null;
-      agentVersion: string | null;
-      pastLifetimeAdmissionCutoff: number;
-    }>();
+    .all<
+      NodeDockerModeState & {
+        id: string;
+        vmSize: string;
+        vmLocation: string;
+        cloudProvider: string | null;
+        capacityPoolId: string | null;
+        capacityPoolScope: string | null;
+        capacityPoolRevision: number | null;
+        capacitySourceId: string | null;
+        capacityPoolCandidateId: string | null;
+        placementCredentialSource: string | null;
+        placementCredentialReference: string | null;
+        placementCredentialVersion: number | null;
+        capacityPoolProjectId: string | null;
+        workloadRole: string | null;
+        nodeClass: string | null;
+        providerInstanceId: string | null;
+        observedProviderInstanceType: string | null;
+        observedProviderInstanceVcpuCount: number | null;
+        observedProviderInstanceMemoryMb: number | null;
+        observedProviderInstanceDiskGb: number | null;
+        observedHardwareSource: string | null;
+        providerInstanceType: string | null;
+        providerInstanceVcpuCount: number | null;
+        providerInstanceMemoryMb: number | null;
+        providerInstanceDiskGb: number | null;
+        providerInstanceBootDiskSizeGb: number | null;
+        providerInstanceImage: string | null;
+        providerInstanceArchitecture: string | null;
+        providerInstancePriceDisplay: string | null;
+        providerInstancePriceCurrency: string | null;
+        providerInstancePriceMonthlyCents: number | null;
+        providerInstancePriceHourlyMicros: number | null;
+        placementExplanationJson: string | null;
+        healthStatus: string;
+        lastMetrics: string | null;
+        lastHeartbeatAt: string | null;
+        agentVersion: string | null;
+        pastLifetimeAdmissionCutoff: number;
+      }
+    >();
 
   if (!nodes.results.length) {
     // What an earlier look found is gone, and must not explain this one.
@@ -166,6 +174,7 @@ export async function findNodeWithCapacity(
         node.agentVersion,
         rc.env.VM_AGENT_REQUIRED_VERSION
       ),
+      dockerModeRefusal: nodeDockerModeRefusal(node),
       satisfiesTaskResources: nodeSatisfiesTaskResources(node, state),
       authoritative: authoritativeNodes.has(node.id),
       pastLifetimeAdmissionCutoff: node.pastLifetimeAdmissionCutoff === 1,

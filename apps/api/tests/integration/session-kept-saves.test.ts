@@ -449,13 +449,16 @@ describe('saves kept after a failed restore', { timeout: 30_000 }, () => {
     expect(keptRows()).toEqual([]);
     expect(notices()[0]).toMatch(/^SAM restored the files saved at the last sleep, but could not/);
     expect(woken.instructions).not.toContain('are missing from this workspace');
+    expect(woken.instructions).not.toContain('recover_saved_files');
   });
 
   it('says so when the last sleep saved no files', async () => {
     await sleep('gen-1', { baseCommit: 'a'.repeat(40), home: null, wip: null });
-    await wake(failed(false, false));
+    const woken = await wake(failed(false, false));
     expect(keptRows()).toEqual([]);
     expect(notices()[0]).toMatch(/^The last sleep saved no files for this conversation/);
+    expect(woken.instructions).toContain('The last sleep saved no files');
+    expect(woken.instructions).toContain('recover_saved_files');
   });
 
   it('says so when storage no longer has the save', async () => {
@@ -466,7 +469,10 @@ describe('saves kept after a failed restore', { timeout: 30_000 }, () => {
     expect(notices()[0]).toMatch(
       /^The files saved at the last sleep are no longer in SAM's storage and cannot be recovered\./
     );
-    expect(woken.instructions).not.toContain('recover_saved_files');
+    expect(woken.instructions).toContain('recover_saved_files');
+    expect(woken.instructions).toContain(
+      'cannot recover files that were never saved or are no longer in storage'
+    );
   });
 
   it('keeps and recovers what storage still has when it lost the home folder', async () => {
@@ -488,9 +494,11 @@ describe('saves kept after a failed restore', { timeout: 30_000 }, () => {
   it('says so when only the commit was not put back', async () => {
     const before = createCheckout(root, origin, 'before');
     await sleep('gen-1', { ...captureSave(root, before, HOME_FILES), wip: null });
-    await wake(failed(true, false));
+    const woken = await wake(failed(true, false));
     expect(keptRows()).toEqual([]);
     expect(notices()[0]).toMatch(/^SAM could not put the repository back on the commit/);
+    expect(woken.instructions).toContain('SAM could not put the repository back on the commit');
+    expect(woken.instructions).toContain('recover_saved_files');
   });
 
   it('does not start the agent when a save that should be kept cannot be recorded', async () => {

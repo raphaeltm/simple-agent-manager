@@ -174,6 +174,8 @@ async function resolveChatAgentState(
       runtimeWorkUpdatedAt: state?.runtimeWorkUpdatedAt ?? null,
       runtimeWorkProgressAt: state?.runtimeWorkProgressAt ?? null,
       steeringSupported: state?.steeringSupported ?? null,
+      // Without it a chat with a plan never says its agent is restarting.
+      agentRestartStartedAt: state?.agentRestartStartedAt ?? null,
       currentPlan: planSource.currentPlan,
       planUpdatedAt: planSource.planUpdatedAt,
     };

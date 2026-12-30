@@ -54,7 +54,7 @@ func TestAMacChatHasDockerOnlyWhenItIsOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	told := func() string {
-		at, err := accounts.Prepare(r.layout.SlotDir("WS1"))
+		at, err := accounts.Prepare(t.Context(), r.layout.SlotDir("WS1"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -185,7 +185,8 @@ func TestWhatDockerCouldNotDeleteIsNotForgotten(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.endContainers(t.Context(), 3, "01ABCDEFGHIJ")
-	d.endContainers(t.Context(), 3, "01KLMNOPQR") // the next chat with this number
+	d.endContainers(t.Context(), 3, "01ABCDEFGHIJ") // its deletion tried again
+	d.endContainers(t.Context(), 3, "01KLMNOPQR")   // the next chat with this number
 	if d.finish(t.Context(), 3) {
 		t.Error("Docker does not run, and nothing is left")
 	}
@@ -200,7 +201,7 @@ func TestANumberWaitsUntilDockerHasNothingOfItsLastChat(t *testing.T) {
 	accounts, d := accountLauncher{r.layout}, macDocker{r.layout}
 	number := func(id string) int {
 		t.Helper()
-		at, err := accounts.Prepare(r.layout.SlotDir(id))
+		at, err := accounts.Prepare(t.Context(), r.layout.SlotDir(id))
 		if err != nil {
 			t.Fatal(err)
 		}

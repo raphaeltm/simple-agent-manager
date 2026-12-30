@@ -1,7 +1,7 @@
 // FILE SIZE EXCEPTION: Real HTTP/DO/SQL provisioning fixtures and lifecycle regression matrix.
 /** Registered HTTP -> real NodeLifecycle RPC/alarm/storage -> provider HTTP -> migrated D1. */
 import { makeSignature } from 'better-auth/crypto';
-import { env, runInDurableObject } from 'cloudflare:test';
+import { env, runInDurableObject, SELF } from 'cloudflare:test';
 import { drizzle } from 'drizzle-orm/d1';
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as schema from '../../src/db/schema';
 import type { NodeLifecycle } from '../../src/durable-objects/node-lifecycle';
 import {
+  DEFAULT_NODE_PROVISIONING_MAX_ATTEMPTS,
   DIRECT_PROVISIONING_KEY,
   type DirectProvisioningIntent,
   NodeLifecycleProvisioning,
@@ -31,6 +32,7 @@ import { updateAdminSettings } from '../../src/services/admin-settings';
 import { findAdminSetting } from '../../src/services/admin-settings-registry';
 import { clearCapacityCatalogCache } from '../../src/services/default-capacity-source-credentials';
 import { encrypt } from '../../src/services/encryption';
+import { signNodeCallbackToken } from '../../src/services/jwt';
 import { getSession } from '../../src/services/project-data';
 import {
   attemptWorkspaceDeletion,
@@ -75,6 +77,9 @@ async function setup(
     attemptDeadlineMs?: number;
     requestTimeoutMs?: number;
     tunnelBudgetMs?: number;
+    maxProvisioningAttempts?: number;
+    /** Turn the `vmWorkspaces.rootlessDocker` switch on for this fixture's new machine. */
+    rootlessDocker?: boolean;
   } = {}
 ) {
   const { attemptDeadlineMs } = options;
@@ -121,6 +126,9 @@ async function setup(
     CF_API_TOKEN: 'durable-dns-test',
     NODE_PROVISIONING_REQUEST_TIMEOUT_MS: String(options.requestTimeoutMs ?? 3000),
     NODE_PROVISIONING_RETRY_INTERVAL_MS: '30000',
+    NODE_PROVISIONING_MAX_ATTEMPTS: String(
+      options.maxProvisioningAttempts ?? DEFAULT_NODE_PROVISIONING_MAX_ATTEMPTS
+    ),
     COMPUTE_QUOTA_ENFORCEMENT_ENABLED: 'false',
     ...(tunnelCf
       ? {
@@ -257,6 +265,18 @@ async function setup(
     env: testEnv,
     owner: { userId, projectId },
   });
+  if (options.rootlessDocker) {
+    await updateAdminSettings(testEnv, {
+      actorUserId: userId,
+      changes: [{ name: 'vmWorkspaces.rootlessDocker', value: true }],
+    });
+    fixtureCleanups.push(async () => {
+      await updateAdminSettings(testEnv, {
+        actorUserId: userId,
+        changes: [{ name: 'vmWorkspaces.rootlessDocker', value: false }],
+      });
+    });
+  }
   if (attemptDeadlineMs !== undefined || options.tunnelBudgetMs !== undefined) {
     await updateAdminSettings(testEnv, {
       actorUserId: userId,
@@ -1424,6 +1444,60 @@ describe('durable direct workspace allocation', () => {
   });
 });
 
+describe('durable direct workspace allocation on a rootless Docker machine', () => {
+  it('waits for the agent to report its Docker mode, then dispatches on the next attempt', async () => {
+    const f = await setup(false, false, false, undefined, { rootlessDocker: true });
+    f.release();
+    if ((await f.intent())?.attempts === 0) await f.tick();
+    await f.drainAttempts();
+    const workspace = await env.DATABASE.prepare(
+      'SELECT w.node_id AS nodeId, w.status, w.dispatched_at AS dispatchedAt, n.docker_mode AS dockerMode FROM workspaces w JOIN nodes n ON n.id = w.node_id WHERE w.id = ?'
+    )
+      .bind(f.workspaceId)
+      .first<{ nodeId: string; status: string; dispatchedAt: string | null; dockerMode: string }>();
+    // The agent answers /health before its first report: no dispatch, the attempt is retried.
+    expect(workspace).toMatchObject({
+      status: 'creating',
+      dispatchedAt: null,
+      dockerMode: 'rootless',
+    });
+    expect(await f.intent()).toMatchObject({
+      status: 'pending',
+      lastError: 'Node has not reported which Docker daemon it runs',
+    });
+    expect(f.dispatches).toHaveLength(0);
+
+    // The real heartbeat route records the agent's report.
+    const jwt = await signNodeCallbackToken(workspace!.nodeId, env as unknown as Env, {
+      callbackGeneration: null,
+    });
+    const heartbeat = await SELF.fetch(
+      `https://api.test.example.com/api/nodes/${workspace!.nodeId}/heartbeat`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          metrics: { cpuLoadAvg1: 0, memoryPercent: 15, diskPercent: 20 },
+          dockerMode: 'rootless',
+          dockerModeProblem: '',
+        }),
+      }
+    );
+    expect(heartbeat.status, await heartbeat.text()).toBe(200);
+
+    await f.tick();
+    await f.drainAttempts();
+    expect((await f.intent())?.status).toBe('complete');
+    expect(f.creates).toHaveLength(1);
+    expect(f.dispatches).toHaveLength(1);
+    expect(
+      await env.DATABASE.prepare('SELECT status, dispatched_at FROM workspaces WHERE id = ?')
+        .bind(f.workspaceId)
+        .first()
+    ).toEqual({ status: 'creating', dispatched_at: expect.any(String) });
+  });
+});
+
 describe('the durable attempt deadline (operations.nodeProvisioningAttemptDeadlineMs)', () => {
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   // A GCP create (insert plus operation poll) takes 9-12 s against the 5 s per-request timeout.
@@ -1611,6 +1685,81 @@ describe('the durable attempt deadline (operations.nodeProvisioningAttemptDeadli
 
 describe('durable direct allocation on Cloudflare Tunnel transport', () => {
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it.each([false, true])(
+    'confirms ordinary deletion after tunnel setup exhausts before a workspace runtime exists (delete requested before exhaustion: %s)',
+    async (deleteBeforeExhaustion) => {
+      const cf = new FakeCloudflare('durable-account', 'durable-zone');
+      cf.inject('tunnel.token', { kind: 'status', status: 503 }, 3);
+      const f = await setup(false, false, false, cf, { maxProvisioningAttempts: 1 });
+      f.release();
+      await f.tick();
+      await f.drainAttempts();
+      expect(await f.intent()).toMatchObject({
+        attempts: 1,
+        providerCreateRequested: false,
+        tunnelFailureBeforeVm: true,
+        lastError: expect.stringContaining('HTTP 503'),
+      });
+      // Continue through the user's normal action. A missing node by itself is not proof,
+      // and no synthetic owner-deletion audit or runtime proof is seeded by this test.
+      const app = new Hono<{ Bindings: Env }>();
+      app.route('/api/workspaces', crudRoutes);
+      const background: Promise<unknown>[] = [];
+      const requestDeletion = () =>
+        app.request(
+          `https://api.test.example.com/api/workspaces/${f.workspaceId}`,
+          { method: 'DELETE', headers: { Cookie: f.cookie } },
+          { ...f.testEnv, NODE_LIFECYCLE: env.NODE_LIFECYCLE },
+          {
+            waitUntil: (promise: Promise<unknown>) => background.push(promise),
+            passThroughOnException() {},
+          } as unknown as ExecutionContext
+        );
+      if (deleteBeforeExhaustion) {
+        const pending = await requestDeletion();
+        expect(pending.status, await pending.clone().text()).toBe(202);
+        expect(await pending.json()).toMatchObject({ deletionStatus: 'pending' });
+        await Promise.all(background.splice(0));
+      }
+      await f.tick();
+      await f.drainAttempts();
+      expect(await f.intent()).toMatchObject({ status: 'unresolved', nextAttemptAt: null });
+      expect(
+        await env.DATABASE.prepare('SELECT status,node_id FROM workspaces WHERE id=?')
+          .bind(f.workspaceId)
+          .first()
+      ).toEqual({ status: deleteBeforeExhaustion ? 'stopping' : 'error', node_id: null });
+      expect(f.creates).toHaveLength(0);
+      expect(f.dispatches).toHaveLength(0);
+
+      const response = await requestDeletion();
+      expect(response.status, await response.clone().text()).toBe(200);
+      expect(await response.json()).toMatchObject({ success: true, deletionStatus: 'confirmed' });
+      await Promise.all(background);
+      expect(
+        await env.DATABASE.prepare('SELECT id FROM workspaces WHERE id=?')
+          .bind(f.workspaceId)
+          .first()
+      ).toBeNull();
+
+      await runInDurableObject(f.stub, async (instance) => {
+        (instance as unknown as { provisioningController: unknown }).provisioningController =
+          undefined;
+      });
+      await f.tick();
+      await f.drainAttempts();
+      expect(f.creates).toHaveLength(0);
+      expect(f.dispatches).toHaveLength(0);
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.some(
+            ([url, init]) => String(url).includes('api.hetzner.cloud') && init?.method === 'DELETE'
+          )
+      ).toBe(false);
+    }
+  );
 
   it('resumes the same incarnation after its first attempt is cut mid tunnel setup by the real deadline', async () => {
     const cf = new FakeCloudflare('durable-account', 'durable-zone');

@@ -155,24 +155,29 @@ func (v *Viewer) Done() <-chan struct{} {
 // Multiple WebSocket connections (viewers) can attach simultaneously.
 // The agent process lives until Stop() is called explicitly.
 type SessionHost struct {
+	// retryFailedStart: see RetryFailedStart.
+	retryFailedStart atomic.Bool
+
 	config SessionHostConfig
 
 	// Agent state (guarded by mu)
-	mu                       sync.RWMutex
-	process                  agentProcess
-	secretExecContainerID    string
-	secretWorkMu             sync.Mutex
-	secretWork               map[string]secretExecutionWork
-	secretWorkObserved       bool
-	secretWorkProgressAt     time.Time
-	secretWorkReporterCancel context.CancelFunc
-	acpConn                  *acpsdk.ClientSideConnection
-	agentType                string
-	codexC2SelectionMu       sync.Mutex // independent: startup can hold mu
-	codexC2Selector          string     // explicit profile selector, guarded by codexC2SelectionMu
-	codexC2EffectiveSelector string     // executable selection latched for this host
-	codexC2SelectionLatched  bool
-	sessionID                acpsdk.SessionId
+	mu                        sync.RWMutex
+	process                   agentProcess
+	stateProbeExitedProcess   agentProcess // mu: genuine Wait proof, scoped to this process
+	stateProbeExitIntentional bool         // mu: factual cause of that same observed exit
+	secretExecContainerID     string
+	secretWorkMu              sync.Mutex
+	secretWork                map[string]secretExecutionWork
+	secretWorkObserved        bool
+	secretWorkProgressAt      time.Time
+	secretWorkReporterCancel  context.CancelFunc
+	acpConn                   *acpsdk.ClientSideConnection
+	agentType                 string
+	codexC2SelectionMu        sync.Mutex // independent: startup can hold mu
+	codexC2Selector           string     // explicit profile selector, guarded by codexC2SelectionMu
+	codexC2EffectiveSelector  string     // executable selection latched for this host
+	codexC2SelectionLatched   bool
+	sessionID                 acpsdk.SessionId
 
 	// Lock-free mirrors of sessionID/status, read ONLY by code reachable from
 	// the ACP SDK's single notification-processing goroutine
@@ -237,6 +242,8 @@ type SessionHost struct {
 	// Always nil in production.
 	processExitObservedHook func(agentProcess)
 	checkpointRollover      *checkpointRolloverEpisode
+	stateCheck              *agentStateCheck                // h.mu; immutable per-process probe configuration
+	stateFailure            atomic.Pointer[agentStateError] // safe startup diagnostic, also read by the server
 
 	// replaySuppressed is set while an ACP LoadSession is in flight. LoadSession
 	// makes the agent replay the entire transcript as session/update
@@ -391,6 +398,7 @@ type SessionHost struct {
 	crashSessionID          string
 	crashPromptReqID        json.RawMessage
 	crashPromptViewerID     string
+	crashPromptUnsent       bool
 
 	// Stderr collection
 	stderrMu  sync.Mutex
@@ -400,7 +408,7 @@ type SessionHost struct {
 	suspendTimer *time.Timer
 
 	// nextPromptNote is delivered to the agent once (SetNextPromptNote).
-	nextPromptNote atomic.Pointer[string]
+	nextPromptNote atomic.Pointer[pendingPromptNote]
 
 	// Lifecycle
 	ctx    context.Context
@@ -461,6 +469,10 @@ func (h *SessionHost) httpClient() *http.Client {
 	}
 	return config.NewControlPlaneClient(defaultControlPlaneHTTPTimeout)
 }
+
+// PublishedStatus is Status without waiting for h.mu, which an agent start holds through its whole
+// handshake. Listing reads it, so one chat on its way back cannot hold up the list of every chat.
+func (h *SessionHost) PublishedStatus() SessionHostStatus { return h.loadMirroredStatus() }
 
 // Status returns the current status of the SessionHost.
 func (h *SessionHost) Status() SessionHostStatus {
@@ -722,6 +734,8 @@ func (h *SessionHost) stopCurrentAgentLocked() {
 		_ = h.process.Stop()
 		h.process = nil
 	}
+	h.stateProbeExitedProcess = nil
+	h.stateProbeExitIntentional = false
 	h.acpConn = nil
 	h.setSessionIDLocked("")
 	h.agentSupportsLoadSession = false
@@ -731,6 +745,7 @@ func (h *SessionHost) stopCurrentAgentLocked() {
 	h.credAuthFilePath = ""
 	h.credKind = ""
 	h.clearOpencodeUsageProbeKey()
+	h.samTools.ai.Store(nil) // no agent, no AI calls: what it left running must not keep spending
 }
 
 // persistAcpSessionID saves the ACP session ID for reconnection support.

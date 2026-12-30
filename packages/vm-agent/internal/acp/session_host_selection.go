@@ -10,8 +10,8 @@ import (
 // SelectAgent handles agent selection requests from a browser.
 // It fetches credentials, installs the binary, starts the process,
 // and initializes the ACP session.
-func (h *SessionHost) SelectAgent(ctx context.Context, agentType string) {
-	_ = h.selectAgent(ctx, agentType, false, "", "")
+func (h *SessionHost) SelectAgent(ctx context.Context, agentType string) error {
+	return h.selectAgent(ctx, agentType, false, "", "")
 }
 
 // RestoreAgent restores an exact prior ACP session. Unlike normal interactive
@@ -67,7 +67,7 @@ func (h *SessionHost) selectAgent(ctx context.Context, agentType string, require
 		if errors.Is(err, errAgentCredentialMissing) {
 			message = "model_provider_credential_missing"
 			err = errAgentCredentialMissing
-		} else {
+		} else if !errors.Is(err, ErrAgentCredentialUnavailable) {
 			err = errors.New("agent credential lookup failed")
 		}
 		h.failAgentSelection(agentType, "agent_key_fetch", message, err)
@@ -163,6 +163,9 @@ func (h *SessionHost) beginAgentSelection(agentType, resumeAttemptID string) (pr
 	}
 
 	previous := h.capturePreviousAgentSelection()
+	// This attempt can fail during credential/install I/O before startAgent.
+	// Never attribute that failure to a previous attempt's state diagnosis.
+	h.stateFailure.Store(nil)
 	if h.process != nil {
 		h.stopCurrentAgentLocked()
 	}
@@ -229,14 +232,12 @@ func (h *SessionHost) failAgentSelection(agentType, source, message string, err 
 	h.statusErr = message
 	h.mu.Unlock()
 	slog.Error("Agent selection failed", "source", source, "error", err)
-	h.broadcastAgentStatus(StatusError, agentType, message)
 	detail := ""
 	if err != nil {
 		detail = err.Error()
 	}
 	h.reportAgentError(agentType, source, message, detail)
-	h.persistAgentSelectionFailure(agentType, message)
-	h.reportActivity("error")
+	h.publishSelectionFailure(agentType, message)
 }
 
 func (h *SessionHost) reportCredentialFetched(agentType string, cred *agentCredential) {
@@ -359,10 +360,8 @@ func (h *SessionHost) startSelectedAgent(ctx context.Context, agentType string, 
 		h.statusErr = message
 		h.mu.Unlock()
 		slog.Error("Agent start failed", "error", err)
-		h.broadcastAgentStatus(StatusError, agentType, message)
 		h.reportAgentError(agentType, "agent_start", message, "")
-		h.persistAgentSelectionFailure(agentType, message)
-		h.reportActivity("error")
+		h.publishSelectionFailure(agentType, message)
 		return err
 	}
 	h.setStatusLocked(HostReady)

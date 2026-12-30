@@ -48,6 +48,8 @@ func Load() (*Config, error) {
 	}
 
 	cfg := &Config{
+		AgentCredentialRetry:          loadAgentCredentialRetry(),
+		AgentCredentialRequestTimeout: positiveDurationOr(getEnvDuration("AGENT_CREDENTIAL_REQUEST_TIMEOUT", DefaultAgentCredentialRequestTimeout), DefaultAgentCredentialRequestTimeout),
 		// Node role
 		Role: getEnv("NODE_ROLE", RoleWorkspace),
 
@@ -297,6 +299,7 @@ func Load() (*Config, error) {
 		McpTokenRenewalSettlingWindow: positiveDurationOr(getEnvDuration("MCP_TOKEN_RENEWAL_SETTLING_WINDOW", DefaultMcpTokenRenewalSettlingWindow), DefaultMcpTokenRenewalSettlingWindow),
 
 		SamToolsProxyEnabled:               getEnvBool("SAM_TOOLS_PROXY_ENABLED", DefaultSamToolsProxyEnabled),
+		SamAIProxyLocalEnabled:             getEnvBool("SAM_AI_PROXY_LOCAL_ENABLED", DefaultSamAIProxyLocalEnabled),
 		SamToolsProxyResponseHeaderTimeout: positiveDurationOr(getEnvDuration("SAM_TOOLS_PROXY_RESPONSE_HEADER_TIMEOUT", DefaultSamToolsProxyResponseHeaderTimeout), DefaultSamToolsProxyResponseHeaderTimeout),
 		SamToolsProxyReadHeaderTimeout:     positiveDurationOr(getEnvDuration("SAM_TOOLS_PROXY_READ_HEADER_TIMEOUT", DefaultSamToolsProxyReadHeaderTimeout), DefaultSamToolsProxyReadHeaderTimeout),
 		SamToolsProxyMaxIdleConnsPerHost:   getEnvInt("SAM_TOOLS_PROXY_MAX_IDLE_CONNS_PER_HOST", DefaultSamToolsProxyMaxIdleConnsPerHost),
@@ -384,42 +387,8 @@ func Load() (*Config, error) {
 		DeployPreflightCommandTimeout:       getEnvDuration("DEPLOY_PREFLIGHT_COMMAND_TIMEOUT", DefaultDeployPreflightCommandTimeout),
 	}
 
-	// Derive TLS enabled state from cert/key paths
-	certSet := cfg.TLSCertPath != ""
-	keySet := cfg.TLSKeyPath != ""
-	if certSet != keySet {
-		return nil, fmt.Errorf(
-			"TLS misconfiguration: TLS_CERT_PATH and TLS_KEY_PATH must both be set or both be empty "+
-				"(cert=%q, key=%q)", cfg.TLSCertPath, cfg.TLSKeyPath)
-	}
-	cfg.TLSEnabled = certSet && keySet
-
-	if cfg.TLSEnabled {
-		if _, err := os.Stat(cfg.TLSCertPath); err != nil {
-			return nil, fmt.Errorf("TLS_CERT_PATH %q: %w", cfg.TLSCertPath, err)
-		}
-		if _, err := os.Stat(cfg.TLSKeyPath); err != nil {
-			return nil, fmt.Errorf("TLS_KEY_PATH %q: %w", cfg.TLSKeyPath, err)
-		}
-	}
-
-	// Strict: a typo must not silently move Caddy to the default port.
-	appIngressPort, err := getEnvInt64Strict("DEPLOY_APP_INGRESS_PORT", DefaultDeployAppIngressPort)
-	if err != nil {
+	if err := cfg.loadIngressSettings(); err != nil {
 		return nil, err
-	}
-	cfg.DeployAppIngressPort = int(appIngressPort)
-	// A typo must not fall back to public automatic HTTPS on a node that has no public ingress.
-	if cfg.DeployAppIngress != "" && cfg.DeployAppIngress != DeployAppIngressTunnel {
-		return nil, fmt.Errorf("DEPLOY_APP_INGRESS must be empty or %q (got %q)", DeployAppIngressTunnel, cfg.DeployAppIngress)
-	}
-	if cfg.DeployAppIngress == DeployAppIngressTunnel {
-		if cfg.DeployAppIngressPort < 1 || cfg.DeployAppIngressPort > 65535 {
-			return nil, fmt.Errorf("DEPLOY_APP_INGRESS_PORT must be 1-65535 (got %d)", cfg.DeployAppIngressPort)
-		}
-		if cfg.DeployAppIngressPort == cfg.Port {
-			return nil, fmt.Errorf("DEPLOY_APP_INGRESS_PORT must differ from VM_AGENT_PORT (%d)", cfg.Port)
-		}
 	}
 
 	// Validate required fields
@@ -487,6 +456,9 @@ func Load() (*Config, error) {
 	}
 
 	if cfg.Tunnel, err = loadTunnelConfig(cfg.Port); err != nil {
+		return nil, err
+	}
+	if cfg.Docker, err = loadDockerConfig(); err != nil {
 		return nil, err
 	}
 

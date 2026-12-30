@@ -12,8 +12,10 @@ import type { drizzle } from 'drizzle-orm/d1';
 import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log, serializeError } from '../lib/logger';
+import { CloudflareTunnelApiError } from './cloudflare-tunnel-api';
 import { GcpApiError, sanitizeGcpError } from './gcp-errors';
 import {
+  durableAllocationMayHaveCreated,
   type DurableNodeAllocation,
   NodeAllocationUncertainError,
 } from './node-allocation-recovery';
@@ -26,7 +28,10 @@ import {
 } from './node-provisioning-predicates';
 import { recordRejectedAllocationAbsence } from './node-rejection-proof';
 import type { NodeTunnelProvisioningPhase } from './node-tunnel-provisioning';
-import { recordTunnelProvisioningFailure } from './node-tunnel-provisioning-failure';
+import {
+  NodeTunnelSetupRetryableError,
+  recordTunnelProvisioningFailure,
+} from './node-tunnel-provisioning-failure';
 import { persistError } from './observability';
 import type { ExactProviderCredentialBinding } from './provider-credentials';
 
@@ -87,6 +92,29 @@ export async function handleNodeProvisioningFailure(
   }
   if (err instanceof NodeAllocationUncertainError) throw err;
   rethrowIfProviderRequestAborted(err, providerContext);
+  // A NULL provider id alone is not absence proof. A fresh row starts with proof, while a
+  // resumed durable intent must positively say no earlier attempt sent its provider POST.
+  // Only tunnel API failures get this recovery action; provider rate limits keep failing fast.
+  if (
+    err instanceof CloudflareTunnelApiError &&
+    err.transient &&
+    !providerCreateRequested &&
+    node.providerInstanceId === null &&
+    (durable
+      ? !durableAllocationMayHaveCreated(durable)
+      : node.runtimeTerminationConfirmedAt !== null) &&
+    // Only TaskRunner supplies the discard-intent callback. Deployment provisioning also
+    // rethrows provider errors, but owns a different rollback and must retain that policy.
+    (durable || options?.beforeRejectedNodeDelete)
+  ) {
+    if (durable) throw new NodeTunnelSetupRetryableError(err);
+    try {
+      await deleteRejectedProvisioningNode(input);
+    } finally {
+      if (tunnelJournaled) await settleNodeTunnelIngress(env, node.id, 'tunnel_setup_retry');
+    }
+    throw new NodeTunnelSetupRetryableError(err);
+  }
   try {
     await finalizeNodeProvisioningFailure(err, input);
   } finally {

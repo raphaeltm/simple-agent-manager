@@ -20,7 +20,7 @@ func TestSlotHasOwnNetwork(t *testing.T) {
 	if SlotHasOwnNetwork() {
 		t.Fatal("a workspace that shares the host's network must not collect machine totals")
 	}
-	config, err := (containerLauncher{}).Prepare(t.TempDir())
+	config, err := (containerLauncher{}).Prepare(t.Context(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func assertContainerIsolation(t *testing.T, layout Layout, name string, args []s
 func TestContainersGetNoHoldOnTheMachine(t *testing.T) {
 	layout := Layout{Root: "/opt/sam"}
 	c := containerLauncher{layout: layout, innerProfile: appArmorProfile}
-	slot, inner := c.slotArgs(testSpec(layout)), c.innerArgs(testSpec(layout))
+	slot, inner := c.slotArgs(testSpec(layout)), c.innerArgs(testSpec(layout), "")
 	assertContainerIsolation(t, layout, "workspace", slot)
 	assertContainerIsolation(t, layout, "inner docker", inner)
 	// Agents remember absolute paths, so a chat must find its files where they were before it slept.
@@ -80,7 +80,7 @@ func TestContainersGetNoHoldOnTheMachine(t *testing.T) {
 		t.Errorf("the workspace runs as %v", user)
 	}
 	// Its agent runs nothing before the block on the cloud's metadata address is in place.
-	at, err := c.Prepare(t.TempDir())
+	at, err := c.Prepare(t.Context(), t.TempDir())
 	if err != nil || !slices.Contains(at.Env, "SAM_SLOT_OWN_NETWORK=true") {
 		t.Errorf("the workspace does not wait for its metadata block: %v %v", at.Env, err)
 	}
@@ -90,7 +90,7 @@ func TestContainersGetNoHoldOnTheMachine(t *testing.T) {
 	}
 	for name, want := range map[string]struct{ args, added []string }{
 		"workspace": {slot, nil}, "inner docker": {inner, []string{"SETUID", "SETGID"}},
-		"agent install": {layout.warmArgs("https://api.example.test"), nil},
+		"agent install": {c.warmArgs("https://api.example.test"), nil},
 	} {
 		if drop, add := values(want.args, "--cap-drop"), values(want.args, "--cap-add"); !slices.Equal(drop, []string{"ALL"}) || !slices.Equal(add, want.added) {
 			t.Errorf("%s: drops %v, adds %v", name, drop, add)

@@ -407,7 +407,11 @@ func TestStartAgentSessionSourceValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read workspaces.go: %v", err)
 	}
-	src := string(content)
+	additional, err := os.ReadFile("agent_session_start_helpers.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(content) + string(additional)
 
 	validationChecks := []string{
 		// Path param validation

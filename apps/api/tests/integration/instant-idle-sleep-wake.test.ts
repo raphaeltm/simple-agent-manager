@@ -33,7 +33,10 @@ import {
   type SessionWakeReadyInput,
 } from '@simple-agent-manager/project-data/internal/do/session-wake-ready';
 import * as sessions from '@simple-agent-manager/project-data/internal/do/sessions';
-import { buildVmPromptDeliveryCapabilitiesPath } from '@simple-agent-manager/shared';
+import {
+  buildVmPromptDeliveryCapabilitiesPath,
+  type VmPromptDeliveryReceipt,
+} from '@simple-agent-manager/shared';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/d1';
 import { Hono } from 'hono';
@@ -49,8 +52,10 @@ import type { Env } from '../../src/env';
 import { AppError } from '../../src/middleware/error';
 import { chatRoutes } from '../../src/routes/chat';
 import { nodeLifecycleRoutes } from '../../src/routes/node-lifecycle';
+import { crudRoutes } from '../../src/routes/tasks/crud';
 import { agentSessionSuspendResumeRoutes } from '../../src/routes/workspaces/agent-session-suspend-resume';
 import { agentSessionRoutes } from '../../src/routes/workspaces/agent-sessions';
+import { crudRoutes as workspaceCrudRoutes } from '../../src/routes/workspaces/crud';
 import { lifecycleRoutes } from '../../src/routes/workspaces/lifecycle';
 import { emptyResult, resolveCleanupConfig } from '../../src/scheduled/node-cleanup/shared';
 import { sweepStaleStoppedWorkspaces } from '../../src/scheduled/node-cleanup/workspace-phases';
@@ -65,6 +70,10 @@ import {
   runSessionSleepFallback,
 } from '../../src/services/session-sleep-fallback';
 import {
+  runSessionSleepRequest,
+  type SessionSleepRequest,
+} from '../../src/services/session-sleep-request';
+import {
   completeSessionSnapshot,
   prepareSessionSnapshot,
   type SessionSnapshotManifest,
@@ -74,6 +83,7 @@ import { resolveVmPromptDeliveryTarget } from '../../src/services/vm-prompt-deli
 import { applySqliteMigration, createAllSchemaTables, createSqliteD1 } from '../helpers/sqlite-d1';
 import {
   acceptedPromptResponse,
+  missingPromptReceipt,
   versionedPromptCapabilities,
 } from '../helpers/vm-prompt-delivery-fixtures';
 import { createSqlStorage } from '../unit/durable-objects/sql-storage-test-utils';
@@ -152,6 +162,7 @@ vi.mock('../../src/services/project-data', () => ({
     options?: { guard?: { taskId: string } }
   ) => sessions.stopSession(projectDataSql(), sessionId, options?.guard) !== null,
   recordSessionTurnEnd: async () => {},
+  recordActivityEvent: async () => {},
   // An exhausted recovery ends the agent's own record, best effort, after the rows these tests read.
   transitionAcpSession: async () => {},
   failSession: async (_env: unknown, _projectId: string, sessionId: string) =>
@@ -270,6 +281,16 @@ class ContainerVmAgent {
     baseBranch: string;
     callbackToken: string;
   }[] = [];
+  /** Requests that get no answer until the test says so, by the end of their path. */
+  readonly slow = new Map<string, Promise<void>>();
+  onRequest: (() => void) | null = null;
+  /** Holds back only the answer to a prompt that was already accepted. */
+  lateAnswer: Promise<void> | null = null;
+  private readonly receipts = new Map<string, VmPromptDeliveryReceipt>();
+  /** The process is there but answers nothing any more. */
+  hung = false;
+  /** Starts that found the process there, and waited for it to answer. */
+  waits = 0;
   /** Ready calls that get no answer: the container's own network failed. */
   readonly lostReadyCalls = new Set<ReadyCall>();
   /** Holds a restore open so a test can observe the wake mid-flight. */
@@ -292,6 +313,7 @@ class ContainerVmAgent {
   /** As `runStandaloneMode` does: the process reports its node ready as soon as it is up. */
   async start(): Promise<void> {
     this.running = true;
+    this.hung = false;
     this.starts += 1;
     await this.ready('node');
   }
@@ -304,10 +326,14 @@ class ContainerVmAgent {
     this.running = false;
   }
 
-  async fetch(request: Request): Promise<Response> {
+  async fetch(request: Request, signal?: AbortSignal | null): Promise<Response> {
     if (!this.running) throw new TypeError('Network connection lost.');
     const { pathname } = new URL(request.url);
     this.requests.push({ method: request.method, path: pathname });
+    this.onRequest?.();
+    if (this.hung) await neverAnswer(signal ?? request.signal);
+    if (pathname === '/health') return Response.json({ status: 'healthy' });
+    await this.slow.get(pathname.slice(pathname.lastIndexOf('/')));
     if (pathname === '/workspaces' && request.method === 'POST') {
       if (
         request.headers.get('Authorization') !== 'Bearer node-management-token' ||
@@ -370,13 +396,33 @@ class ContainerVmAgent {
     }
     if (pathname === `${AGENT_PATH}/prompt`) {
       const body = (await request.json()) as { prompt: string; deliveryId: string };
-      this.prompts.push(body.prompt);
-      return Response.json(
-        acceptedPromptResponse(AGENT_SESSION_ID, body.deliveryId, this.runtimeIdentity, Date.now())
+      const accepted = acceptedPromptResponse(
+        AGENT_SESSION_ID,
+        body.deliveryId,
+        this.runtimeIdentity,
+        Date.now()
       );
+      this.prompts.push(body.prompt);
+      this.receipts.set(body.deliveryId, accepted.receipt);
+      await this.lateAnswer;
+      return Response.json(accepted);
+    }
+    if (pathname.startsWith(`${AGENT_PATH}/prompt-receipts/`)) {
+      const deliveryId = pathname.slice(pathname.lastIndexOf('/') + 1);
+      const receipt = this.receipts.get(deliveryId);
+      return receipt
+        ? Response.json(receipt)
+        : Response.json(missingPromptReceipt(deliveryId, this.runtimeIdentity), { status: 404 });
     }
     return Response.json({ error: `unexpected ${request.method} ${pathname}` }, { status: 404 });
   }
+}
+
+/** As a real fetch to a process that hangs: only the caller's own limit ends it. */
+function neverAnswer(signal: AbortSignal): Promise<never> {
+  return new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason));
+  });
 }
 
 describe('Instant session wake after idle sleep', () => {
@@ -447,7 +493,13 @@ describe('Instant session wake after idle sleep', () => {
     } as unknown as R2Bucket;
   }
 
+  /** What the container object did to its alarm. */
+  let alarms: string[] = [];
+  /** How often the container object had itself unloaded. */
+  let unloads = 0;
   function newContainer(branch = 'main'): VmAgentContainer {
+    alarms = [];
+    unloads = 0;
     containerStorage = new Map<string, unknown>([
       ['lifecycleStatus', 'running'],
       [
@@ -477,6 +529,14 @@ describe('Instant session wake after idle sleep', () => {
         values.set(key, value);
       },
       delete: async (key: string) => values.delete(key),
+      setAlarm: async () => {
+        alarms.push('set');
+      },
+      deleteAlarm: async () => {
+        alarms.push('deleted');
+      },
+      getAlarm: async () => (alarms.at(-1) === 'set' ? Date.now() : null),
+      sync: async () => {},
     };
     const instance = new VmAgentContainer(
       {
@@ -485,8 +545,17 @@ describe('Instant session wake after idle sleep', () => {
           get running() {
             return vmAgent.running;
           },
+          // The direct port: unlike `containerFetch`, it can never start a container.
+          getTcpPort: () => ({
+            fetch: (input: string | Request, init?: RequestInit) =>
+              // The caller's own signal: Node may collect the one a Request derives from it.
+              vmAgent.fetch(new Request(input, init), init?.signal),
+          }),
         },
         waitUntil: (promise: Promise<unknown>) => background.push(promise),
+        abort: () => {
+          unloads += 1;
+        },
       } as unknown as DurableObjectState<Record<string, never>>,
       env
     );
@@ -626,6 +695,14 @@ describe('Instant session wake after idle sleep', () => {
     snapshot: { sleep_status: null, asleep: 0 },
   };
 
+  /** What the stop route's teardown leaves; the snapshot row goes with the session. */
+  const ARCHIVED_ROWS = {
+    node: { status: 'deleted', health_status: 'stale' },
+    workspace: undefined,
+    agentSession: { status: 'stopped' },
+    snapshot: undefined,
+  };
+
   function wakeFailures() {
     return {
       // A failed wake is one open inbox error item in D1 (slice E), never a marker.
@@ -662,9 +739,11 @@ describe('Instant session wake after idle sleep', () => {
         : c.json({ error: 'INTERNAL_ERROR', message: err.message }, 500)
     );
     app.route('/api/projects/:projectId/sessions', chatRoutes);
+    app.route('/api/projects/:projectId/tasks', crudRoutes);
     app.route('/api/workspaces', agentSessionRoutes);
     app.route('/api/workspaces', agentSessionSuspendResumeRoutes);
     app.route('/api/workspaces', lifecycleRoutes);
+    app.route('/api/workspaces', workspaceCrudRoutes);
     app.route('/api/nodes', nodeLifecycleRoutes);
     return app;
   }
@@ -694,7 +773,7 @@ describe('Instant session wake after idle sleep', () => {
   }
 
   /** A chat action as the browser sends it, through the real chat routes. */
-  async function postChatAction(action: 'stop' | 'cancel'): Promise<Response> {
+  async function postChatAction(action: 'stop' | 'cancel' | 'sleep'): Promise<Response> {
     return routesApp().request(
       `/api/projects/${PROJECT_ID}/sessions/${CHAT_SESSION_ID}/${action}`,
       { method: 'POST' },
@@ -850,13 +929,24 @@ describe('Instant session wake after idle sleep', () => {
             // (staging 2026-11-08: every cf-container workspace since October). A string here
             // hid that every slept Instant deletion threw.
             expect(expected).toMatchObject({
-              nodeRuntimeIncarnationId: 'incarnation-1',
+              // Of the runtime as it is now: a recovery gives it a new one.
+              nodeRuntimeIncarnationId: d1
+                .prepare('SELECT runtime_incarnation_id FROM nodes WHERE id = ?')
+                .pluck()
+                .get(NODE_ID),
               workspaceGeneration: null,
             });
             return 'claimed';
           },
           confirmWorkspaceDeletion: async () => {},
           scheduleWorkspaceDeletion: async () => {},
+          // As the Durable Object does for the Sleep button.
+          sleepWorkspaceSession: (input: SessionSleepRequest) =>
+            runSessionSleepRequest(
+              env,
+              { waitUntil: (promise: Promise<unknown>) => void background.push(promise) },
+              input
+            ),
         }),
       },
       PROJECT_DATA: {
@@ -871,8 +961,17 @@ describe('Instant session wake after idle sleep', () => {
     });
     vmAgent = new ContainerVmAgent(captureSnapshot, reportReady);
     // Substitute only the SDK compute boundary; keep the real guarded startup admission.
-    vi.spyOn(Container.prototype, 'startAndWaitForPorts').mockImplementation(async () =>
-      vmAgent.start()
+    vi.spyOn(Container.prototype, 'startAndWaitForPorts').mockImplementation(
+      async (input: unknown) => {
+        const { abort } =
+          (input as { cancellationOptions?: { abort?: AbortSignal } }).cancellationOptions ?? {};
+        // As the SDK: a running container is not started again, only asked until it answers.
+        if (vmAgent.running && vmAgent.hung) {
+          vmAgent.waits += 1;
+          await neverAnswer(abort ?? new AbortController().signal);
+        }
+        await vmAgent.start();
+      }
     );
     container = newContainer();
     Object.assign(env, {
@@ -1665,9 +1764,12 @@ describe('Instant session wake after idle sleep', () => {
       await container.onStop({ exitCode: 1, reason: 'exit' });
     }
 
-    /** What `fetchNodeAgent` reports when a request passes its limit. */
+    /** A request got no answer, and neither did the question whether the agent is there. */
     async function loseRequest(): Promise<void> {
+      env.NODE_AGENT_BACKGROUND_REQUEST_TIMEOUT_MS = '50';
+      vmAgent.hung = true;
       await container.markRequestInterrupted({ method: 'POST', errorName: 'request_timeout' });
+      vmAgent.hung = false;
     }
 
     /** The delivery's next attempt, without waiting out its backoff. */
@@ -1960,6 +2062,121 @@ describe('Instant session wake after idle sleep', () => {
     expect(vmAgent.prompts).toEqual([]);
   });
 
+  // SAM waits only so long for an answer. That limit says nothing about the container: its agent
+  // may be busy, for example with the save it makes after each turn.
+  describe('a request that takes longer than SAM waits', () => {
+    const LIMIT_MS = 50;
+    /** The runtime as it was, still working. */
+    const UNDISTURBED = {
+      node: AWAKE_ROWS.node,
+      workspace: AWAKE_ROWS.workspace,
+      agentSession: AWAKE_ROWS.agentSession,
+    };
+    const RECOVERING = {
+      node: { status: 'recovery', health_status: 'unhealthy' },
+      workspace: { status: 'recovery' },
+      agentSession: { status: 'recovery' },
+    };
+    let answer: () => void;
+
+    beforeEach(() => {
+      env.NODE_AGENT_BACKGROUND_REQUEST_TIMEOUT_MS = String(LIMIT_MS);
+      env.NODE_AGENT_REQUEST_TIMEOUT_MS = String(LIMIT_MS);
+      env.PROMPT_DELIVERY_BACKGROUND_TIMEOUT_MS = String(LIMIT_MS);
+    });
+
+    function answerLate(path: string): void {
+      vmAgent.slow.set(path, new Promise((resolve) => (answer = resolve)));
+    }
+
+    afterEach(() => answer?.());
+
+    it('leaves the container alone when a stop signal is slow', async () => {
+      answerLate('/cancel');
+
+      const response = await postChatAction('cancel');
+
+      expect(response.status).toBe(500);
+      expect(await response.json()).toMatchObject({
+        message: expect.stringContaining('Failed to cancel prompt'),
+      });
+      expect(vmAgent.requests.map((request) => request.path)).toEqual(
+        expect.arrayContaining([`${AGENT_PATH}/cancel`, '/health'])
+      );
+      expect(runtimeRows()).toMatchObject(UNDISTURBED);
+      // The same container goes on: the next message needs no restart.
+      vmAgent.slow.clear();
+      await sendFollowUp('Carry on');
+      expect(vmAgent.prompts).toEqual(['Carry on']);
+      expect(vmAgent.starts).toBe(0);
+    });
+
+    it('leaves the container alone when it is slow to accept a sleep, and sleeps when asked again', async () => {
+      answerLate('/hibernate');
+
+      const refused = await postChatAction('sleep');
+
+      expect(refused.status, await refused.clone().text()).toBe(409);
+      expect(await refused.json()).toMatchObject({
+        message: expect.stringContaining('may still be saving'),
+      });
+      expect(runtimeRows()).toMatchObject(UNDISTURBED);
+      expect(vmAgent.running).toBe(true);
+
+      vmAgent.slow.clear();
+      const accepted = await postChatAction('sleep');
+      expect(accepted.status, await accepted.clone().text()).toBe(200);
+      expect(runtimeRows()).toEqual(SLEPT_ROWS);
+      expect(vmAgent.starts).toBe(0);
+    });
+
+    it('delivers a message once when the answer to it is slow', async () => {
+      vmAgent.lateAnswer = new Promise((resolve) => (answer = resolve));
+
+      const deliveryId = await sendFollowUp('Carry on');
+
+      expect(mailbox.getMessage(projectDataSql(), deliveryId)).toMatchObject({
+        deliveryState: 'acked',
+      });
+      await runDeliveryAlarm();
+      expect(vmAgent.prompts).toEqual(['Carry on']);
+      expect(runtimeRows()).toMatchObject(UNDISTURBED);
+      expect(vmAgent.starts).toBe(0);
+    });
+
+    it('archives a chat whose agent is slow to stop its turn', async () => {
+      answerLate('/cancel');
+      answerLate('/stop');
+
+      const response = await postChatAction('stop');
+
+      expect(response.status, await response.clone().text()).toBe(200);
+      expect(runtimeRows()).toEqual(ARCHIVED_ROWS);
+      expect(vmAgent.running).toBe(false);
+      expect(vmAgent.starts).toBe(0);
+    });
+
+    it.each([
+      ['answers nothing at all', () => void (vmAgent.hung = true)],
+      [
+        'is gone, with the request still open',
+        () => {
+          answerLate('/cancel');
+          vmAgent.onRequest = () => vmAgent.stop();
+        },
+      ],
+    ])('still recovers a container that %s', async (_state, arrange) => {
+      arrange();
+
+      const startedAt = Date.now();
+      const response = await postChatAction('cancel');
+
+      expect(response.status).toBe(500);
+      expect(Date.now() - startedAt).toBeLessThan(20 * LIMIT_MS);
+      expect(runtimeRows()).toMatchObject(RECOVERING);
+    });
+  });
+
   it.each([
     ['leaves a newer container alone', 'incarnation-0', AWAKE_ROWS.node],
     ['ends its own', 'incarnation-1', { status: 'error', health_status: 'unhealthy' }],
@@ -1985,14 +2202,6 @@ describe('Instant session wake after idle sleep', () => {
   // would restore it from its snapshot first: on staging, archiving a slept Instant session
   // woke it, and the wake raced the stop's own teardown into a 500.
   describe('stop and cancel on a slept session', () => {
-    /** What the stop route's teardown leaves; the snapshot row goes with the session. */
-    const ARCHIVED_ROWS = {
-      node: { status: 'deleted', health_status: 'stale' },
-      workspace: undefined,
-      agentSession: { status: 'stopped' },
-      snapshot: undefined,
-    };
-
     it('archives the session without waking its container', async () => {
       await sleepOnContainerIdleTimeout();
       expect(runtimeRows()).toEqual(SLEPT_ROWS);
@@ -2008,6 +2217,32 @@ describe('Instant session wake after idle sleep', () => {
       expect(getSession(projectDataSql(), CHAT_SESSION_ID)).toMatchObject({
         status: 'stopped',
       });
+      // The end is stored, and only then the object is unloaded.
+      await vi.waitFor(() => expect(unloads).toBe(1), { timeout: 3_000 });
+      expect(containerStorage.get('lifecycleStatus')).toBe('stopped');
+      expect(alarms).toEqual(['deleted']);
+    });
+
+    it('archives it without waking its container when its end is stored only by an alarm', async () => {
+      await sleepOnContainerIdleTimeout();
+      const store = vi
+        .spyOn(container as unknown as { markRuntimeEnded(): Promise<void> }, 'markRuntimeEnded')
+        .mockRejectedValueOnce(new Error('storage is away'));
+
+      expect((await postChatAction('stop')).status).toBe(200);
+
+      // A sleeping chat has no alarm, so the failed unload sets one.
+      await vi.waitFor(() => expect(alarms).toEqual(['set']), { timeout: 3_000 });
+      expect(unloads).toBe(0);
+      await container.alarm();
+      await vi.waitFor(() => expect(unloads).toBe(1), { timeout: 3_000 });
+
+      expect(store).toHaveBeenCalledTimes(2);
+      expect(alarms).toEqual(['set', 'deleted', 'deleted']);
+      expect(containerStorage.get('lifecycleStatus')).toBe('stopped');
+      expect(vmAgent.starts).toBe(0);
+      expect(vmAgent.running).toBe(false);
+      expect(runtimeRows(), JSON.stringify(runtimeRows())).toEqual(ARCHIVED_ROWS);
     });
 
     it('archives the conversation without destroying another project member’s compute or backups', async () => {
@@ -2047,6 +2282,149 @@ describe('Instant session wake after idle sleep', () => {
       expect(vmAgent.starts).toBe(0);
       expect(vmAgent.signals).toEqual([]);
       expect(runtimeRows()).toEqual(SLEPT_ROWS);
+    });
+
+    // Restarting a container that is there and never answers takes minutes, and holds the lock
+    // that its teardown needs.
+    describe('while its container does not answer', () => {
+      const LIMIT_MS = 50;
+      const ARCHIVED_RUNTIME = {
+        node: ARCHIVED_ROWS.node,
+        workspace: undefined,
+        agentSession: ARCHIVED_ROWS.agentSession,
+      };
+
+      async function send(method: string, path: string): Promise<Response> {
+        return routesApp().request(path, { method }, env, {
+          waitUntil: (promise: Promise<unknown>) => background.push(promise),
+          passThroughOnException: () => {},
+          props: {},
+        } as unknown as ExecutionContext);
+      }
+
+      async function answerWithin(
+        end: () => Promise<Response>,
+        limitMs: number
+      ): Promise<number | string> {
+        return Promise.race([
+          end().then((response) => response.status),
+          new Promise<string>((resolve) => setTimeout(() => resolve('no answer'), limitMs)),
+        ]);
+      }
+
+      beforeEach(async () => {
+        env.NODE_AGENT_BACKGROUND_REQUEST_TIMEOUT_MS = String(LIMIT_MS);
+        vmAgent.hung = true;
+      });
+
+      async function goToRecovery(): Promise<void> {
+        await container.markRequestInterrupted({ method: 'POST', errorName: 'request_timeout' });
+        expect(runtimeRows()).toMatchObject({ node: { status: 'recovery' } });
+      }
+
+      it('the signals of a stop start no recovery', async () => {
+        const recovery = vi.spyOn(container, 'markRequestInterrupted');
+
+        expect(await answerWithin(() => postChatAction('stop'), 3_000)).toBe(200);
+
+        // The agent was asked, gave no answer, and nothing tried to bring it back.
+        expect(vmAgent.requests.map((request) => request.path)).toContain(`${AGENT_PATH}/cancel`);
+        expect(recovery).not.toHaveBeenCalled();
+        expect(vmAgent.waits).toBe(0);
+        expect(runtimeRows()).toMatchObject(ARCHIVED_RUNTIME);
+      });
+
+      it('a start that was about to begin does not bring the container back', async () => {
+        await goToRecovery();
+        let begin!: () => void;
+        const held = new Promise<void>((resolve) => {
+          begin = resolve;
+        });
+        const beforeStart = vi
+          .spyOn(
+            container as unknown as { assertSourceTaskGuard(): Promise<void> },
+            'assertSourceTaskGuard'
+          )
+          .mockImplementationOnce(() => held);
+        const wake = container.resumeRuntime();
+        await vi.waitFor(() => expect(beforeStart).toHaveBeenCalled());
+
+        await container.destroyForUser();
+        begin();
+
+        expect(await wake).toMatchObject({ ok: false, status: 'stopped' });
+        expect(vmAgent.starts).toBe(0);
+        expect(vmAgent.running).toBe(false);
+      });
+
+      it('a start that ends as the chat ends does not undo the end', async () => {
+        await goToRecovery();
+        let answer!: () => void;
+        const held = new Promise<void>((resolve) => {
+          answer = resolve;
+        });
+        // The agent answers at last, so this start succeeds although the chat is being ended.
+        const starting = vi
+          .spyOn(Container.prototype, 'startAndWaitForPorts')
+          .mockImplementationOnce(async () => {
+            await held;
+            vmAgent.hung = false;
+          });
+        const startsBefore = starting.mock.calls.length;
+        const wake = container.resumeRuntime();
+        await vi.waitFor(() => expect(starting.mock.calls.length).toBe(startsBefore + 1));
+
+        const end = container.destroyForUser();
+        await new Promise((resolve) => setTimeout(resolve, LIMIT_MS));
+        // The end waits for the start: they share the lock.
+        expect(vmAgent.running).toBe(true);
+        answer();
+        await end;
+
+        expect(await wake).toMatchObject({ ok: false });
+        expect(vmAgent.running).toBe(false);
+        expect(containerStorage.get('lifecycleStatus')).toMatch(/^stopp(ing|ed)$/);
+        expect(containerStorage.has('runtimeRecovery')).toBe(false);
+      });
+
+      const REQUESTS: [string, () => Promise<Response>][] = [
+        ['the stop request', () => postChatAction('stop')],
+        [
+          'the archive button',
+          () => send('POST', `/api/projects/${PROJECT_ID}/tasks/${TASK_ID}/close`),
+        ],
+        ['deleting its workspace', () => send('DELETE', `/api/workspaces/${WORKSPACE_ID}`)],
+      ];
+
+      it.each(REQUESTS)('%s ends the chat without restarting the container', async (_name, end) => {
+        await goToRecovery();
+        expect(await answerWithin(end, 3_000)).toBe(200);
+
+        expect(vmAgent.waits).toBe(0);
+        expect(vmAgent.running).toBe(false);
+        expect(runtimeRows()).toMatchObject(ARCHIVED_RUNTIME);
+      });
+
+      it.each(REQUESTS)('%s ends a restart in progress, for good', async (_name, end) => {
+        await goToRecovery();
+        const wake = container.resumeRuntime();
+        await vi.waitFor(() => expect(vmAgent.waits).toBe(1));
+
+        expect(await answerWithin(end, 3_000)).toBe(200);
+
+        expect(await wake).toMatchObject({ ok: false, status: 'stopped' });
+        expect(vmAgent.running).toBe(false);
+        expect(vmAgent.starts).toBe(0);
+        expect(runtimeRows()).toMatchObject(ARCHIVED_RUNTIME);
+
+        // The alarm after the end stores it, and is the last one. Then the object is unloaded.
+        expect(unloads).toBe(0);
+        await container.alarm();
+        expect(containerStorage.get('lifecycleStatus')).toBe('stopped');
+        expect(alarms).toEqual(['deleted']);
+        await vi.waitFor(() => expect(unloads).toBe(1), { timeout: 3_000 });
+        expect(runtimeRows()).toMatchObject(ARCHIVED_RUNTIME);
+      });
     });
 
     // Controls: a live agent is still signalled, or these pass with the signals deleted.

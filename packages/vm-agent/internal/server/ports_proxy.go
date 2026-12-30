@@ -117,6 +117,7 @@ func (s *Server) servePortProxy(w http.ResponseWriter, r *http.Request, workspac
 		}
 	}
 	proxy := httputil.NewSingleHostReverseProxy(targetURL)
+	proxy.Transport = s.workspaceProxyTransport()
 	// Derive the expected public-facing hostname from config as the trusted value.
 	// If X-Forwarded-Host from the API Worker matches this expected value, use it
 	// (preserving the exact original hostname). Otherwise fall back to the derived

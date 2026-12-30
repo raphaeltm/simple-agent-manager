@@ -24,7 +24,7 @@ import { promptDeliveryToolMetadata } from './sam-notice-metadata';
 import * as sessionState from './session-state';
 import type { ActivityReportOutcome } from './session-work-clock';
 import type { Env } from './types';
-import { raiseSessionWakeFailure } from './wake-failure';
+import { raiseSessionWakeFailure, showUndeliveredMessage } from './wake-failure';
 
 const log = createModuleLogger('project_data.durability_foundation');
 
@@ -226,6 +226,7 @@ export async function reportActivity(
     runtimeWorkSource?: string;
     runtimeWorkProgressAt?: number | null;
     steeringSupported?: boolean;
+    agentRestartStartedAt?: number | null;
   }
 ): Promise<ActivityReportOutcome> {
   const applied = sessionState.upsertActivityState(sql, sessionId, {
@@ -240,6 +241,7 @@ export async function reportActivity(
     runtimeWorkSource: extra?.runtimeWorkSource,
     runtimeWorkProgressAt: extra?.runtimeWorkProgressAt,
     steeringSupported: extra?.steeringSupported,
+    agentRestartStartedAt: extra?.agentRestartStartedAt,
   });
   if (!applied) {
     log.info('activity_report_stale_rejected', {
@@ -262,6 +264,7 @@ export async function reportActivity(
       activity: currentActivity,
       promptStartedAt: extra?.promptStartedAt ?? persistedState?.promptStartedAt ?? null,
       steeringSupported: persistedState?.steeringSupported ?? null,
+      agentRestartStartedAt: persistedState?.agentRestartStartedAt ?? null,
     },
     chatSessionId
   );
@@ -437,6 +440,10 @@ export function processPromptDeliveryAlarm(
                 continue;
               }
               seen.add(wakeFailure.targetSessionId);
+              if (wakeFailure.awake) {
+                showUndeliveredMessage(sql, wakeFailure, hooks.broadcastEvent);
+                continue;
+              }
               await raiseSessionWakeFailure(
                 sql,
                 env,

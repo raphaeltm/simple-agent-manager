@@ -3,7 +3,10 @@ import type {
   ProjectStandingWatchList,
   ProjectStandingWatchMutationResult,
 } from '@simple-agent-manager/shared';
-import { PROJECT_EVENT_SEVERITIES } from '@simple-agent-manager/shared';
+import {
+  PROJECT_EVENT_SCHEDULE_RETAINED_WINDOW_MS,
+  PROJECT_EVENT_SEVERITIES,
+} from '@simple-agent-manager/shared';
 import * as v from 'valibot';
 
 import { type ProjectEventScheduleEnv, scheduleLimits } from './project-event-schedules-config';
@@ -227,17 +230,20 @@ export function createWatch(
       throw new ProjectEventValidationError('Standing watch idempotency conflict');
     return mutation(mapWatch(row), false, true);
   }
-  // Existing project/recent covering index bounds the retained-history probe.
-  // Replays return above this guard; retention never discards idempotency identities.
+  // Only recent records count: old finished ones are kept for idempotency and must not block new
+  // work for good. The project/recent index bounds the probe. Replays return above this guard.
   const retained = sql
     .exec(
-      `SELECT id FROM project_standing_watches WHERE project_id = ? LIMIT ?`,
+      `SELECT id FROM project_standing_watches WHERE project_id = ? AND created_at > ? LIMIT ?`,
       projectId,
+      now - PROJECT_EVENT_SCHEDULE_RETAINED_WINDOW_MS,
       limits.maxRetainedWatches
     )
     .toArray();
   if (retained.length >= limits.maxRetainedWatches)
-    throw new ProjectEventLimitExceededError('Retained standing watch capacity reached');
+    throw new ProjectEventLimitExceededError(
+      'Too many standing watches created in the last 24 hours'
+    );
   const active = sql
     .exec(
       `SELECT id FROM project_standing_watches

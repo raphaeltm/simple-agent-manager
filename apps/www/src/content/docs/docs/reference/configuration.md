@@ -741,7 +741,7 @@ the saved snapshot and conversation for recovery on a fresh node.
 | `NODE_STOPPED_HANDOFF_SWEEP_BUDGET_MS`             | `20000` (20 sec)   | Wall-clock budget for each of the stopped-node handoff, destroying-node handoff, provider-deletion confirm and stranded-node retirement phases. Candidates not started within the budget remain eligible for the next sweep; handoff candidates rotate, so a page of failing candidates cannot hold the head of every sweep.                                                                                                                                                                                                                                                                                   |
 | `NODE_STOPPED_HANDOFF_REQUEST_TIMEOUT_MS`          | `5000` (5 sec)     | Per-candidate provider/DNS deadline for unhealthy-node release, deployment-node cleanup and provider orphan reconciliation, capped by remaining sweep time (provider orphan reconciliation instead gives each phase the full deadline and starts no candidate after the sweep budget). Stopped/destroying handoff and stranded-node retirement use the admin setting `operations.nodeProviderDeletionRequestTimeoutMs` instead (see [Admin settings](/docs/guides/admin-settings/#provider-deletion-in-the-cleanup-cron)). Provider failures enter cleanup backoff.                                            |
 | `WORKSPACE_CLEANUP_SWEEP_LIMIT`                    | `50`               | Max workspace candidates processed per cleanup phase per cron run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `NODE_AGENT_BACKGROUND_REQUEST_TIMEOUT_MS`         | `5000` (5 s)       | VM-agent request timeout for background sweeps. Deliberately far below the interactive `NODE_AGENT_REQUEST_TIMEOUT_MS` (30 s) so a sweep over unreachable nodes cannot exhaust the Worker's wall-clock budget.                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `NODE_AGENT_BACKGROUND_REQUEST_TIMEOUT_MS`         | `5000` (5 s)       | VM-agent request timeout for background sweeps. Deliberately far below the interactive `NODE_AGENT_REQUEST_TIMEOUT_MS` (30 s) so a sweep over unreachable nodes cannot exhaust the Worker's wall-clock budget. Also how long SAM waits for an Instant container's health answer before it treats the container as lost (`vmAgentAnswers`).                                                                                                                                                                                                                                                                     |
 | `WORKSPACE_DELETION_RETRY_BASE_MS`                 | `60000` (1 min)    | Initial retry delay after a VM workspace deletion remains unconfirmed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `WORKSPACE_DELETION_RETRY_MAX_MS`                  | `3600000` (1 hr)   | Maximum exponential backoff for an unconfirmed workspace deletion.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `WORKSPACE_DELETION_MAX_RESIDENCE_MS`              | `86400000` (24 hr) | Maximum retry residence before operator quarantine. Unproven runtime absence preserves stopping; finalization failures preserve any recorded deletion proof and status. Unassigned placeholders use this bound separately for absence checks, finalization after strict proof, and escalation delivery retries. Failed checks and repeated deletion requests do not renew these clocks.                                                                                                                                                                                                                        |
@@ -1049,11 +1049,86 @@ Task-managed ACP prompts use control-plane inactivity classification and the tas
 | ------------------------------------- | ----------------- | ----------------------------------------------- |
 | `MCP_TOKEN_TTL_SECONDS`               | `28800` (8 hours) | Sliding inactivity timeout for agent MCP access |
 | `MCP_RATE_LIMIT`                      | `120`             | Max MCP requests per window                     |
-| `MCP_RATE_LIMIT_WINDOW_SECONDS`       | `60`              | Rate limit window                               |
+| `MCP_RATE_LIMIT_WINDOW_SECONDS`       | `60`              | Rate limit window; must stay `60` (see below)   |
 | `MCP_DISPATCH_MAX_DEPTH`              | `3`               | Max recursion depth for dispatch_task           |
 | `MCP_DISPATCH_MAX_PER_TASK`           | `5`               | Max dispatched tasks per parent task            |
 | `MCP_DISPATCH_MAX_ACTIVE_PER_PROJECT` | `10`              | Max active dispatched tasks per project         |
 | `ORCHESTRATOR_STOP_CAS_MAX_ATTEMPTS`  | `2`               | Task-status CAS attempts after a hard stop      |
+
+The rate limit window is fixed at 60 seconds. Every installation stores it once, in the
+reliability storage activation record its database migrations publish, and that record cannot be
+changed. A Worker running any other window would fail every SAM tool call, so a deploy that sets
+`MCP_RATE_LIMIT_WINDOW_SECONDS` to anything but `60` stops before its migrations with an error
+saying how to remove it. Leave it unset. `MCP_RATE_LIMIT` can still be changed freely.
+
+If your installation set `MCP_RATE_LIMIT_WINDOW_SECONDS` to another value before this update, remove
+it (or set it to `60`) and redeploy the version you already run, then update. Updating straight
+away also works, but every deploy applies its migrations before it publishes the new Worker, so the
+Worker still running the old window refuses every SAM tool call (with a 500) between those two
+steps, and for longer if the deploy fails between them.
+
+If that happens, the deploy reports a failed step after its migrations, every SAM tool call returns
+HTTP 500 `{"error":"INTERNAL_ERROR","message":"Internal server error"}`, and the Worker logs
+`request_error` with the message `MCP rate window differs from shared activation`. To get out of
+it, make sure `MCP_RATE_LIMIT_WINDOW_SECONDS` is removed (or `60`) and run the same update again: its
+migrations are already applied, so it goes on to publish the new Worker, and SAM tool calls work
+again as soon as that Worker is live. If the update keeps failing for another reason, deploy the
+version you ran before, again without the variable: every version recent enough to fail this way
+can run the 60-second window. Rolling the Worker back to its previous version does not help: that version still
+carries the old window.
+
+### The SAM tools limit is enforced exactly
+
+Each task may make `MCP_RATE_LIMIT` SAM tool calls (120 by default) in each 60-second window. A
+chat with no task is counted by its agent session, and anything else by its workspace. A Durable
+Object counts every call (`checkMcpRateLimit` in `apps/api/src/routes/mcp/_helpers.ts`, then
+`McpRateCounter`). That starts within two minutes of the update that ships migration `0288`.
+
+**Self-hosted boxes see a behaviour change.** Before that update a self-hosted box counted calls in
+celld's KV, which drops writes made at the same moment. A burst therefore counted only part of its
+calls: on a local test box, 47 parallel calls counted as 6. So in practice the limit was not
+enforced. After the update an agent that makes more than 120 SAM tool calls in a minute is refused
+for the rest of that minute. Installations that were activated by hand before this update see no
+change.
+
+To allow more, put `MCP_RATE_LIMIT=<calls per minute>` in `deploy/selfhost/.state/secrets.env`
+(mode 0600) and run `pnpm selfhost:deploy`. To go back to the default, delete the line and run
+`pnpm selfhost:deploy --unset MCP_RATE_LIMIT`: on a sealed box, deleting the line alone keeps the
+sealed value. On a Cloudflare installation, `MCP_RATE_LIMIT` has no GitHub Environment override:
+set it in the top-level `[vars]` of `apps/api/wrangler.toml` and deploy.
+
+A refused call answers HTTP `429` with these headers:
+
+- `Retry-After`: the seconds left in the window, at most 60
+- `X-RateLimit-Limit`
+- `X-RateLimit-Remaining: 0`
+- `X-RateLimit-Reset`: Unix time
+
+The body is a JSON-RPC error that an agent can act on:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": null,
+  "error": {
+    "code": -32000,
+    "message": "Rate limit exceeded: at most 120 SAM tool calls per minute for this task. Slow down and retry after 23 seconds.",
+    "data": { "retryAfterSeconds": 23, "limit": 120, "resetAt": 1798555260 }
+  }
+}
+```
+
+If the counter itself cannot be reached, the call is refused with `500` rather than let through
+uncounted. That happens when the Durable Object fails, when the activation record cannot be read,
+or when KV fails before the cutover. Every such refusal is logged as `mcp.rate_limit_check_failed`,
+with:
+
+- the rate key (the task id when there is one)
+- the step that failed: `activation_read`, `durable_counter` or `kv_counter`
+- the window and the cutover time
+- the error
+
+So when every tool call on a box fails, search the Worker logs for that event.
 
 ## SAM Connector
 
@@ -1630,8 +1705,8 @@ Safe operator sequence for ProjectData storage relief:
 | `PROJECT_EVENT_DELIVERY_ATTEMPT_MAX_PER_BATCH`              | `10`                            | Maximum recorded delivery attempts for one event delivery batch                                                                                                                                                                                                                                                                                                                            |
 | `PROJECT_EVENT_SCHEDULE_MAX_SCHEDULES`                      | `128`                           | Maximum active schedules per project                                                                                                                                                                                                                                                                                                                                                       |
 | `PROJECT_EVENT_SCHEDULE_MAX_WATCHES`                        | `64`                            | Maximum active or paused standing watches per project                                                                                                                                                                                                                                                                                                                                      |
-| `PROJECT_EVENT_SCHEDULE_MAX_RETAINED_SCHEDULES`             | `4096`                          | Maximum retained schedule records of all states per project; cancellation does not free retained capacity                                                                                                                                                                                                                                                                                  |
-| `PROJECT_EVENT_SCHEDULE_MAX_RETAINED_WATCHES`               | `256`                           | Maximum retained watch records of all states per project; revocation does not free retained capacity                                                                                                                                                                                                                                                                                       |
+| `PROJECT_EVENT_SCHEDULE_MAX_RETAINED_SCHEDULES`             | `4096`                          | Maximum schedules created per project in the last 24 hours, in any state; cancellation does not free a place, older records do not count                                                                                                                                                                                                                                                   |
+| `PROJECT_EVENT_SCHEDULE_MAX_RETAINED_WATCHES`               | `256`                           | Maximum standing watches created per project in the last 24 hours, in any state; revocation does not free a place, older records do not count                                                                                                                                                                                                                                              |
 | `PROJECT_EVENT_SCHEDULE_PROMPT_MAX_BYTES`                   | `32768`                         | Maximum scheduled action prompt size in UTF-8 bytes; start_session admission also validates MAX_TASK_MESSAGE_LENGTH                                                                                                                                                                                                                                                                        |
 | `PROJECT_EVENT_SCHEDULE_MAX_HORIZON_MS`                     | `2592000000`                    | Maximum future scheduling horizon (30 days)                                                                                                                                                                                                                                                                                                                                                |
 | `PROJECT_EVENT_SCHEDULE_LATE_GRACE_MS`                      | `86400000`                      | Maximum late admission grace after due time                                                                                                                                                                                                                                                                                                                                                |
@@ -1810,12 +1885,20 @@ The lint rule `sam/no-unguarded-outbound-fetch` keeps new requests on this path
 | Variable                                    | Default  | Description                         |
 | ------------------------------------------- | -------- | ----------------------------------- |
 | `OBSERVABILITY_ERROR_RETENTION_DAYS`        | `30`     | Error log retention                 |
-| `OBSERVABILITY_ERROR_MAX_ROWS`              | `100000` | Max stored error rows               |
+| `OBSERVABILITY_ERROR_MAX_ROWS`              | `100000` | Retention target for stored errors  |
 | `OBSERVABILITY_ERROR_BATCH_SIZE`            | `25`     | Error ingestion batch size          |
 | `OBSERVABILITY_ERROR_MESSAGE_MAX_LENGTH`    | `2048`   | Maximum persisted message length    |
 | `OBSERVABILITY_ERROR_STACK_MAX_LENGTH`      | `4096`   | Maximum persisted stack length      |
 | `OBSERVABILITY_ERROR_USER_AGENT_MAX_LENGTH` | `512`    | Maximum persisted user-agent length |
 | `OBSERVABILITY_LOG_QUERY_RATE_LIMIT`        | `30`     | Log queries per minute per admin    |
+
+The periodic error purge removes expired rows, then excess rows above the retention
+target. Agent environment reports are removed before other errors; within each class,
+the oldest rows go first (`purgeExpiredErrors` in
+`apps/api/src/services/observability-summary.ts`). Reports can temporarily exceed the
+target between sweeps. They appear in **Admin → Errors**, with their reported severity
+in the message and context, but do not enter automatic incident triage
+(`runPlatformFeedbackTriage` in `apps/api/src/services/platform-feedback-triage/runner.ts`).
 
 ## VM transport and TLS
 
@@ -1826,7 +1909,11 @@ When `VM_AGENT_TRANSPORT` is unset, SAM asks Cloudflare before each new VM wheth
 - If it may, the VM gets a tunnel.
 - If Cloudflare refuses (HTTP 401 or 403) and this installation has never created a Cloudflare tunnel, the VM is still created, with the deprecated public-IP transport, and a warning naming the missing permission appears in **Admin → Errors**. Add the permission to the token and the next new VM gets a tunnel; no redeploy is needed.
 - If Cloudflare refuses and this installation has created Cloudflare tunnels before, for VMs or for machines people add, no VM is created and the task fails with an error naming the permission, also shown in **Admin → Errors**. `readTunnelHistory` reads SAM's tunnel journal (`node_cloudflare_tunnels`), which keeps a row with the tunnel's id for every tunnel SAM recorded as created, even after the node is deleted, and `nodes.tunnel_id`, for machines added before the journal existed. The token lost a permission the installation relied on, so SAM does not quietly move new VMs to public addresses. Add the permission back, or set `VM_AGENT_TRANSPORT=vm-public-dns` to choose public addresses on purpose. If SAM cannot read that history, it fails the same way.
-- If Cloudflare gives no clear answer (timeout, outage, rate limit, or a refusal without a Cloudflare error code), no VM is created and the task fails with that error; retry it. SAM never guesses either way: an unknown answer neither assumes the permission nor moves a VM to a public address.
+- If Cloudflare gives no clear answer, SAM never guesses either way: an unknown answer neither assumes the permission nor moves a VM to a public address. Transient tunnel API failures (no response, HTTP 429 or 5xx) before any VM create request use bounded automatic retries; permanent errors still fail promptly with their cause (`handleNodeProvisioningFailure` in `apps/api/src/services/node-provisioning-failure.ts`).
+
+For task/chat provisioning, an exhausted in-request tunnel retry releases the empty node and its admission lease. The TaskRunner retries up to three more times, after 10, 20 and 40 seconds by default; success resets this step's counter (`handleProvisioningAttemptFailure`, `TaskRunner.alarm`, `computeBackoffMs` in `apps/api/src/durable-objects/task-runner/`). Direct node/workspace creation instead keeps one node in `creating` and resumes its existing durable intent, normally every 30 seconds, bounded by 30 attempts and 15 minutes (`NodeLifecycleProvisioning` in `apps/api/src/durable-objects/node-lifecycle-provisioning.ts`). These intervals exclude API-call time and delayed alarm delivery. Exhaustion retains the last tunnel cause. Provider rate limits keep their separate fail-fast policy.
+
+Tunnel creation is never blindly repeated: an uncertain create is reconciled by its exact incarnation name. Abandoned resources remain in the cleanup journal until Cloudflare confirms removal, including when an outage delays cleanup (`ensureNamedTunnel` in `apps/api/src/services/node-tunnel-provisioning.ts`, `cleanupNodeTunnelRow` in `apps/api/src/services/node-tunnel-cleanup.ts`).
 
 Setting `VM_AGENT_TRANSPORT=cloudflare-tunnel` explicitly skips that check: without the permission, provisioning fails with an error naming it instead of falling back. On an installer-run installation that value equals the default, so the next update drops it and the installation follows the default.
 

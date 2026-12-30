@@ -139,6 +139,11 @@ export interface SessionStateSnapshot {
   runtimeWorkProgressAt: number | null;
   /** Whether the session's agent adapter can steer; null until the VM agent reports it. */
   steeringSupported?: boolean | null;
+  /**
+   * When the VM agent began bringing the chat back after its own restart (mirrors the shared
+   * snapshot). Every agent start reports `recovering`, so this, not the activity, means "restarting".
+   */
+  agentRestartStartedAt?: number | null;
   recoveryStatus?: 'waking' | 'restored' | 'failed' | null;
   /** The wake attempt `recoveryStatus` describes (mirrors the shared snapshot). */
   wakeAttemptId?: string | null;

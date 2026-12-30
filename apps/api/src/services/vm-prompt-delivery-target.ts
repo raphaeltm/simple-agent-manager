@@ -447,6 +447,16 @@ export async function resolveVmPromptDeliveryTarget(
       reason: `Target runtime is not ready (${row.workspace_status}/${row.node_status ?? 'unknown'})`,
     };
   }
+  if (isVmWakeHandoffPending(row)) {
+    // Startup can report an error before its retry succeeds. The exact wake
+    // still owns the handoff: failing its queued event on that mirror revokes
+    // the runner's own authority. Resource and delivery-authority checks above
+    // still refuse real withdrawal. The inbox TTL bounds this readiness hold.
+    return {
+      kind: 'retry',
+      reason: `Session is waking (${row.snapshot_recovery_task_id}); agent handoff not committed`,
+    };
+  }
   if (!row.agent_session_id) {
     return { kind: 'retry', reason: 'Target agent session has not started yet' };
   }
@@ -466,14 +476,6 @@ export async function resolveVmPromptDeliveryTarget(
   if (isSleepClaimHoldingDelivery(env, row)) {
     // A retry cannot exhaust the delivery attempt budget (`applyPromptDeliveryResult`); TTL bounds it.
     return { kind: 'retry', reason: `Session is going to sleep (${row.snapshot_sleep_status})` };
-  }
-  if (isVmWakeHandoffPending(row)) {
-    // A not_ready retry cannot exhaust the delivery attempt budget (`applyPromptDeliveryResult`
-    // caps it below the maximum); the committed wake's readiness signal makes it due.
-    return {
-      kind: 'retry',
-      reason: `Session is waking (${row.snapshot_recovery_task_id}); agent handoff not committed`,
-    };
   }
 
   if (

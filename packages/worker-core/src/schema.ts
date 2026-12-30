@@ -2300,6 +2300,15 @@ export const nodes = sqliteTable(
     taskProvisioned: integer('task_provisioned', { mode: 'boolean' }).notNull().default(false),
     /** Reachability transport: 'vm-public-dns' | 'cloudflare-tunnel'. Null for implicit transport. */
     transport: text('transport'),
+    /**
+     * Docker daemon this machine runs workspaces on, chosen at creation (migration 0286): null is
+     * the root daemon, 'rootless' a daemon owned by an ordinary machine user.
+     */
+    dockerMode: text('docker_mode'),
+    /** Docker mode the machine's agent last reported ('root' | 'rootless'); null before any report. */
+    dockerModeApplied: text('docker_mode_applied'),
+    /** Why the agent could not run the recorded Docker mode safely, as it last reported. */
+    dockerModeProblem: text('docker_mode_problem'),
     /** Cloudflare Tunnel UUID for tunnel-transport nodes (user-owned or managed). Null otherwise. */
     tunnelId: text('tunnel_id'),
     /** Cloudflare Tunnel name for tunnel-transport nodes (user-owned or managed). Null otherwise. */

@@ -211,6 +211,8 @@ export function changesOutputs(scenario: Scenario, workflow = loadWorkflow()) {
  * unless the expression calls a status function, every job it needs succeeded. Jobs
  * that run are treated as succeeding unless listed in `failing`.
  */
+const JOBS_THAT_IGNORE_NEED_RESULTS = new Set(['durable-object-workers', 'sonarcloud']);
+
 export function simulate(
   scenario: Scenario,
   workflow = loadWorkflow(),
@@ -249,9 +251,10 @@ export function simulate(
     const runs = Boolean(allowed) && (usesStatusFunction || needsSucceeded);
     // A job that runs after a failed need (via a status function) reports that failure,
     // as the Test job's first step does. A need skipped by its own filter is not a
-    // failure. The gate is judged by its real steps instead.
+    // failure. The gate is judged by its real steps instead, and SonarCloud on PR head
+    // never reads its needs' results (they only order it after the suite).
     const inheritsFailure =
-      id !== 'durable-object-workers' &&
+      !JOBS_THAT_IGNORE_NEED_RESULTS.has(id) &&
       needsOf(job).some((need) => results.get(need) === 'failure');
     let result: JobResult = 'skipped';
     if (runs) result = failing.includes(id) || inheritsFailure ? 'failure' : 'success';

@@ -6,7 +6,11 @@ import { describe, expect, it } from 'vitest';
 
 import { evaluateReusableNodeCandidate } from '../../src/durable-objects/task-runner/node-placement-candidate';
 
-function evaluate(memoryMb: number) {
+function evaluate(
+  memoryMb: number,
+  dockerModeRefusal:
+    'docker_mode_problem' | 'docker_mode_unreported' | 'docker_mode_diverged' | null = null
+) {
   return evaluateReusableNodeCandidate({
     node: {
       id: 'host',
@@ -38,6 +42,7 @@ function evaluate(memoryMb: number) {
       sourceId: 'task',
     },
     agentCompatible: true,
+    dockerModeRefusal,
     satisfiesTaskResources: true,
     authoritative: false,
   });
@@ -54,5 +59,22 @@ describe('resource rejection reason before allocation authority', () => {
     expect(
       evaluate(4096 - DEFAULT_WORKSPACE_ADMISSION_HOST_MEMORY_RESERVE_MB).diagnosticHost.reasons
     ).toEqual(['Host is outside the current pool allocation authority']);
+  });
+});
+
+describe('Docker mode rejection reason', () => {
+  it.each([
+    ['docker_mode_problem', 'Node reported a problem setting up its Docker daemon'],
+    ['docker_mode_unreported', 'Node has not reported which Docker daemon it runs'],
+    ['docker_mode_diverged', 'Node runs a different Docker daemon than it was created for'],
+  ] as const)('names %s instead of a resource or authority reason', (refusal, reason) => {
+    const evaluation = evaluate(512, refusal);
+    expect(evaluation.diagnosticHost.reasons).toEqual([reason]);
+  });
+
+  it('control: no refusal falls through to the next check', () => {
+    expect(evaluate(512, null).diagnosticHost.reasons).toEqual([
+      'Host is outside the current pool allocation authority',
+    ]);
   });
 });
