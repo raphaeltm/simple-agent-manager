@@ -19,7 +19,7 @@ import (
 // the start.
 func secureStateFolder(cfg *config.Config) {
 	dir := filepath.Dir(cfg.PersistenceDBPath)
-	if err := statefiles.Secure(dir, cfg.ResourceHistorySpoolDir, cfg.ErrorReportSpoolDir); err != nil {
+	if err := statefiles.Secure(dir, cfg.ResourceHistorySpoolDir, cfg.ErrorReportSpoolDir, rememberedSessionsFolder(cfg.PersistenceDBPath)); err != nil {
 		slog.Error("Could not make every agent state file private", "dir", dir, "error", err)
 	}
 	slog.Info("Agent state file modes", "modes", statefiles.Modes(dir))

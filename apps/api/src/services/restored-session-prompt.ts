@@ -43,6 +43,10 @@ export interface QueueRestoredSessionPromptInput {
   taskId: string;
   agentSessionId: string;
   prompt: string;
+  /** For a prompt that does not follow a wake (`agent-restart-report.ts`): its own id and words. */
+  deliveryId?: string;
+  notice?: AcceptPromptDeliveryInput['notice'];
+  undeliverable?: string;
 }
 
 /** The durable delivery carrying a restored session's first prompt. */
@@ -51,7 +55,7 @@ export function restoredSessionPromptDelivery(
   ttlMs: number
 ): AcceptPromptDeliveryInput {
   return {
-    deliveryId: restoredSessionPromptDeliveryId(input.agentSessionId),
+    deliveryId: input.deliveryId ?? restoredSessionPromptDeliveryId(input.agentSessionId),
     targetSessionId: input.chatSessionId,
     displayContent: input.prompt,
     deliveryContent: input.prompt,
@@ -60,7 +64,8 @@ export function restoredSessionPromptDelivery(
     senderId: RESTORED_SESSION_PROMPT_SENDER_ID,
     messageClass: 'deliver',
     sourceKind: 'checkpoint_continuation',
-    notice: safeNotice(restoredSessionNotice, { chatSessionId: input.chatSessionId }),
+    notice:
+      input.notice ?? safeNotice(restoredSessionNotice, { chatSessionId: input.chatSessionId }),
     ttlMs,
   };
 }
@@ -70,7 +75,7 @@ export async function queueRestoredSessionPrompt(
   input: QueueRestoredSessionPromptInput
 ): Promise<void> {
   const config = resolveDurableExecutionConfig(env);
-  const deliveryId = restoredSessionPromptDeliveryId(input.agentSessionId);
+  const deliveryId = input.deliveryId ?? restoredSessionPromptDeliveryId(input.agentSessionId);
   const logContext = {
     projectId: input.projectId,
     chatSessionId: input.chatSessionId,
@@ -84,7 +89,7 @@ export async function queueRestoredSessionPrompt(
       input.projectId,
       input.chatSessionId,
       'system',
-      RESTORED_SESSION_PROMPT_UNDELIVERABLE_NOTICE,
+      input.undeliverable ?? RESTORED_SESSION_PROMPT_UNDELIVERABLE_NOTICE,
       null,
       `${deliveryId}-undeliverable`
     );

@@ -46,6 +46,7 @@ export function activityReportExtra(
   runtimeWorkSource?: string;
   runtimeWorkProgressAt?: number | null;
   steeringSupported?: boolean;
+  agentRestartStartedAt?: number | null;
 } {
   return {
     observedAt,
@@ -58,6 +59,9 @@ export function activityReportExtra(
     runtimeWorkSource: body.runtimeWorkSource,
     runtimeWorkProgressAt: body.runtimeWorkProgressAt,
     steeringSupported: body.steeringSupported,
+    // Only the VM agent's own restart report names a restart. Every agent start reports
+    // `recovering` too (a wake, a first start), so the activity alone cannot say "restarting".
+    agentRestartStartedAt: body.agentRestart?.startedAt ?? null,
   };
 }
 

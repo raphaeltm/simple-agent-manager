@@ -706,6 +706,24 @@ Codex sessions trust the repository's `.codex/` folder the same way: the Codex a
 
 Escaping a devcontainer reaches only the user's own VM, whether the escape comes from repository configuration, user code or an agent. On that VM it can reach the user's other workspaces on the node and the credentials the node holds for them. Opening a repository in SAM trusts its devcontainer the same way opening it in VS Code Dev Containers or GitHub Codespaces does. That repository's code already runs with the user's credentials inside the workspace.
 
+### Chat settings kept for an agent restart
+
+So that a chat survives a restart of its VM agent, the agent keeps one file per chat beside its state
+database (`/var/lib/vm-agent/sessions/<sessionId>.json` on a rented VM), in a `0700` directory with
+`0600` files owned by the agent's user. On a rented VM that is root, outside every container, so a
+coding agent working inside its container cannot open the file. A coding agent that escapes a
+privileged devcontainer (see above) reaches the host and could read it, like any other file there.
+On a person's own machine the workspace's agent runs as the same user as the coding agent, so the
+file is within the coding agent's reach there. Own machines reopen remembered conversations after a
+restart, as before; the rest of the recovery (continuing a cut-off turn, a fresh start as the last
+resort, starting a given-up chat with its next message) is on only on rented VMs. It holds ids, the chat's settings, its last status and the coding agent's
+conversation id, never a credential: keys are fetched from SAM again when the agent starts. The file
+names are checked through `os.Root`, so a session id from a request cannot point outside the
+directory. A file is removed when its workspace ends, and on a rented VM also when its chat is
+stopped; on a person's own machine a stopped chat's file stays, so that the chat can be resumed
+(`saveRememberedSession` in `packages/vm-agent/internal/server/session_restart_memory.go`); the
+[VM agent reference](/docs/reference/vm-agent/#chats-after-an-agent-restart) has the full lifecycle.
+
 ### Stored devcontainer images
 
 A node keeps built devcontainer images in the installation's R2 bucket through presigned links
