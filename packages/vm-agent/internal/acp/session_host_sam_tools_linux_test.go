@@ -112,6 +112,21 @@ func TestSamToolsProxy_HostNetworkContainerIsRefused(t *testing.T) {
 	f.assertFallbackReported(t, samToolsFallbackHostNetwork)
 }
 
+// The same container in SAM AI proxy mode: no listener is possible, so the agent does not start and
+// the chat says what to change in the repository.
+func TestAIRoute_HostNetworkContainerIsRefused(t *testing.T) {
+	own, err := samtools.NamespaceID("/proc/self/ns/net")
+	if err != nil {
+		t.Skipf("own network namespace unreadable: %v", err)
+	}
+	f := newAIRouteFixture(t, func(c *SamToolsConfig) {
+		c.Proxy.Listen = nil
+		c.HostNamespaceID = own
+	})
+	h := aiHarnesses[0]
+	f.assertRefused(t, f.startAgentAs(h.agentType, f.samAICredential(h)), samToolsFallbackHostNetwork, "network_mode: host")
+}
+
 // On a node whose workspaces run on the Docker user's daemon, a host-networked devcontainer shares
 // that daemon's namespace, not the VM's, and so does every other host-networked container on the
 // node. A listener there would serve them all, so the start falls back as for the VM's network.
