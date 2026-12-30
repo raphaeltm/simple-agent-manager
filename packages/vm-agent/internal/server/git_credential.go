@@ -464,13 +464,18 @@ func gitCredentialCallbackToken(s *Server, r *http.Request, workspaceID string) 
 }
 
 // isDirectLocalGitCredentialExchange reports whether the request can have come
-// straight from a helper on this node: a loopback or private peer, not relayed
+// straight from a helper on this node: this agent's own user on its socket, or a
+// loopback or private peer, not relayed
 // by a proxy or the tunnel listener. The helper bearer is a node-local secret,
 // so a relayed request carrying it is refused even though the bearer itself
 // would validate (defence in depth; the callback bearer is unaffected).
 func isDirectLocalGitCredentialExchange(r *http.Request) bool {
 	if isRelayedRequest(r) {
 		return false
+	}
+	// The agent's own socket checked the caller's user before the request was read.
+	if isLocalSocketRequest(r) {
+		return true
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
