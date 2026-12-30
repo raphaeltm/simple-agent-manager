@@ -350,6 +350,15 @@ func TestVersionedPromptHTTPResponsesMatchSharedProtocolFixture(t *testing.T) {
 		t.Fatalf("not_ready status = %d, want 409", recorder.Code)
 	}
 	assertJSONContractEqual(t, json.RawMessage(recorder.Body.Bytes()), fixture.NotReadyPrompt)
+
+	// A prompt whose turn could not be put on record is refused with the same unclaimed receipt,
+	// narrowed by a reason so SAM does not take it for a busy agent.
+	recorder = httptest.NewRecorder()
+	writeTurnNotSavedResponse(recorder, "session-01", notReadyReceipt)
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("turn-not-saved status = %d, want 409", recorder.Code)
+	}
+	assertJSONContractEqual(t, json.RawMessage(recorder.Body.Bytes()), fixture.NotSavedPrompt)
 }
 
 func TestPromptReceiptNotFoundHTTPResponseMatchesSharedProtocolFixture(t *testing.T) {
@@ -398,6 +407,7 @@ type durableExecutionProtocolFixture struct {
 	NewPrompt        json.RawMessage `json:"newPrompt"`
 	DuplicatePrompt  json.RawMessage `json:"duplicatePrompt"`
 	NotReadyPrompt   json.RawMessage `json:"notReadyPrompt"`
+	NotSavedPrompt   json.RawMessage `json:"notSavedPrompt"`
 	ConflictPrompt   json.RawMessage `json:"conflictPrompt"`
 	AmbiguousReceipt json.RawMessage `json:"ambiguousReceipt"`
 	NotFoundReceipt  json.RawMessage `json:"notFoundReceipt"`

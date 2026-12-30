@@ -188,6 +188,11 @@ export interface VmPromptDeliveryResponse {
   status: 'accepted' | 'duplicate' | 'not_ready' | 'conflict';
   sessionId: string;
   receipt: VmPromptDeliveryReceipt;
+  /**
+   * Narrows a `not_ready`. `turn_not_saved`: no turn is running; the VM refused the prompt because
+   * it could not put the turn on record, and the receipt stays open for a retry.
+   */
+  reason?: string;
 }
 
 export const VM_STEER_RECEIPT_STATES = [

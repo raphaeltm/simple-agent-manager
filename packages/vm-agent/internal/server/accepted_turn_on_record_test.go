@@ -194,8 +194,21 @@ func TestAPromptWhoseTurnCannotBeSavedIsRefusedAndTakenLater(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(folder, 0o700) })
 
-	if code := vm.prompt(s, "session", "next"); code != http.StatusConflict {
-		t.Fatalf("a turn that was not saved was answered %d", code)
+	refused := nodeManagementPOST(t, s, s.handleSendPrompt, "ws", "session", "/", map[string]any{
+		"prompt": "go on", "messageId": "message-next", "deliveryId": "next", "protocolVersion": vmExecutionProtocolVersion})
+	if refused.Code != http.StatusConflict {
+		t.Fatalf("a turn that was not saved was answered %d", refused.Code)
+	}
+	// SAM reads this body (tests/fixtures/durable-execution-protocol-v1.json, notSavedPrompt): the
+	// reason tells it no turn is running, so it neither stops one nor reads the open receipt as taken.
+	var body versionedPromptResponse
+	if err := json.Unmarshal(refused.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Status != "not_ready" || body.Reason != turnNotSavedReason || body.SessionID != "session" ||
+		body.Receipt.DeliveryID != "next" || body.Receipt.RuntimeIdentity != s.executionRuntimeID ||
+		body.Receipt.State != persistence.PromptReceiptAccepted || body.Receipt.CompletedAt != nil {
+		t.Fatalf("refusal body = %+v", body)
 	}
 	receipt, err := s.store.GetPromptDelivery("ws", "session", "next", s.executionRuntimeID)
 	if err != nil || receipt.State != persistence.PromptReceiptAccepted {
@@ -212,6 +225,10 @@ func TestAPromptWhoseTurnCannotBeSavedIsRefusedAndTakenLater(t *testing.T) {
 		t.Fatalf("SAM's next try: %d", code)
 	}
 	waitUntil(t, vm.answered(s, "session", "next"), "the answer")
+	// Taken once: a later repeat of the answered delivery is a duplicate, not a second turn.
+	if code := vm.prompt(s, "session", "next"); code != http.StatusOK {
+		t.Fatalf("a repeat of the answered delivery: %d", code)
+	}
 }
 
 // Two tries of one delivery while its turn cannot be saved yet: neither is answered as taken until

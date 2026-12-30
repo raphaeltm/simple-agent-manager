@@ -79,7 +79,15 @@ export const SubmitResponseSchema = v.object({
   status: v.picklist(['accepted', 'duplicate', 'not_ready', 'conflict']),
   sessionId: v.string(),
   receipt: ReceiptSchema,
+  reason: v.optional(v.string()),
 });
+
+/**
+ * The `reason` of a VM `not_ready` that refused a prompt because its turn could not be put on
+ * record (`turnNotSavedReason` in `packages/vm-agent/internal/server/agent_prompt_delivery.go`).
+ * No turn is running, so it is not a busy agent: nothing is stopped and the retry keeps its backoff.
+ */
+export const VM_TURN_NOT_SAVED_REASON = 'turn_not_saved';
 
 export type ParsedCapabilities = VmPromptDeliveryCapabilities;
 export type ParsedReceipt = VmPromptDeliveryReceipt;

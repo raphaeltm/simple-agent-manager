@@ -31,6 +31,7 @@ import {
   runSideEffectGuard,
 } from './vm-prompt-delivery-runtime-queries';
 import { mayWakeChat, refuseOutdatedSleepQuestion } from './vm-prompt-delivery-sleep-question';
+import { classifyVmSubmitConflict } from './vm-prompt-delivery-submit-conflict';
 import {
   type ResolveTargetOptions,
   resolveVmPromptDeliveryTarget,
@@ -274,15 +275,25 @@ export class DefaultVmPromptDeliveryAdapter implements VmPromptDeliveryAdapter {
       };
     } catch (error) {
       if (error instanceof PromptDeliveryGuardError) return error.result;
-      const status = httpStatus(error);
-      const conflict = this.parseConflictResponse(error);
-      if (
-        status === 409 &&
-        conflict?.status === 'not_ready' &&
-        conflict.sessionId === target.agentSessionId &&
-        conflict.receipt.deliveryId === input.claim.message.id &&
-        conflict.receipt.runtimeIdentity === capabilities.runtimeIdentity
-      ) {
+      const conflict = classifyVmSubmitConflict(error, {
+        agentSessionId: target.agentSessionId,
+        deliveryId: input.claim.message.id,
+        runtimeIdentity: capabilities.runtimeIdentity,
+      });
+      if (conflict === 'turn_not_saved') {
+        // The VM took nothing: it could not put the turn on record, so it refused and left the
+        // receipt open for the next try. No turn is running, so this is not a busy agent: nothing
+        // is stopped (no onBusyTurn) and an urgent message keeps its ordinary backoff instead of
+        // being re-nudged at once against a VM that cannot save.
+        return {
+          kind: 'retry',
+          reason: 'not_ready',
+          error: 'Target VM could not record the turn and refused the prompt',
+          runtimeIdentity: capabilities.runtimeIdentity,
+          capabilities,
+        };
+      }
+      if (conflict === 'busy') {
         // Urgent classes are allowed to stop the busy turn so they are
         // delivered as the very next prompt instead of parking in retry_wait.
         // The VM's 409 is the only authoritative "turn in flight" evidence —
@@ -308,13 +319,7 @@ export class DefaultVmPromptDeliveryAdapter implements VmPromptDeliveryAdapter {
           capabilities,
         };
       }
-      if (
-        status === 409 &&
-        conflict?.status === 'conflict' &&
-        conflict.sessionId === target.agentSessionId &&
-        conflict.receipt.deliveryId === input.claim.message.id &&
-        conflict.receipt.runtimeIdentity === capabilities.runtimeIdentity
-      ) {
+      if (conflict === 'delivery_conflict') {
         return {
           kind: 'failed',
           reason: 'delivery_conflict',
@@ -337,6 +342,7 @@ export class DefaultVmPromptDeliveryAdapter implements VmPromptDeliveryAdapter {
           capabilities,
         };
       }
+      const status = httpStatus(error);
       if (status === 404 || status === 410) {
         return {
           kind: 'failed',
@@ -478,14 +484,5 @@ export class DefaultVmPromptDeliveryAdapter implements VmPromptDeliveryAdapter {
       input.requestTimeoutMs,
       input.sourceTaskGuard
     );
-  }
-
-  private parseConflictResponse(error: unknown): VmPromptDeliveryResponse | null {
-    if (!(error instanceof NodeAgentHttpError)) return null;
-    try {
-      return v.parse(SubmitResponseSchema, JSON.parse(error.responseBody));
-    } catch {
-      return null;
-    }
   }
 }

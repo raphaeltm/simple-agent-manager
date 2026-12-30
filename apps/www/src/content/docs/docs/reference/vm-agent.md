@@ -534,6 +534,17 @@ brings the agent down. The window counts when each restart cut the work off, not
 so a long turn cut off twice in a minute counts twice (`rememberCutOff`, `continueCutOffTurn`). The count starts over only when a turn finishes normally. A chat that has no
 running task gets a line in the chat instead of a continuation.
 
+**A turn is on record before SAM hears it was taken.** On a rented VM the agent saves the turn's
+start to the chat's file, and reads it back, before it tells SAM a message or a chat's first prompt
+was accepted, so a restart at any moment after that still finds the turn and continues it
+(`AcceptPromptRecorded` in `internal/acp/session_host_prompt.go`, `recordAcceptedTurn`). A repeat of
+the same delivery is answered as a duplicate only after that save. If the save fails (a full disk,
+for example), the message is refused with `409 not_ready` and reason `turn_not_saved`; nothing runs,
+no turn is stopped, and SAM sends it again later with its usual spacing (`writeTurnNotSavedResponse`;
+the `turn_not_saved` branch in `apps/api/src/services/vm-prompt-delivery-adapter.ts`). A refused
+chat start fails that start. SAM's own housekeeping question is not saved this way, and a chat that
+is not kept across restarts has no file to save to.
+
 **Messages sent meanwhile.** A message that finds no agent gets `404`, and SAM sends it again, at
 most 5 minutes apart, for 60 minutes (`DEFAULT_PROMPT_DELIVERY_TTL_MS`). With the default settings
 that is longer than the restart's attempts above take, so the message usually reaches a chat that

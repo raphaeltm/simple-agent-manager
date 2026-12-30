@@ -138,6 +138,21 @@ type versionedPromptResponse struct {
 	Status    string                            `json:"status"`
 	SessionID string                            `json:"sessionId"`
 	Receipt   persistence.PromptDeliveryReceipt `json:"receipt"`
+	// Reason narrows a "not_ready": turnNotSavedReason means no turn is running and the prompt was
+	// refused because its turn could not be put on record, so SAM retries later instead of treating
+	// the agent as busy (and stopping a turn that does not exist).
+	Reason string `json:"reason,omitempty"`
+}
+
+// turnNotSavedReason is the Reason of a "not_ready" refusal whose turn could not be put on record.
+const turnNotSavedReason = "turn_not_saved"
+
+// writeTurnNotSavedResponse refuses a prompt or start whose turn could not be put on record. The
+// receipt is left unclaimed, so the same delivery is taken when SAM sends it again.
+func writeTurnNotSavedResponse(w http.ResponseWriter, sessionID string, receipt persistence.PromptDeliveryReceipt) {
+	writeJSON(w, http.StatusConflict, versionedPromptResponse{
+		Status: "not_ready", SessionID: sessionID, Receipt: receipt, Reason: turnNotSavedReason,
+	})
 }
 
 func writeVersionedPromptResponse(
@@ -198,7 +213,7 @@ func (s *Server) handleVersionedPromptDelivery(
 		slog.Error("Prompt refused: its turn could not be put on record", "workspace", workspaceID,
 			"session", sessionID, "deliveryId", deliveryID, "error", recordErr)
 		receipt.RuntimeIdentity = s.executionRuntimeID
-		writeVersionedPromptResponse(w, http.StatusConflict, "not_ready", sessionID, receipt)
+		writeTurnNotSavedResponse(w, sessionID, receipt)
 		return
 	}
 	if !ok {
