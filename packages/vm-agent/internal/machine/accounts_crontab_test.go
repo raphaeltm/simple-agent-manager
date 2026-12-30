@@ -19,6 +19,15 @@ type cronTool struct {
 	mu    sync.Mutex
 	ran   [][]string
 	fails bool
+	// ignores: the tool says it worked and leaves the table.
+	ignores bool
+}
+
+// forget drops the runs so far: a chat's claim runs the tool too, before a test plants anything.
+func (c *cronTool) forget() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ran = nil
 }
 
 func (c *cronTool) calls() [][]string {
@@ -34,7 +43,9 @@ func withCronTool(t *testing.T) *cronTool {
 	if os.Geteuid() == 0 {
 		t.Skip("root deletes in a folder that refuses: the refusal cannot be made")
 	}
+	records := launchdRecords // the launchd world's, which plantingRoots would move
 	plantingRoots(t)
+	launchdRecords = records
 	tool, inner := &cronTool{}, hostRun
 	t.Cleanup(func() { hostRun = inner })
 	hostRun = func(ctx context.Context, name string, args ...string) error {
@@ -46,6 +57,9 @@ func withCronTool(t *testing.T) *cronTool {
 		tool.ran = append(tool.ran, append([]string{name}, args...))
 		if tool.fails {
 			return errors.New("exit status 1: crontab: not allowed")
+		}
+		if tool.ignores {
+			return nil
 		}
 		if len(args) != 3 || args[0] != "-u" || args[2] != "-r" {
 			return errors.New("unexpected arguments")
@@ -109,6 +123,7 @@ func TestACronTableTheServiceMayNotDeleteIsRemovedByTheSystemTool(t *testing.T) 
 		l, _ := onAMacWithLaunchd(t)
 		tool := withCronTool(t)
 		first := newChat(t, l, "A")
+		tool.forget()
 		table := plantTable(t, first, 0o555)
 		if err := endChat(t, l, "A"); err != nil {
 			t.Fatalf("the release of a chat whose cron table the tool removes: %v", err)
@@ -131,6 +146,7 @@ func TestACronTableTheServiceMayNotDeleteIsRemovedByTheSystemTool(t *testing.T) 
 			t.Fatal(err)
 		}
 		// An administrator left a table for the number since its chat ended.
+		tool.forget()
 		table := plantTable(t, first, 0o555)
 		if got := newChat(t, l, "B"); got != first || l.layout.isRetired(first) {
 			t.Errorf("the next chat got %d (want %d), retired %v", got, first, l.layout.isRetired(first))
@@ -145,11 +161,15 @@ func TestACronTableTheServiceMayNotDeleteIsRemovedByTheSystemTool(t *testing.T) 
 		tool := withCronTool(t)
 		logs := captureLogs(t)
 		first := newChat(t, l, "A")
+		if !ranTheTool(tool, first) {
+			t.Errorf("the claim did not run the tool: %q", tool.calls())
+		}
+		tool.forget()
 		if err := endChat(t, l, "A"); err != nil {
 			t.Fatal(err)
 		}
 		if !ranTheTool(tool, first) || exists(l.layout.clearing(first)) {
-			t.Errorf("the tool did not run (%q), or the number waits", tool.calls())
+			t.Errorf("the release did not run the tool (%q), or the number waits", tool.calls())
 		}
 		if strings.Contains(logs.String(), "cron jobs") {
 			t.Errorf("a user with no table was logged: %s", logs)
@@ -157,30 +177,69 @@ func TestACronTableTheServiceMayNotDeleteIsRemovedByTheSystemTool(t *testing.T) 
 	})
 }
 
-// When the tool fails, the table stays: the check finds it and keeps the number from the next chat, and
-// the failure is logged with the user.
-func TestACronTableTheToolCannotRemoveKeepsTheNumber(t *testing.T) {
-	l, _ := onAMacWithLaunchd(t)
-	tool := withCronTool(t)
-	tool.fails = true
-	logs := captureLogs(t)
-	first := newChat(t, l, "A")
-	table := plantTable(t, first, 0o555)
-	if err := l.Remove(t.Context(), "A"); err == nil {
-		t.Fatal("a chat whose cron table stayed was removed")
+// warned picks out the clear's warning about the tool, so a field of another line cannot answer for it.
+func warned(logs *lockedBuffer) string {
+	for _, line := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(line, "did not remove the cron jobs") {
+			return line
+		}
 	}
-	if !exists(table) {
-		t.Fatal("the table went although the tool failed")
-	}
-	if note, ok := readNote(l.layout.clearing(first)); !ok || note.State != stateFound || !strings.Contains(note.Reason, "jobs of "+accountName(first)) {
-		t.Errorf("the number is not held for the table: %+v (%v)", note, ok)
-	}
-	out := logs.String()
-	if !strings.Contains(out, "did not remove the cron jobs") || !strings.Contains(out, "user="+accountName(first)) || !strings.Contains(out, "not allowed") {
-		t.Errorf("the failure is not logged with the user and the tool's error: %s", out)
-	}
-	if got := newChat(t, l, "B"); got == first {
-		t.Error("a new chat got the number of a chat whose table stayed")
+	return ""
+}
+
+// When the tool fails, or says it worked and leaves the table, the table stays: the check finds it and
+// keeps the number from the next chat, on release and on claim. A failure is logged with the user and
+// the tool's error.
+func TestACronTableTheToolLeavesKeepsTheNumber(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		ignores bool
+	}{{"the tool fails", false}, {"the tool says it worked", true}} {
+		t.Run(tc.name+"/release", func(t *testing.T) {
+			l, _ := onAMacWithLaunchd(t)
+			tool := withCronTool(t)
+			tool.fails, tool.ignores = !tc.ignores, tc.ignores
+			logs := captureLogs(t)
+			first := newChat(t, l, "A")
+			table := plantTable(t, first, 0o555)
+			if err := l.Remove(t.Context(), "A"); err == nil {
+				t.Fatal("a chat whose cron table stayed was removed")
+			}
+			if !exists(table) {
+				t.Fatal("the table went although the tool left it")
+			}
+			if note, ok := readNote(l.layout.clearing(first)); !ok || note.State != stateFound || !strings.Contains(note.Reason, "jobs of "+accountName(first)) {
+				t.Errorf("the number is not held for the table: %+v (%v)", note, ok)
+			}
+			if line := warned(logs); tc.ignores != (line == "") || (!tc.ignores && (!strings.Contains(line, "user="+accountName(first)) || !strings.Contains(line, "not allowed"))) {
+				t.Errorf("the warning is %q, with the tool failing %v", line, !tc.ignores)
+			}
+			if got := newChat(t, l, "B"); got == first {
+				t.Error("a new chat got the number of a chat whose table stayed")
+			}
+		})
+		t.Run(tc.name+"/claim", func(t *testing.T) {
+			l, _ := onAMacWithLaunchd(t)
+			tool := withCronTool(t)
+			logs := captureLogs(t)
+			first := newChat(t, l, "A")
+			if err := endChat(t, l, "A"); err != nil {
+				t.Fatal(err)
+			}
+			table := plantTable(t, first, 0o555)
+			tool.mu.Lock()
+			tool.fails, tool.ignores = !tc.ignores, tc.ignores
+			tool.mu.Unlock()
+			if got := newChat(t, l, "B"); got == first {
+				t.Fatal("a new chat got a number whose table stayed")
+			}
+			if !exists(table) || !ranTheTool(tool, first) {
+				t.Errorf("the table went (%v), or the tool did not run: %q", !exists(table), tool.calls())
+			}
+			if line := warned(logs); tc.ignores != (line == "") || (!tc.ignores && !strings.Contains(line, "user="+accountName(first))) {
+				t.Errorf("the warning is %q, with the tool failing %v", line, !tc.ignores)
+			}
+		})
 	}
 }
 
@@ -198,6 +257,7 @@ func TestTheToolRunsWhenTheLookForATableIsRefused(t *testing.T) {
 			tool.fails = fails
 			logs := captureLogs(t)
 			first := newChat(t, l, "A")
+			tool.forget()
 			table := plantTable(t, first, 0o000)
 			if err := l.Remove(t.Context(), "A"); err == nil {
 				t.Fatal("a chat was removed although its jobs could not be looked at")
@@ -209,7 +269,7 @@ func TestTheToolRunsWhenTheLookForATableIsRefused(t *testing.T) {
 				t.Errorf("the number does not wait: %+v (%v), retired %v", note, ok, l.layout.isRetired(first))
 			}
 			// A refused look is not "there was none": a failure is logged.
-			if logged := strings.Contains(logs.String(), "did not remove the cron jobs"); logged != fails {
+			if logged := warned(logs) != ""; logged != fails {
 				t.Errorf("logged %v, want %v: %s", logged, fails, logs)
 			}
 			openTables(t)

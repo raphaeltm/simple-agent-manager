@@ -457,8 +457,10 @@ sudo /opt/sam/bin/vm-agent machine uninstall
 ```
 
 On a Mac, SAM reuses its hidden user accounts. After a chat ends, its account stays behind empty, and
-uninstalling deletes it. Before an account goes to another chat, SAM removes what was left there; for an
-account's cron jobs it uses macOS's own `crontab` tool. macOS may refuse that to the Terminal app. The command then says so: allow
+uninstalling deletes it. macOS may refuse that to the Terminal app. The command then says so: allow
 Terminal under **Privacy & Security**, **Full Disk Access** in System Settings, and run it again.
+
+Before an account goes to another chat, SAM clears what was left there, and uses macOS's own `crontab`
+tool for an account's cron jobs. An account that cannot be cleared goes to no other chat.
 
 You can also do these things [through the API](/docs/reference/api/#machines-you-add-yourself).

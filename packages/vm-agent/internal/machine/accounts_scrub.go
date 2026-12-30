@@ -34,8 +34,8 @@ var (
 // janitor clears and checks what a user can leave outside its folder; tests replace it.
 var janitor accountJanitor = macJanitor{}
 
-// hostOutput runs the Mac's tools for the check (ipcs, pgrep), hostRun those of the clear (ipcrm,
-// diskutil), listMounts asks the kernel for a user's mounts, and findShared runs find; tests replace
+// hostOutput runs the Mac's tools for the check (ipcs, pgrep), hostRun those of the clear (crontab,
+// ipcrm, diskutil, launchctl enable), listMounts asks the kernel for a user's mounts, and findShared runs find; tests replace
 // them.
 var (
 	hostOutput = output
@@ -179,15 +179,19 @@ func unmount(ctx context.Context, id int) error {
 // Full Disk Access, deleting the table is refused, while the tool may remove it. The tool runs whether a
 // table is seen or not, since that look can be refused too; with no table it only says so. Its failure
 // is logged, not a failed step: what it leaves, the check finds (leftovers), and decides on.
+// It has its own short bound, so a tool that hangs leaves the clear's time to the steps and the check.
 func removeCronTable(ctx context.Context, name string) {
+	ctx, cancel := context.WithTimeout(ctx, cronToolTimeout)
+	defer cancel()
 	err := hostRun(ctx, "/usr/bin/crontab", "-u", name, "-r")
 	if err == nil {
 		return
 	}
-	if _, seen := os.Lstat(filepath.Join(scheduleRoot, "tabs", name)); errors.Is(seen, os.ErrNotExist) {
+	_, lookErr := os.Lstat(filepath.Join(scheduleRoot, "tabs", name))
+	if errors.Is(lookErr, os.ErrNotExist) {
 		return // there was none
 	}
-	slog.Warn("machine: the system's tool did not remove the cron jobs of a user", "user", name, "error", err)
+	slog.Warn("machine: the system's tool did not remove the cron jobs of a user", "user", name, "error", err, "look", lookErr)
 }
 
 // clear ends the user, then has the system's tool remove its cron jobs (removeCronTable) and deletes
