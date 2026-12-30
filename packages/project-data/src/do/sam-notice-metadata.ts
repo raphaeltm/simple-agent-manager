@@ -10,6 +10,7 @@ import {
 } from '@simple-agent-manager/shared';
 import { log } from '@simple-agent-manager/worker-core';
 
+import { withoutAttachmentTransferBudget } from './prompt-attachment-budget';
 import type { AcceptPromptDeliveryInput } from './prompt-delivery';
 
 /**
@@ -22,7 +23,8 @@ export function promptDeliveryToolMetadata(
   deliveryId: string,
   deliveryIntent: PromptDeliveryIntent
 ): Record<string, unknown> {
-  const { [SAM_NOTICE_METADATA_KEY]: forged, ...callerMetadata } = input.metadata ?? {};
+  const { [SAM_NOTICE_METADATA_KEY]: forged, ...callerMetadata } =
+    withoutAttachmentTransferBudget(input.metadata) ?? {};
   if (forged !== undefined) {
     log.warn('prompt_delivery.caller_notice_dropped', {
       targetSessionId: input.targetSessionId,

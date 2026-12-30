@@ -170,14 +170,26 @@ func (s *Server) validateSessionRestoreIdentity(workspaceID, sessionID, chatSess
 	}
 	s.workspaceMu.RUnlock()
 	session, exists := s.agentSessions.Get(workspaceID, sessionID)
-	if !exists || !session.MatchesRouting(projectID, chatSessionID) {
-		return fmt.Errorf("session restore identity or state conflicts")
-	}
 	s.sessionHostMu.Lock()
 	attempt := s.sessionRestores[workspaceID+":"+sessionID]
 	s.sessionHostMu.Unlock()
 	if attempt != nil && (attempt.chatSessionID != chatSessionID || attempt.agentType != agentType) {
 		return fmt.Errorf("session restore identity conflicts")
+	}
+	// This only reads an already-completed failure, never authorizes another
+	// restore. Ordinary admission still requires a running, same-process session.
+	cachedTemporaryFailure := false
+	if attempt != nil {
+		select {
+		case <-attempt.done:
+			cachedTemporaryFailure = attempt.result["status"] == "temporary_failure" &&
+				attempt.result["reason"] == "agent_credential_unavailable"
+		default:
+		}
+	}
+	if !exists || (!session.MatchesRouting(projectID, chatSessionID) &&
+		!(cachedTemporaryFailure && session.Status == agentsessions.StatusError && session.HasRoutingIdentity(projectID, chatSessionID))) {
+		return fmt.Errorf("session restore identity or state conflicts")
 	}
 	return nil
 }

@@ -35,7 +35,9 @@ type containerProof struct {
 
 func TestContainersOnRealDocker(t *testing.T) {
 	p := newContainerProof(t)
+	p.checkNativeSystemdExecution()
 	p.startSlots()
+	p.checkNativeSystemdExecution()
 	p.checkCgroupConfinement()
 	p.checkWorkspaceConfinement()
 	p.checkPeerDockerPaths()
@@ -55,6 +57,7 @@ func TestContainersOnRealDocker(t *testing.T) {
 		t.Fatal("the recreated peer dev server did not answer")
 	}
 	p.checkSleepWake()
+	p.checkNativeUpgradeRollback()
 }
 
 func requireLiveSELinuxMode(t *testing.T) {
@@ -100,6 +103,8 @@ func newContainerProof(t *testing.T) *containerProof {
 	requireLiveSELinuxMode(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	t.Cleanup(cancel)
+	// Retain the real install parent, including CI's group-writable /opt.
+	// Non-SELinux Docker must preserve the existing read-only native mount.
 	root, err := os.MkdirTemp("/opt", "sam-test-")
 	if err != nil {
 		t.Fatal(err)
@@ -113,6 +118,23 @@ func newContainerProof(t *testing.T) *containerProof {
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
+	}
+	// Go's linker creates mode 0775, which stays group-writable under umask 0002.
+	// Match installSelf's mode without changing the host's directory permissions.
+	if err := os.Chmod(layout.Binary(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	labels, err := dockerUsesSELinux(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if labels {
+		if err := checkExecutablePath(layout.Binary(), false); err != nil {
+			t.Fatalf("native executable fixture is not in a trusted path: %v", err)
+		}
+		if err := nativeExecutableLabel(ctx, layout.Binary(), layout.Binary()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := layout.prepareDocker(ctx); err != nil {
 		t.Fatal(err)
@@ -249,6 +271,7 @@ func (p *containerProof) checkIsolation() {
 	if err := l.Warm(ctx, "http://127.0.0.1:9"); err != nil && strings.Contains(err.Error(), "claude-code:") {
 		t.Errorf("shared agents: %v", err)
 	}
+	p.checkNativeSystemdExecution()
 	for name, check := range map[string]struct{ script, want string }{
 		"has the shared agent at once":   {"claude --version >/dev/null && dirname $(command -v claude)", filepath.Join(layout.Agents(), "bin")},
 		"cannot change the shared agent": {"touch " + filepath.Join(layout.Agents(), "x") + " 2>/dev/null || echo refused", "refused"},

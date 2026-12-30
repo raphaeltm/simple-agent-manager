@@ -24,6 +24,10 @@ import {
   invalidProjectEventWakeDeliveryTargetResult,
 } from './project-events-wake-delivery';
 import {
+  currentAttachmentTransferAttempts,
+  finishAttachmentTransfer,
+} from './prompt-attachment-budget';
+import {
   applyPromptDeliveryResult,
   markPromptDeliverySubmitting,
   type PromptDeliveryClaim,
@@ -35,6 +39,7 @@ import {
   stopBusyTurnForUrgentDelivery,
   type UrgentBusyTurnStopOutcome,
 } from './prompt-delivery-interrupt';
+import { renewPromptAttachmentLease } from './prompt-delivery-lease';
 import {
   invalidParentWakeTargetResult,
   invalidProjectEventWakeSourceTaskResult,
@@ -43,6 +48,7 @@ import {
   sourceValidationReadFailure,
 } from './prompt-delivery-source-guards';
 import { labelSteerOutcomeOnTranscript } from './prompt-delivery-steer';
+import { labelPromptDeliveryStateOnTranscript } from './prompt-delivery-transcript';
 import { applyProviderLimitDeliveryHold } from './provider-limit-delivery-hold';
 import * as sessionState from './session-state';
 import type { Env } from './types';
@@ -253,8 +259,17 @@ export async function runPromptDeliveryClaim(
           )
           .toArray().length > 0,
       beforeSideEffect: validateDeliveryTarget,
+      beforeAttachmentTransfer: () =>
+        renewPromptAttachmentLease(sql, claim.message.id, claim.attemptId, config),
+      afterAttachmentTransfer: () =>
+        finishAttachmentTransfer(sql, claim.message.id, claim.attemptId),
       beforeSubmit: (capabilities: VmPromptDeliveryCapabilities) =>
-        markPromptDeliverySubmitting(sql, claim, capabilities),
+        markPromptDeliverySubmitting(
+          sql,
+          claim,
+          capabilities,
+          Date.now() + config.receiptTimeoutMs
+        ),
       sourceTaskGuard,
       // A steer is never urgent (`canSteerMessageClass`); it must not stop a turn.
       ...(isUrgentMessageClass(claim.message.messageClass) &&
@@ -307,7 +322,15 @@ export async function runPromptDeliveryClaim(
       return result;
     }
   }
+  if (
+    result.kind === 'retry' &&
+    result.reason === 'attachment_transfer' &&
+    currentAttachmentTransferAttempts(sql, claim.message.id, claim.attemptId) >= config.maxAttempts
+  ) {
+    result = { ...result, kind: 'failed', reason: 'attachment_transfer' };
+  }
   const applied = applyPromptDeliveryResult(sql, claim, result, config);
+  if (applied) labelPromptDeliveryStateOnTranscript(sql, claim.message.id);
   // A message sent as a steer keeps a truthful label to the end, including after it
   // fell back to the queue (its inbox intent is then `queue`; the row still says steer,
   // which the label's own predicate checks).

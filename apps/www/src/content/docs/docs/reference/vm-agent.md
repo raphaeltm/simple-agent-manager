@@ -379,6 +379,37 @@ still sets up the server finishes that first, or is ended after 90 seconds.
 If the agent ends while it clones a repository, the next build of that workspace clones again
 (`packages/vm-agent/internal/bootstrap/bootstrap.go:ensureRepositoryReady`).
 
+### Coding-agent state directories
+
+On rented VMs, injected runtime files under the configured container user's home are written as
+that user. This includes home-relative paths, a non-secret `HOME` override, and configured
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `XDG_DATA_HOME` roots outside HOME, from the image or runtime
+environment. System files still use the root writer. Existing owners and modes are not changed.
+Directory aliases into HOME or a configured state root also select the agent user. A prospective
+root write to an existing final-file symlink is refused with `unsupported_symlink`, leaving its
+target untouched; inject into the intended destination directly instead.
+
+Before Claude starts or receives a prompt, SAM checks that it can create a private directory and
+file in `${CLAUDE_CONFIG_DIR:-~/.claude}/projects`, using the agent's effective user and environment.
+It checks again after a prompt error, so a permission change during compaction is diagnosed too.
+ACP disconnects go directly to crash recovery; the replacement agent is checked at startup.
+The temporary entries are removed. A failure reports `agent_state_unwritable`, its phase (`startup`
+or `prompt`), a logical folder name and a filesystem category such as `permission_denied` or
+`not_directory`. It includes no file contents, environment values or raw stderr. If an injected
+runtime file encounters an already unwritable folder first, the bounded error instead names the
+`runtime_files` phase. SAM does not recursively change home-folder permissions to repair it.
+
+This check is shared by rented VMs, Instant, and workspaces on people's own Linux machines and
+Macs. Other harnesses do not write Claude's projects directory. A check that cannot run is
+reported as `agent_state_check_unavailable` at startup; it does not establish a denied folder and
+does not refuse the launch. The existing ACP initialization timeout bounds each check.
+
+If the agent is intentionally replaced before an accepted message reaches it, SAM leaves the
+task awaiting follow-up in both task and conversation modes and reports `agent_prompt_not_sent`.
+The fixed notice asks the person to send the message again; SAM does not resend it automatically
+or report a successful turn. The old request cannot publish prompting status for the replacement.
+An error from an already invoked prompt keeps its existing failure classification.
+
 ### Private state files
 
 At every start, just before the state store opens, the agent tightens its state folder, the
@@ -441,6 +472,42 @@ requires a configured callback credential file. Reachable transport and usable
 JWKS remain prerequisites; this action cannot repair an expired origin TLS
 certificate or an unreachable host.
 
+## Credential lookup and sleeping-chat recovery
+
+`SessionHost.fetchAgentKey` retries a temporary control-plane failure using
+`callbackretry.Do`: at most six attempts within 30 seconds, with a five-second
+per-request timeout. Backoff before attempts 2–6 is 1–1.5, 2–3, 4–6, 5–7.5 and
+5–7.5 seconds (including jitter); the total deadline cancels requests and waits.
+Missing credentials and authorization/resource refusals (401, 403, 404, 410)
+stop immediately. The service settings `AGENT_CREDENTIAL_RETRY_TIMEOUT`,
+`AGENT_CREDENTIAL_REQUEST_TIMEOUT`, `AGENT_CREDENTIAL_RETRY_INITIAL_DELAY`,
+`AGENT_CREDENTIAL_RETRY_MAX_DELAY` and `AGENT_CREDENTIAL_RETRY_MAX_ATTEMPTS`
+override those defaults when the VM agent starts.
+
+If the lookup still cannot finish during a saved-session restore, the restore
+endpoint returns HTTP 503 with `status: temporary_failure` and
+`reason: agent_credential_unavailable`. It retains the saved ACP session and
+caches that outcome; repeating the request does not reapply saved files or start
+a fresh conversation. The VM TaskRunner ends that wake attempt and returns the
+chat to sleep with the save and queued wake intact. Ordinary first starts share
+the credential retries and retain their existing startup-failure policy when
+there is no saved workspace.
+
+The control plane holds queued delivery through startup error reports until the
+VM handoff commits (`resolveVmPromptDeliveryTarget`). File restoration alone
+does not clear sleep markers or replenish the wake budget: the guarded
+`transitionToInProgress` transaction does both. Failed wakes remain subject to
+the existing three-attempt burst limit, clean-failure cooldown and snapshot
+expiry (`session-snapshot-recovery-budget.ts`). A spent burst ends the delivery
+with a visible failure while retaining the event and save.
+
+Existing VM agents receive the control-plane delivery hold and safe handoff
+rollback; credential retries and saved-context preservation require a newly
+provisioned node with the new agent. Busy nodes are not updated in place.
+Instant's standalone agent also receives the credential retries and explicit
+temporary restore response. Its container recovery owner still counts a longer
+outage against its separate recovery limit and may fail the task on exhaustion;
+the Instant re-sleep follow-up is tracked separately.
 ## Chats after an agent restart
 
 A workspace outlives its VM agent: after a restart (Operations, a crash that systemd restarts, a
@@ -652,6 +719,14 @@ The agent reads the following environment variables. Cloud-init supplies node id
 | `SAM_TOOLS_FILTER_CHECK_OWNER_RETRY_WINDOW`      | `3s`                                          | Own Macs: how long that check tries its own test connection again while it is refused (under heavy loopback load some are), before the check fails. Read with the two below; a value that is not valid, or settings that together do not fit inside the check's 12 s bound, keep all three defaults with a warning. Read by `vm-agent machine run`; the service definition SAM installs sets none and an update rewrites it                                                                                                                                                                                                                                                                                  |
 | `SAM_TOOLS_FILTER_CHECK_OWNER_RETRY_PAUSE`       | `100ms`                                       | Own Macs: the pause between those tries; shorter than the window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `SAM_TOOLS_FILTER_CHECK_OUTSIDER_TRIES`          | `3`                                           | Own Macs: how many of the check's connections as another user must all be refused when its own connection needed more than one try                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `SAM_ACCOUNT_CLEAR_RETIRE_AFTER`                 | `1h`                                          | Own Macs: how long every try must find something the account itself made (a process, cron or at job, login items record, System V object it made or mount), counted from the first that found it, before the number is retired for good. A check that could not look, an entry on SAM's folders, turned-off launchd jobs (kept back), and what another account could have put there (mail, an object given to it, a file in the shared folders), never retire one. Another value than a duration between `1s` and `24h` keeps the default. Read by `vm-agent machine run`; the service definition SAM installs sets none and an update rewrites it                                                           |
+| `SAM_ACCOUNT_CLEAR_RETRY_MAX`                    | `30m`                                         | Own Macs: the longest wait between two tries to clear a workspace account that is not clear. Tries wait 1 minute, then twice as long each time up to this value; a try in which the walk for the account's files got further is followed by another after 15 s, which does not count. Another value than a duration between `1m` and `24h` keeps the default. Read by `vm-agent machine run`; the service definition SAM installs sets none and an update rewrites it                                                                                                                                                                                                                                        |
+| `SAM_ACCOUNT_CHECK_TIMEOUT`                      | `2m`                                          | Own Macs: how long the check of what a workspace account left may run, after a release and before a new workspace gets the number; a check that runs out of time counts as one that could not look, so the number waits and is not retired. Values above `2m` act as `2m`, the bound of the whole clear; another value than a duration of at least `1s` keeps the default. Read by `vm-agent machine run`; the service definition SAM installs sets none and an update rewrites it                                                                                                                                                                                                                           |
+| `SAM_ACCOUNT_CLEAR_LAUNCHD_LIMIT`                | `256`                                         | Own Macs: how many jobs a workspace account may have turned off in launchd for the clear to turn them on again when its workspace ends. An account with more keeps its number back, with a note that names the count, until an administrator turns them on, and is never retired for it; the clear turns none of them on. Another value than a whole number between `1` and `10000` keeps the default. Read by `vm-agent machine run`; the service definition SAM installs sets none and an update rewrites it                                                                                                                                                                                               |
+| `SAM_ACCOUNT_CLEAR_LAUNCHD_LIST_BYTES`           | `1048576`                                     | Own Macs: how many bytes of launchd's list of a workspace account's turned-off jobs the clear and the check read, about 20,000 entries. A longer list keeps the number back, never retires it, and comes back only when an administrator removes the account's record and restarts the Mac. Another value than a whole number between `4096` and `67108864` keeps the default. Read by `vm-agent machine run`; the service definition SAM installs sets none and an update rewrites it                                                                                                                                                                                                                       |
+| `SAM_ACCOUNT_SWEEP_TRY_TIMEOUT`                  | `1m`                                          | Own Macs: how long one try to clear a released workspace account waits for the walk for the account's files, which goes on without it; the next try waits again. Values above `2m` act as `2m`, the bound of the whole clear; another value than a duration between `1s` and `24h` keeps the default. Read by `vm-agent machine run`; the service definition SAM installs sets none and an update rewrites it                                                                                                                                                                                                                                                                                                |
+| `SAM_ACCOUNT_SWEEP_PASS_TIMEOUT`                 | `3h`                                          | Own Macs: how long one walk for the files of released workspace accounts, with its checks, may run before it stops; its numbers then wait for the next walk. Another value than a duration between `1m` and `24h` keeps the default. Read by `vm-agent machine run`; the service definition SAM installs sets none and an update rewrites it                                                                                                                                                                                                                                                                                                                                                                 |
+| `SAM_ACCOUNT_SWEEP_LIST_TIMEOUT`                 | `2h`                                          | Own Macs: how long one list of the folders open to everybody on the Mac's data volume may run; one that runs out keeps the numbers waiting, and the next list begins after 10 minutes. Another value than a duration between `1m` and `24h` keeps the default. Read by `vm-agent machine run`; the service definition SAM installs sets none and an update rewrites it                                                                                                                                                                                                                                                                                                                                       |
 | `SAM_TOOLS_PROXY_RESPONSE_HEADER_TIMEOUT`        | `10m`                                         | How long the SAM tools proxy waits for the control plane's response headers; streamed bodies are not limited                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `SAM_TOOLS_PROXY_READ_HEADER_TIMEOUT`            | `30s`                                         | How long the SAM tools proxy waits for an agent's request headers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `SAM_TOOLS_PROXY_MAX_IDLE_CONNS_PER_HOST`        | `16`                                          | Idle connections the SAM tools proxy keeps open to the control plane                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |

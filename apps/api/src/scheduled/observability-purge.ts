@@ -3,7 +3,8 @@
  *
  * Runs as part of the 5-minute cron sweep to:
  * 1. Delete errors older than OBSERVABILITY_ERROR_RETENTION_DAYS (default 30)
- * 2. Delete oldest excess rows when count exceeds OBSERVABILITY_ERROR_MAX_ROWS (default 100,000)
+ * 2. Delete excess rows above OBSERVABILITY_ERROR_MAX_ROWS (default 100,000),
+ *    preferring agent environment reports, then oldest ordinary errors.
  *
  * See: specs/023-admin-observability/tasks.md (T023-T024)
  */

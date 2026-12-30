@@ -34,6 +34,10 @@ const GUARD_SYMBOLS = ['ensureWorkspaceBranchOnRemote', 'ensureBranchExistsOnRem
  * say WHY — "it seemed fine" is how the Instant runtime shipped broken.
  */
 const ALLOWLIST: Record<string, string> = {
+  'services/instant-session-launch.ts':
+    'Continues an already accepted Instant session. acceptInstantSession in instant-session.ts runs ' +
+    'ensureWorkspaceBranchOnRemote before allocating the accepted runtime; the guard-reachability ' +
+    'test below and the Instant branch vertical slice retain that prerequisite.',
   'services/node-agent.ts':
     'Defines createWorkspaceOnNode itself; it is the transport, not a provisioning entry point.',
   'routes/workspaces/_helpers.ts':
@@ -63,7 +67,7 @@ describe('workspace provisioning paths all run the checkout-branch guard', () =>
     // If this fails, the scan is broken or the call was renamed — fix the scan,
     // do not delete the test. A green suite over zero files proves nothing
     // (rule 02: "a green test count is not a green suite").
-    expect(provisioningFiles).toContain('services/instant-session.ts');
+    expect(provisioningFiles).toContain('services/instant-session-launch.ts');
     expect(provisioningFiles).toContain('durable-objects/task-runner/workspace-dispatch-step.ts');
     expect(provisioningFiles.length).toBeGreaterThanOrEqual(4);
   });
