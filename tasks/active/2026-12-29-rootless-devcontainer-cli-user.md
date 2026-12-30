@@ -91,14 +91,20 @@ root fallback when the user lookup fails).
       restart executed 03:43:44Z, notice 03:44:27Z, reply after restart 03:46:17Z)
 - [ ] Local reviewers: go-specialist ADDRESSED (two rounds), security-auditor ADDRESSED (re-review
       clean); task-completion-validator re-run on the final head pending
-- [x] Staging run shows a successful build with `--no-lockfile` and a real cache hit on a rootless
-      node: devcontainer ready 03:19:00Z after "Using the stored devcontainer image" at 03:18:25Z
-- [ ] The installed devcontainer CLI version was not read on the node. `provision.go` installs the
-      CLI unpinned, and npm's latest was 0.93.0 at the time, so the node most likely ran 0.93.0.
-      This is an inference, listed under Not tested
+- [x] Staging run builds on a rootless node from a restored image: "Using the stored devcontainer
+      image" at 03:18:25Z, devcontainer ready 03:19:00Z. The fixture has no committed lockfile, so
+      the code passes `--no-lockfile` (`devcontainerLockfileArgs`); the flag itself was not seen in
+      a log. That buildx actually imported the restored cache was not observed: the restore line
+      is logged before the grants and the build, and a cache buildx skips for permissions only
+      warns, in output the agent discards on success. Listed under Not tested
 - [x] Draft PR #3409 opened after #3338 merged; staging MP4 attached and verified (Library
       `/pr-evidence/3409/`)
-- [ ] CodeRabbit requested when the PR is marked ready; merge with the switch off
+- [x] Validator round on b682a4e73 (FAIL, wording and docs only): admin-settings said "Other
+      repositories are not affected" (H1) and the cache-hit claim overstated the evidence (H2).
+      Both fixed in this branch; the docs fix moves the head off the recorded run, so the staging
+      proof is redone at the new head
+- [ ] Staging proof at the final head; CodeRabbit requested when the PR is marked ready; merge with
+      the switch off
 
 ## Notes
 
@@ -116,24 +122,29 @@ root fallback when the user lookup fails).
   cache.
 - `bootstrap.go` grew from 3195 to 3244 lines (rule 18); its split is tracked in
   `tasks/backlog/2026-04-03-split-oversized-files.md`.
-- apps/www docs: the behaviour-change statement is in the PR body and here. A docs edit would
-  change the head after the recorded staging run, and apps/www is not reuse-eligible, so the docs
-  follow in a separate PR after merge unless the coordinator decides otherwise.
+- apps/www docs: the behaviour-change statement is in `admin-settings.md` and `security.md`, in
+  the PR body and here.
+- The devcontainer CLI version was not read on the node. `provision.go` installs the CLI unpinned,
+  and npm's latest was 0.93.0 at the time, so the node most likely ran 0.93.0 (inference).
 
 ## Acceptance criteria
 
 - On a rootless node the devcontainer CLI and `initializeCommand` run as the Docker user, with no
-  agent environment variables beyond the built set (root tests; staging run).
+  agent environment variables beyond the built set (root tests cover the environment; the staging
+  run showed the user, `sam-docker` uid 1001, not the environment).
 - A rootless node whose Docker user cannot be resolved starts no devcontainer
   (`TestEnsureDevcontainerReady_RootlessNodeWithUnknownDockerUserNeverStartsTheCLI`).
 - A root-daemon node behaves as before, with no notice
   (`TestEnsureDevcontainerReady_RootDaemonNodeShowsNoDockerUserNotice`).
 - A repository with an `initializeCommand` on a rootless node shows the notice in the boot log, and
-  a failing one carries it in the build error and the workspace error (root tests; staging run).
+  a failing one carries it in the build error and the workspace error (root tests; the staging run
+  showed the boot-log notice only, not a failing build).
 
 ## Not tested
 
 - Containment was not re-tested on this build; re-testing it is a precondition for on-by-default.
 - The installed devcontainer CLI version was not read on the node (most likely 0.93.0, inferred).
+- That buildx imported the restored devcontainer image cache on a rootless node, and the
+  `--no-lockfile` flag in a node log.
 - A node reboot, GCP, Codex, and the other items in
   `tasks/backlog/2026-12-29-rootless-docker-default-on-preconditions.md`.
