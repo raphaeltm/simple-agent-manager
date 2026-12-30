@@ -21,6 +21,7 @@
  *     enforces OBSERVABILITY_ERROR_MAX_ROWS; age-based deletion drops expired rows.
  */
 import { generateKeyPairSync } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
 
 import Database from 'better-sqlite3';
 import { Hono } from 'hono';
@@ -43,23 +44,13 @@ import {
 } from '../../src/services/observability';
 import { diagnosticDedupSchemaSql } from '../helpers/diagnostic-dedup-schema';
 
-const PLATFORM_ERRORS_DDL = `CREATE TABLE platform_errors (
-  id TEXT PRIMARY KEY,
-  source TEXT NOT NULL,
-  level TEXT NOT NULL,
-  message TEXT NOT NULL,
-  stack TEXT,
-  context TEXT,
-  user_id TEXT,
-  node_id TEXT,
-  workspace_id TEXT,
-  task_id TEXT,
-  session_id TEXT,
-  ip_address TEXT,
-  user_agent TEXT,
-  timestamp INTEGER NOT NULL,
-  created_at INTEGER NOT NULL DEFAULT (cast(unixepoch() * 1000 as integer))
-);`;
+// Use the shipped tables AND indexes: a schema-only fixture misses query-plan contracts.
+const observabilityMigrations = new URL('../../src/db/migrations/observability/', import.meta.url);
+const OBSERVABILITY_MIGRATIONS_SQL = readdirSync(observabilityMigrations)
+  .filter((name) => name.endsWith('.sql'))
+  .sort()
+  .map((name) => readFileSync(new URL(name, observabilityMigrations), 'utf8'))
+  .join('\n');
 
 /**
  * Build a faithful D1Database adapter over a real better-sqlite3 engine.
@@ -209,7 +200,7 @@ describe('observability error ingestion pipeline (behavioral)', () => {
 
   beforeEach(() => {
     sqlite = new Database(':memory:');
-    sqlite.exec(PLATFORM_ERRORS_DDL);
+    sqlite.exec(OBSERVABILITY_MIGRATIONS_SQL);
     obsDb = createTestD1(sqlite);
   });
 

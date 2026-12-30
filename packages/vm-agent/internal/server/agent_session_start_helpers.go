@@ -15,9 +15,14 @@ import (
 )
 
 type agentSessionStartRequest struct {
-	ProtocolVersion  int                             `json:"protocolVersion,omitempty"`
-	DeliveryID       string                          `json:"deliveryId,omitempty"`
-	MessageID        string                          `json:"messageId,omitempty"`
+	ProtocolVersion int    `json:"protocolVersion,omitempty"`
+	DeliveryID      string `json:"deliveryId,omitempty"`
+	MessageID       string `json:"messageId,omitempty"`
+	// QueuedPrompt says the initial prompt is the queued prompt delivery DeliveryID itself,
+	// handed to this start instead of being sent after it (a wake that starts a fresh agent).
+	// Its receipt then carries the fingerprint a prompt submit of that delivery carries, so
+	// the control plane's later submit of the same delivery is a duplicate, not a second turn.
+	QueuedPrompt     bool                            `json:"queuedPrompt,omitempty"`
 	AgentType        string                          `json:"agentType"`
 	InitialPrompt    string                          `json:"initialPrompt"`
 	McpServers       []acp.McpServerEntry            `json:"mcpServers,omitempty"`
@@ -69,6 +74,9 @@ func decodeAgentSessionStart(w http.ResponseWriter, r *http.Request) (*agentSess
 			writeError(w, http.StatusBadRequest, "deliveryId has an invalid format")
 			return nil, false
 		}
+	} else if body.QueuedPrompt {
+		writeError(w, http.StatusBadRequest, "queuedPrompt requires deliveryId")
+		return nil, false
 	}
 
 	return &body, true
@@ -85,9 +93,20 @@ func logAgentSessionStartOverrides(workspaceID, sessionID string, body *agentSes
 
 }
 
-func (s *Server) claimAgentSessionStart(w http.ResponseWriter, workspaceID, sessionID string, body *agentSessionStartRequest) (persistence.PromptDeliveryReceipt, bool) {
-	hash := agentStartDeliveryFingerprint(body.ProtocolVersion, body.MessageID,
+// agentStartReceiptFingerprint is the receipt fingerprint of a versioned start. A start that
+// carries a queued prompt delivery records that delivery's own prompt fingerprint
+// (promptDeliveryFingerprint), so the delivery reads as already handed to a turn.
+func agentStartReceiptFingerprint(body *agentSessionStartRequest) string {
+	if body.QueuedPrompt {
+		// handleSendPrompt trims the prompt before fingerprinting it.
+		return promptDeliveryFingerprint(body.ProtocolVersion, body.MessageID, strings.TrimSpace(body.InitialPrompt))
+	}
+	return agentStartDeliveryFingerprint(body.ProtocolVersion, body.MessageID,
 		body.InitialPrompt, body.InjectedInstructions, body.AcpInteractions)
+}
+
+func (s *Server) claimAgentSessionStart(w http.ResponseWriter, host *acp.SessionHost, workspaceID, sessionID string, body *agentSessionStartRequest) (persistence.PromptDeliveryReceipt, bool) {
+	hash := agentStartReceiptFingerprint(body)
 	receipt, _, conflict, receiptErr := s.store.AcceptPromptDelivery(workspaceID, sessionID,
 		body.DeliveryID, body.ProtocolVersion, hash)
 	if receiptErr != nil {
@@ -112,9 +131,39 @@ func (s *Server) claimAgentSessionStart(w http.ResponseWriter, workspaceID, sess
 		})
 		return receipt, false
 	}
+	if body.QueuedPrompt {
+		// The queued message is taken when its prompt is admitted (admitQueuedInitialPrompt), not
+		// now: SAM's own delivery of it until then is refused as not ready, not answered as a duplicate.
+		// The same start sent again meanwhile (its 202 was lost) is answered as the first one was,
+		// without a second start: that one's agent selection would find the first one's under way and
+		// report a failed start.
+		if !s.beginQueuedStart(workspaceID, sessionID, body.DeliveryID) {
+			writeJSON(w, http.StatusAccepted, versionedPromptResponse{
+				Status: "accepted", SessionID: sessionID, Receipt: receipt,
+			})
+			return receipt, false
+		}
+		return receipt, true
+	}
+	// As for a prompt (handleVersionedPromptDelivery), the first turn is on record before the receipt
+	// is claimed and SAM hears "accepted".
+	if err := s.recordAcceptedTurn(sessionID); err != nil {
+		slog.Error("Agent start refused: its first turn could not be put on record",
+			"workspace", workspaceID, "session", sessionID, "deliveryId", body.DeliveryID, "error", err)
+		receipt.RuntimeIdentity = s.executionRuntimeID
+		writeTurnNotSavedResponse(w, sessionID, receipt)
+		return receipt, false
+	}
 	receipt, claimed, claimErr := s.store.ClaimPromptDelivery(workspaceID, sessionID,
 		body.DeliveryID, s.executionRuntimeID)
 	if claimErr != nil || !claimed {
+		// A failed claim leaves the receipt open and SAM sends the start again, so the turn is not
+		// continued after a restart as well. Not claimable means another start of this delivery took
+		// it: the chat's turn on record is that start's.
+		if claimErr != nil {
+			// Unless a prompt holds the host: that turn on record is its own.
+			host.UnlessPromptHeld(func() { s.rememberTurnEnded(sessionID, false) })
+		}
 		writeJSON(w, http.StatusConflict, versionedPromptResponse{
 			Status: "not_ready", SessionID: sessionID, Receipt: receipt,
 		})
@@ -145,8 +194,17 @@ func (s *Server) selectAgentForInitialPrompt(host *acp.SessionHost, input agentI
 		slog.Info("Agent already running, skipping SelectAgent",
 			"workspace", workspaceID, "session", sessionID)
 	} else {
-		s.rememberTurnStarted(sessionID) // a restart from here on loses the first message as well
-		host.SelectAgent(ctx, agentType)
+		if input.queuedDeliveryID == "" {
+			s.rememberTurnStarted(sessionID) // a restart from here on loses the first message as well
+		}
+		if ran, _ := host.SelectAgent(ctx, agentType); !ran {
+			// Another selection was already starting the agent: another start, the browser, a restart
+			// resume or a restore. Its "starting" is not this start's failure, and it may not send this
+			// start's prompt. Wait for it to resolve, then carry on from the status it left.
+			slog.Info("Agent start waiting for the agent selection already in progress",
+				"workspace", workspaceID, "session", sessionID)
+			host.WaitForAgentSelection(ctx)
+		}
 
 		// A queued wake message may already be using the agent we just selected.
 		// Its accepted prompt consumed the next-prompt instructions. It is not a startup failure.
@@ -174,6 +232,19 @@ func (s *Server) selectAgentForInitialPrompt(host *acp.SessionHost, input agentI
 		}
 	}
 
+	if input.queuedDeliveryID == "" && s.queuedStartUnderWay(workspaceID, sessionID) {
+		// A queued start of this chat carries the person's message as its first prompt. This start's
+		// prompt (SAM's recovery text, sent again in another shape) would answer that message too, so it
+		// leaves the chat to the queued start; if that start does not admit the message, SAM delivers it.
+		slog.Info("Agent start left to the queued start of this chat",
+			"workspace", workspaceID, "session", sessionID)
+		// The turn this start put on record is not run. A prompt already holding the host keeps its own.
+		host.UnlessPromptHeld(func() { s.rememberTurnEnded(sessionID, false) })
+		if observer != nil {
+			observer("error", errors.New("a queued start of this chat carries its message"))
+		}
+		return false
+	}
 	return true
 }
 
@@ -189,6 +260,9 @@ func (s *Server) reportInitialAgentStartFailure(host *acp.SessionHost, input age
 	// Fire the completion callback with error so the control plane
 	// can transition the task to failed.
 	promptErr := fmt.Errorf("%s: agent status is %s", errMsg, host.Status())
+	if stateErr := host.StateDirectoryFailure(); stateErr != nil {
+		promptErr = stateErr
+	}
 	if cb := host.OnPromptCompleteCallback(); cb != nil {
 		// Initial startup failure must reach bounded snapshot/sleep even in conversation mode.
 		// Agent history says nothing about filesystem work from terminals or other tools.
@@ -255,4 +329,77 @@ func (s *Server) registerAgentStartContext(w http.ResponseWriter, workspaceID, s
 		s.updateResourceHistoryAttribution(workspaceID, projectIDForTask, "", taskID)
 	}
 	return true
+}
+
+// admitQueuedInitialPrompt admits a start's queued message the way a delivered prompt is admitted
+// (handleVersionedPromptDelivery): its turn goes on record, then its receipt is claimed, and only
+// then does it run. If either step fails, or another prompt holds the agent, the prompt is let go
+// quietly and the receipt stays open, so SAM's own delivery of the message is taken instead.
+func (s *Server) admitQueuedInitialPrompt(ctx context.Context, host *acp.SessionHost, input agentInitialPrompt, reqID, params []byte, observer acp.PromptTerminalObserver, fingerprints ...string) {
+	workspaceID, sessionID, deliveryID := input.workspaceID, input.sessionID, input.queuedDeliveryID
+	takeDelivery := func() error {
+		if err := s.recordAcceptedTurn(sessionID); err != nil {
+			return err
+		}
+		_, claimed, err := s.store.ClaimPromptDelivery(workspaceID, sessionID, deliveryID, s.executionRuntimeID)
+		if claimed {
+			// The receipt is in flight now: SAM takes the message as delivered, so it must run. An error
+			// here is only from reading the row back.
+			return nil
+		}
+		if err == nil {
+			err = errors.New("delivery receipt was not claimable")
+		}
+		if err != nil {
+			s.rememberTurnEnded(sessionID, false) // the turn just put on record will not run
+		}
+		return err
+	}
+	accepted, ok, err := host.AcceptPromptRecorded(ctx, reqID, params, "server", true, deliveryID, observer, takeDelivery)
+	if err != nil || !ok {
+		slog.Info("Queued message left for its own delivery", "workspace", workspaceID,
+			"session", sessionID, "deliveryId", deliveryID, "admitted", ok, "error", err)
+		return
+	}
+	if len(fingerprints) > 0 {
+		s.rememberSessionStartFingerprint(workspaceID+":"+sessionID, fingerprints[0])
+	}
+	accepted.Run()
+}
+
+// beginQueuedStart marks a queued start as under way until its goroutine ends (endQueuedStart), and
+// reports whether no start of that delivery was under way already. Admitted, the delivery's receipt
+// is claimed and a repeat is answered as a duplicate; not admitted, the receipt stays open and the
+// next start of it runs again.
+func (s *Server) beginQueuedStart(workspaceID, sessionID, deliveryID string) bool {
+	key := workspaceID + ":" + sessionID + ":" + deliveryID
+	s.queuedStartsMu.Lock()
+	defer s.queuedStartsMu.Unlock()
+	if _, running := s.queuedStarts[key]; running {
+		return false
+	}
+	if s.queuedStarts == nil {
+		s.queuedStarts = map[string]struct{}{}
+	}
+	s.queuedStarts[key] = struct{}{}
+	return true
+}
+
+// queuedStartUnderWay reports whether a queued start of this chat is under way (beginQueuedStart).
+func (s *Server) queuedStartUnderWay(workspaceID, sessionID string) bool {
+	prefix := workspaceID + ":" + sessionID + ":"
+	s.queuedStartsMu.Lock()
+	defer s.queuedStartsMu.Unlock()
+	for key := range s.queuedStarts {
+		if strings.HasPrefix(key, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) endQueuedStart(workspaceID, sessionID, deliveryID string) {
+	s.queuedStartsMu.Lock()
+	defer s.queuedStartsMu.Unlock()
+	delete(s.queuedStarts, workspaceID+":"+sessionID+":"+deliveryID)
 }

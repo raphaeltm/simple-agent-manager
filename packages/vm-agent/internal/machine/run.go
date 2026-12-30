@@ -48,6 +48,11 @@ func run(layout Layout) error {
 	if err := layout.create(); err != nil {
 		return err
 	}
+	if err := layout.restoreNativeExecutable(ctx); err != nil {
+		// This process has already executed. An optional repair must not stop
+		// an existing machine or prevent its trial from reaching rollback.
+		slog.Error("machine: native executable label not repaired; this running version continues", "path", layout.Binary(), "error", err)
+	}
 	l, err := newLauncher(ctx, layout)
 	if err != nil {
 		return err
@@ -84,7 +89,7 @@ func run(layout Layout) error {
 		go func() { failed <- server.Serve(listener) }()
 	}
 	slots.resumeToolUpdate(ctx)
-	brokerListener, err := listenForSlots(ctx, layout)
+	brokerListener, err := listenForLauncher(ctx, l, layout)
 	if err != nil {
 		return err
 	}
@@ -111,21 +116,33 @@ func run(layout Layout) error {
 // listenForSlots opens the broker's socket for the slots. Which slot is calling, the broker knows by
 // its secret.
 func listenForSlots(ctx context.Context, layout Layout) (net.Listener, error) {
+	return listenForSlotsWith(ctx, layout, net.Listen)
+}
+
+func listenForSlotsWith(ctx context.Context, layout Layout, listen func(string, string) (net.Listener, error)) (listener net.Listener, err error) {
 	path := layout.BrokerSocket()
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	listener, err := net.Listen("unix", path)
+	listener, err = listen("unix", path)
 	if err != nil {
 		return nil, err
 	}
+	opened := listener
+	defer func() {
+		if err != nil {
+			_ = opened.Close()
+			listener = nil
+		}
+	}()
+	// Close the listener if applying the platform-specific access controls fails.
 	if runtime.GOOS == "darwin" { // each slot is another user
 		return listener, accountLauncher{layout}.openBroker(ctx)
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
 		return nil, err
 	}
-	if os.Geteuid() != 0 { // a test: slots are this same user
+	if os.Geteuid() != 0 {
 		return listener, nil
 	}
 	return listener, os.Chown(path, slotUserID, slotUserID)

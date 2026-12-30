@@ -12,6 +12,7 @@ import type { RunNudgeWindow, RunReceiptFactsInput } from '@simple-agent-manager
 import {
   type AcpSessionEventActorType,
   type AcpSessionStatus,
+  type AgentMailboxMessage,
   type CheckpointEpisodeTransitionInput,
   type CreateCheckpointEpisodeInput,
   type IdeaUpdateNote,
@@ -60,6 +61,7 @@ import type * as commentContracts from './comment-contracts';
 import * as comments from './comments';
 import { stopTimedOutConversationWorkspaces } from './conversation-timeout';
 import * as durability from './durability-foundation';
+import { freshStartQueuedPrompt } from './fresh-start-queued-prompt';
 import * as groupedFtsCleanup from './grouped-fts-cleanup';
 import * as groupedFtsWallRecovery from './grouped-fts-wall-recovery';
 import * as ideaUpdates from './idea-updates';
@@ -114,6 +116,7 @@ import * as standingWatches from './project-standing-watches-storage';
 import type { AcceptedPromptDelivery, AcceptPromptDeliveryInput } from './prompt-delivery';
 import * as promptDelivery from './prompt-delivery';
 import { cancelUnissuedSessionPrompts } from './prompt-delivery-cancellation';
+import { labelInitialAttachmentDelivery } from './prompt-delivery-transcript';
 import {
   type ProviderLimitAttentionResult,
   syncProviderLimitAttention,
@@ -930,6 +933,30 @@ export class ProjectData extends DurableObject<Env> {
     return stats;
   }
 
+  async recordInitialAttachmentDelivery(
+    sessionId: string,
+    workspaceId: string,
+    deliveryState: 'failed' | 'queued'
+  ): Promise<void> {
+    await this.withArchiveTranscriptLock(() => {
+      const messageId = labelInitialAttachmentDelivery(
+        this.sql,
+        sessionId,
+        workspaceId,
+        deliveryState
+      );
+      if (messageId)
+        this.broadcastEvent(
+          'mailbox.delivery_updated',
+          {
+            promptMessageId: messageId,
+            deliveryState,
+          },
+          sessionId
+        );
+    });
+  }
+
   async persistMessage(
     sessionId: string,
     role: string,
@@ -1037,6 +1064,11 @@ export class ProjectData extends DurableObject<Env> {
     return this.withArchiveTranscriptLock(() =>
       durability.acceptPromptDelivery(this.sql, this.env, this.durabilityHooks(), input)
     );
+  }
+
+  /** The person's queued message a wake's fresh agent start carries (`fresh-start-queued-prompt.ts`). */
+  async getFreshStartQueuedPrompt(targetSessionId: string): Promise<AgentMailboxMessage | null> {
+    return freshStartQueuedPrompt(this.sql, targetSessionId);
   }
 
   async registerTaskWait(input: taskWaits.RegisterTaskWaitInput) {

@@ -18,6 +18,7 @@ import { Container } from '@cloudflare/containers';
  */
 import * as attention from '@simple-agent-manager/project-data/internal/do/attention';
 import { processPromptDeliveryAlarm } from '@simple-agent-manager/project-data/internal/do/durability-foundation';
+import { freshStartQueuedPrompt } from '@simple-agent-manager/project-data/internal/do/fresh-start-queued-prompt';
 import * as mailbox from '@simple-agent-manager/project-data/internal/do/mailbox';
 import { runMigrations } from '@simple-agent-manager/project-data/internal/do/migrations';
 import {
@@ -136,6 +137,9 @@ vi.mock('../../src/services/project-data', () => ({
   },
   sleepSession: async (_env: unknown, _projectId: string, sessionId: string) =>
     sessions.sleepSession(projectDataSql(), sessionId),
+  // The ProjectData read a wake's fresh start uses to carry the person's queued message.
+  getFreshStartQueuedPrompt: async (_env: unknown, _projectId: string, sessionId: string) =>
+    freshStartQueuedPrompt(projectDataSql(), sessionId, Date.now()),
   wakeSession: async (
     _env: unknown,
     _projectId: string,
@@ -269,7 +273,15 @@ class ContainerVmAgent {
     mcpServers: { name: string; url: string; token: string }[];
   }[] = [];
   /** The bodies of `/start`: an agent that begins again instead of resuming. */
-  readonly freshStarts: { initialPrompt: string; deliveryId: string }[] = [];
+  readonly freshStarts: { initialPrompt: string; deliveryId: string; queuedPrompt?: boolean }[] =
+    [];
+  /**
+   * A current agent (`queuedPromptStart`): a start that carries a queued delivery takes it, and a
+   * later submit of that delivery is a duplicate, not a turn (queued_prompt_start_test.go). The
+   * default is an agent that predates it.
+   */
+  queuedPromptStart = false;
+  private readonly startedDeliveries = new Set<string>();
   /** What the agent answers to a restore. */
   restoreAnswer: Record<string, unknown> = { status: 'restored', degradation: 'none', skipped: [] };
   createStatus = 201;
@@ -366,6 +378,7 @@ class ContainerVmAgent {
       return Response.json({
         ...versionedPromptCapabilities(this.runtimeIdentity),
         sessionRuntimeContract: { supported: true, version: 1 },
+        ...(this.queuedPromptStart ? { queuedPromptStart: true } : {}),
       });
     }
     if (pathname === `${AGENT_PATH}/restore`) {
@@ -375,7 +388,25 @@ class ContainerVmAgent {
       return Response.json(this.restoreAnswer);
     }
     if (pathname === `${AGENT_PATH}/start`) {
-      this.freshStarts.push((await request.json()) as ContainerVmAgent['freshStarts'][number]);
+      const start = (await request.json()) as ContainerVmAgent['freshStarts'][number];
+      this.freshStarts.push(start);
+      if (this.queuedPromptStart && start.queuedPrompt === true && start.deliveryId) {
+        const taken = acceptedPromptResponse(
+          AGENT_SESSION_ID,
+          start.deliveryId,
+          this.runtimeIdentity,
+          Date.now()
+        );
+        // This agent admits the message at once, so its stored receipt is in flight; the start's own
+        // 202 is sent before admission, as the real agent's is: unclaimed and with no runtime yet.
+        // The not-yet-admitted order is covered in eviction-restored-session-prompt.test.ts.
+        this.startedDeliveries.add(start.deliveryId);
+        this.receipts.set(start.deliveryId, taken.receipt);
+        return Response.json(
+          { ...taken, receipt: { ...taken.receipt, state: 'accepted', runtimeIdentity: '' } },
+          { status: 202 }
+        );
+      }
       return Response.json({ status: 'started' });
     }
     if (pathname === `${AGENT_PATH}/hibernate`) {
@@ -396,6 +427,16 @@ class ContainerVmAgent {
     }
     if (pathname === `${AGENT_PATH}/prompt`) {
       const body = (await request.json()) as { prompt: string; deliveryId: string };
+      const carried = this.startedDeliveries.has(body.deliveryId)
+        ? this.receipts.get(body.deliveryId)
+        : undefined;
+      if (carried) {
+        return Response.json({
+          status: 'duplicate',
+          sessionId: AGENT_SESSION_ID,
+          receipt: carried,
+        });
+      }
       const accepted = acceptedPromptResponse(
         AGENT_SESSION_ID,
         body.deliveryId,
@@ -1716,6 +1757,36 @@ describe('Instant session wake after idle sleep', () => {
         `SAM restored commit ${COMMIT} on branch main with the uncommitted changes`
       );
       expect(vmAgent.prompts).toEqual(['Pick up where you left off.']);
+      expect(wakeFailures()).toEqual({ markers: [], messages: [] });
+      expect(runtimeRows()).toEqual(AWAKE_ROWS);
+    });
+
+    // Idea 01MB1T41694KACJRHEJ6ZA4E5B: the person's message that wakes the chat is answered once. The
+    // test above is an agent that predates queued-prompt starts, which still answers it twice.
+    it("answers the message that woke it once, as the fresh agent's first prompt", async () => {
+      vmAgent.queuedPromptStart = true;
+      vmAgent.restoreAnswer = {
+        status: 'degraded',
+        restoredParts: { home: true, repository: true },
+      };
+
+      const deliveryId = await sendFollowUp('Pick up where you left off.');
+
+      // Liveness: the fresh agent was started, carrying the message and the recovery text.
+      expect(vmAgent.freshStarts).toHaveLength(1);
+      expect(vmAgent.freshStarts[0]).toMatchObject({
+        initialPrompt: 'Pick up where you left off.',
+        deliveryId,
+        queuedPrompt: true,
+      });
+      const answers = [
+        ...vmAgent.freshStarts.map((start) => start.initialPrompt),
+        ...vmAgent.prompts,
+      ];
+      expect(answers).toEqual(['Pick up where you left off.']);
+      expect(mailbox.getMessage(projectDataSql(), deliveryId)).toMatchObject({
+        deliveryState: 'acked',
+      });
       expect(wakeFailures()).toEqual({ markers: [], messages: [] });
       expect(runtimeRows()).toEqual(AWAKE_ROWS);
     });

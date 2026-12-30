@@ -4,6 +4,10 @@ import type {
 } from '@simple-agent-manager/shared';
 
 import { type DurableExecutionConfig, promptDeliveryBackoffMs } from './durable-execution-config';
+import {
+  attachmentMetadataAfterDeferral,
+  currentAttachmentTransferAttempts,
+} from './prompt-attachment-budget';
 import type { PromptDeliveryClaim } from './prompt-delivery';
 import {
   applySteerDeliveryResult,
@@ -31,7 +35,7 @@ export type PromptDeliveryResult =
   | SteerDeliveryResult
   | {
       kind: 'retry';
-      reason: 'busy' | 'not_ready' | 'receipt_not_found';
+      reason: 'busy' | 'not_ready' | 'receipt_not_found' | 'attachment_transfer';
       error: string;
       runtimeIdentity: string | null;
       capabilities: VmPromptDeliveryCapabilities | null;
@@ -44,6 +48,7 @@ export type PromptDeliveryResult =
         | 'wake_refused'
         | 'unsupported_capability'
         | 'delivery_conflict'
+        | 'attachment_transfer'
         // The human sender is no longer the session owner or an active grantee.
         | 'sender_unauthorized';
       error: string;
@@ -80,7 +85,7 @@ export function applyPromptDeliveryResult(
   // shared target backoff, not only before updating the individual message.
   const current = sql
     .exec(
-      `SELECT wake_ready_attempt_id, prompt_delivery_phase FROM session_inbox
+      `SELECT wake_ready_attempt_id, prompt_delivery_phase, metadata FROM session_inbox
       WHERE id = ? AND delivery_state = 'delivering' AND attempt_id = ?`,
       claim.message.id,
       claim.attemptId
@@ -130,8 +135,15 @@ export function applyPromptDeliveryResult(
   }
 
   if (result.kind === 'retry') {
-    let nextAttemptAt =
-      now + promptDeliveryBackoffMs(Math.max(1, claim.message.deliveryAttempts), config);
+    const deferredMetadata =
+      result.reason !== 'attachment_transfer' && current.prompt_delivery_phase === 'preparing'
+        ? attachmentMetadataAfterDeferral(current.metadata, claim.attemptId)
+        : null;
+    const attempts =
+      result.reason === 'attachment_transfer'
+        ? currentAttachmentTransferAttempts(sql, claim.message.id, claim.attemptId)
+        : claim.message.deliveryAttempts;
+    let nextAttemptAt = now + promptDeliveryBackoffMs(Math.max(1, attempts), config);
     if (result.reason === 'busy' && !nudgedWhilePreparing) {
       const previous = sql
         .exec(
@@ -161,13 +173,13 @@ export function applyPromptDeliveryResult(
     // (for example, a replacement VM is still installing/loading its agent).
     // Do not let that readiness wait become a permanent max-attempts failure:
     // retain the capped attempt ordinal for backoff, while the delivery TTL
-    // remains the hard bound. Rows stranded at the cap without an applied
-    // result are still failed by expireDuePromptDeliveries above.
-    const retryAttemptOrdinal = Math.max(0, config.maxAttempts - 1);
+    // remains the hard bound. Actual failed/lost file work has its own budget;
+    // this ordinal must never strand ordinary waits or possible-send receipt checks.
     return (
       sql.exec(
         `UPDATE session_inbox
        SET delivery_state = 'retry_wait',
+           metadata = COALESCE(?, metadata),
            prompt_delivery_phase = CASE WHEN ? IN ('busy', 'receipt_not_found')
              THEN 'preparing' ELSE prompt_delivery_phase END,
            delivery_attempts = MIN(delivery_attempts, ?),
@@ -179,8 +191,9 @@ export function applyPromptDeliveryResult(
            adapter_protocol_version = ?,
            receipt_supported = ?
        WHERE id = ? AND delivery_state = 'delivering' AND attempt_id = ?`,
+        deferredMetadata,
         result.reason,
-        retryAttemptOrdinal,
+        Math.max(0, config.maxAttempts - 1),
         result.reason,
         now,
         nextAttemptAt,

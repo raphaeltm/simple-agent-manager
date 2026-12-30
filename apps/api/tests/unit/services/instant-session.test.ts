@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
     createSession: vi.fn(),
     getAcpSession: vi.fn(),
     persistMessage: vi.fn(),
+    recordInitialAttachmentDelivery: vi.fn(),
     transitionAcpSession: vi.fn(),
     failSession: vi.fn(),
   },
@@ -633,7 +634,11 @@ describe('launchInstantSession', () => {
         size: 4,
         contentType: 'text/plain',
       };
-      mocks.nodeAgent.fetchNodeAgent.mockResolvedValue(new Response('{}', { status }));
+      let upload: FormData;
+      mocks.nodeAgent.fetchNodeAgent.mockImplementation(async (_node, _env, _url, request) => {
+        upload = await new Response(request.body, { headers: request.headers }).formData();
+        return new Response('{}', { status });
+      });
       const launch = launchInstantSession(db as never, attachmentEnv, {
         taskId: 'task-1',
         project,
@@ -670,8 +675,7 @@ describe('launchInstantSession', () => {
         // staged upload must remain available until the R2 retention deadline.
         expect(remove).not.toHaveBeenCalled();
         expect(objects.get(key)).toBe('test');
-        const upload = mocks.nodeAgent.fetchNodeAgent.mock.calls[0]![3].body as FormData;
-        expect(await (upload.get('files') as File).text()).toBe('test');
+        expect(await (upload!.get('files') as File).text()).toBe('test');
         expect(mocks.nodeAgent.startAgentSessionOnNode.mock.calls[0]?.[9]).toMatchObject({
           freshWorkspace: true,
         });
@@ -711,7 +715,15 @@ describe('launchInstantSession', () => {
       const [nodeId, , url, request] = mocks.nodeAgent.fetchNodeAgent.mock.calls[0]!;
       expect(nodeId).toBe('node-1');
       expect(new URL(url).pathname).toBe('/workspaces/workspace-1/files/upload');
-      expect(await request.body.get('files').text()).toBe('test');
+      expect(request.body).toBeInstanceOf(ReadableStream);
+      expect(await (upload!.get('files') as File).text()).toBe('test');
+      expect(mocks.projectData.recordInitialAttachmentDelivery).toHaveBeenCalledWith(
+        attachmentEnv,
+        'project-1',
+        'chat-session-1',
+        'workspace-1',
+        status === 200 ? 'queued' : 'failed'
+      );
     }
   );
 

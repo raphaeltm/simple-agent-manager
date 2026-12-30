@@ -117,7 +117,10 @@ describe('cf-container runtime spike contracts', () => {
   it('launches instant chat sessions through the authenticated start route and raw Container substrate', () => {
     const adminRoute = read('routes/admin-sandbox.ts');
     const chatStartRoute = read('routes/chat-start.ts');
-    const launcher = read('services/instant-session.ts');
+    const launcher = [
+      read('services/instant-session.ts'),
+      read('services/instant-session-launch.ts'),
+    ].join('\n');
 
     expect(adminRoute).toContain(
       "adminSandboxRoutes.use('/*', requireAuth(), requireApproved(), requireSuperadmin())"

@@ -333,6 +333,8 @@ Check Secret Scan before joining a queue. Only the cases in
 evidence. The required gate must confirm all selected jobs passed.
 For every other diff, follow rule 13 and attach the reviewed annotated MP4.
 Reuse it only after Secret Scan validates every later commit as docs, tests or notes.
+Check the selected quality suite (Code Quality Checks or Validate Deploy Scripts).
+Public prose still requires Workspace Quality Surfaces and Test other packages.
 
 1. **Staging deployment MUST be green.** Staging deploys are manual and go through each installation's own service: reserve a place and deploy your branch with `node scripts/deploy/staging-service.mjs` (never while another branch holds the installation or has its turn). A failed staging deployment is the same severity as a failed test — it blocks merge.
 2. **Live app MUST be verified via Playwright.** After staging deploys, authenticate the Playwright browser context for `app.sammy.party` (staging — NOT `app.simple-agent-manager.org`, which is production) using the smoke/API token in `SAM_PLAYWRIGHT_PRIMARY_USER` env var via `POST https://api.sammy.party/api/auth/token-login` with body `{ "token": "<value>" }`, then navigate and actively test the application in that browser. Do not use `SAM_API_URL` for this token; staging tokens correctly fail against production. See `.claude/rules/13-staging-verification.md` for the full login procedure.

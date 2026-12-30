@@ -197,18 +197,18 @@ func TestTheProcessListMatchesEveryIDOfAUser(t *testing.T) {
 	t.Cleanup(func() { kernelProcesses, processUsers = was, wasUsers })
 	kernelProcesses = func() ([]processInfo, error) {
 		return []processInfo{
-			{pid: 71, started: 1, ruid: uid, euid: 501, svuid: 501},               // real only
-			{pid: 72, started: 2, ruid: 501, euid: uid, svuid: 501},               // effective only
-			{pid: 73, started: 3, ruid: 501, euid: 501, svuid: uid},               // saved only
-			{pid: 74, started: 4, ruid: 501, euid: 501, svuid: 501},               // another user
-			{pid: 75, started: 5, ruid: uid, euid: uid, svuid: uid, zombie: true}, // ended
+			{pid: 71, started: 1, ruid: uid, euid: 501, svuid: 501, command: "real"},      // real only
+			{pid: 72, started: 2, ruid: 501, euid: uid, svuid: 501, command: "effective"}, // effective only
+			{pid: 73, started: 3, ruid: 501, euid: 501, svuid: uid, command: "saved"},     // saved only
+			{pid: 74, started: 4, ruid: 501, euid: 501, svuid: 501},                       // another user
+			{pid: 75, started: 5, ruid: uid, euid: uid, svuid: uid, zombie: true},         // ended
 		}, nil
 	}
 	found, err := processesOf(uid)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []process{{pid: 71, started: 1}, {pid: 72, started: 2}, {pid: 73, started: 3}}
+	want := []process{{pid: 71, started: 1, command: "real"}, {pid: 72, started: 2, command: "effective"}, {pid: 73, started: 3, command: "saved"}}
 	if !slices.Equal(found, want) {
 		t.Errorf("processesOf = %v, want %v", found, want)
 	}

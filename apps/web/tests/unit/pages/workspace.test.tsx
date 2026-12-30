@@ -448,7 +448,8 @@ describe('Workspace page', () => {
       expect(mocks.getWorktrees).toHaveBeenCalledWith(
         'https://ws-ws-123.example.com',
         'ws-123',
-        'retried-connection-token'
+        'retried-connection-token',
+        expect.any(AbortSignal)
       )
     );
     expect(screen.queryByText('Temporary connection failure')).not.toBeInTheDocument();
@@ -618,7 +619,8 @@ describe('Workspace page', () => {
         expect(mocks.getWorktrees).toHaveBeenCalledWith(
           'https://ws-ws-123.example.com',
           'ws-123',
-          'tok_123'
+          'tok_123',
+          expect.any(AbortSignal)
         );
       },
       { timeout: 5_000 }

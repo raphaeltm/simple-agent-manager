@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
 
+import { markdownToMdast, type MdastNode, mdxToMdast } from 'satteri';
 import { parse } from 'yaml';
 
 const ci = '.github/workflows/ci.yml';
@@ -90,6 +91,18 @@ function testJob(path: string, readHead: (path: string) => string): string | und
     )
       return 'code-quality';
   }
+  // Validate Deploy Scripts runs the full quality suite, but starts only
+  // for specific inputs. Keep these in sync with ci-suite-selection.test.ts.
+  if (/^scripts\/quality\/[\w-]+\.test\.ts$/.test(path)) {
+    const name = path.slice('scripts/quality/'.length, -'.test.ts'.length);
+    if (
+      name.startsWith('deploy') ||
+      name.startsWith('release') ||
+      name.includes('worker-bundle') ||
+      ['claude-workflow', 'sync-wrangler-config', 'do-migration-compatibility'].includes(name)
+    )
+      return 'deploy-scripts';
+  }
   if (path.startsWith(browserTests)) {
     const file = path.slice(browserTests.length);
     if (/^(?!staging-)[\w-]+-audit\.spec\.ts$/.test(file)) {
@@ -118,6 +131,40 @@ function publicSite(path: string) {
       path
     )
   );
+}
+
+// Use Astro's parser without evaluating the page. Preserve entire MDX
+// subtrees, including component children, independent of source offsets.
+function pageInputs(path: string, source: string) {
+  const parsePage = path.endsWith('.mdx') ? mdxToMdast : markdownToMdast;
+  const tree = parsePage(source, { position: false, features: { directive: true } });
+  const inputs: MdastNode[] = [];
+  function visit(node: MdastNode) {
+    if (node.type === 'html') throw new Error('Raw HTML in content');
+    if (
+      node.type.startsWith('mdx') ||
+      node.type === 'code' || // Includes Mermaid diagrams rendered in the browser.
+      node.type === 'yaml' ||
+      node.type === 'toml' ||
+      'url' in node ||
+      node.type.endsWith('Reference') ||
+      node.type.endsWith('Directive')
+    ) {
+      inputs.push(node);
+    } else if ('children' in node) {
+      node.children.forEach(visit);
+    }
+  }
+  visit(tree);
+  return inputs;
+}
+
+function publicProse(path: string, before: string, after: string) {
+  try {
+    return isDeepStrictEqual(pageInputs(path, before), pageInputs(path, after));
+  } catch {
+    return false;
+  }
 }
 
 function prose(path: string) {
@@ -194,7 +241,18 @@ export function proofJobs(
       hasDocs = true;
       continue;
     }
-    if (!reuse && publicSite(path)) {
+    if (publicSite(path)) {
+      if (reuse) {
+        if (
+          !/^apps\/www\/src\/content\/(?:docs|blog)\/.+\.mdx?$/.test(path) ||
+          meta.slice(0, 14).includes('100755')
+        )
+          return null;
+        const before = meta.endsWith(' A') ? '' : git('show', start + ':' + path);
+        const after = meta.endsWith(' D') ? '' : readHead(path);
+        if (!publicProse(path, before, after)) return null;
+        hasDocs = true;
+      }
       jobs.add('workspace-quality-surfaces');
       jobs.add('test-packages');
       continue;
@@ -224,7 +282,7 @@ export function proofJobs(
     fixtures.add(fixture);
   }
   for (const required of fixtures) if (!collected.has(required)) return null;
-  if (hasDocs) git('diff', '--check', start, head, '--', '*.md');
+  if (hasDocs) git('diff', '--check', start, head, '--', '*.md', '*.mdx');
   return sortedJobs(jobs);
 }
 

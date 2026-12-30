@@ -1894,12 +1894,20 @@ The lint rule `sam/no-unguarded-outbound-fetch` keeps new requests on this path
 | Variable                                    | Default  | Description                         |
 | ------------------------------------------- | -------- | ----------------------------------- |
 | `OBSERVABILITY_ERROR_RETENTION_DAYS`        | `30`     | Error log retention                 |
-| `OBSERVABILITY_ERROR_MAX_ROWS`              | `100000` | Max stored error rows               |
+| `OBSERVABILITY_ERROR_MAX_ROWS`              | `100000` | Retention target for stored errors  |
 | `OBSERVABILITY_ERROR_BATCH_SIZE`            | `25`     | Error ingestion batch size          |
 | `OBSERVABILITY_ERROR_MESSAGE_MAX_LENGTH`    | `2048`   | Maximum persisted message length    |
 | `OBSERVABILITY_ERROR_STACK_MAX_LENGTH`      | `4096`   | Maximum persisted stack length      |
 | `OBSERVABILITY_ERROR_USER_AGENT_MAX_LENGTH` | `512`    | Maximum persisted user-agent length |
 | `OBSERVABILITY_LOG_QUERY_RATE_LIMIT`        | `30`     | Log queries per minute per admin    |
+
+The periodic error purge removes expired rows, then excess rows above the retention
+target. Agent environment reports are removed before other errors; within each class,
+the oldest rows go first (`purgeExpiredErrors` in
+`apps/api/src/services/observability-summary.ts`). Reports can temporarily exceed the
+target between sweeps. They appear in **Admin → Errors**, with their reported severity
+in the message and context, but do not enter automatic incident triage
+(`runPlatformFeedbackTriage` in `apps/api/src/services/platform-feedback-triage/runner.ts`).
 
 ## VM transport and TLS
 

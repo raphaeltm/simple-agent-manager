@@ -789,6 +789,24 @@ export async function updateSessionTopic(
   return stub.updateSessionTopic(sessionId, topic);
 }
 
+export async function recordInitialAttachmentDelivery(
+  env: Env,
+  projectId: string,
+  sessionId: string,
+  workspaceId: string,
+  deliveryState: 'failed' | 'queued'
+): Promise<void> {
+  await assertExactWriteAllowedIfArchiveEnabled(
+    env,
+    projectId,
+    sessionId,
+    'recordInitialAttachmentDelivery'
+  );
+  await callProjectDataWithRetry(env, projectId, 'recordInitialAttachmentDelivery', (stub) =>
+    stub.recordInitialAttachmentDelivery(sessionId, workspaceId, deliveryState)
+  );
+}
+
 export async function persistMessage(
   env: Env,
   projectId: string,
@@ -3034,6 +3052,16 @@ export async function acceptPromptDelivery(
 ): Promise<AcceptedPromptDelivery> {
   const stub = await getStub(env, projectId);
   return stub.acceptPromptDelivery(input);
+}
+
+/** The person's queued message a wake's fresh agent start carries, or null. */
+export async function getFreshStartQueuedPrompt(
+  env: Env,
+  projectId: string,
+  targetSessionId: string
+): Promise<AgentMailboxMessage | null> {
+  const stub = await getStub(env, projectId);
+  return stub.getFreshStartQueuedPrompt(targetSessionId);
 }
 
 export async function enqueueMailboxMessage(

@@ -13,7 +13,8 @@ const dispatch =
   'on: {workflow_dispatch: {}}\npermissions: {}\njobs:\n  request-review:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: gh pr comment\n';
 const bound = dispatch.replace('    steps:', '    environment: coderabbit-review\n    steps:');
 const ci =
-  'jobs:\n  vm-agent-test:\n    timeout-minutes: 10\n    steps:\n      - run: go test ./...\n';
+  'jobs:\n  vm-agent-test:\n    timeout-minutes: 10\n    steps:\n      - run: go test ./...\n' +
+  '  code-quality:\n    steps:\n      - run: pnpm exec vitest run --config scripts/quality/vitest.config.ts ci-staging-proof.test.ts\n';
 const audit = 'apps/web/tests/playwright/chat-audit.spec.ts';
 const docs = 'docs/guide.md';
 const api = 'apps/api/src/index.ts';
@@ -96,6 +97,10 @@ it.each<[string, Record<string, string | null>]>([
   ['docs extension', { 'docs/worker.ts': 'runtime' }],
   ['docs-looking path', { 'apps/web/public/docs/file.md': 'runtime' }],
   ['deploy workflow', { [workflow]: ci.replace('go test ./...', 'pnpm deploy') }],
+  [
+    'changed job environment',
+    { [workflow]: ci.replace('    steps:', '    environment: release\n    steps:') },
+  ],
   ['other workflow', { '.github/workflows/deploy.yml': ci }],
   ['deploy script', { 'scripts/deploy/install.ts': 'runtime' }],
   ['wrangler config', { 'apps/api/wrangler.toml': 'runtime' }],
@@ -114,6 +119,10 @@ it.each<[string, Record<string, string | null>]>([
   ['combined Go platform', { 'packages/cli/main_darwin_amd64_test.go': 'package main' }],
   ['other OS', { 'packages/cli/main_darwin_test.go': 'package main' }],
   ['unknown CI test', { 'scripts/quality/ci-unknown.test.ts': 'test' }],
+  ['quality program next to test', { 'scripts/quality/deploy-reusable-workflow.ts': 'code' }],
+  ['selector itself', { 'scripts/quality/staging-proof.ts': 'code' }],
+  ['unselected quality test', { 'scripts/quality/smoke-deploy-check.test.ts': 'test' }],
+  ['nested quality test', { 'scripts/quality/deploy/new.test.ts': 'test' }],
   ['undiscovered web test', { 'apps/web/tests/unit/wrong.spec.ts': 'test' }],
   [
     'helper with removed test',
@@ -123,6 +132,27 @@ it.each<[string, Record<string, string | null>]>([
   ['unmapped CI script', { 'scripts/ci/publish.sh': 'deploy' }],
 ])('requires video through the CLI for %s', (_, files) => {
   expect(check(files)).toBe('video');
+});
+
+it.each([
+  'deploy-reusable-workflow',
+  'release-commit-selection',
+  'check-worker-bundle',
+  'claude-workflow',
+  'sync-wrangler-config',
+  'do-migration-compatibility',
+])('requires Validate Deploy Scripts for %s alone', (file) => {
+  expect(check({ [`scripts/quality/${file}.test.ts`]: 'test' })).toEqual([
+    'deploy-scripts',
+    'secret-scan',
+  ]);
+});
+
+it('keeps listed CI wiring tests on Code Quality Checks', () => {
+  expect(check({ 'scripts/quality/ci-staging-proof.test.ts': 'test' })).toEqual([
+    'code-quality',
+    'secret-scan',
+  ]);
 });
 
 it('selects the public site checks and validates the main-only review job', () => {

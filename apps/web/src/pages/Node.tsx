@@ -26,6 +26,7 @@ import {
   deleteNode,
   deleteWorkspace,
   getNode,
+  isStopKeptChatSleeping,
   listNodeEvents,
   listWorkspaces,
   restartWorkspace,
@@ -224,7 +225,18 @@ export function Node() {
       setWorkspaces((ws) =>
         ws.map((w) => (w.id === workspaceId ? { ...w, status: 'stopping' as const } : w))
       );
-      await stopWorkspace(workspaceId);
+      const result = await stopWorkspace(workspaceId);
+      if (isStopKeptChatSleeping(result)) {
+        // On a person's own machine Stop saves the chat as sleeping and starts ending the
+        // workspace. Show it as sleeping until the list drops it, so a refresh that lands before
+        // the deletion cannot bring it back as running.
+        setWorkspaces((ws) =>
+          ws.map((w) => (w.id === workspaceId ? { ...w, status: 'sleeping' } : w))
+        );
+        toast.success('Chat saved. It sleeps until you send it a message.');
+        void loadNode();
+        return;
+      }
       toast.success('Workspace stopping');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to stop workspace');

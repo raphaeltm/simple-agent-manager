@@ -192,6 +192,8 @@ beforeEach(() => {
     sleepSession: vi.fn(async () => true),
     repairSessionForSnapshotRecovery: vi.fn(async () => false),
     getAcpSession: vi.fn(async (id: string) => acp.get(id) ?? null),
+    // Nothing queued: the wake keeps its recovery prompt (fresh-start-queued-prompt.ts).
+    getFreshStartQueuedPrompt: vi.fn(async () => null),
     createAcpSession: vi.fn(async (input: { id: string; chatSessionId: string }) => {
       if (failAcpCreation) throw new Error('ProjectData unavailable');
       const session = { ...input, status: 'pending' };
