@@ -73,6 +73,10 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
   // Set while a Stop request is in flight. On a person's own machine Stop ends the workspace
   // while it answers, so a poll in that window can read a 404 and show it as an error.
   const stopInFlightRef = useRef(false);
+  // The same, as state, for the reads that go to the machine itself (ports, events). On a
+  // person's own machine Stop ends the chat's processes before it answers, so those reads fail
+  // in that window; they pause until Stop answers.
+  const [stopInFlight, setStopInFlight] = useState(false);
   // True when `error` came from a failed read, which the next successful read may clear.
   const errorFromLoadRef = useRef(false);
   const navigate = useNavigate();
@@ -225,7 +229,7 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
     workspace?.url ?? undefined,
     id,
     connectionToken ?? undefined,
-    workspace?.status
+    stopInFlight ? 'stopping' : workspace?.status
   );
 
   // Fetch workspace events from VM Agent.
@@ -233,7 +237,9 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
   // not set any state that feeds back into connectionToken, so no feedback loop).
   // The connectionToken dep ensures events are fetched once the token arrives.
   const workspaceUrl = workspace?.url;
-  const eventsEnabled = Boolean(id && workspaceUrl && connectionToken && isRunning);
+  const eventsEnabled = Boolean(
+    id && workspaceUrl && connectionToken && isRunning && !stopInFlight
+  );
 
   const fetchWorkspaceEvents = useCallback(async () => {
     if (!id || !workspaceUrl || !connectionToken) return;
@@ -263,6 +269,7 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
       clearActionError();
       setActionLoading(true);
       stopInFlightRef.current = true;
+      setStopInFlight(true);
       const result = await stopWorkspace(id);
       if (isStopKeptChatSleeping(result)) {
         // The chat was saved as sleeping and its workspace is being ended, so this page has
@@ -283,6 +290,7 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
       showActionError(err, 'Failed to stop workspace');
     } finally {
       stopInFlightRef.current = false;
+      setStopInFlight(false);
       setActionLoading(false);
     }
   };
