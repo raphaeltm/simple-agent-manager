@@ -72,7 +72,7 @@ func (h *SessionHost) runAgentSelection(ctx context.Context, agentType string, r
 
 	// Release the in-progress guard once the selection resolves (success or
 	// failure), so a later legitimate selection is not blocked as a duplicate.
-	defer h.finishAgentSelection()
+	defer h.finishAgentSelection(agentType)
 
 	h.broadcastAgentStatus(StatusStarting, agentType, "")
 	// beginAgentSelection may have detached a prior ACP process and cleared its
@@ -183,11 +183,13 @@ func (h *SessionHost) beginAgentSelection(agentType, resumeAttemptID string) (pr
 			"sessionID", h.config.SessionID, "agentType", agentType, "status", h.status)
 		return previousAgentSelection{}, false
 	}
-	if h.selectionInProgress && h.agentType == agentType {
+	if h.agentType == agentType && h.selectionsByType[agentType] > 0 {
 		// A concurrent selection for the same agent is mid-flight. Its
 		// credential-fetch/install runs outside h.mu, so h.process is still nil
 		// and the guard above does not catch it. Treat this as an idempotent
 		// duplicate rather than spawning a second process for one session.
+		// The count is per type: a selection of this type that already failed
+		// while another type's selection still runs does not block a retry.
 		slog.Info("SessionHost: agent selection already in progress, skipping duplicate",
 			"sessionID", h.config.SessionID, "agentType", agentType, "status", h.status)
 		return previousAgentSelection{}, false
@@ -205,6 +207,10 @@ func (h *SessionHost) beginAgentSelection(agentType, resumeAttemptID string) (pr
 		h.selectionDone = make(chan struct{})
 	}
 	h.selectionsRunning++
+	if h.selectionsByType == nil {
+		h.selectionsByType = make(map[string]int)
+	}
+	h.selectionsByType[agentType]++
 	h.resumeAttemptID = resumeAttemptID
 	h.resetStderrBuffer()
 	return previous, true
@@ -229,9 +235,14 @@ func (h *SessionHost) capturePreviousAgentSelection() previousAgentSelection {
 	return previous
 }
 
-// finishAgentSelection releases the in-progress guard set by beginAgentSelection.
-func (h *SessionHost) finishAgentSelection() {
+// finishAgentSelection releases the in-progress guard beginAgentSelection set for agentType.
+func (h *SessionHost) finishAgentSelection(agentType string) {
 	h.mu.Lock()
+	if h.selectionsByType[agentType] <= 1 {
+		delete(h.selectionsByType, agentType)
+	} else {
+		h.selectionsByType[agentType]--
+	}
 	h.selectionsRunning--
 	if h.selectionsRunning <= 0 {
 		h.selectionsRunning = 0

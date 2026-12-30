@@ -211,17 +211,19 @@ type SessionHost struct {
 	steering  steeringSupport
 	status    SessionHostStatus
 	statusErr string
-	// selectionInProgress is set for the duration of a selectAgent call (from
-	// beginAgentSelection until selectAgent returns). It guards the fresh-host
-	// window where h.process is still nil during the multi-second
-	// credential-fetch/install phase, so two concurrent selections for the same
-	// agent cannot double-spawn a process for one session.
+	// selectionInProgress is set while any selectAgent call runs (from
+	// beginAgentSelection until selectAgent returns).
 	selectionInProgress bool
 	// selectionsRunning counts selections between beginAgentSelection and finishAgentSelection (one of
 	// another agent type can overlap one in progress). selectionDone is closed when the count falls
 	// to zero, so a caller whose own selection was skipped can wait for every one under way.
 	selectionsRunning int
 	selectionDone     chan struct{}
+	// selectionsByType counts the running selections of each agent type. It guards the fresh-host
+	// window where h.process is still nil during the multi-second credential-fetch/install phase,
+	// so two concurrent selections for the same agent cannot double-spawn a process for one session,
+	// while a retry of another type's failed selection is not mistaken for a duplicate.
+	selectionsByType map[string]int
 	// Identifies only the explicit resume that actually selected this host.
 	resumeAttemptID    string
 	preservationFenced bool

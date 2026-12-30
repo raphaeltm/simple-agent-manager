@@ -16,6 +16,8 @@ expect. CI does not set it, so CI stays green.
 
 ## Context
 
+The same two tests are tracked in project idea 01MB2Y56DE0NF39J9PTZZX4D74; keep one thread there.
+
 Found on 2026-12-30 while running the vm-agent server package locally for PR #3405 (task
 `tasks/active/2026-12-30-wake-double-answer-and-accept-window.md`). That PR does not touch
 either test or the snapshot code.

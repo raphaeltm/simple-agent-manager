@@ -100,7 +100,10 @@ Follow-up to #3391 (merged as 0a52527e8), which keeps chats on rented VMs going 
       exit paths end it) and the model holds its answer until then. The plain-first order fails without the
       bow-out (10 of 10); the queued-first order passes with and without it, because telling its two paths
       apart needs a pause point inside the queued start (a production change, not taken). L1 (retry of
-      another agent type skipped) and L2 (two pre-existing double-answer orderings): backlog cases 7 and 8.
+      another agent type skipped; the validator showed this PR's overlap count introduced it) fixed in this
+      PR: selections are counted per agent type
+      (`TestARetryOfAFailedSelectionRunsWhileAnotherAgentTypeIsStillSelecting`, red with the old guard).
+      L2 (two pre-existing double-answer orderings): backlog case 8.
       L3 (no test of the bow-out's marker clear): tested after all, by registering the queued start directly
       (`TestAPlainStartThatLeavesTheChatToAQueuedStartEndsItsTurnOnRecord`, red with the clear removed)
 - [x] First staging run at 20f3c0ede (04:35 to 05:07Z on `staging`): all cases passed (Claude restart,

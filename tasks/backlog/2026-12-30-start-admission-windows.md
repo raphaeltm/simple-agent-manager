@@ -3,8 +3,8 @@
 ## Problem
 
 Review of PR #3405 (wake double answer and accept window) noted eight narrow cases around a chat
-start that it does not close. Cases 3, 6 and 7 come from the steps it adds; the others behave as before
-that PR:
+start. Cases 3, 6 and 7 came from the steps it adds; the others behave as before that PR. Case 7 was
+fixed in #3405 itself; the rest remain:
 
 1. Access changes while a start is running.
 2. A wake's reported outcome after its queued message was admitted.
@@ -13,13 +13,14 @@ that PR:
 5. A start that arrives during the agent's own crash restart is reported failed.
 6. When a plain start of a chat arrives before its queued start, the queued start's recovery note is
    not sent with the message. The message is answered once, without that note.
-7. While a selection of one agent type is running, a retry of a failed selection of another type can
-   be skipped as a duplicate.
+7. Fixed in #3405: while a selection of one agent type was running, a retry of a failed selection of
+   another type could be skipped as a duplicate. Selections are now counted per agent type
+   (`TestARetryOfAFailedSelectionRunsWhileAnotherAgentTypeIsStillSelecting`).
 8. Two orderings of a plain start and a queued start can still answer a message twice: a plain start
    that arrives (or comes back from waiting) after the queued turn has ended, and one that passes its
    check just before the queued start registers.
 
-Cases 1 to 7 never run a message twice. Details are in project idea 01MB2E3M1DW7FP8DZ67S1YY27V.
+Cases 1 to 6 never run a message twice. Details are in project idea 01MB2E3M1DW7FP8DZ67S1YY27V.
 
 ## Context
 
@@ -33,6 +34,6 @@ Found by the security-auditor and go-specialist reviews of #3405, rounds 2, 4 an
 - [ ] Case 4: the start tries the selection itself once before reporting a failure.
 - [ ] Case 5: the start waits for the crash restart and goes on from its result.
 - [ ] Case 6: a queued start's recovery note replaces a pending startup note.
-- [ ] Case 7: selections are tracked per agent type, so another type's retry runs.
+- [x] Case 7: selections are tracked per agent type, so another type's retry runs (fixed in #3405).
 - [ ] Case 8: both orderings answer the message once, proven with controlled ordering.
 - [ ] Each fix has a test that is red without it.
