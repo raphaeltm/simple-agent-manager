@@ -536,6 +536,11 @@ func TestANumberWhoseNoteCannotBeWrittenStaysTaken(t *testing.T) {
 	if target, err := os.Readlink(layout.SlotDir("A")); err != nil || filepath.Base(target) != "0" {
 		t.Errorf("the number that could be neither cleared nor noted is not held: %q %v", target, err)
 	}
+	// The next start of the chat checks the number again instead of taking it unchecked.
+	j.cleared = nil
+	if number, err := a.Prepare(layout.SlotDir("A")); err == nil || len(j.cleared) == 0 {
+		t.Errorf("the next start got %v (%v) after %d clears", number, err, len(j.cleared))
+	}
 }
 
 func TestARecheckThatCannotNoteKeepsTheNumberAndSaysWhy(t *testing.T) {
@@ -562,6 +567,10 @@ func TestARecheckThatCannotNoteKeepsTheNumberAndSaysWhy(t *testing.T) {
 	}
 	if target, err := os.Readlink(layout.SlotDir("A")); err != nil || filepath.Base(target) != "0" {
 		t.Errorf("the number that could not be noted is not held: %q %v", target, err)
+	}
+	j.cleared = nil
+	if number, err := a.Prepare(layout.SlotDir("A")); err == nil || len(j.cleared) == 0 {
+		t.Errorf("the next start got %v (%v) after %d clears", number, err, len(j.cleared))
 	}
 }
 
@@ -809,6 +818,9 @@ func timePasses(t *testing.T, l Layout, number int, d time.Duration) {
 		t.Fatalf("number %d has no waiting note", number)
 	}
 	note.Since, note.LastTry = note.Since.Add(-d), note.LastTry.Add(-d)
+	if !note.LeftSince.IsZero() {
+		note.LeftSince = note.LeftSince.Add(-d)
+	}
 	if err := writeNote(l.clearing(number), note); err != nil {
 		t.Fatal(err)
 	}

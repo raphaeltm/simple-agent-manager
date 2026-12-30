@@ -69,6 +69,10 @@ type accountNote struct {
 	State    string    `json:"state,omitempty"`
 	Attempts int       `json:"attempts,omitempty"`
 	LastTry  time.Time `json:"lastTry,omitzero"`
+	// LeftSince: since when every try found something the account itself made (isLeftover). It starts
+	// the bound that retires the number, so a held number does not retire on one sighting of a process
+	// that was still exiting.
+	LeftSince time.Time `json:"leftSince,omitzero"`
 	// Soon: the walk for the user's files got further in the last try, which does not count as a try
 	// that failed, and the next one comes after sweepRetryPause.
 	Soon bool `json:"soon,omitempty"`
@@ -176,11 +180,18 @@ func (l Layout) settle(number int, failed error, now time.Time) error {
 	if note.State = stateCouldNotLook; isFound(failed) {
 		note.State = stateFound
 	}
-	// Only something found that the user itself made retires a number. A check that could not look
-	// proves nothing, and the number waits for the next try however long that takes: a chat that slows
-	// the check down, such as with a great many files, must not take numbers away for good.
-	if now.Sub(note.Since) >= clearRetireAfter && isLeftover(failed) {
-		return l.retire(number, fmt.Errorf("not clear since %s: %w", note.Since.UTC().Format(time.RFC3339), failed), now)
+	// Only something found that the user itself made retires a number, and only once every try for
+	// clearRetireAfter found such a thing. A check that could not look proves nothing, and the number
+	// waits for the next try however long that takes: a chat that slows the check down, such as with a
+	// great many files, must not take numbers away for good.
+	if !isLeftover(failed) {
+		note.LeftSince = time.Time{}
+	} else if note.LeftSince.IsZero() {
+		note.LeftSince = now
+	}
+	if isLeftover(failed) && now.Sub(note.LeftSince) >= clearRetireAfter {
+		return l.retire(number, fmt.Errorf("not clear since %s, and what the account made found at every try since %s: %w",
+			note.Since.UTC().Format(time.RFC3339), note.LeftSince.UTC().Format(time.RFC3339), failed), now)
 	}
 	slog.Warn("machine: a workspace account is not clear yet, and its number waits", "user", accountName(number), "state", note.State, "since", note.Since, "attempts", note.Attempts, "nextTry", note.nextTry(), "error", failed)
 	return errors.Join(failed, notWritten(writeNote(pending, note)))

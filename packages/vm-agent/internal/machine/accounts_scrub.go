@@ -353,18 +353,21 @@ func (a accountLauncher) checkClaimed(slotDir string, number int) error {
 	ctx, cancel := context.WithTimeout(context.Background(), containerRemoveTimeout)
 	checked := a.clearForNew(ctx, number)
 	cancel()
-	// As on release: clear, the number's waiting note goes; not clear, it waits for its next try, and
-	// only something the user made that is still there clearRetireAfter after it was first seen retires
-	// it. Something seen once may be gone at the next look, such as a process that was still exiting.
+	// As on release: clear, the number's waiting note goes; not clear, it waits for its next try. Only
+	// something the user made retires it, found when the number has not been clear for clearRetireAfter
+	// (from the first try that was not clear, whatever held it then). Before that, something seen once
+	// may be gone at the next look, such as a process that was still exiting.
 	err := a.layout.settle(number, checked, time.Now())
 	if err == nil {
 		err = checked // retired: settle lets a release go then, but this chat does not get the number
 	}
+	if errors.As(err, new(noteNotWritten)) {
+		// The link keeps the number, and the note of the check stays with it, so the next start checks
+		// again instead of taking a number no note marks.
+		return err
+	}
 	if removeErr := os.Remove(a.layout.checking(number)); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 		err = errors.Join(err, removeErr) // the note would check again, and wipe a chat that runs
-	}
-	if errors.As(err, new(noteNotWritten)) {
-		return err // the link keeps the number, which no note marks
 	}
 	if err != nil {
 		return errors.Join(err, a.layout.unclaim(slotDir))

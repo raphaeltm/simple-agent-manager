@@ -552,14 +552,14 @@ func (a accountLauncher) remove(ctx context.Context, workspaceID string, keep bo
 }
 
 // endWhatRuns ends the processes and containers of a chat whose number waits for its next check. A
-// release ended them already unless the chat ran again since, so the kill runs only when the user has
-// a process.
+// release ended them already unless the chat ran again since. Containers go every time: a woken chat's
+// may run with no process of its user. The kill runs only when the user has a process.
 func (a accountLauncher) endWhatRuns(ctx context.Context, workspaceID string, number int) error {
+	macDocker{a.layout}.endContainers(ctx, number, workspaceID)
 	found, err := userProcesses(firstUserID + number)
 	if err == nil && len(found) == 0 {
 		return nil
 	}
-	macDocker{a.layout}.endContainers(ctx, number, workspaceID)
 	return a.kill(ctx, number)
 }
 

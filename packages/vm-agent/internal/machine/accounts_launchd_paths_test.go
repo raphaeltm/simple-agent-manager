@@ -345,6 +345,40 @@ func TestALeftoverOutsideLaunchdStillRetires(t *testing.T) {
 	})
 }
 
+// A number kept back for longer than the bound for something that retires nothing does not retire on
+// one sighting of what the account made: the bound starts at the first try that found such a thing.
+func TestANumberHeldLongerThanTheBoundDoesNotRetireOnOneSighting(t *testing.T) {
+	l, w := onAMacWithLaunchd(t)
+	first := newChat(t, l, "A")
+	id := firstUserID + first
+	if err := endChat(t, l, "A"); err != nil {
+		t.Fatal(err)
+	}
+	w.record(t, first)
+	// The first try also sees a process that is still exiting; the next sees only launchd's record.
+	w.set(func() { w.off[id] = []string{"com.example a"}; w.missed[id] = true })
+	if got := newChat(t, l, "B"); got == first {
+		t.Fatal("the next chat got the number launchd keeps back")
+	}
+	w.set(func() { w.missed[id] = false })
+	timePasses(t, l.layout, first, clearRetryMax)
+	if got := newChat(t, l, "B2"); got == first {
+		t.Fatal("the next chat got the number launchd keeps back")
+	}
+	timePasses(t, l.layout, first, 2*clearRetireAfter) // held for two hours more; the next try is due
+	// An administrator cleared launchd's record; the next try sees a process of the account that is
+	// still exiting.
+	w.set(func() { w.off[id] = nil; w.on[id]++; w.missed[id] = true })
+	if got := newChat(t, l, "C"); got == first || l.layout.isRetired(first) {
+		t.Fatalf("one sighting after a long hold: the next chat got %d, retired %v", got, l.layout.isRetired(first))
+	}
+	w.set(func() { w.missed[id] = false })
+	timePasses(t, l.layout, first, clearRetryMax)
+	if got := newChat(t, l, "D"); got != first {
+		t.Errorf("once the process was gone the next chat got %d, want %d", got, first)
+	}
+}
+
 // Before a new chat, something seen once is not final: a process still listed at the first look and gone
 // at the next due try retires nothing, and the number goes back into use.
 func TestWhatTheClaimSeesOnceAndIsGoneAtTheNextTryRetiresNothing(t *testing.T) {
@@ -418,6 +452,34 @@ func TestAWaitingNoteNeverStandsBeforeTheKill(t *testing.T) {
 				t.Error("the clear and check ran again before the next try was due")
 			}
 		})
+	}
+}
+
+// A woken chat's containers may run with no process of its user: they end too while the number waits.
+func TestAWaitingNoteNeverStandsBeforeTheEndOfContainers(t *testing.T) {
+	l, w := onAMacWithLaunchd(t)
+	d := macDocker{l.layout}
+	if err := writeJSONFile(d.settingsFile(), dockerSettings{4, 4, 60}); err != nil {
+		t.Fatal(err)
+	}
+	first := newChat(t, l, "A")
+	w.set(func() { w.mounts[firstUserID+first] = []mounted{{point: "/private/tmp/m", from: "/dev/disk5s1"}} })
+	if err := l.RemoveKeepingFiles(t.Context(), "A"); err == nil {
+		t.Fatal("a sleep with a mount left went")
+	}
+	if got := newChat(t, l, "A"); got != first {
+		t.Fatalf("the chat woke on %d", got)
+	}
+	// Docker ended what the release asked for; the woken chat started containers, and no process of
+	// its user runs.
+	if err := os.Remove(d.note(first)); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Remove(t.Context(), "A"); err == nil || !strings.Contains(err.Error(), "is not clear yet") {
+		t.Fatalf("the deletion says %v, want not clear yet", err)
+	}
+	if project, err := os.ReadFile(d.note(first)); err != nil || !strings.Contains(string(project), composeProject("A")) {
+		t.Errorf("the chat's containers were not asked to end: %q %v", project, err)
 	}
 }
 
