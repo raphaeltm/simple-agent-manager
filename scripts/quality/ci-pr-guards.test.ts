@@ -122,7 +122,8 @@ function shallowMergeCheckout({ prFile }: { prFile: string }) {
   git('checkout', '-q', 'main');
   commitFile('apps/web/main-ui.tsx', 'main advances');
   git('checkout', '-qb', 'merge-checkout');
-  git('merge', '--no-ff', '-q', prHead, '-m', 'synthetic merge');
+  // A message line that looks like a header must not count as a parent.
+  git('merge', '--no-ff', '-q', prHead, '-m', 'synthetic merge', '-m', `parent ${staleBase}`);
   const clone = join(root, 'clone');
   git('clone', '--quiet', '--depth=1', '--branch', 'merge-checkout', `file://${root}`, clone);
   return { clone, staleBase };

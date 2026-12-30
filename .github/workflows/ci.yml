@@ -440,7 +440,7 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          set -- $(git cat-file -p HEAD | sed -n 's/^parent //p')
+          set -- $(git cat-file -p HEAD | sed -n '/^$/q; s/^parent //p')
           if [ "$#" -ne 2 ]; then
             echo "::error::UI diff base: expected the pull request merge commit (2 parents), found $# parent(s)"
             exit 1
