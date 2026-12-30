@@ -5,7 +5,7 @@
  * The end-to-end wake is in `eviction-restored-session-prompt.test.ts`.
  */
 import { resolveDurableExecutionConfig } from '@simple-agent-manager/project-data/internal/do/durable-execution-config';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { projectStub, sqlRows } from './helpers/agent-message-channels';
 
@@ -111,6 +111,30 @@ describe("the queued message a wake's fresh start carries", () => {
     await queue('stranger', 'Did CI pass?', { senderId: 'user-2' });
     await queue('owner', 'Also update the docs.');
     expect(await stub.getFreshStartQueuedPrompt(chatSessionId)).toBeNull();
+  });
+
+  it('is none, with a warning naming the row, when the head no longer parses', async () => {
+    const { stub, chatSessionId, queue } = await chat('malformed');
+    await queue('broken', 'Did CI pass?');
+    await queue('later', 'Also update the docs.');
+    await sqlRows(stub, "UPDATE session_inbox SET metadata = '[]' WHERE id = 'broken'");
+    const warn = vi.spyOn(console, 'warn');
+    try {
+      expect(await stub.getFreshStartQueuedPrompt(chatSessionId)).toBeNull();
+      const skipped = warn.mock.calls
+        .map(([line]) => (typeof line === 'string' ? line : ''))
+        .filter((line) => line.includes('"project_data.fresh_start_queued_prompt.row_skipped"'))
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(skipped).toHaveLength(1);
+      expect(skipped[0]).toMatchObject({
+        event: 'project_data.fresh_start_queued_prompt.row_skipped',
+        targetSessionId: chatSessionId,
+        messageId: 'broken',
+        action: 'fallback_prompt',
+      });
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('is none once the message was delivered', async () => {

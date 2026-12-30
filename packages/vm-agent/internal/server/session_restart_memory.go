@@ -220,6 +220,9 @@ func (s *Server) recordAcceptedTurn(sessionID string) error {
 	if !s.remembersSessions() || !s.fullRestartRecovery() {
 		return nil
 	}
+	if s.turnRecordingHook != nil {
+		s.turnRecordingHook()
+	}
 	s.rememberedSessionsMu.Lock()
 	defer s.rememberedSessionsMu.Unlock()
 	if s.agentsEnding.Load() {
@@ -238,8 +241,10 @@ func (s *Server) recordAcceptedTurn(sessionID string) error {
 	if err != nil {
 		return fmt.Errorf("chat record unreadable: %w", err)
 	}
-	if remembered.TurnStartedAt == 0 || unwritten {
-		if remembered.TurnStartedAt == 0 {
+	prior := remembered
+	markedNow := remembered.TurnStartedAt == 0
+	if markedNow || unwritten {
+		if markedNow {
 			remembered.TurnStartedAt = time.Now().UnixMilli()
 		}
 		if err := s.writeRememberedSession(remembered); err != nil {
@@ -247,14 +252,31 @@ func (s *Server) recordAcceptedTurn(sessionID string) error {
 		}
 	}
 	saved, err := s.readRememberedSession(name)
-	if err != nil {
-		return fmt.Errorf("saved turn unreadable: %w", err)
+	if err == nil && saved.TurnStartedAt == 0 {
+		err = errors.New("saved record holds no turn")
 	}
-	if saved.TurnStartedAt == 0 {
-		return errors.New("saved record holds no turn")
+	if err != nil {
+		return s.refuseUnconfirmedTurn(sessionID, prior, markedNow, err)
 	}
 	delete(s.unsavedSessions, sessionID)
 	return nil
+}
+
+// refuseUnconfirmedTurn refuses a prompt whose turn could not be read back after it was written. The
+// turn this admission put on disk is taken off again: the prompt is refused, so nothing will end that
+// turn, and a restart would report the refused prompt as cut-off work. The caller holds
+// rememberedSessionsMu.
+func (s *Server) refuseUnconfirmedTurn(sessionID string, prior rememberedSession, markedNow bool, cause error) error {
+	if !markedNow {
+		return fmt.Errorf("saved turn unreadable: %w", cause)
+	}
+	if err := s.writeRememberedSession(prior); err != nil {
+		slog.Error("restart memory: the turn of a refused prompt stays on record",
+			"sessionId", sessionID, "workspaceId", prior.WorkspaceID, "chatSessionId", prior.ChatSessionID,
+			"readError", cause, "rollbackError", err, "action", "refused")
+		return fmt.Errorf("saved turn unreadable: %w; its turn could not be taken off the record: %v", cause, err)
+	}
+	return fmt.Errorf("saved turn unreadable: %w", cause)
 }
 
 func (s *Server) rememberTurnEnded(sessionID string, completed bool) {
@@ -331,24 +353,6 @@ func (s *Server) rememberedSessionNames() []string {
 		files[i] = filepath.Base(file)
 	}
 	return files
-}
-
-// removeRememberedSession removes a record and an unfinished write of it, which a crash between
-// writing and renaming leaves behind.
-func (s *Server) removeRememberedSession(name string) {
-	dir, err := os.OpenRoot(s.rememberedSessionsDir())
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			slog.Error("Chat settings not removed", "file", name, "error", err)
-		}
-		return
-	}
-	defer func() { _ = dir.Close() }()
-	for _, file := range []string{name, name + ".tmp"} {
-		if err := dir.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
-			slog.Error("Chat settings not removed", "file", file, "error", err)
-		}
-	}
 }
 
 // removeUnfinishedWrites removes what writes cut off by the end of the previous agent left behind.

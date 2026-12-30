@@ -9,8 +9,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -152,19 +155,77 @@ func restartFrom(t *testing.T, vm *rentedVM, dir string) int64 {
 	return report.CutOffTurn
 }
 
-// The agent answers "accepted" only once the turn is on disk. The record's writer is held while the
-// prompt arrives, so an answer given before the turn is saved is caught on the copied disk.
+// recordingCheckpoint holds the chat records' writer lock until a prompt reaches the step that puts
+// its turn on record, so an answer given before the turn is saved is caught on the copied disk.
+type recordingCheckpoint struct {
+	reached chan struct{}
+	// inHandling is whether that step ran inside the prompt's own handling. A turn saved apart from
+	// it is not waited for, and its save could race the answer.
+	inHandling atomic.Bool
+}
+
+// holdRecordsUntilRecording takes the writer lock. Call it before the prompt is sent.
+func holdRecordsUntilRecording(s *Server) *recordingCheckpoint {
+	c := &recordingCheckpoint{reached: make(chan struct{})}
+	var once sync.Once
+	s.turnRecordingHook = func() {
+		once.Do(func() {
+			c.inHandling.Store(calledFrom(postWithSnapshot))
+			close(c.reached)
+		})
+	}
+	s.rememberedSessionsMu.Lock()
+	return c
+}
+
+// calledFrom reports whether fn is on the calling goroutine's stack.
+func calledFrom(fn any) bool {
+	name := runtime.FuncForPC(reflect.ValueOf(fn).Pointer()).Name()
+	pcs := make([]uintptr, 256)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
+	for {
+		frame, more := frames.Next()
+		if frame.Function == name {
+			return true
+		}
+		if !more {
+			return false
+		}
+	}
+}
+
+// releaseRecordsAtRecording releases the writer lock once the prompt waits on it, or once the
+// prompt is answered without reaching it, and returns the answer.
+func releaseRecordsAtRecording(t *testing.T, s *Server, c *recordingCheckpoint, answered <-chan *answerSnapshot) *answerSnapshot {
+	t.Helper()
+	select {
+	case <-c.reached:
+		s.rememberedSessionsMu.Unlock()
+		if !c.inHandling.Load() {
+			t.Fatal("the turn was put on record apart from the prompt's handling, so the answer did not wait for it")
+		}
+		return <-answered
+	case w := <-answered:
+		s.rememberedSessionsMu.Unlock()
+		return w
+	case <-time.After(10 * time.Second):
+		s.rememberedSessionsMu.Unlock()
+		t.Fatal("the prompt neither reached its turn's recording nor was answered")
+		return nil
+	}
+}
+
+// The agent answers "accepted" only once the turn is on disk. The record's writer is held until the
+// prompt waits on it, so an answer given before the turn is saved is caught on the copied disk.
 func TestAnAcceptedPromptIsOnRecordWhenSAMHearsSo(t *testing.T) {
 	vm := newRentedVM(t)
 	s := vm.startAgent("oncethenhang") // the follow-up's turn stays open, as when the agent dies in it
 	readyChat(t, vm, s)
 
-	s.rememberedSessionsMu.Lock()
+	reached := holdRecordsUntilRecording(s)
 	answered := make(chan *answerSnapshot, 1)
 	go func() { answered <- postWithSnapshot(t, s, s.handleSendPrompt, "session", followUp("next", false)) }()
-	time.Sleep(200 * time.Millisecond) // long enough for an early answer to be written
-	s.rememberedSessionsMu.Unlock()
-	w := <-answered
+	w := releaseRecordsAtRecording(t, s, reached, answered)
 	if w.Code != http.StatusAccepted || w.dir == "" {
 		t.Fatalf("follow-up: %d %s", w.Code, w.Body)
 	}
@@ -395,6 +456,40 @@ func TestAHousekeepingPromptIsNotPutOnRecord(t *testing.T) {
 	}
 }
 
+// A turn that was written but cannot be read back is refused, and taken off the record again: nothing
+// would end it, and the next agent would report the refused prompt as cut-off work. The write lands
+// on a leftover file only its owner may write, so the record it becomes cannot be read.
+func TestATurnThatCannotBeReadBackIsTakenOffTheRecord(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("an unreadable file does not stop root")
+	}
+	vm := newRentedVM(t)
+	s := vm.startAgent("success")
+	readyChat(t, vm, s)
+	record := filepath.Join(s.rememberedSessionsDir(), rememberedSessionName("session"))
+	if err := os.WriteFile(record+".tmp", nil, 0o200); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := vm.prompt(s, "session", "next"); code != http.StatusConflict {
+		t.Fatalf("a turn that could not be read back was answered %d", code)
+	}
+	if err := os.Chmod(record, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remembered, err := s.readRememberedSession(rememberedSessionName("session"))
+	if err != nil || remembered.Conversation == "" {
+		t.Fatalf("the chat's record: %+v %v", remembered, err)
+	}
+	if remembered.TurnStartedAt != 0 {
+		t.Fatal("the refused prompt's turn stayed on record")
+	}
+	if code := vm.prompt(s, "session", "next"); code != http.StatusAccepted {
+		t.Fatalf("SAM's next try: %d", code)
+	}
+	waitUntil(t, vm.answered(s, "session", "next"), "the answer")
+}
+
 // On someone's own machine no turn is continued after a restart, so nothing is written or waited for.
 func TestAnOwnMachineAcceptsWithoutPuttingATurnOnRecord(t *testing.T) {
 	vm := newRentedVM(t)
@@ -418,15 +513,13 @@ func TestAnUnversionedPromptIsOnRecordWhenSAMHearsSo(t *testing.T) {
 	s := vm.startAgent("oncethenhang")
 	readyChat(t, vm, s)
 
-	s.rememberedSessionsMu.Lock()
+	reached := holdRecordsUntilRecording(s)
 	answered := make(chan *answerSnapshot, 1)
 	go func() {
 		answered <- postWithSnapshot(t, s, s.handleSendPrompt, "session",
 			map[string]any{"prompt": "go on", "messageId": "message-unversioned"})
 	}()
-	time.Sleep(200 * time.Millisecond) // long enough for an early answer to be written
-	s.rememberedSessionsMu.Unlock()
-	w := <-answered
+	w := releaseRecordsAtRecording(t, s, reached, answered)
 	if w.Code != http.StatusAccepted || w.dir == "" {
 		t.Fatalf("follow-up: %d %s", w.Code, w.Body)
 	}

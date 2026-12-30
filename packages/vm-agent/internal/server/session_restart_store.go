@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/url"
 	"os"
@@ -88,4 +89,22 @@ func (s *Server) writeRememberedSession(remembered rememberedSession) error {
 		return err
 	}
 	return dir.Rename(name+".tmp", name)
+}
+
+// removeRememberedSession removes a record and an unfinished write of it, which a crash between
+// writing and renaming leaves behind.
+func (s *Server) removeRememberedSession(name string) {
+	dir, err := os.OpenRoot(s.rememberedSessionsDir())
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			slog.Error("Chat settings not removed", "file", name, "error", err)
+		}
+		return
+	}
+	defer func() { _ = dir.Close() }()
+	for _, file := range []string{name, name + ".tmp"} {
+		if err := dir.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.Error("Chat settings not removed", "file", file, "error", err)
+		}
+	}
 }

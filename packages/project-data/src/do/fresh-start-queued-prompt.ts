@@ -1,8 +1,11 @@
 import type { AgentMailboxMessage } from '@simple-agent-manager/shared';
+import { createModuleLogger } from '@simple-agent-manager/worker-core';
 
 import { UNISSUED_PROMPT_DELIVERY_SQL } from './prompt-delivery-cancellation';
 import { parseMailboxMessageRow } from './row-schemas';
 import { senderLacksSessionAccess } from './session-access-expiry';
+
+const log = createModuleLogger('project_data.fresh_start_queued_prompt');
 
 /**
  * The person's message a wake's fresh agent start should carry as its first prompt (idea
@@ -47,7 +50,15 @@ export function freshStartQueuedPrompt(
   let head: AgentMailboxMessage;
   try {
     head = parseMailboxMessageRow(row);
-  } catch {
+  } catch (error) {
+    // The wake falls back to its own prompt (rule 50). The runner skips the same row when it claims
+    // (`prompt_delivery.claim_row_skipped`), so the message is not delivered either way.
+    log.warn('row_skipped', {
+      targetSessionId,
+      messageId: typeof row.id === 'string' ? row.id : null,
+      error: error instanceof Error ? error.message : String(error),
+      action: 'fallback_prompt',
+    });
     return null;
   }
   if (head.senderType !== 'human' || head.messageClass !== 'deliver') return null;

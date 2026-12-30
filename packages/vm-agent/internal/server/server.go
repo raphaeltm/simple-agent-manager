@@ -134,6 +134,9 @@ type Server struct {
 	callbackResumeC        chan struct{}
 	nodeRepairLastAt       time.Time
 	nodeRepairNow          func() time.Time
+	// turnRecordingHook runs when a prompt reaches the step that puts its turn on record, before
+	// that step takes the records' lock. Tests only: it marks the prompt as waiting on that lock.
+	turnRecordingHook func()
 	// restartCheckedHook runs after a restart passed its unlocked credential check and before the
 	// claim re-reads under nodeCallbackMu. Tests only: it lets a write land in that gap.
 	restartCheckedHook     func()
