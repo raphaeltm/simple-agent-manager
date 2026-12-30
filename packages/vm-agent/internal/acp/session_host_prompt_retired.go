@@ -11,6 +11,16 @@ import (
 // can authorize crash recovery against the current replacement process.
 var errPromptRuntimeRetired = errors.New("agent_prompt_runtime_retired")
 
+// PromptNotSentStopReason means no ACP invocation happened. It does not assert
+// that a replacement is healthy or that the task's work is complete.
+const PromptNotSentStopReason = "not_sent"
+
+// PromptNotSentErrorCode is the bounded category shared with task callbacks.
+const PromptNotSentErrorCode = "agent_prompt_not_sent"
+
+// ErrPromptNotSent identifies SAM's own refusal, not external provider text.
+var ErrPromptNotSent = errors.New(PromptNotSentErrorCode + ": Your last message was not sent. Please send it again.")
+
 func (h *SessionHost) finishRetiredProbe(stateError, priorError error, attempt *promptAttempt, reqID json.RawMessage, info promptStartInfo) {
 	if errors.Is(stateError, errPromptRuntimeRetired) {
 		h.finishPromptForRetiredRuntime(attempt, reqID, info, priorError)
@@ -71,13 +81,13 @@ type retiredPromptFailure struct {
 }
 
 func (h *SessionHost) retiredPromptFailure(attempt *promptAttempt, info promptStartInfo, priorError, ctxErr error, invoked, cancelRequested bool) *retiredPromptFailure {
-	message := "agent_prompt_not_sent: Your last message was not sent. Please send it again."
-	failure := &retiredPromptFailure{stopReason: "error", err: errors.New(message), code: -32603, message: message}
+	failure := &retiredPromptFailure{stopReason: PromptNotSentStopReason, err: ErrPromptNotSent, code: -32603, message: ErrPromptNotSent.Error()}
 	if invoked {
 		if priorError == nil {
 			return nil // This leaf cannot invent an outcome for an invoked RPC.
 		}
 		failure.err = h.retiredPromptOriginalError(attempt, priorError)
+		failure.stopReason = "error"
 		failure.message = ClassifyPromptError(failure.err)
 		if failure.message == "" {
 			failure.message = "agent_prompt_failed"

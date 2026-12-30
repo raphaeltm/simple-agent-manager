@@ -404,6 +404,12 @@ Macs. Other harnesses do not write Claude's projects directory. A check that can
 reported as `agent_state_check_unavailable` at startup; it does not establish a denied folder and
 does not refuse the launch. The existing ACP initialization timeout bounds each check.
 
+If the agent is intentionally replaced before an accepted message reaches it, SAM leaves the
+task awaiting follow-up in both task and conversation modes and reports `agent_prompt_not_sent`.
+The fixed notice asks the person to send the message again; SAM does not resend it automatically
+or report a successful turn. The old request cannot publish prompting status for the replacement.
+An error from an already invoked prompt keeps its existing failure classification.
+
 ### Private state files
 
 At every start, just before the state store opens, the agent tightens its state folder, the

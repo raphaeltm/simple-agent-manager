@@ -18,7 +18,7 @@ import (
 )
 
 func TestAgentStateIntentionalRestartBeforeInvocationSettles(t *testing.T) {
-	for _, phase := range []string{"probe-before-replacement", "probe-after-replacement", "before-publication", "credential-rotation", "control-plane-followup"} {
+	for _, phase := range []string{"probe-before-replacement", "probe-after-replacement", "before-publication", "run-after-replacement", "credential-rotation", "control-plane-followup"} {
 		t.Run(phase, func(t *testing.T) { exerciseAgentStateIntentionalRestart(t, phase) })
 	}
 }
@@ -47,30 +47,9 @@ func exerciseAgentStateIntentionalRestart(t *testing.T, phase string) {
 	host.setStatusLocked(HostReady)
 	host.mu.Unlock()
 	replacement, starts, completed := startAgentStateIntentionalMonitor(t, host, process)
-	var stopDone chan struct{}
+	var stopDone <-chan struct{}
 	if phase == "control-plane-followup" {
-		firstDone := make(chan struct{})
-		go func() {
-			defer close(firstDone)
-			host.HandlePrompt(context.Background(), json.RawMessage(`"first"`), promptRetryParams(), "viewer-1", false)
-		}()
-		waitFor(t, time.Second, func() bool { return oldPeer.RequestCount() == 1 })
-		stopDone = make(chan struct{})
-		go func() { defer close(stopDone); host.CancelPromptFromControlPlane() }()
-		select {
-		case <-process.stopEntered:
-		case <-time.After(time.Second):
-			t.Fatal("control-plane cancel did not reach actual Stop")
-		}
-		expectCompletion(t, completed, "cancelled", time.Second, "first turn did not settle during Stop")
-		select {
-		case <-firstDone:
-		case <-time.After(time.Second):
-			t.Fatal("cancelled first Run did not return")
-		}
-		if host.Status() != HostReady {
-			t.Fatal("fixture did not reach real Ready admission during Stop")
-		}
+		stopDone = beginAgentStateControlPlaneStop(t, host, process, oldPeer, completed)
 	}
 	dir := t.TempDir()
 	entered, release := filepath.Join(dir, "entered"), filepath.Join(dir, "release")
@@ -86,34 +65,12 @@ process.stdout.write('ok');`, entered, release}}, timeout: 5 * time.Second, fold
 	}
 	done := make(chan struct{})
 	run := func() { go func() { defer close(done); accepted.Run() }() }
-	if phase != "before-publication" {
+	if phase != "before-publication" && phase != "run-after-replacement" {
 		run()
 		waitForAgentStateProbe(t, entered)
 	}
-	if phase == "control-plane-followup" {
-		process.unblockStop()
-		select {
-		case <-stopDone:
-		case <-time.After(time.Second):
-			t.Fatal("control-plane Stop did not return")
-		}
-	} else if phase == "credential-rotation" {
-		if !host.RestartAgentProcessForCredentialRotation() {
-			t.Fatal("credential rotation found no running process")
-		}
-	} else {
-		host.StopProcessForPromptCancel()
-	}
-	waitFor(t, time.Second, func() bool { return host.Status() == HostStarting })
-	if phase == "before-publication" {
-		run()
-	} else if phase == "probe-before-replacement" || phase == "control-plane-followup" {
-		if starts.Load() != 0 {
-			t.Fatal("probe was not held inside the intentional restart pause")
-		}
-	} else {
-		waitFor(t, 3*time.Second, func() bool { return host.Status() == HostReady && starts.Load() == 1 })
-	}
+	stopAgentStateAtPhase(t, host, process, phase, stopDone)
+	runAgentStateAtRestartPhase(t, host, phase, starts, run)
 	if err := os.WriteFile(release, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +97,84 @@ process.stdout.write('ok');`, entered, release}}, timeout: 5 * time.Second, fold
 	if phase == "control-plane-followup" {
 		oldRequests--
 	}
+	if phase == "run-after-replacement" {
+		assertAgentStateNoStalePromptingControl(t, host)
+	}
 	assertAgentStateIntentionalRestartOutcome(t, host, oldRequests, replacement, starts, completed)
+}
+
+func beginAgentStateControlPlaneStop(t *testing.T, host *SessionHost, process *agentStateKernelProcess, oldPeer *promptRetryFakeAgent, completed <-chan string) <-chan struct{} {
+	t.Helper()
+	firstDone := make(chan struct{})
+	go func() {
+		defer close(firstDone)
+		host.HandlePrompt(context.Background(), json.RawMessage(`"first"`), promptRetryParams(), "viewer-1", false)
+	}()
+	waitFor(t, time.Second, func() bool { return oldPeer.RequestCount() == 1 })
+	stopDone := make(chan struct{})
+	go func() { defer close(stopDone); host.CancelPromptFromControlPlane() }()
+	select {
+	case <-process.stopEntered:
+	case <-time.After(time.Second):
+		t.Fatal("control-plane cancel did not reach actual Stop")
+	}
+	expectCompletion(t, completed, "cancelled", time.Second, "first turn did not settle during Stop")
+	select {
+	case <-firstDone:
+	case <-time.After(time.Second):
+		t.Fatal("cancelled first Run did not return")
+	}
+	if host.Status() != HostReady {
+		t.Fatal("fixture did not reach real Ready admission during Stop")
+	}
+	return stopDone
+}
+
+func stopAgentStateAtPhase(t *testing.T, host *SessionHost, process *agentStateKernelProcess, phase string, stopDone <-chan struct{}) {
+	t.Helper()
+	if phase == "control-plane-followup" {
+		process.unblockStop()
+		select {
+		case <-stopDone:
+		case <-time.After(time.Second):
+			t.Fatal("control-plane Stop did not return")
+		}
+	} else if phase == "credential-rotation" {
+		if !host.RestartAgentProcessForCredentialRotation() {
+			t.Fatal("credential rotation found no running process")
+		}
+	} else {
+		host.StopProcessForPromptCancel()
+	}
+}
+
+func runAgentStateAtRestartPhase(t *testing.T, host *SessionHost, phase string, starts *atomic.Int32, run func()) {
+	t.Helper()
+	waitFor(t, time.Second, func() bool { return host.Status() == HostStarting })
+	if phase == "before-publication" {
+		run()
+	} else if phase == "probe-before-replacement" || phase == "control-plane-followup" {
+		if starts.Load() != 0 {
+			t.Fatal("probe was not held inside the intentional restart pause")
+		}
+	} else {
+		waitFor(t, 3*time.Second, func() bool { return host.Status() == HostReady && starts.Load() == 1 })
+		if phase == "run-after-replacement" {
+			run()
+		}
+	}
+}
+
+func assertAgentStateNoStalePromptingControl(t *testing.T, host *SessionHost) {
+	t.Helper()
+	host.bufMu.RLock()
+	defer host.bufMu.RUnlock()
+	for _, message := range host.messageBuf {
+		var control struct{ Type ControlMessageType }
+		if json.Unmarshal(message.Data, &control) == nil && control.Type == MsgSessionPrompting {
+			t.Error("old accepted request published prompting after its replacement was ready")
+		}
+	}
 }
 
 func assertAgentStateIntentionalRestartOutcome(t *testing.T, host *SessionHost, oldRequests int, replacement *fakeACPServer, starts *atomic.Int32, completed <-chan string) {

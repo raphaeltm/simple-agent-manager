@@ -147,7 +147,7 @@ func (p *AcceptedPrompt) Run() {
 	}
 	// The terminal arbiter also guards the status write, so completion between
 	// this active check and publication cannot resurrect prompting.
-	if !h.markPromptStarted(p.attempt, p.request.sessionID, len(p.request.blocks), p.viewerID) {
+	if !h.markPromptStarted(p.attempt, p.request.acpConn, p.request.sessionID, len(p.request.blocks), p.viewerID) {
 		h.finishPromptForRetiredRuntime(p.attempt, p.reqID, info, nil)
 		return
 	}
@@ -166,16 +166,7 @@ func (p *AcceptedPrompt) Run() {
 		return
 	}
 	if p.ctx.Err() != nil {
-		if errors.Is(p.ctx.Err(), context.Canceled) && p.attempt.checkpointRequested.Load() && !h.isPromptCancelRequested(p.attempt.id) {
-			// Checkpoint cancellation releases rpcDone; its existing terminal
-			// owner completes only after strict same-session resume.
-			return
-		}
-		if errors.Is(p.ctx.Err(), context.DeadlineExceeded) {
-			h.finishPromptTimeout(p.attempt, p.viewerID, p.reqID, fmt.Sprintf("Prompt timed out after %s", p.timeout))
-		} else {
-			h.finishPromptCancelled(p.attempt, p.reqID, promptStartInfo{startedAt: p.attempt.startedAt})
-		}
+		p.finishCancelledBeforeInvocation()
 		return
 	}
 	if err == nil {

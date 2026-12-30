@@ -107,7 +107,7 @@ func exerciseAgentStateRetiredRollback(t *testing.T, cancel bool) {
 		host.CancelPrompt()
 	}
 	rollback()
-	want := "error"
+	want := PromptNotSentStopReason
 	if cancel {
 		want = "cancelled"
 	}

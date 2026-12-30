@@ -249,10 +249,15 @@ func (h *SessionHost) setStatus(status SessionHostStatus, errMsg string) {
 	h.mu.Unlock()
 }
 
-func (h *SessionHost) publishPromptingForAttempt(attempt *promptAttempt) bool {
+func (h *SessionHost) publishPromptingForAttempt(attempt *promptAttempt, expectedConn *acpsdk.ClientSideConnection, sessionID acpsdk.SessionId) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if attempt != nil {
+		// Admission captured this exact peer. A completed restart or selection
+		// must not let an old request publish activity on its replacement.
+		if h.acpConn != expectedConn || h.sessionID != sessionID {
+			return false
+		}
 		// Match the existing eviction/steering lock order. No callbacks or I/O
 		// run here; completion releases terminalMu before publishing its verdict.
 		h.promptMu.Lock()
@@ -273,8 +278,8 @@ func (h *SessionHost) publishPromptingForAttempt(attempt *promptAttempt) bool {
 	return true
 }
 
-func (h *SessionHost) markPromptStarted(attempt *promptAttempt, sessionID acpsdk.SessionId, blockCount int, viewerID string) bool {
-	if !h.publishPromptingForAttempt(attempt) {
+func (h *SessionHost) markPromptStarted(attempt *promptAttempt, expectedConn *acpsdk.ClientSideConnection, sessionID acpsdk.SessionId, blockCount int, viewerID string) bool {
+	if !h.publishPromptingForAttempt(attempt, expectedConn, sessionID) {
 		return false
 	}
 	h.broadcastControl(MsgSessionPrompting, nil)

@@ -89,7 +89,7 @@ func TestAgentStatePromptPublicationRejectsSettledAttempt(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		host.markPromptStarted(accepted.attempt, accepted.request.sessionID, 1, "control-plane")
+		host.markPromptStarted(accepted.attempt, accepted.request.acpConn, accepted.request.sessionID, 1, "control-plane")
 	}()
 	if !accepted.attempt.complete(host, fatalErrorStopReason, context.DeadlineExceeded) {
 		host.mu.Unlock()
@@ -120,7 +120,7 @@ func TestAgentStatePromptPublicationPreservesRuntimeOwner(t *testing.T) {
 			defer accepted.cancel()
 			// The runtime owner changes status before publishing completion.
 			host.setStatus(status, "runtime owner")
-			if host.markPromptStarted(accepted.attempt, accepted.request.sessionID, 1, "control-plane") {
+			if host.markPromptStarted(accepted.attempt, accepted.request.acpConn, accepted.request.sessionID, 1, "control-plane") {
 				t.Fatal("old prompt stole the runtime owner's status")
 			}
 			if host.Status() != status || peer.RequestCount() != 0 {

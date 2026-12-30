@@ -141,7 +141,7 @@ func TestAgentStateIntentionalExitBoundsDelayedProbeCleanup(t *testing.T) {
 	}()
 	waitForAgentStateProbe(t, entered)
 	host.StopProcessForPromptCancel()
-	expectCompletion(t, completed, "error", 3*time.Second, "intentional exit did not settle within the configured probe cleanup budget")
+	expectCompletion(t, completed, PromptNotSentStopReason, 3*time.Second, "intentional exit did not settle within the configured probe cleanup budget")
 	stopChild()
 	select {
 	case <-done:

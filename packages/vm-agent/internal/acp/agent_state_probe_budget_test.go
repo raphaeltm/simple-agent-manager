@@ -55,7 +55,7 @@ func exerciseAgentStateProbeBudgetOwner(t *testing.T, owner string) {
 		t.Fatal("prompt was not admitted")
 	}
 	defer accepted.cancel()
-	host.markPromptStarted(accepted.attempt, accepted.request.sessionID, 1, "viewer-1")
+	host.markPromptStarted(accepted.attempt, accepted.request.acpConn, accepted.request.sessionID, 1, "viewer-1")
 	exit := &agentStateProbeExit{attempt: accepted.attempt, budgetExpired: true, reqID: accepted.reqID, info: promptStartInfo{
 		startedAt: accepted.attempt.startedAt, timeout: accepted.timeout, viewerID: accepted.viewerID,
 		recovery: host.captureCrashRecoveryPrerequisites(),
