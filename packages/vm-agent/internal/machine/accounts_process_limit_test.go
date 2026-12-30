@@ -33,6 +33,22 @@ func TestAMacChatIsToldItsProcessLimitAtEachStart(t *testing.T) {
 	if !slices.Contains(lines, "SAM_CHAT_PROCESS_LIMIT=1500") || !slices.Contains(lines, "WORKSPACE_ID=WS2") {
 		t.Fatalf("the woken agent's settings lack the limit set while it slept:\n%s", env)
 	}
+	// The settings file is the agent's whole environment (agentCommand), and only the service writes
+	// it, so the limit appears in it once, with the service's value, and nothing else can name it.
+	cmd, secret, err := accountLauncher{r.layout}.agentCommand(0, t.TempDir(), "/bin/true", env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { secret.Close() })
+	var limits []string
+	for _, entry := range cmd.Env {
+		if strings.HasPrefix(entry, "SAM_CHAT_PROCESS_LIMIT=") {
+			limits = append(limits, entry)
+		}
+	}
+	if !slices.Equal(limits, []string{"SAM_CHAT_PROCESS_LIMIT=1500"}) || !slices.Contains(cmd.Env, "WORKSPACE_ID=WS2") {
+		t.Fatalf("the agent's environment holds %v for its limit, want only the service's:\n%v", limits, cmd.Env)
+	}
 	for workspace, limit := range map[string]string{"WS1": "1024", "WS2": "1500"} {
 		want := `msg="machine: chat process limit" workspaceId=` + workspace + ` user=_samws0 limit=` + limit
 		if !strings.Contains(logged.String(), want) {

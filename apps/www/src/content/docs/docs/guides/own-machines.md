@@ -176,7 +176,10 @@ Protection, which macOS has on unless you turned it off.
 By default a chat on a Mac may run at most 1024 processes at once: its agent, its builds and everything they
 start. One chat that starts processes without end then cannot fill the Mac's table of processes, which would
 stop your own programs and the other chats from starting any. A chat at its limit can look stuck: commands in
-that chat fail with "resource temporarily unavailable", while other chats and the Mac go on. The machine log
+that chat fail with "resource temporarily unavailable", while other chats and the Mac go on. macOS refuses a
+new process at the limit at once rather than making it wait, so the message comes straight away, also when SAM
+itself cannot start a program for the chat; a program that keeps trying again by itself can still look stuck
+until the chat's processes end. The machine log
 (`/opt/sam/state/machine.log`) has a line "chat process limit" with the limit each chat got when it started.
 
 To allow a different number, write it to a file on the Mac:
