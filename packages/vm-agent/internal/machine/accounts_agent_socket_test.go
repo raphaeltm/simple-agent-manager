@@ -17,7 +17,7 @@ func TestAMacChatsAgentListensOnASocketInItsOwnRunFolder(t *testing.T) {
 	accounts := accountLauncher{r.layout}
 	sockets := map[string]string{}
 	for _, id := range []string{"WS1", "WS2"} {
-		at, err := accounts.Prepare(r.layout.SlotDir(id))
+		at, err := accounts.Prepare(t.Context(), r.layout.SlotDir(id))
 		if err != nil {
 			t.Fatal(err)
 		}
