@@ -22,6 +22,7 @@ import { chatRoutes } from '../../src/routes/chat';
 import { attachWakeState } from '../../src/routes/chat/wake-state';
 import { getNodeBackendBaseUrl } from '../../src/services/node-agent-readiness';
 import { wakeSessionForSnapshotRecovery } from '../../src/services/project-data';
+import { sessionSnapshotWakeCommitStatement } from '../../src/services/session-snapshot-wake-commit';
 import { completeSessionSnapshotRecoveryGeneration } from '../../src/services/session-snapshots';
 import { signalSessionWakeReadyBestEffort } from '../../src/services/session-wake-ready';
 import { transitionTaskToTerminal } from '../../src/services/task-terminal-transition';
@@ -593,8 +594,8 @@ describe('readiness RPC interleaving', () => {
       )
         .bind(input.chatSessionId)
         .first()
-    ).toMatchObject({ sleeping_at: null, sleep_status: null });
-    // Replay after restart cannot require the sleeping markers that restore just cleared.
+    ).toMatchObject({ sleeping_at: expect.any(String), sleep_status: 'sleeping' });
+    // Restore keeps the save asleep until the task handoff commits; replay preserves it.
     expect(
       await wakeSessionForSnapshotRecovery(
         bindings,
@@ -642,11 +643,20 @@ describe('readiness RPC interleaving', () => {
     });
     expect(await stub.signalSessionWakeReady(input)).toBeNull();
     expect(await stub.getSession(input.chatSessionId)).toMatchObject({ status: 'sleeping' });
-    await env.DATABASE.prepare(
-      "UPDATE tasks SET status = 'in_progress', execution_step = 'running' WHERE id = ?"
-    )
-      .bind(input.fence.runtime === 'vm' ? input.fence.taskId : '')
-      .run();
+    const committedAt = new Date().toISOString();
+    await env.DATABASE.batch([
+      env.DATABASE.prepare(
+        "UPDATE tasks SET status = 'in_progress', execution_step = 'running', started_at = ? WHERE id = ?"
+      ).bind(committedAt, taskId),
+      sessionSnapshotWakeCommitStatement(env.DATABASE, {
+        taskId,
+        projectId: input.projectId,
+        chatSessionId: input.chatSessionId,
+        workspaceId: input.workspaceId,
+        recoveryAttemptId: 'wake-1',
+        startedAt: committedAt,
+      }),
+    ]);
     // No runner callback is replayed. The persisted committed rows repair visibility.
     expect(await readChat()).toMatchObject({
       session: { status: 'active' },
