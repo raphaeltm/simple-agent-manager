@@ -57,13 +57,32 @@ func (h *SessionHost) AcceptPrompt(
 	deliveryID string,
 	observer PromptTerminalObserver,
 ) (*AcceptedPrompt, bool) {
+	accepted, ok, _ := h.AcceptPromptRecorded(ctx, reqID, params, viewerID, trustedSource, deliveryID, observer, nil)
+	return accepted, ok
+}
+
+// AcceptPromptRecorded is AcceptPrompt with a step, record, that runs once the host is reserved and
+// before anything of the prompt is mirrored, kept or reported. The server saves the chat's turn there:
+// SAM counts an accepted delivery as delivered, so a restart after the answer must find the turn. If
+// record fails the host is released as if the prompt never came, and its error is returned so the
+// caller can refuse the delivery. A nil record is AcceptPrompt.
+func (h *SessionHost) AcceptPromptRecorded(
+	ctx context.Context,
+	reqID json.RawMessage,
+	params json.RawMessage,
+	viewerID string,
+	trustedSource bool,
+	deliveryID string,
+	observer PromptTerminalObserver,
+	record func() error,
+) (*AcceptedPrompt, bool, error) {
 	if h.Status() != HostReady {
 		h.sendJSONRPCErrorToViewer(viewerID, reqID, -32603, "Agent is not ready for prompts")
-		return nil, false
+		return nil, false, nil
 	}
 	promptReq, ok := h.preparePromptRequest(params, viewerID, reqID, trustedSource)
 	if !ok {
-		return nil, false
+		return nil, false, nil
 	}
 
 	promptCtx, promptCancel, promptTimeout := h.newPromptContext(ctx)
@@ -75,7 +94,14 @@ func (h *SessionHost) AcceptPrompt(
 	if !ok {
 		promptCancel()
 		h.sendJSONRPCErrorToViewer(viewerID, reqID, -32603, "Prompt already in progress")
-		return nil, false
+		return nil, false, nil
+	}
+	if record != nil {
+		if err := record(); err != nil {
+			attempt.releaseUnadmitted(h)
+			promptCancel()
+			return nil, false, err
+		}
 	}
 
 	// These side effects occur only after the serialization gate accepts the
@@ -95,7 +121,7 @@ func (h *SessionHost) AcceptPrompt(
 		timeout:       promptTimeout,
 		attempt:       attempt,
 		trustedSource: trustedSource,
-	}, true
+	}, true, nil
 }
 
 // MarkHousekeeping says that the prompt is SAM's own question about the session, not work on the

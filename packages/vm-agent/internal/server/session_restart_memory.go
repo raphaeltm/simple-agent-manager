@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/url"
 	"os"
@@ -200,6 +201,46 @@ func (s *Server) rememberTurnStarted(sessionID string) {
 		remembered.TurnStartedAt = time.Now().UnixMilli()
 		return true
 	})
+}
+
+// recordAcceptedTurn puts a turn on record, and reads it back, before the agent tells SAM it took a
+// prompt. SAM counts that answer as delivered and does not send the message again, so a restart
+// between the answer and the turn's start would bring the chat back idle and the message would be
+// lost. An error means the turn is not on record and the prompt must be refused.
+//
+// Nothing is written where no turn is continued (an own machine, an Instant container), nor for a
+// chat with no record: that chat is not kept, so it ends with this agent rather than coming back idle.
+func (s *Server) recordAcceptedTurn(sessionID string) error {
+	if !s.remembersSessions() || !s.fullRestartRecovery() {
+		return nil
+	}
+	s.rememberedSessionsMu.Lock()
+	defer s.rememberedSessionsMu.Unlock()
+	if s.agentsEnding.Load() {
+		return errors.New("this agent is shutting down")
+	}
+	name := rememberedSessionName(sessionID)
+	remembered, err := s.readRememberedSession(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("chat record unreadable: %w", err)
+	}
+	if remembered.TurnStartedAt == 0 {
+		remembered.TurnStartedAt = time.Now().UnixMilli()
+		if err := s.writeRememberedSession(remembered); err != nil {
+			return fmt.Errorf("turn not saved: %w", err)
+		}
+	}
+	saved, err := s.readRememberedSession(name)
+	if err != nil {
+		return fmt.Errorf("saved turn unreadable: %w", err)
+	}
+	if saved.TurnStartedAt == 0 {
+		return errors.New("saved record holds no turn")
+	}
+	return nil
 }
 
 func (s *Server) rememberTurnEnded(sessionID string, completed bool) {

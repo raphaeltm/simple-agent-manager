@@ -218,6 +218,17 @@ func (a *promptAttempt) completeCheckpoint(h *SessionHost, stopReason string, pr
 	return true
 }
 
+// releaseUnadmitted gives the host back for a prompt that was reserved but never admitted: nothing of
+// it was mirrored or reported, so no completion is published either. The attempt is closed first, so
+// a late noteTurnStarted cannot put it on record.
+func (a *promptAttempt) releaseUnadmitted(h *SessionHost) {
+	a.terminalMu.Lock()
+	a.terminal = true
+	a.terminalMu.Unlock()
+	h.releasePrompt(a)
+	close(a.done)
+}
+
 // noteTurnStarted tells the host's owner that a turn began, only while the attempt is open. A process
 // exit or a cancel can complete it first; its OnTurnEnded has then run already, and a later start
 // would stay on record as a turn in progress. Under terminalMu, a completion that comes later waits,

@@ -131,6 +131,17 @@ func (s *Server) claimAgentSessionStart(w http.ResponseWriter, workspaceID, sess
 		})
 		return receipt, false
 	}
+	// As for a prompt (handleVersionedPromptDelivery), the first turn is on record before the receipt
+	// is claimed and SAM hears "accepted". A turn left on record by a failed claim below errs safe:
+	// a restart continues it rather than losing it.
+	if err := s.recordAcceptedTurn(sessionID); err != nil {
+		slog.Error("Agent start refused: its first turn could not be put on record",
+			"workspace", workspaceID, "session", sessionID, "deliveryId", body.DeliveryID, "error", err)
+		writeJSON(w, http.StatusConflict, versionedPromptResponse{
+			Status: "not_ready", SessionID: sessionID, Receipt: receipt,
+		})
+		return receipt, false
+	}
 	receipt, claimed, claimErr := s.store.ClaimPromptDelivery(workspaceID, sessionID,
 		body.DeliveryID, s.executionRuntimeID)
 	if claimErr != nil || !claimed {

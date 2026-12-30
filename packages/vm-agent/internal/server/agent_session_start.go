@@ -103,6 +103,13 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 	// can win admission before the bootstrap prompt; it must receive these instructions too.
 	// In particular this carries failedRestoreAgentInstructions from the existing API path.
 	host.SetNextPromptNote(body.InjectedInstructions, true)
+	// SAM takes the 202 as the first message delivered; a restart from here on continues it.
+	if err := s.recordAcceptedTurn(sessionID); err != nil {
+		slog.Error("Agent start refused: its first turn could not be put on record",
+			"workspace", workspaceID, "session", sessionID, "error", err)
+		writeError(w, http.StatusServiceUnavailable, "the chat's first turn could not be saved")
+		return
+	}
 	go s.startAgentWithPrompt(host, workspaceID, sessionID, body.AgentType, body.InitialPrompt, "", startFingerprint)
 
 	writeJSON(w, http.StatusAccepted, map[string]interface{}{

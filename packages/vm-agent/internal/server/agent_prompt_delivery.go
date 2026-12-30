@@ -182,8 +182,25 @@ func (s *Server) handleVersionedPromptDelivery(
 	}
 
 	observer := s.promptReceiptObserver(workspaceID, sessionID, deliveryID)
-	accepted, ok := host.AcceptPrompt(context.Background(), reqID, promptParams,
-		"control-plane", false, deliveryID, observer)
+	// The turn goes on record before the receipt is claimed, so every positive answer for this
+	// delivery comes after it: the 202 below, and a repeat's 200 "duplicate", which needs a claimed
+	// receipt. SAM's own housekeeping question is not user work and is not continued after a restart.
+	recordTurn := func() error {
+		if housekeeping {
+			return nil
+		}
+		return s.recordAcceptedTurn(sessionID)
+	}
+	accepted, ok, recordErr := host.AcceptPromptRecorded(context.Background(), reqID, promptParams,
+		"control-plane", false, deliveryID, observer, recordTurn)
+	if recordErr != nil {
+		// Unclaimed, the receipt stays open: SAM sends the delivery again and it is taken then.
+		slog.Error("Prompt refused: its turn could not be put on record", "workspace", workspaceID,
+			"session", sessionID, "deliveryId", deliveryID, "error", recordErr)
+		receipt.RuntimeIdentity = s.executionRuntimeID
+		writeVersionedPromptResponse(w, http.StatusConflict, "not_ready", sessionID, receipt)
+		return
+	}
 	if !ok {
 		receipt.RuntimeIdentity = s.executionRuntimeID
 		writeVersionedPromptResponse(w, http.StatusConflict, "not_ready", sessionID, receipt)
