@@ -2805,6 +2805,25 @@ export const MIGRATIONS: Migration[] = [
       );
     },
   },
+  {
+    // When the VM agent began bringing this chat back after its own restart (its restart
+    // report's startedAt). Every agent start reports `recovering`, a wake and a first start
+    // too, so the browser reads this to say "Agent restarting" only for a real restart.
+    // Written only by the VM agent's restart report; cleared by any activity other than
+    // `recovering`. STRICTLY ADDITIVE (rules 31 / 63): one nullable ADD COLUMN, no predicate
+    // reads it, and every existing row reads NULL (not restarting).
+    name: '083-session-state-agent-restart-started-at',
+    run(sql) {
+      const existing = new Set(
+        sql
+          .exec('PRAGMA table_info(session_state)')
+          .toArray()
+          .map((column) => String(column.name))
+      );
+      if (!existing.has('agent_restart_started_at'))
+        sql.exec('ALTER TABLE session_state ADD COLUMN agent_restart_started_at INTEGER');
+    },
+  },
   // Retired before release: `072-anchored-comment-threads` ran on staging only (renumbered to
   // 073 after another 072 merged first). That name may not be reused.
   // Retired before release: `059-message-upload-parts` ran on staging only. Objects

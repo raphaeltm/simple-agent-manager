@@ -443,8 +443,8 @@ per-slice and per-run admission budgets, and the verified R2 manifest writes.
 - `PROJECT_EVENT_DELIVERY_ATTEMPT_MAX_PER_BATCH` — Maximum recorded delivery attempts for one event delivery batch (default: `10`)
 - `PROJECT_EVENT_SCHEDULE_MAX_SCHEDULES` — Maximum active schedules per project (default: `128`)
 - `PROJECT_EVENT_SCHEDULE_MAX_WATCHES` — Maximum active or paused standing watches per project (default: `64`)
-- `PROJECT_EVENT_SCHEDULE_MAX_RETAINED_SCHEDULES` — Maximum retained schedule records of all states per project; cancelling does not free retained capacity (default: `4096`)
-- `PROJECT_EVENT_SCHEDULE_MAX_RETAINED_WATCHES` — Maximum retained watch records of all states per project; revoking does not free retained capacity (default: `256`)
+- `PROJECT_EVENT_SCHEDULE_MAX_RETAINED_SCHEDULES` — Maximum schedules created per project in the last 24 hours, in any state; cancelling does not free a place, older records do not count (default: `4096`)
+- `PROJECT_EVENT_SCHEDULE_MAX_RETAINED_WATCHES` — Maximum standing watches created per project in the last 24 hours, in any state; revoking does not free a place, older records do not count (default: `256`)
 - `PROJECT_EVENT_SCHEDULE_PROMPT_MAX_BYTES` — Maximum scheduled action prompt size in UTF-8 bytes; task submission also enforces MAX_TASK_MESSAGE_LENGTH (default: `32768`)
 - `PROJECT_EVENT_SCHEDULE_MAX_HORIZON_MS` — Maximum future scheduling horizon (30 days) (default: `2592000000`)
 - `PROJECT_EVENT_SCHEDULE_LATE_GRACE_MS` — Maximum late admission grace after due time (default: `86400000`)
@@ -905,6 +905,24 @@ Generated deployments validate and pass these values through cloud-init to newly
 - `MSG_BATCH_MAX_BYTES` — Max serialized request body per batch (default: 262144, matches the API's `MAX_MESSAGES_PAYLOAD_BYTES`). Every message is shaped at enqueue to fit one request on its own: tool metadata that cannot fit is replaced by an identity summary flagged `contentTruncated`/`transportTruncated` with `originalSizeBytes`. Keep both values at or below the API's limits.
 
 ### ACP (Agent Communication Protocol)
+
+Credential lookup uses the shared `callbackretry` helper, with an outer deadline
+that also cancels an in-flight request. These are VM-agent service bootstrap
+settings (read once by `config.Load`, not API Worker vars); existing nodes keep
+their boot configuration until replacement. Both devcontainer and standalone
+hosts receive them through `server_constructor.go`.
+
+- `AGENT_CREDENTIAL_RETRY_TIMEOUT` — Whole credential lookup deadline (default: `30s`)
+- `AGENT_CREDENTIAL_REQUEST_TIMEOUT` — Timeout per credential request (default: `5s`)
+- `AGENT_CREDENTIAL_RETRY_INITIAL_DELAY` — First backoff (default: `1s`)
+- `AGENT_CREDENTIAL_RETRY_MAX_DELAY` — Exponential backoff cap before jitter (default: `5s`)
+- `AGENT_CREDENTIAL_RETRY_MAX_ATTEMPTS` — Total attempts, including the first (default: `6`)
+
+The helper adds 0–50% jitter. Default delays before attempts 2–6 are 1–1.5,
+2–3, 4–6, 5–7.5 and 5–7.5 seconds, clipped by the 30-second total deadline.
+Only transport/timeouts, no response and HTTP 5xx retry. Missing credentials,
+401/403/404/410, other non-200 responses and a well-formed incomplete credential
+response stop immediately. Exhaustion retains the saved agent session.
 
 - `CODEX_RUNTIME_INSTALL_KILL_GRACE` — Additional grace after the container install deadline before forced termination (default: 5s; nonpositive values use the default).
 - `CODEX_RUNTIME_INSTALL_TIMEOUT` — VM-agent host setting bounding opted-in pinned Codex download/install (default: 5m; nonpositive values use the default). Enforced inside the devcontainer as well as on the host. Instant uses a preinstalled image and never installs as the runtime user.

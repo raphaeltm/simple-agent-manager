@@ -361,6 +361,18 @@ func (m *Manager) MarkError(workspaceID, sessionID, agentType, message string) e
 	return nil
 }
 
+// ClearError makes a chat whose agent failed to start one that may be started again.
+func (m *Manager) ClearError(workspaceID, sessionID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	session, ok := m.workspaceSessions[workspaceID][sessionID]
+	if !ok || session.Status != StatusError {
+		return
+	}
+	session.Status, session.Error, session.UpdatedAt = StatusRunning, "", time.Now().UTC()
+	m.workspaceSessions[workspaceID][sessionID] = session
+}
+
 func (m *Manager) RemoveWorkspace(workspaceID string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -378,7 +390,13 @@ func (s Session) matchesCreation(identity *creationIdentity) bool {
 // MatchesRouting requires same-process provenance; a persisted tab cannot prove
 // that snapshot reapplication is safe after restart.
 func (s Session) MatchesRouting(projectID, chatSessionID string) bool {
-	return s.Status == StatusRunning && s.creationIdentity != nil && s.creationIdentity.ProjectID == projectID && s.creationIdentity.ChatSessionID == chatSessionID
+	return s.Status == StatusRunning && s.HasRoutingIdentity(projectID, chatSessionID)
+}
+
+// HasRoutingIdentity checks same-process provenance without treating a runtime
+// error as identity loss. It never authorizes fresh session/restore admission.
+func (s Session) HasRoutingIdentity(projectID, chatSessionID string) bool {
+	return s.creationIdentity != nil && s.creationIdentity.ProjectID == projectID && s.creationIdentity.ChatSessionID == chatSessionID
 }
 
 // RoutedChatSessionID is the chat session this agent session was created for,

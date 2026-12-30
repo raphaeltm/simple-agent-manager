@@ -63,7 +63,12 @@ import {
   withAgentMessageChannels,
   withProjectDataEnv,
 } from './helpers/agent-message-channels';
-import { seedSignedInUser, seedWorkspace } from './helpers/seed-d1';
+import {
+  seedSignedInUser,
+  seedTrigger,
+  seedTriggerExecution,
+  seedWorkspace,
+} from './helpers/seed-d1';
 
 const config = resolveDurableExecutionConfig({});
 const RUNTIME_IDENTITY = 'replacement-runtime';
@@ -254,8 +259,10 @@ async function runDueDelivery(
  * the snapshot's recovery workspace (`recordSessionSnapshotRecoveryWorkspace`), and the
  * runner parked at `agent_session`.
  */
-async function provisionReplacementWorkspace(f: DeliveryFixture): Promise<string> {
-  const workspaceId = `w2-${f.b.taskId}`;
+async function provisionReplacementWorkspace(
+  f: DeliveryFixture,
+  workspaceId = `w2-${f.b.taskId}`
+): Promise<string> {
   await seedWorkspace(workspaceId, f.nodeId, f.memberId, {
     projectId: f.projectId,
     chatSessionId: f.b.sessionId,
@@ -282,10 +289,20 @@ async function provisionReplacementWorkspace(f: DeliveryFixture): Promise<string
   return workspaceId;
 }
 
+type RestoreFailure = boolean | 'exhausted' | { status: number; body: Record<string, string> };
+
 type NodeCall = { method: string; path: string; body: Record<string, unknown> | null };
 
 /** VM agent double for the replacement workspace; the snapshot restore waits for release. */
-function installReplacementVm(f: DeliveryFixture, workspaceId: string, restored = true) {
+function installReplacementVm(
+  f: DeliveryFixture,
+  workspaceId: string,
+  options: {
+    temporaryRestoreFailure?: RestoreFailure;
+    workspaceId?: string;
+    restored?: boolean;
+  } = {}
+) {
   const calls: NodeCall[] = [];
   const restore = { started: false, released: false };
   const base = getNodeBackendBaseUrl(f.nodeId, wakeEnv());
@@ -307,13 +324,25 @@ function installReplacementVm(f: DeliveryFixture, workspaceId: string, restored 
     if (/\/agent-sessions\/[^/]+\/restore$/.test(url.pathname)) {
       restore.started = true;
       await until(() => restore.released);
+      if (options.temporaryRestoreFailure) {
+        return Response.json(
+          typeof options.temporaryRestoreFailure === 'object'
+            ? options.temporaryRestoreFailure.body
+            : options.temporaryRestoreFailure === 'exhausted'
+              ? { status: 'temporary_failure', reason: 'agent_credential_unavailable' }
+              : { error: 'agent credential lookup temporarily unavailable' },
+          {
+            status:
+              typeof options.temporaryRestoreFailure === 'object'
+                ? options.temporaryRestoreFailure.status
+                : 503,
+          }
+        );
+      }
       return Response.json(
-        restored
-          ? { status: 'restored' }
-          : {
-              status: 'degraded',
-              restoredParts: { home: false, repository: false },
-            }
+        options.restored === false
+          ? { status: 'degraded', restoredParts: { home: false, repository: false } }
+          : { status: 'restored' }
       );
     }
     const prompt = /\/agent-sessions\/([^/]+)\/prompt$/.exec(url.pathname);
@@ -331,6 +360,7 @@ function installReplacementVm(f: DeliveryFixture, workspaceId: string, restored 
     },
     prompts: () => calls.filter((call) => /\/agent-sessions\/[^/]+\/prompt$/.test(call.path)),
     starts: () => calls.filter((call) => /\/agent-sessions\/[^/]+\/start$/.test(call.path)),
+    restores: () => calls.filter((call) => /\/agent-sessions\/[^/]+\/restore$/.test(call.path)),
     stops: () => calls.filter((call) => call.path === `/workspaces/${workspaceId}/stop`),
   };
 }
@@ -416,7 +446,15 @@ function authorityRevocations(warn: ReturnType<typeof vi.spyOn>): Record<string,
  * Wake B through the real runner, fast-forward provisioning, start the real
  * `agent_session` alarm and stop it inside the VM restore. Returns the in-flight alarm.
  */
-async function wakeToHeldRestore(f: DeliveryFixture, alreadyQueued = false, restored = true) {
+async function wakeToHeldRestore(
+  f: DeliveryFixture,
+  alreadyQueued = false,
+  options: {
+    temporaryRestoreFailure?: RestoreFailure;
+    workspaceId?: string;
+    restored?: boolean;
+  } = {}
+) {
   // Agent-message notices steer by default. A steer never wakes a runtime, so the sleeping
   // chat hands it straight to the queue, whose next claim starts the wake.
   if (!alreadyQueued) {
@@ -445,8 +483,8 @@ async function wakeToHeldRestore(f: DeliveryFixture, alreadyQueued = false, rest
     },
   });
 
-  const workspaceId = await provisionReplacementWorkspace(f);
-  const vm = installReplacementVm(f, workspaceId, restored);
+  const workspaceId = await provisionReplacementWorkspace(f, options.workspaceId);
+  const vm = installReplacementVm(f, workspaceId, options);
   const alarm = runInDurableObject(taskRunner(f.b.taskId), (instance) => instance.alarm());
   await vm.restoreStarted();
   // The midpoint production hit: the replacement agent session already reads running.
@@ -459,11 +497,15 @@ async function wakeToHeldRestore(f: DeliveryFixture, alreadyQueued = false, rest
   return { alarm, vm, workspaceId };
 }
 
-async function withEventWakes(run: (f: Fixture) => Promise<void>): Promise<void> {
+async function withEventWakes(
+  run: (f: Fixture) => Promise<void>,
+  withHumanPrompts = false
+): Promise<void> {
+  const promptFlags = withHumanPrompts ? { DURABLE_PROMPT_DELIVERY_ENABLED: 'true' } : {};
   await withAgentMessageChannels(async () => {
     const f = await sleepingConversationWokenByAgentDm();
-    await withProjectDataEnv(f.stub, EVENT_WAKE_FLAGS, () => run(f));
-  });
+    await withProjectDataEnv(f.stub, { ...EVENT_WAKE_FLAGS, ...promptFlags }, () => run(f));
+  }, promptFlags);
 }
 
 async function withHumanFollowup(run: (f: DeliveryFixture) => Promise<void>): Promise<void> {
@@ -791,7 +833,7 @@ describe('failed restore recovery instructions through every wake producer', () 
         )
           .bind(key, `generation-${f.b.sessionId}`, f.b.sessionId)
           .run();
-        const { alarm, vm } = await wakeToHeldRestore(f, kind !== 'peer', false);
+        const { alarm, vm } = await wakeToHeldRestore(f, kind !== 'peer', { restored: false });
         vm.releaseRestore();
         await alarm;
         expect(vm.starts()).toHaveLength(1);
@@ -821,7 +863,7 @@ describe('failed restore recovery instructions through every wake producer', () 
     'also warns %s when no files from the last sleep can be recovered',
     async (kind) => {
       const run = async (f: DeliveryFixture) => {
-        const { alarm, vm } = await wakeToHeldRestore(f, kind !== 'peer', false);
+        const { alarm, vm } = await wakeToHeldRestore(f, kind !== 'peer', { restored: false });
         vm.releaseRestore();
         await alarm;
         expect(vm.starts()).toHaveLength(1);
@@ -1148,7 +1190,373 @@ describe('catalog blockers preserve the accepted VM wake', () => {
   });
 });
 
+/** Fail only the handoff transport; other queries use the real migrated engine. */
+async function failHandoffWrites(f: DeliveryFixture, database: D1Database, delayMs: number) {
+  await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
+    (instance as unknown as { env: Env }).env.DATABASE = new Proxy(database, {
+      get(target, property) {
+        if (property === 'batch')
+          return async () => {
+            await new Promise((resolve) => setTimeout(resolve, delayMs));
+            throw new Error('D1_ERROR: database is overloaded');
+          };
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+  });
+}
+
 describe('VM wake handoff with its own queued event delivery', () => {
+  it.each(['event', 'human'] as const)(
+    're-sleeps an exhausted credential wake and retains its original %s',
+    async (kind) => {
+      const withWake = kind === 'human' ? withHumanFollowup : withEventWakes;
+      await withWake(async (f) => {
+        const { alarm, vm } = await wakeToHeldRestore(f, kind === 'human', {
+          temporaryRestoreFailure: 'exhausted',
+        });
+        vm.releaseRestore();
+        await alarm;
+        expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
+        expect(await runnerState(f.b.taskId)).toMatchObject({ completed: true, retryCount: 0 });
+        expect(await snapshotClaim(f.b.sessionId)).toMatchObject({ recovery_status: 'failed' });
+        expect(await inboxRow(f)).toMatchObject({ delivery_state: 'retry_wait' });
+        expect(vm.prompts()).toHaveLength(0);
+        if (kind === 'event') expect(await batchState(f)).toBe('pending');
+        if (f.originalMessageId)
+          expect(
+            await sqlRows(f.stub, 'SELECT id FROM chat_messages WHERE id = ?', f.originalMessageId)
+          ).toHaveLength(1);
+      });
+    }
+  );
+
+  it('clears a prior refusal only for a new authorized wake claim, which can re-sleep on another temporary error', async () => {
+    await withHumanFollowup(async (f) => {
+      const first = await wakeToHeldRestore(f, true, { temporaryRestoreFailure: 'exhausted' });
+      first.vm.releaseRestore();
+      await first.alarm;
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
+      const previousAttempt = (await runnerState(f.b.taskId))!.config.recoveryAttemptId;
+      // A newly authorized claim replaces the prior attempt's durable cleanup intent.
+      await runInDurableObject(taskRunner(f.b.taskId), async (instance) => {
+        const state = (await instance.ctx.storage.get<TaskRunnerState>('state'))!;
+        state.wakeFailureEvictionGenerationRevoked = true;
+        state.wakeFailureMessage = 'Session recovery authority was revoked';
+        await instance.ctx.storage.put('state', state);
+      });
+      const next = await wakeToHeldRestore(f, true, {
+        temporaryRestoreFailure: 'exhausted',
+        workspaceId: `w3-${f.b.taskId}`,
+      });
+      expect((await runnerState(f.b.taskId))!.config.recoveryAttemptId).not.toBe(previousAttempt);
+      next.vm.releaseRestore();
+      await next.alarm;
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
+      expect((await runnerState(f.b.taskId))!.wakeFailureEvictionGenerationRevoked).toBeUndefined();
+      expect(await inboxRow(f)).toMatchObject({ delivery_state: 'retry_wait' });
+      expect(next.vm.prompts()).toHaveLength(0);
+    });
+  });
+
+  it.each([
+    { status: 503, body: { status: 'temporary_failure', reason: 'other' } },
+    { status: 503, body: { status: 'other', reason: 'agent_credential_unavailable' } },
+    { status: 500, body: { status: 'temporary_failure', reason: 'agent_credential_unavailable' } },
+  ])('keeps unmatched restore failure $status/$body as an ordinary retry', async (failure) => {
+    await withEventWakes(async (f) => {
+      const { alarm, vm } = await wakeToHeldRestore(f, false, { temporaryRestoreFailure: failure });
+      vm.releaseRestore();
+      await alarm;
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'delegated' });
+      expect(await runnerState(f.b.taskId)).toMatchObject({ completed: false, retryCount: 1 });
+      expect(await batchState(f)).toBe('pending');
+      expect(vm.prompts()).toHaveLength(0);
+    });
+  });
+
+  it('stops a restored wake when a concurrent owner makes its final handoff CAS lose', async () => {
+    await withEventWakes(async (f) => {
+      const database = env.DATABASE;
+      const { alarm, vm } = await wakeToHeldRestore(f);
+      let changedOwner = false;
+      await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
+        (instance as unknown as { env: Env }).env.DATABASE = new Proxy(database, {
+          get(target, property) {
+            if (property === 'batch')
+              return async (statements: D1PreparedStatement[]) => {
+                if (!changedOwner) {
+                  changedOwner = true;
+                  await target
+                    .prepare("UPDATE tasks SET status = 'queued' WHERE id = ?")
+                    .bind(f.b.taskId)
+                    .run();
+                }
+                return target.batch(statements);
+              };
+            const value = Reflect.get(target, property, target) as unknown;
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        });
+      });
+      vm.releaseRestore();
+      await alarm;
+      expect(changedOwner).toBe(true);
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
+      expect(await runnerState(f.b.taskId)).toMatchObject({
+        completed: true,
+      });
+      expect(await snapshotClaim(f.b.sessionId)).toMatchObject({ recovery_status: 'failed' });
+      expect(vm.prompts()).toHaveLength(0);
+      expect(vm.stops()).toHaveLength(1);
+    });
+  });
+
+  it('rolls back the task and consumed save when a later handoff statement fails', async () => {
+    const database = env.DATABASE;
+    let rolledBack: unknown;
+    await withEventWakes(async (f) => {
+      // This valid later statement aborts AFTER the task transition and snapshot
+      // cleanup have run in the real D1 batch. It is not a transport stand-in.
+      await env.DATABASE.prepare(
+        `CREATE TRIGGER reject_test_handoff
+        BEFORE INSERT ON task_status_events WHEN NEW.to_status = 'in_progress'
+        BEGIN SELECT RAISE(ABORT, 'controlled later handoff failure'); END`
+      ).run();
+      try {
+        const { alarm, vm } = await wakeToHeldRestore(f);
+        await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
+          (instance as unknown as { env: Env }).env.DATABASE = new Proxy(database, {
+            get(target, property) {
+              if (property === 'batch')
+                return async (statements: D1PreparedStatement[]) => {
+                  try {
+                    return await target.batch(statements);
+                  } catch (error) {
+                    rolledBack = await target
+                      .prepare(
+                        `SELECT t.status AS task_status,
+                    s.recovery_status, s.sleep_status, s.recovery_attempts FROM tasks t
+                    JOIN session_snapshots s ON s.recovery_task_id = t.id WHERE t.id = ?`
+                      )
+                      .bind(f.b.taskId)
+                      .first();
+                    throw error;
+                  }
+                };
+              const value = Reflect.get(target, property, target) as unknown;
+              return typeof value === 'function' ? value.bind(target) : value;
+            },
+          });
+        });
+        vm.releaseRestore();
+        await alarm;
+        expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'delegated' });
+        const snapshot = await env.DATABASE.prepare(
+          'SELECT sleeping_at, sleep_status, recovery_attempts, status FROM session_snapshots WHERE chat_session_id = ?'
+        )
+          .bind(f.b.sessionId)
+          .first();
+        expect(snapshot).toMatchObject({
+          sleep_status: 'sleeping',
+          recovery_attempts: 1,
+          status: 'available',
+        });
+        expect(snapshot?.sleeping_at).not.toBeNull();
+        expect(await batchState(f)).toBe('pending');
+        expect(await inboxRow(f)).toMatchObject({ delivery_state: 'retry_wait' });
+        expect(
+          await env.DATABASE.prepare(
+            "SELECT count(*) AS total FROM task_status_events WHERE task_id = ? AND to_status = 'in_progress'"
+          )
+            .bind(f.b.taskId)
+            .first()
+        ).toEqual({ total: 0 });
+      } finally {
+        await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
+          const runtime = (instance as unknown as { env: Env }).env;
+          runtime.DATABASE = database;
+          runtime.SESSION_SNAPSHOT_OPERATION_TIMEOUT = undefined;
+          runtime.SESSION_SNAPSHOT_REQUEST_TIMEOUT_MS = undefined;
+        });
+        await database.prepare('DROP TRIGGER reject_test_handoff').run();
+      }
+      expect(rolledBack).toEqual({
+        task_status: 'delegated',
+        recovery_status: 'restored',
+        sleep_status: 'sleeping',
+        recovery_attempts: 1,
+      });
+      const retryVm = installReplacementVm(f, `w2-${f.b.taskId}`);
+      const retryAlarm = runInDurableObject(taskRunner(f.b.taskId), (instance) => instance.alarm());
+      await retryAlarm;
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'in_progress' });
+      expect(
+        await database
+          .prepare(
+            'SELECT sleeping_at, sleep_status, recovery_attempts FROM session_snapshots WHERE chat_session_id = ?'
+          )
+          .bind(f.b.sessionId)
+          .first()
+      ).toEqual({ sleeping_at: null, sleep_status: null, recovery_attempts: 0 });
+      expect(await runDueDelivery(f, Date.now() + config.retryMaxMs)).toMatchObject({
+        kind: 'accepted',
+      });
+      expect(retryVm.prompts()).toHaveLength(1);
+      expect(await batchState(f)).toBe('delivered');
+    });
+  });
+
+  it('spends the existing three-wake burst budget when every restored handoff fails', async () => {
+    const realDatabase = env.DATABASE;
+    await withEventWakes(async (f) => {
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
+          Object.assign((instance as unknown as { env: Env }).env, {
+            SESSION_SNAPSHOT_OPERATION_TIMEOUT: '1ms',
+            SESSION_SNAPSHOT_REQUEST_TIMEOUT_MS: '1000',
+          });
+        });
+        const { alarm, vm } = await wakeToHeldRestore(f, attempt > 1, {
+          workspaceId: `budget-${attempt}-${f.b.taskId}`,
+        });
+        await failHandoffWrites(f, realDatabase, 1_100);
+        try {
+          vm.releaseRestore();
+          await alarm;
+        } finally {
+          await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
+            (instance as unknown as { env: Env }).env.DATABASE = realDatabase;
+          });
+        }
+        expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
+        expect(
+          await env.DATABASE.prepare(
+            'SELECT recovery_attempts FROM session_snapshots WHERE chat_session_id = ?'
+          )
+            .bind(f.b.sessionId)
+            .first()
+        ).toEqual({ recovery_attempts: attempt });
+      }
+      const lastClaim = await snapshotClaim(f.b.sessionId);
+      expect(await runDueDelivery(f, Date.now() + config.retryMaxMs)).toMatchObject({
+        kind: 'failed',
+        reason: 'wake_refused',
+        error: expect.stringContaining('recovery_attempts_exhausted'),
+      });
+      expect(await snapshotClaim(f.b.sessionId)).toEqual(lastClaim);
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
+      expect(await inboxRow(f)).toMatchObject({ delivery_state: 'failed' });
+      // The bounded delivery ends visibly; the event batch and original event remain
+      // readable, and the save can be woken by a later request after budget decay.
+      expect(await batchState(f)).toBe('failed');
+      expect(
+        await sqlRows(
+          f.stub,
+          'SELECT id FROM project_events WHERE id IN (SELECT event_id FROM project_event_matches WHERE batch_id = ?)',
+          f.deliveryId
+        )
+      ).toHaveLength(1);
+    });
+  });
+
+  it('returns to sleep after four seconds of D1 write failure after restore, then wakes on the same event', async () => {
+    const realDatabase = env.DATABASE;
+    await withEventWakes(async (f) => {
+      await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
+        Object.assign((instance as unknown as { env: Env }).env, {
+          SESSION_SNAPSHOT_OPERATION_TIMEOUT: '1s',
+          SESSION_SNAPSHOT_REQUEST_TIMEOUT_MS: '1000',
+        });
+      });
+      const { alarm, vm } = await wakeToHeldRestore(f);
+      await failHandoffWrites(f, realDatabase, 4_000);
+      try {
+        vm.releaseRestore();
+        await alarm;
+      } finally {
+        await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
+          (instance as unknown as { env: Env }).env.DATABASE = realDatabase;
+        });
+      }
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
+      expect(await snapshotClaim(f.b.sessionId)).toMatchObject({ recovery_status: 'failed' });
+      const retained = await env.DATABASE.prepare(
+        'SELECT sleeping_at, sleep_status, recovery_attempts, status FROM session_snapshots WHERE chat_session_id = ?'
+      )
+        .bind(f.b.sessionId)
+        .first();
+      expect(retained).toMatchObject({
+        sleep_status: 'sleeping',
+        recovery_attempts: 1,
+        status: 'available',
+      });
+      expect(retained?.sleeping_at).not.toBeNull();
+      expect(await batchState(f)).toBe('pending');
+      expect(await inboxRow(f)).toMatchObject({ delivery_state: 'retry_wait' });
+      expect(
+        await sqlRows(f.stub, 'SELECT status FROM chat_sessions WHERE id = ?', f.b.sessionId)
+      ).toEqual([{ status: 'sleeping' }]);
+      // Old cleanup must release the unique binding before the next wake.
+      expect(
+        await env.DATABASE.prepare('SELECT chat_session_id FROM workspaces WHERE id = ?')
+          .bind(`w2-${f.b.taskId}`)
+          .first()
+      ).toMatchObject({ chat_session_id: null });
+      await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
+        Object.assign((instance as unknown as { env: Env }).env, {
+          SESSION_SNAPSHOT_OPERATION_TIMEOUT: undefined,
+          SESSION_SNAPSHOT_REQUEST_TIMEOUT_MS: undefined,
+        });
+      });
+      const next = await wakeToHeldRestore(f, true, { workspaceId: `w3-${f.b.taskId}` });
+      next.vm.releaseRestore();
+      await next.alarm;
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'in_progress' });
+      expect(await runDueDelivery(f, Date.now() + config.retryMaxMs)).toMatchObject({
+        kind: 'accepted',
+      });
+      expect(next.vm.prompts()[0]?.body?.deliveryId).toBe(f.deliveryId);
+      expect(await batchState(f)).toBe('delivered');
+    });
+  });
+
+  it('keeps the original event pending while a temporary start failure leaves an error mirror', async () => {
+    await withEventWakes(async (f) => {
+      const { alarm, vm } = await wakeToHeldRestore(f, false, { temporaryRestoreFailure: true });
+      vm.releaseRestore();
+      await alarm;
+      // Real bootstrap caught the failed VM call and wrote this error row. Delivery must
+      // consult the still-owned handoff before treating that startup mirror as terminal.
+      expect(
+        await env.DATABASE.prepare('SELECT status FROM agent_sessions WHERE workspace_id = ?')
+          .bind(`w2-${f.b.taskId}`)
+          .first()
+      ).toMatchObject({ status: 'error' });
+      expect(await runDueDelivery(f, Date.now() + config.retryMaxMs)).toMatchObject({
+        kind: 'retry',
+        reason: 'not_ready',
+        error: expect.stringContaining('agent handoff not committed'),
+      });
+      expect(await batchState(f)).toBe('pending');
+      expect(await inboxRow(f)).toMatchObject({ delivery_state: 'retry_wait' });
+
+      const recoveredVm = installReplacementVm(f, `w2-${f.b.taskId}`);
+      const retryAlarm = runInDurableObject(taskRunner(f.b.taskId), (instance) => instance.alarm());
+      await recoveredVm.restoreStarted();
+      recoveredVm.releaseRestore();
+      await retryAlarm;
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'in_progress' });
+      expect(await runDueDelivery(f, Date.now() + config.retryMaxMs)).toMatchObject({
+        kind: 'accepted',
+      });
+      expect(recoveredVm.prompts()).toHaveLength(1);
+      expect(recoveredVm.prompts()[0]?.body?.deliveryId).toBe(f.deliveryId);
+      expect(await batchState(f)).toBe('delivered');
+    });
+  });
+
   it('holds the wake prompt until the handoff commits, then delivers it into the live runtime', async () => {
     await withEventWakes(async (f) => {
       const { alarm, vm } = await wakeToHeldRestore(f);
@@ -1316,41 +1724,229 @@ describe('VM wake handoff with its own queued event delivery', () => {
     });
   });
 
-  it('still aborts the handoff when the event subscription is genuinely revoked', async () => {
+  it('wakes from an unrelated subscription after an automatic wake is revoked', async () => {
     await withEventWakes(async (f) => {
-      const warn = vi.spyOn(console, 'warn');
-      const { alarm, vm } = await wakeToHeldRestore(f);
+      const triggerId = `trigger-${f.b.taskId}`;
+      const executionId = `execution-${f.b.taskId}`;
+      await seedTrigger(triggerId, f.projectId, f.memberId);
+      await seedTriggerExecution(executionId, triggerId, f.projectId, { taskId: f.b.taskId });
+      const second = await createProjectEventSubscription(wakeEnv(), f.projectId, {
+        owner: { type: 'agent', id: f.b.agentSessionId },
+        ownerTaskId: f.b.taskId,
+        idempotencyKey: 'unrelated-ci-after-revocation',
+        filter: {
+          version: 1,
+          source: 'github',
+          eventType: 'check_suite.completed',
+          subjectType: 'pull_request',
+          subjectId: '42',
+        },
+        deliveryPreference: {
+          requested: 'existing_session_prompt',
+          resolved: 'queued_for_prompt_delivery',
+          target: { sessionId: f.b.sessionId, taskId: f.b.taskId, agentId: f.b.agentSessionId },
+        },
+        reason: 'Unrelated CI subscription',
+        expiresAt: null,
+      });
+      const readSave = () =>
+        env.DATABASE.prepare(
+          'SELECT id, manifest_r2_key, runtime_contract_json FROM session_snapshots WHERE chat_session_id = ?'
+        )
+          .bind(f.b.sessionId)
+          .first();
+      const saved = await readSave();
+      const first = await wakeToHeldRestore(f);
       await sqlRows(
         f.stub,
         "UPDATE project_event_subscriptions SET lifecycle_state = 'cancelled' WHERE id = ?",
         f.subscriptionId
       );
-
-      vm.releaseRestore();
-      await alarm;
-      expect(authorityRevocations(warn)).toContainEqual(
-        expect.objectContaining({
-          check: 'project_event_wake_authority',
-          site: 'task_runner.assert_recovery_authority',
-          taskId: f.b.taskId,
-          projectEventBatchId: f.deliveryId,
-          projectEventSubscriptionId: f.subscriptionId,
-        })
-      );
+      first.vm.releaseRestore();
+      await first.alarm;
       expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
-      const failure = await env.DATABASE.prepare(
-        `SELECT reason FROM task_status_events
-          WHERE task_id = ? AND to_status = 'sleeping' ORDER BY created_at DESC LIMIT 1`
-      )
-        .bind(f.b.taskId)
-        .first<{ reason: string }>();
-      expect(failure?.reason).toBe(
-        'Wake attempt failed; saved conversation retained: Session recovery authority was revoked'
-      );
-      expect(vm.stops()).toHaveLength(1);
-      expect(vm.prompts()).toEqual([]);
+      expect(await readSave()).toEqual(saved);
+      expect(
+        await env.DATABASE.prepare(
+          "SELECT id FROM task_status_events WHERE task_id = ? AND to_status = 'failed'"
+        )
+          .bind(f.b.taskId)
+          .all()
+      ).toMatchObject({ results: [] });
+      expect(
+        await env.DATABASE.prepare(
+          'SELECT status, error_message, completed_at FROM trigger_executions WHERE id = ?'
+        )
+          .bind(executionId)
+          .first()
+      ).toEqual({ status: 'running', error_message: null, completed_at: null });
+      expect(first.vm.stops()).toHaveLength(1);
+      expect(first.vm.prompts()).toEqual([]);
+      await runDueDelivery(f, Date.now() + config.retryMaxMs);
+      expect(await inboxRow(f)).toMatchObject({ delivery_state: 'failed' });
+      await admitProjectEvent(wakeEnv(), f.projectId, {
+        source: 'github',
+        eventType: 'check_suite.completed',
+        subject: { type: 'pull_request', id: '42' },
+        severity: 'info',
+        deliveryKey: 'unrelated-ci-after-revocation',
+        payloadFingerprint: 'sha256:unrelated-ci',
+        metadata: { conclusion: 'success' },
+        display: { title: 'Unrelated CI completed' },
+        occurredAt: Date.now(),
+        receivedAt: Date.now(),
+      });
+      await materializeWakes(f.stub, f.projectId);
+      const rows = await inboxRows(f.stub);
+      const fresh = rows.find((row) => row.id !== f.deliveryId);
+      expect(fresh).toBeDefined();
+      const nextFixture = { ...f, subscriptionId: second.subscription.id, deliveryId: fresh!.id };
+      const next = await wakeToHeldRestore(nextFixture, true, { workspaceId: `w3-${f.b.taskId}` });
+      next.vm.releaseRestore();
+      await next.alarm;
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'in_progress' });
+      expect(await runDueDelivery(nextFixture, Date.now() + config.retryMaxMs)).toMatchObject({
+        kind: 'accepted',
+      });
+      expect(next.vm.restores()).toHaveLength(1);
+      expect(await readSave()).toEqual(saved);
+      expect(next.vm.prompts()).toHaveLength(1);
+      expect(await runDueDelivery(nextFixture, Date.now() + config.retryMaxMs)).toBeNull();
+      expect(
+        await sqlRows(
+          f.stub,
+          'SELECT lifecycle_state FROM project_event_subscriptions WHERE id = ?',
+          f.subscriptionId
+        )
+      ).toEqual([{ lifecycle_state: 'cancelled' }]);
     });
   });
+
+  it('restores a revoked automatic wake save when the person sends a new message', async () => {
+    await withEventWakes(async (f) => {
+      const readSave = () =>
+        env.DATABASE.prepare(
+          'SELECT id, manifest_r2_key, runtime_contract_json FROM session_snapshots WHERE chat_session_id = ?'
+        )
+          .bind(f.b.sessionId)
+          .first();
+      const saved = await readSave();
+      const first = await wakeToHeldRestore(f);
+      await sqlRows(
+        f.stub,
+        "UPDATE project_event_subscriptions SET lifecycle_state = 'cancelled' WHERE id = ?",
+        f.subscriptionId
+      );
+      first.vm.releaseRestore();
+      await first.alarm;
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
+      expect(first.vm.stops()).toHaveLength(1);
+      expect(first.vm.prompts()).toEqual([]);
+      expect(await readSave()).toEqual(saved);
+      await runDueDelivery(f, Date.now() + config.retryMaxMs);
+      expect(await inboxRow(f)).toMatchObject({ delivery_state: 'failed' });
+
+      const cookie = await seedSignedInUser(f.memberId);
+      const sessionUrl = `https://api.test.example.com/api/projects/${f.projectId}/sessions/${f.b.sessionId}`;
+      expect((await SELF.fetch(sessionUrl, { headers: { Cookie: cookie } })).status).toBe(200);
+      const humanContent = 'Continue my saved conversation after the automatic wake was cancelled.';
+      const response = await SELF.fetch(sessionUrl + '/prompt', {
+        method: 'POST',
+        headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: humanContent }),
+      });
+      expect(response.status).toBe(202);
+      const accepted = await response.json<{ deliveryId: string; messageId: string }>();
+      const human = {
+        ...f,
+        subscriptionId: undefined,
+        deliveryId: accepted.deliveryId,
+        originalMessageId: accepted.messageId,
+        humanContent,
+      };
+      const next = await wakeToHeldRestore(human, true, { workspaceId: `w3-${f.b.taskId}` });
+      next.vm.releaseRestore();
+      await next.alarm;
+      expect(next.vm.restores()).toHaveLength(1);
+      expect(await readSave()).toEqual(saved);
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'in_progress' });
+      expect(await runDueDelivery(human, Date.now() + config.retryMaxMs)).toMatchObject({
+        kind: 'accepted',
+      });
+      expect(next.vm.prompts()).toHaveLength(1);
+      expect(next.vm.prompts()[0]?.body?.prompt).toBe(humanContent);
+      expect(await inboxRow(human)).toMatchObject({ delivery_state: 'acked' });
+      expect(
+        await sqlRows(f.stub, 'SELECT id FROM chat_messages WHERE id = ?', accepted.messageId)
+      ).toHaveLength(1);
+    }, true);
+  });
+
+  it.each(['direct', 'cleanup replay'] as const)(
+    'still aborts the handoff when the event subscription is genuinely revoked (%s)',
+    async (mode) => {
+      await withEventWakes(async (f) => {
+        const warn = vi.spyOn(console, 'warn');
+        const { alarm, vm } = await wakeToHeldRestore(f);
+        await sqlRows(
+          f.stub,
+          "UPDATE project_event_subscriptions SET lifecycle_state = 'cancelled' WHERE id = ?",
+          f.subscriptionId
+        );
+
+        if (mode === 'cleanup replay') {
+          await env.DATABASE.prepare(
+            `CREATE TRIGGER reject_test_authority_failure
+          BEFORE UPDATE OF status ON tasks WHEN NEW.status = 'sleeping'
+          BEGIN SELECT RAISE(ABORT, 'controlled authority cleanup interruption'); END`
+          ).run();
+        }
+        vm.releaseRestore();
+        if (mode === 'cleanup replay') {
+          try {
+            await expect(alarm).rejects.toThrow('controlled authority cleanup interruption');
+            expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'delegated' });
+            expect(await runnerState(f.b.taskId)).toMatchObject({
+              wakeFailureMessage: 'Session recovery authority was revoked',
+            });
+          } finally {
+            await env.DATABASE.prepare('DROP TRIGGER reject_test_authority_failure').run();
+          }
+          await evictDurableObject(taskRunner(f.b.taskId));
+          await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
+            pauseAlarms(instance.ctx.storage);
+            return instance.alarm();
+          });
+        } else {
+          await alarm;
+        }
+        expect(authorityRevocations(warn)).toContainEqual(
+          expect.objectContaining({
+            check: 'project_event_wake_authority',
+            site: 'task_runner.assert_recovery_authority',
+            taskId: f.b.taskId,
+            projectEventBatchId: f.deliveryId,
+            projectEventSubscriptionId: f.subscriptionId,
+          })
+        );
+        expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
+        const failure = await env.DATABASE.prepare(
+          `SELECT reason FROM task_status_events
+          WHERE task_id = ? AND to_status = 'sleeping' ORDER BY created_at DESC LIMIT 1`
+        )
+          .bind(f.b.taskId)
+          .first<{ reason: string }>();
+        expect(failure?.reason).toBe(
+          'Wake attempt failed; saved conversation retained: Session recovery authority was revoked'
+        );
+        expect(await runnerState(f.b.taskId)).toMatchObject({
+          completed: true,
+        });
+        expect(vm.stops()).toHaveLength(1);
+        expect(vm.prompts()).toEqual([]);
+      });
+    }
+  );
 });
 
 describe('event wake authority while a VM wake is live', () => {

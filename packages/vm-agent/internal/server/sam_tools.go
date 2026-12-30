@@ -57,6 +57,12 @@ func (s *Server) isSamToolsProxyPort(workspaceID string, port int) bool {
 			return true
 		}
 	}
+	for host, key := range s.stoppingSessionHosts {
+		if len(key) > len(prefix) && key[:len(prefix)] == prefix && host.SamToolsProxyPort() == port {
+			s.sessionHostMu.Unlock()
+			return true
+		}
+	}
 	s.sessionHostMu.Unlock()
 	// On a person's own Linux machine or Mac the machine service holds the listener, and SAM's entry names
 	// it (a stand-in at a local address): every chat's entry is refused by its port, whether or not

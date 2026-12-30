@@ -21,7 +21,9 @@ if (!Array.isArray(parsedManifest)) {
   throw new Error(`agent-install-manifest.json must be a JSON array (${manifestPath})`);
 }
 const specs = parsedManifest as Spec[];
-const goSource = readFileSync(join(root, 'packages/vm-agent/internal/acp/gateway.go'), 'utf8');
+const goSource = ['gateway.go', 'gateway_models.go']
+  .map((file) => readFileSync(join(root, 'packages/vm-agent/internal/acp', file), 'utf8'))
+  .join('\n');
 const dockerfile = readFileSync(join(root, 'apps/api/Dockerfile.vm-agent-container'), 'utf8');
 const catalog = readFileSync(join(root, 'packages/shared/src/agents.ts'), 'utf8');
 // apps/api/Dockerfile.sandbox pins a smaller CLI subset (claude-code + codex, no

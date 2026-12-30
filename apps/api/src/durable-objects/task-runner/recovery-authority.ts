@@ -224,9 +224,14 @@ export async function assertRecoveryAuthority(
       ))
     )
   ) {
-    throw Object.assign(new Error('Eviction generation changed before replacement allocation'), {
-      permanent: true,
-    });
+    const refusal = await revokeRecoveryAuthority(
+      env.DATABASE,
+      input,
+      'eviction_generation',
+      'task_runner.assert_recovery_authority'
+    );
+    refusal.message = 'Eviction generation changed before replacement allocation';
+    throw refusal;
   }
   const deletionSourceTaskId =
     input.config.retrySourceTaskId ?? input.config.recoverySourceTaskId ?? null;

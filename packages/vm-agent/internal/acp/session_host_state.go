@@ -1,6 +1,10 @@
 package acp
 
-import acpsdk "github.com/coder/acp-go-sdk"
+import (
+	"time"
+
+	acpsdk "github.com/coder/acp-go-sdk"
+)
 
 // IsPrompting returns true if a prompt is currently in flight.
 // Used by the auto-suspend timer to avoid interrupting active work.
@@ -8,6 +12,12 @@ func (h *SessionHost) IsPrompting() bool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return h.status == HostPrompting
+}
+
+// ActivePromptStartedAt says when the prompt in flight began, if one is. It is the turn start the
+// host's own activity reports carry.
+func (h *SessionHost) ActivePromptStartedAt() (time.Time, bool) {
+	return h.activePromptStartedAt()
 }
 
 func (h *SessionHost) isPromptingOrRecovering() bool {
