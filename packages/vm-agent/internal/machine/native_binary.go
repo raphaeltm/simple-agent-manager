@@ -55,7 +55,7 @@ func checkExecutablePathKind(path string, missing, directory bool) error {
 		}
 		stat, ok := info.Sys().(*syscall.Stat_t)
 		if !ok || (stat.Uid != uint32(os.Geteuid()) && (at == path || stat.Uid != 0)) {
-			return errors.New("SAM executable path has an unexpected owner")
+			return fmt.Errorf("SAM executable path %q has an unexpected owner. The machine owner must install SAM with files owned by its service account and parent directories owned by that account or root", at)
 		}
 		wantDirectory := at != path || directory
 		if info.Mode()&os.ModeSymlink != 0 {

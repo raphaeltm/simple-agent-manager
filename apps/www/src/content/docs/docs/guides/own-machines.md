@@ -49,6 +49,10 @@ SAM's native background service or its update unit from starting. SAM repairs it
 using your installed SELinux policy during installation, startup, upgrades and rollback.
 Startup and rollback log a failed repair and keep their original behavior. A poisoned fallback
 whose label cannot be repaired may still need administrator recovery.
+Native agent updates also require a safe executable path and working installed SELinux policy
+tools whenever the host uses SELinux, even if Docker does not. A refused version is tried again
+after six hours; the administrator must fix the reported path or policy lookup before updates
+can resume. Existing chats with Docker SELinux off keep working.
 If an older SAM release already left its service unable to execute, run the installer again
 from a freshly downloaded SAM binary; a service that cannot start cannot repair itself.
 Keep Docker's built-in seccomp profile. SAM refuses to start a chat with SELinux if that profile

@@ -144,7 +144,29 @@ fixture is back under `/opt`; its path/label preconditions apply to Docker SELin
 on. Hosted CI must exercise its actual writable ancestor instead of hiding it by
 moving the fixture. Full current suite, guard controls and live proof remain gates.
 
-## CI fixture correction
+## Native update refusal retries
+
+The coordinator's next review found that native-label publication refusals did
+not set the existing trial failure timestamp, causing the same version to be
+downloaded on every renewal. Native publication remains refused on unsafe paths
+or failed installed-policy lookup whenever the host uses SELinux, independently
+of Docker's mode. A correct label alone does not make an unsafe publication path
+safe. Both native-label refusal branches now record the attempted version with
+the existing six-hour cooldown, as the lock-preservation refusal already does.
+The original error and any failure to persist the refusal are both returned.
+
+Actual `update` tests first failed without this record. The writable/symlinked
+parent matrix now also forces the host-SELinux repair branch in both admitted
+Docker modes. Separate policy failures reach the staged and installed-file
+checks. Assertions require one initial download, no second same-version download,
+a different version and an expired refusal still attempted, unchanged native and
+fallback inodes/bytes, and visible refusal-record failure. The first persistence
+test incorrectly expected `os.PathError`; atomic rename returns `os.LinkError`,
+so the assertion was corrected to observe that actual filesystem error.
+The focused race suite passes (2.007s). Fresh full suite, refusal-record mutation
+controls and source review remain pending before readiness.
+
+## CI fixture correction history
 
 The ready candidates' machine race suites and all API shards passed. The real
 Docker integration refused its executable path. The first generic error did not

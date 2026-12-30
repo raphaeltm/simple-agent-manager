@@ -25,7 +25,7 @@ const (
 type trial struct {
 	Version string `json:"version"`
 	Starts  int    `json:"starts"`
-	// FailedAt is set when the version before it was put back.
+	// FailedAt is set when an update was refused or the previous version was put back.
 	FailedAt time.Time `json:"failedAt,omitzero"`
 }
 
@@ -39,7 +39,7 @@ func (l Layout) loadTrial() (t trial) {
 	return t
 }
 
-// failedLately reports whether this version was put back a short while ago.
+// failedLately reports whether this version failed or was refused a short while ago.
 func (l Layout) failedLately(version string) bool {
 	t := l.loadTrial()
 	return t.Version == version && time.Since(t.FailedAt) < trialPause
@@ -52,11 +52,13 @@ func (l Layout) replaceBinary(next, version string) error {
 	hardening.Lock()
 	defer hardening.Unlock()
 	if err := nativeExecutableLabel(context.Background(), next, l.Binary()); err != nil {
-		return err
+		// Like a lock-preservation refusal, count this version as tried rather
+		// than downloading it at every renewal until the owner repairs the host.
+		return errors.Join(err, writeJSONFile(l.trialFile(), trial{Version: version, FailedAt: time.Now().UTC()}))
 	}
 	if _, err := os.Lstat(l.Binary()); err == nil {
 		if err := nativeExecutableLabel(context.Background(), l.Binary(), l.Binary()); err != nil {
-			return err
+			return errors.Join(err, writeJSONFile(l.trialFile(), trial{Version: version, FailedAt: time.Now().UTC()}))
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
