@@ -27,29 +27,31 @@ var _ sleepQuieter = accountLauncher{}
 // sleepQuieter is a launcher whose sleeping slots keep an account of the machine, in which processes
 // can start after the slot stopped (a Mac).
 type sleepQuieter interface {
-	// Quiet ends whatever runs as a sleeping slot's account, and returns what it found.
-	Quiet(ctx context.Context, workspaceID string) ([]process, error)
+	// Quiet ends whatever runs as a sleeping slot's account, and returns the account's name and what
+	// it found. The name is empty when the slot has no account here any more.
+	Quiet(ctx context.Context, workspaceID string) (account string, found []process, err error)
 }
 
 // Quiet lists the processes of a sleeping slot's account, which costs nothing when there are none,
 // and ends the account the way its sleep did when there are any. The caller holds the slot's lock
 // and has seen that it still sleeps, so no chat runs in the account.
-func (a accountLauncher) Quiet(ctx context.Context, workspaceID string) ([]process, error) {
+func (a accountLauncher) Quiet(ctx context.Context, workspaceID string) (string, []process, error) {
 	number, err := a.number(a.layout.SlotDir(workspaceID))
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return "", nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
+	account := accountName(number)
 	found, err := userProcesses(firstUserID + number)
 	if err != nil {
-		return nil, fmt.Errorf("could not list the processes of %s: %w", accountName(number), err)
+		return account, nil, fmt.Errorf("could not list the processes of %s: %w", account, err)
 	}
 	if len(found) == 0 {
-		return nil, nil
+		return account, nil, nil
 	}
-	return found, a.kill(ctx, number) // bounded by itself
+	return account, found, a.kill(ctx, number) // bounded by itself
 }
 
 // keepQuiet looks at the accounts of sleeping chats every quietInterval, for as long as the service
@@ -62,7 +64,8 @@ func (m *slotManager) keepQuiet(ctx context.Context) {
 }
 
 // quiet ends what runs in the accounts of sleeping chats, and records what it found, so that what
-// started it can be traced. Each account that will not end costs up to kill's bound (about 30 s).
+// started it can be traced. Each account that will not end costs up to kill's bound (about 30 s). A
+// slot whose lock is held is passed over until the next pass (quietOne).
 func (m *slotManager) quiet(ctx context.Context) {
 	quieter, ok := m.launcher.(sleepQuieter)
 	if !ok {
@@ -79,20 +82,32 @@ func (m *slotManager) quiet(ctx context.Context) {
 // quietOne holds the slot's lock, which a wake takes before it moves the files to the next
 // workspace, so a chat that wakes is never ended by this. A wake leaves the old record asleep but
 // moves the slot's link, so the account of a slot that woke since it was listed is not found (Quiet).
+//
+// It does not wait for the lock: tidy holds it while it walks or deletes the slot's kept files, which
+// can take long, and waiting would hold back every other sleeping account in this pass. The slot is
+// looked at again in the next pass, so a process in its account runs at most until tidy is done with
+// it and one interval more.
 func (m *slotManager) quietOne(ctx context.Context, quieter sleepQuieter, workspaceID string) {
-	defer m.lock(workspaceID)()
+	busy := m.busyLock(workspaceID)
+	if !busy.TryLock() {
+		return // tidy, a wake or a delete has it; the next pass looks again
+	}
+	defer busy.Unlock()
 	if m.sleeping(workspaceID) == nil {
 		return // went since it was listed
 	}
-	found, err := quieter.Quiet(ctx, workspaceID)
-	if len(found) > 0 {
-		ran := make([]string, 0, min(len(found), quietLogLimit))
-		for _, p := range found[:min(len(found), quietLogLimit)] {
-			ran = append(ran, fmt.Sprintf("%d %q", p.pid, p.command))
-		}
-		slog.Warn("machine: processes ran as a sleeping chat's account, and were ended", "workspaceId", workspaceID, "count", len(found), "processes", ran, "ended", err == nil)
+	account, found, err := quieter.Quiet(ctx, workspaceID)
+	if err != nil && ctx.Err() != nil {
+		return // the service stops
 	}
-	if err != nil && ctx.Err() == nil { // not when the service stops
-		slog.Error("machine: a sleeping chat's account could not be ended", "workspaceId", workspaceID, "error", err)
+	ran := make([]string, 0, min(len(found), quietLogLimit))
+	for _, p := range found[:min(len(found), quietLogLimit)] {
+		ran = append(ran, fmt.Sprintf("%d %q", p.pid, p.command))
+	}
+	switch {
+	case err != nil:
+		slog.Error("machine: processes may still run as a sleeping chat's account, which could not be ended", "workspaceId", workspaceID, "user", account, "count", len(found), "processes", ran, "error", err)
+	case len(found) > 0:
+		slog.Warn("machine: processes ran as a sleeping chat's account, and were ended", "workspaceId", workspaceID, "user", account, "count", len(found), "processes", ran)
 	}
 }

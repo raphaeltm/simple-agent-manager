@@ -14,10 +14,14 @@ What starts them is not yet known.
   reached, and would share `tidying` with long walks of kept files. The check gets its own loop,
   started by `keep` (`slots_settle.go`), which needs no answer from SAM.
 - `processesOf` (`accounts_processes.go`) lists the processes with an ID in any of the three places
-  from one `sysctl`, without side effects. `kill` ends the account fully (launchd's stops, every-ID
-  kill), and is what sleep runs.
+  from one `sysctl`, without side effects (zombies, and processes whose real and saved IDs are root's,
+  are not the account's). `kill` ends the account's processes (launchd's stops, every-ID kill); sleep's
+  release runs it as the first step of its clear, then also removes scheduled jobs and the rest.
 - A wake moves the files to the next workspace under the sleeping slot's lock (`continueFiles`), and
   the woken chat then runs in the same account.
+- Tidy holds the same lock while it walks a sleeping chat's files (`measure`, `dropCaches`) or deletes
+  them (`discard`, which ends the account itself). The check must not wait for it, or one large chat
+  holds back every other account (review, 2026-12-30).
 
 ## Checklist
 
@@ -25,10 +29,17 @@ What starts them is not yet known.
       with `kill` (no launchd call per pass when nothing runs).
 - [x] `slotManager.keepQuiet`: its own loop every 15 s (`slotCheckInterval`), started by `keep` before
       SAM answers; each slot under its own lock, after re-checking it still sleeps.
-- [x] Log what ran (pid and the kernel's short program name), so the trigger can be traced.
-- [x] Tests: helpers of a sleeping account ended through `keep` with SAM never answering; nothing asked when
-      nothing runs; a running chat is not ended; a wake during the check waits for it and its chat runs
-      on; a slot that is not asleep is left alone. Each guard removed once, the intended test red.
+- [x] Log what ran (pid and the kernel's short program name, the first 20 and the count), so the
+      trigger can be traced; an account that could not be ended is an error naming the workspace and
+      the account.
+- [x] Do not wait for a slot's lock: skip a busy slot until the next pass (`TryLock`, as `settle`).
+- [x] Tests: helpers of a sleeping account ended through `keep` with SAM never answering, and one
+      started after the first pass ended by the same loop; nothing asked when nothing runs; a running
+      chat is not ended; a wake during the check waits for it (gated at launchd's stop, the wake seen
+      waiting for the lock) and its chat runs on; a slot that woke since it was listed is left alone
+      while another of the list is ended; a busy slot does not hold back another and is checked once
+      free; an account that cannot be listed is logged as an error and the next is still ended. Each
+      guard removed once, the intended test red.
 - [x] Darwin: the kernel list carries the program name (run on the Mac).
 - [x] Docs: own-machines guide, "When a chat sleeps".
 - [ ] Live on the Mac: a chat sleeps; its account holds no process 10 minutes later, also across a
@@ -38,4 +49,11 @@ What starts them is not yet known.
 
 - [ ] Ten minutes after a Mac chat sleeps, no process has its user ID as real, effective or saved ID.
 - [x] A chat that wakes is never ended by the check (test with controlled ordering).
-- [x] Anything ended is in the machine log with its program name.
+- [x] What a pass found is in the machine log with program names (the first 20, and the count).
+
+## Deferred (LOW, review 2026-12-30)
+
+Recorded in the private idea for the Mac work: a slot named by another's `Continues` is not checked
+until its wake moves the files; a sleeping account found running at a restart keeps its folder access
+until it next sleeps; a recheck of the account's user ID in `Quiet`; a limit on repeated log lines
+while SAM cannot be reached; one process list per pass instead of one per sleeping chat.

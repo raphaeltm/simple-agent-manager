@@ -3,9 +3,11 @@ package machine
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -13,7 +15,7 @@ import (
 	"time"
 )
 
-func (l macLauncher) Quiet(ctx context.Context, id string) ([]process, error) {
+func (l macLauncher) Quiet(ctx context.Context, id string) (string, []process, error) {
 	return l.accounts.Quiet(ctx, id)
 }
 
@@ -25,8 +27,10 @@ type fakeAccountProcesses struct {
 	ended    []int
 	bootOuts []int
 	lists    int
-	// listing, when set, is called before each list of a user, outside the lock.
-	listing func(uid int)
+	// stopping, when set, is called before each of launchd's stops of a user, outside the lock.
+	stopping func(uid int)
+	// broken users' processes cannot be listed.
+	broken map[int]bool
 }
 
 func useFakeAccountProcesses(t *testing.T) *fakeAccountProcesses {
@@ -36,12 +40,12 @@ func useFakeAccountProcesses(t *testing.T) *fakeAccountProcesses {
 	t.Cleanup(func() { userProcesses, endProcess, bootOut, endAllAs = wasList, wasEnd, wasBootOut, wasAll })
 	endAllAs = func(context.Context, accountLauncher, int) {} // the kill as the user itself: not in these tests
 	userProcesses = func(uid int) ([]process, error) {
-		if f.listing != nil {
-			f.listing(uid)
-		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.lists++
+		if f.broken[uid] {
+			return nil, errors.New("sysctl failed")
+		}
 		return slices.Clone(f.running[uid]), nil
 	}
 	endProcess = func(uid int, p process) error {
@@ -52,6 +56,9 @@ func useFakeAccountProcesses(t *testing.T) *fakeAccountProcesses {
 		return nil
 	}
 	bootOut = func(_ context.Context, uid int) error {
+		if f.stopping != nil {
+			f.stopping(uid)
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.bootOuts = append(f.bootOuts, uid)
@@ -64,6 +71,42 @@ func (f *fakeAccountProcesses) start(uid int, p process) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.running[uid] = append(f.running[uid], p)
+}
+
+func (f *fakeAccountProcesses) isRunning(uid, pid int) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.ContainsFunc(f.running[uid], func(p process) bool { return p.pid == pid })
+}
+
+// waitFor polls until done says so, for up to 5 s.
+func waitFor(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if done() {
+			return
+		}
+	}
+	t.Fatalf("timed out waiting: %s", what)
+}
+
+// useQuietInterval shortens the check's interval for one test.
+func useQuietInterval(t *testing.T, d time.Duration) {
+	t.Helper()
+	was := quietInterval
+	quietInterval = d
+	t.Cleanup(func() { quietInterval = was })
+}
+
+// runKeep runs the service's keep loop until the returned stop is called (also at cleanup).
+func runKeep(t *testing.T, r *rig) (stop func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); r.slots.keep(ctx) }()
+	stop = sync.OnceFunc(func() { cancel(); <-done })
+	t.Cleanup(stop)
+	return stop
 }
 
 func (f *fakeAccountProcesses) listed() int {
@@ -96,14 +139,16 @@ func TestWhatRunsAsASleepingAccountIsEnded(t *testing.T) {
 	uid := r.userOf(t, "WS1")
 	procs.start(uid, process{pid: 4242, started: 1, command: "distnoted"})
 	procs.start(uid, process{pid: 4243, started: 2, command: "cfprefsd"})
-	was := quietInterval
-	quietInterval = 10 * time.Millisecond
-	t.Cleanup(func() { quietInterval = was })
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { defer close(done); r.slots.keep(ctx) }()
-	stop := sync.OnceFunc(func() { cancel(); <-done })
-	t.Cleanup(stop)
+	// The guide and the PR say 15 s; the tests below shorten it.
+	if quietInterval > 15*time.Second {
+		t.Fatalf("quietInterval is %v, the guide says 15 s", quietInterval)
+	}
+	useQuietInterval(t, 10*time.Millisecond)
+	logged := &lockedBuffer{}
+	was := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(was) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(logged, nil)))
+	stop := runKeep(t, r)
 
 	var ended, stops []int
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
@@ -123,8 +168,16 @@ func TestWhatRunsAsASleepingAccountIsEnded(t *testing.T) {
 		t.Error("the sleeping chat's files or record went")
 	}
 
+	// The check goes on: what starts in the account later, as the helpers macOS starts minutes after
+	// a sleep, is ended by the same running loop. The first pass is over first (its line is logged),
+	// so its own sweeps cannot be what ends it.
+	waitFor(t, "the first pass is over", func() bool { return strings.Contains(logged.String(), "and were ended") })
+	procs.start(uid, process{pid: 4244, started: 3, command: "trustd"})
+	waitFor(t, "the process started later is ended", func() bool { return !procs.isRunning(uid, 4244) })
+
 	// With nothing running, a pass only reads the list: launchd is not asked again.
 	stop()
+	_, stops = procs.endedAndStops()
 	lists := procs.listed()
 	r.slots.quiet(t.Context())
 	if procs.listed() == lists {
@@ -209,13 +262,13 @@ func TestAWakeDuringTheCheckWaitsAndItsChatRunsOn(t *testing.T) {
 	uid := r.userOf(t, "WS1")
 	procs.start(uid, process{pid: 300, started: 1, command: "lsd"})
 
-	listed, release := make(chan struct{}), make(chan struct{})
-	var listOnce, releaseOnce sync.Once
+	stopping, release := make(chan struct{}), make(chan struct{})
+	var stopOnce, releaseOnce sync.Once
 	letGo := func() { releaseOnce.Do(func() { close(release) }) }
 	defer letGo() // a failure below must not leave the check, and WS1's lock, held
-	procs.listing = func(id int) {
+	procs.stopping = func(id int) {
 		if id == uid {
-			listOnce.Do(func() { close(listed); <-release })
+			stopOnce.Do(func() { close(stopping); <-release })
 		}
 	}
 	checked := make(chan struct{})
@@ -223,14 +276,14 @@ func TestAWakeDuringTheCheckWaitsAndItsChatRunsOn(t *testing.T) {
 		defer close(checked)
 		r.slots.quiet(context.Background())
 	}()
-	<-listed // the check holds WS1's lock and is about to end its account
+	<-stopping // the check holds WS1's lock and is ending its account
 
 	token := r.sam.management(t, "NODE1", "WS2", "user1")
 	if w := call(r.http, "POST", "/workspaces", token, route("WS2"),
 		map[string]any{"workspaceId": "WS2", "projectId": "proj-WS1", "callbackToken": "cb", "continuesWorkspaceId": "WS1"}); w.Code != http.StatusAccepted {
 		t.Fatalf("wake: %d %s", w.Code, w.Body)
 	}
-	time.Sleep(300 * time.Millisecond) // time enough for an unguarded wake to move the files
+	waitFor(t, "the wake waits for WS1's lock to move the files", func() bool { return blockedIn("continueFiles") })
 	if !r.has("WS1", "work/node_modules/big") || r.has("WS2", "work/node_modules/big") {
 		t.Fatal("the wake took the files while the check of the account was under way")
 	}
@@ -245,6 +298,7 @@ func TestAWakeDuringTheCheckWaitsAndItsChatRunsOn(t *testing.T) {
 		t.Fatal("the woken chat did not get its files and its account")
 	}
 	procs.start(uid, process{pid: 301, started: 3, command: "claude"})
+	r.slots.quietOne(context.Background(), r.slots.launcher.(sleepQuieter), "WS1") // the old record, still asleep
 	r.slots.quiet(context.Background())
 	if ended, _ := procs.endedAndStops(); slices.Contains(ended, 301) {
 		t.Errorf("the woken chat's process was ended: %v", ended)
@@ -252,20 +306,110 @@ func TestAWakeDuringTheCheckWaitsAndItsChatRunsOn(t *testing.T) {
 }
 
 // A slot listed as sleeping that woke before the check got its lock is left alone, and so is any slot
-// that is not asleep, whatever its account runs.
+// that is not asleep, whatever its account runs. Another sleeping slot of the same list is still ended.
 func TestASlotThatWokeSinceItWasListedIsLeftAlone(t *testing.T) {
 	r := newMacRig(t)
 	r.asleep(t, "WS1")
+	r.asleep(t, "WS3")
+	listed := r.slots.allSleeping()
+	if len(listed) != 2 {
+		t.Fatalf("listed %d sleeping slots, want 2", len(listed))
+	}
 	r.wake(t, "WS2", "WS1", "proj-WS1")
 	r.runs(t, "WS2")
 	procs := useFakeAccountProcesses(t)
-	uid := r.userOf(t, "WS2")
-	procs.start(uid, process{pid: 400, started: 1, command: "claude"})
+	woke, control := r.userOf(t, "WS2"), r.userOf(t, "WS3")
+	procs.start(woke, process{pid: 400, started: 1, command: "claude"})
+	procs.start(control, process{pid: 500, started: 1, command: "trustd"})
 
 	quieter := r.slots.launcher.(sleepQuieter)
-	r.slots.quietOne(t.Context(), quieter, "WS1")
+	for _, slot := range listed {
+		r.slots.quietOne(t.Context(), quieter, slot.WorkspaceID)
+	}
 	r.slots.quietOne(t.Context(), quieter, "WS2")
-	if ended, stops := procs.endedAndStops(); len(ended) > 0 || len(stops) > 0 {
+	ended, stops := procs.endedAndStops()
+	if slices.Contains(ended, 400) || slices.Contains(stops, woke) {
 		t.Errorf("the running chat's account was ended: ended %v, launchd stopped %v", ended, stops)
 	}
+	if !slices.Contains(ended, 500) {
+		t.Errorf("the other sleeping account was not ended: ended %v", ended)
+	}
+}
+
+// A slot whose lock is held, by tidy walking its files say, does not hold back the check of the other
+// sleeping accounts, and is checked in a later pass once it is free.
+func TestABusySlotDoesNotHoldBackTheOthersAndIsCheckedLater(t *testing.T) {
+	r := newMacRig(t)
+	r.asleep(t, "WS1") // asleep longest, so first in each pass
+	r.asleep(t, "WS2")
+	procs := useFakeAccountProcesses(t)
+	busy, free := r.userOf(t, "WS1"), r.userOf(t, "WS2")
+	procs.start(busy, process{pid: 600, started: 1, command: "distnoted"})
+	procs.start(free, process{pid: 700, started: 1, command: "cfprefsd"})
+	held := r.slots.busyLock("WS1")
+	held.Lock()
+	unlock := sync.OnceFunc(held.Unlock)
+	defer unlock()
+	useQuietInterval(t, 10*time.Millisecond)
+	runKeep(t, r)
+
+	waitFor(t, "the free slot's account is ended while the other is held", func() bool { return !procs.isRunning(free, 700) })
+	lists := procs.listed()
+	waitFor(t, "more passes run", func() bool { return procs.listed() >= lists+3 })
+	if !procs.isRunning(busy, 600) {
+		t.Fatal("the held slot's account was ended while its lock was held")
+	}
+	unlock()
+	waitFor(t, "the held slot is checked once it is free", func() bool { return !procs.isRunning(busy, 600) })
+}
+
+// When an account cannot be looked at, the error is logged with the workspace and the account, the
+// next sleeping account is still ended, and the slot's lock is let go.
+func TestAnAccountThatCannotBeCheckedIsLoggedAndTheOthersAreNot(t *testing.T) {
+	r := newMacRig(t)
+	r.asleep(t, "WS1")
+	r.asleep(t, "WS2")
+	procs := useFakeAccountProcesses(t)
+	bad, good := r.userOf(t, "WS1"), r.userOf(t, "WS2")
+	procs.broken = map[int]bool{bad: true}
+	procs.start(good, process{pid: 800, started: 1, command: "lsd"})
+	var logged bytes.Buffer
+	was := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(was) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+
+	r.slots.quiet(t.Context())
+	out := logged.String()
+	var line string
+	for _, l := range strings.Split(out, "\n") {
+		switch {
+		case strings.Contains(l, "level=ERROR") && strings.Contains(l, "workspaceId=WS1 "):
+			line = l
+		case strings.Contains(l, "and were ended") && strings.Contains(l, "workspaceId=WS1 "):
+			t.Errorf("WS1 is logged as ended: %q", l)
+		}
+	}
+	if !strings.Contains(line, "could not be ended") || !strings.Contains(line, "user="+accountName(bad-firstUserID)) {
+		t.Errorf("no error naming WS1 and its account: %q", out)
+	}
+	if procs.isRunning(good, 800) || !strings.Contains(out, "workspaceId=WS2") {
+		t.Errorf("the next account was not ended and logged: %q", out)
+	}
+	if l := r.slots.busyLock("WS1"); !l.TryLock() {
+		t.Error("WS1's lock is still held")
+	} else {
+		l.Unlock()
+	}
+}
+
+// blockedIn says whether a goroutine waits for a mutex inside the named function of this package.
+func blockedIn(function string) bool {
+	buf := make([]byte, 1<<20)
+	buf = buf[:runtime.Stack(buf, true)]
+	for _, g := range strings.Split(string(buf), "\n\n") {
+		if strings.Contains(g, "(*slotManager)."+function+"(") && strings.Contains(g, "Mutex).Lock") {
+			return true
+		}
+	}
+	return false
 }
