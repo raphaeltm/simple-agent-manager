@@ -251,7 +251,11 @@ containers the agent started and the data inside them. On Linux, files outside t
 home folder, such as in `/tmp`, are not kept either.
 
 A Mac keeps the chat's user account as well, with its simulators, and the files the chat left in shared
-folders such as `/tmp`: SAM removes those only when the chat is deleted.
+folders such as `/tmp`: SAM removes those only when the chat is deleted. Going to sleep ends every
+process of the account. If macOS or anything else starts one there later, the machine service ends it,
+usually within 15 seconds, and writes what it was to its log (`/opt/sam/state/machine.log`). While SAM is
+measuring or clearing up that chat's files, this waits until it is done: a few seconds for most chats,
+about a minute for one with a million files.
 
 SAM also keeps a small backup of a sleeping chat. On a Mac the backup has nothing from the account's
 `Library` folder, where Xcode keeps simulators, build output and signing keys. If the machine is off or
