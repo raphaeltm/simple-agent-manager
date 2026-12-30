@@ -2,21 +2,28 @@
 
 ## Problem
 
-Review of PR #3405 (wake double answer and accept window) noted five narrow cases around a chat
-start that it does not close. Cases 1, 2, 4 and 5 behave as before that PR; case 3 comes from the
-admission step it adds:
+Review of PR #3405 (wake double answer and accept window) noted eight narrow cases around a chat
+start that it does not close. Cases 3 and 6 come from the steps it adds; the others behave as before
+that PR:
 
 1. Access changes while a start is running.
 2. A wake's reported outcome after its queued message was admitted.
 3. The refusal reason given for a cancel during admission.
 4. A start that waited for someone else's agent selection reports that selection's failure as its own.
 5. A start that arrives during the agent's own crash restart is reported failed.
+6. When a plain start of a chat arrives before its queued start, the queued start's recovery note is
+   not sent with the message. The message is answered once, without that note.
+7. While a selection of one agent type is running, a retry of a failed selection of another type can
+   be skipped as a duplicate.
+8. Two orderings of a plain start and a queued start can still answer a message twice: a plain start
+   that arrives (or comes back from waiting) after the queued turn has ended, and one that passes its
+   check just before the queued start registers.
 
-None of them runs a message twice. Details are in project idea 01MB2E3M1DW7FP8DZ67S1YY27V.
+Cases 1 to 7 never run a message twice. Details are in project idea 01MB2E3M1DW7FP8DZ67S1YY27V.
 
 ## Context
 
-Found by the security-auditor and go-specialist reviews of #3405, rounds 2 and 4, on 2026-12-30.
+Found by the security-auditor and go-specialist reviews of #3405, rounds 2, 4 and 5, on 2026-12-30.
 
 ## Acceptance Criteria
 
@@ -25,4 +32,7 @@ Found by the security-auditor and go-specialist reviews of #3405, rounds 2 and 4
 - [ ] Case 3 returns a refusal reason that names the cancel, and SAM does not send the message again.
 - [ ] Case 4: the start tries the selection itself once before reporting a failure.
 - [ ] Case 5: the start waits for the crash restart and goes on from its result.
+- [ ] Case 6: a queued start's recovery note replaces a pending startup note.
+- [ ] Case 7: selections are tracked per agent type, so another type's retry runs.
+- [ ] Case 8: both orderings answer the message once, proven with controlled ordering.
 - [ ] Each fix has a test that is red without it.

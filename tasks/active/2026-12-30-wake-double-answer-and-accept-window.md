@@ -93,8 +93,20 @@ Follow-up to #3391 (merged as 0a52527e8), which keeps chats on rented VMs going 
       (M1); a plain start leaves the chat to a queued start of it that is under way, so the message is not
       answered twice (M2); the test log capture restores the log package; docs. M3 (a borrowed selection's
       failure reported as the start's) and the crash-restart case behave as on main: backlog cases 4 and 5
-- [ ] Fresh review of the round 5 fix commit
-- [ ] Staging verification with video
+- [x] Fresh review of the round 5 fix commit 014864490 (go): no CRITICAL or HIGH. M1 (a plain start
+      arriving first drops the queued start's recovery note; the message is still answered once) is backlog
+      case 6 by the coordinator's decision. M2 (the queued-first subtest was not deterministic) fixed in
+      93a9f39db, test only: the plain start is versioned, the test waits for its receipt to end (both of its
+      exit paths end it) and the model holds its answer until then. The plain-first order fails without the
+      bow-out (10 of 10); the queued-first order passes with and without it, because telling its two paths
+      apart needs a pause point inside the queued start (a production change, not taken). L1 (retry of
+      another agent type skipped) and L2 (two pre-existing double-answer orderings): backlog cases 7 and 8.
+      L3 (no test of the bow-out's marker clear): not testable without that pause point; noted in the PR
+- [x] First staging run at 20f3c0ede (04:35 to 05:07Z on `staging`): all cases passed (Claude restart,
+      fresh-start wake answered once, Codex in SAM mode answered across a restart). The recordings were lost
+      when the workspace was replaced at a wake (they did not fit in the save), so the run is repeated
+- [x] Merged main 5eae5fdb5 into the branch (eb24381ba)
+- [ ] Second staging run at the merged head, with recordings uploaded after each case
 - [ ] CodeRabbit request
 
 ## Acceptance criteria and tests
@@ -114,7 +126,8 @@ Follow-up to #3391 (merged as 0a52527e8), which keeps chats on rented VMs going 
       its agent starts; a queued start whose save fails leaves the message open.
 - [x] The runner marks the chat working for a duplicate only while its turn runs (unit and worker tests).
 - [x] A refused attention answer is released, one that may have run is kept (`chat-prompt-cancel.test.ts`).
-- [x] A plain start and a queued start of one chat answer the message once, in either order
+- [x] A plain start and a queued start of one chat answer the message once, in either order (the
+      queued-first order does not discriminate; see the round 5 review note)
       (`TestAPlainStartLeavesAQueuedStartsMessageToIt`); overlapping selections are all waited for
       (`TestWaitForAgentSelectionCoversOverlappingSelections`).
 - [x] A start that finds another selection under way waits for it: its prompt runs when the agent comes up, the
