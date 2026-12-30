@@ -6,8 +6,10 @@ import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { parsePositiveInt } from '../lib/route-helpers';
 import { maybeJsonRecord } from '../lib/runtime-validation';
+import { resolveAdminSetting } from '../services/admin-settings-resolution';
 import {
   DEFAULT_CF_CONTAINER_SLEEP_AFTER,
+  DEFAULT_CF_CONTAINER_UNLOAD_DELAY_MS,
   getCfContainerCreateWorkspaceTimeoutMs,
 } from '../services/cf-container-timeouts';
 import { commitContainerWakeFromSleep } from '../services/container-wake-commit';
@@ -132,8 +134,6 @@ type LifecycleStatus = VmAgentContainerLifecycleStatus;
 const RECOVERY_STATE_KEY = 'runtimeRecovery';
 const SOURCE_TASK_WAKE_GUARD_KEY = 'sourceTaskWakeGuard';
 const KEEPALIVE_CALLBACK = 'renewActiveWorkKeepalive';
-/** Lets the answer to a teardown leave, and its end be stored, before the object is unloaded. */
-const UNLOAD_AFTER_DESTROY_MS = 1_000;
 function sameSourceTaskGuard(
   left: VmAgentContainerRequestGuard | undefined,
   right: VmAgentContainerRequestGuard | undefined
@@ -550,7 +550,7 @@ export class VmAgentContainer extends Container<Env> {
    * it loaded for good. Nothing is unloaded before the end is stored, or when the chat started again.
    */
   private async unloadAfterDestroy(): Promise<void> {
-    await new Promise((resolve) => setTimeout(resolve, UNLOAD_AFTER_DESTROY_MS));
+    await this.waitBeforeUnload();
     const status = () => this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
     if ((await status()) === 'stopping') await this.onStop({ exitCode: 0, reason: 'exit' });
     // Cloudflare runs an interrupted alarm again, which would load the object again.
@@ -562,6 +562,22 @@ export class VmAgentContainer extends Container<Env> {
     if ((await status()) !== 'stopped') return;
     log.info('vm_agent_container_unloaded_after_destroy', {});
     this.ctx.abort('The container of this ended chat was destroyed');
+  }
+
+  /**
+   * Lets the answer to the teardown leave. The setting is read while this waits, and the default is
+   * also the limit of that read: a slow or failed one ends in the default, not in a later unload.
+   */
+  private async waitBeforeUnload(): Promise<void> {
+    const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    const startedAt = Date.now();
+    const delayMs = await Promise.race([
+      resolveAdminSetting(this.env, 'operations.instantUnloadDelayMs')
+        .then(Number)
+        .catch(() => DEFAULT_CF_CONTAINER_UNLOAD_DELAY_MS),
+      pause(DEFAULT_CF_CONTAINER_UNLOAD_DELAY_MS).then(() => DEFAULT_CF_CONTAINER_UNLOAD_DELAY_MS),
+    ]);
+    await pause(delayMs - (Date.now() - startedAt));
   }
 
   async markActiveWorkStarted(input: {

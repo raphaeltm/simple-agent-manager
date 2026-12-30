@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { classifyFailure } from '@simple-agent-manager/shared';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Exercise the installed SDK, substituting only the platform container primitive.
 vi.mock('@cloudflare/containers', async () => ({
@@ -12,10 +12,13 @@ vi.mock('@cloudflare/containers', async () => ({
 }));
 import { VmAgentContainer } from '../../../src/durable-objects/vm-agent-container';
 import type { Env } from '../../../src/env';
+import { updateAdminSettings } from '../../../src/services/admin-settings';
+import * as settings from '../../../src/services/admin-settings-resolution';
+import { createAdminSettingsEnv } from '../../helpers/admin-settings-env';
 
 const roots: string[] = [];
 afterEach(() => roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })));
-function fixture(recover: boolean, neverAnswers = false) {
+function fixture(recover: boolean, neverAnswers = false, env = {} as Env) {
   const root = mkdtempSync(join(tmpdir(), 'bootstrap-sdk-'));
   roots.push(root);
   const bin = join(root, 'vm-agent');
@@ -98,7 +101,7 @@ function fixture(recover: boolean, neverAnswers = false) {
   };
   const instance = new VmAgentContainer(
     ctx as unknown as DurableObjectState<Record<string, never>>,
-    {} as Env
+    env
   );
   const config = {
     nodeId: 'n',
@@ -182,8 +185,8 @@ describe('a wake whose container accepts connections and never answers', () => {
 describe('the object after its container was destroyed', () => {
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   /** SAM's rows, held back so that a test decides when the end is stored. */
-  async function launched() {
-    const f = fixture(true);
+  async function launched(env?: Env) {
+    const f = fixture(true, false, env);
     await f.launch();
     const rows = vi
       .spyOn(f.instance as unknown as { markRuntimeEnded(): Promise<void> }, 'markRuntimeEnded')
@@ -300,6 +303,86 @@ describe('the object after its container was destroyed', () => {
     await pause(1_200);
 
     expect(f.abort).not.toHaveBeenCalled();
+  });
+});
+
+describe('the time before the object is unloaded', () => {
+  const NAME = 'operations.instantUnloadDelayMs' as const;
+  /** Ends a chat and says after how long its object was unloaded, on the real clock. */
+  async function unloadedAfter(env: Env): Promise<number> {
+    const f = fixture(true, false, env);
+    await f.launch();
+    vi.spyOn(
+      f.instance as unknown as { markRuntimeEnded(): Promise<void> },
+      'markRuntimeEnded'
+    ).mockResolvedValue(undefined);
+    await f.instance.destroyForUser();
+    const at = Date.now();
+    await vi.waitFor(() => expect(f.abort).toHaveBeenCalledTimes(1), { timeout: 4_800 });
+    expect(f.values.get('lifecycleStatus')).toBe('stopped');
+    return Date.now() - at;
+  }
+  /** The default of 1 s, with room for a slow machine. */
+  const expectDefault = (ms: number) => {
+    expect(ms).toBeGreaterThanOrEqual(950);
+    expect(ms).toBeLessThan(1_450);
+  };
+  let sqlite: ReturnType<typeof createAdminSettingsEnv>['sqlite'], env: Env;
+  beforeEach(() => ({ sqlite, env } = createAdminSettingsEnv()));
+  afterEach(() => {
+    vi.restoreAllMocks();
+    sqlite.close();
+  });
+
+  it('is the setting of the installation, read once for a teardown', async () => {
+    const read = vi.spyOn(settings, 'resolveAdminSetting');
+    expectDefault(await unloadedAfter(env));
+    expect(read.mock.calls.filter(([, name]) => name === NAME)).toHaveLength(1);
+
+    await updateAdminSettings(env, { actorUserId: 'admin', changes: [{ name: NAME, value: 500 }] });
+    expect(await unloadedAfter(env)).toBeLessThan(900);
+
+    await updateAdminSettings(env, {
+      actorUserId: 'admin',
+      changes: [{ name: NAME, value: 2_000 }],
+    });
+    expect(await unloadedAfter(env)).toBeGreaterThanOrEqual(1_950);
+  });
+
+  it.each([0, 499, 4_001, 600_000])('cannot be set to %i ms', async (value) => {
+    await expect(
+      updateAdminSettings(env, { actorUserId: 'admin', changes: [{ name: NAME, value }] })
+    ).rejects.toMatchObject({ statusCode: 400 });
+    // Also not past the settings page: a stored value outside the bounds is not used.
+    sqlite.prepare('INSERT INTO platform_settings(key,value) VALUES (?,?)').run(NAME, `${value}`);
+    expectDefault(await unloadedAfter(env));
+  });
+
+  it.each<[string, () => void]>([
+    [
+      'the database refuses the read',
+      () =>
+        vi.spyOn(env.DATABASE, 'prepare').mockImplementation(() => {
+          throw new Error('database is away');
+        }),
+    ],
+    [
+      'the read fails in another way',
+      () => vi.spyOn(settings, 'resolveAdminSetting').mockRejectedValue(new Error('unexpected')),
+    ],
+    [
+      'the read never ends',
+      () => vi.spyOn(settings, 'resolveAdminSetting').mockReturnValue(new Promise(() => {})),
+    ],
+  ])('is the default when %s', async (_case, arrange) => {
+    await updateAdminSettings(env, {
+      actorUserId: 'admin',
+      changes: [{ name: NAME, value: 3_000 }],
+    });
+    settings.__resetAdminSettingsCacheForTest();
+    arrange();
+
+    expectDefault(await unloadedAfter(env));
   });
 });
 
