@@ -407,10 +407,11 @@ a warning, and chats still run there.
 
 ![The Your tools section of a Mac. Docker is off, with a Turn on Docker button. macOS 26.7.4 has an update to 26.7.5 that needs a restart, and FileVault is off. Xcode 27.2 is installed and Apple publishes 27.3. Under each of those two is a How to update line to expand.](/images/docs/own-machine-tools-mac.png)
 
-SAM can update **Docker on Ubuntu, Debian** and other systems that use `apt`, if you installed it from
-Docker's own packages or from the system's. Choose **Update Docker** on the machine's page. On a Mac, the page has
-a button that [turns Docker on or off](#docker-on-a-mac), and SAM keeps that Docker up to date itself. Everything
-else you update on the machine itself, and the page says how.
+SAM can update **Docker on Ubuntu, Debian and Fedora**, and other systems that use `apt` or `dnf5`, if
+you installed it from Docker's own packages or from the system's, including Fedora's Moby packages.
+Choose **Update Docker** on the machine's page. Machines that use `dnf4`, and Docker installed by other
+means, still need updating by hand. On a Mac, the page has a button that [turns Docker on or off](#docker-on-a-mac),
+and SAM keeps that Docker up to date itself. Everything else you update on the machine itself, and the page says how.
 
 ### macOS and Xcode: check here, update on the Mac
 
@@ -466,12 +467,19 @@ Only you can do this. Agents cannot, and neither can an API token on its own: ev
 factor. An administrator can [turn these updates off](/docs/guides/admin-settings/#peoples-own-machines) or
 change how long the waits are.
 
+On Fedora, any versionlock rule for an installed Docker package stops the update, including a version range
+or an excluded release. SAM leaves the rule alone. It also stops if the lock listing is unfamiliar or uses
+bracket patterns or escapes that SAM cannot check safely. After dnf finishes, SAM checks that every planned
+Docker package version was actually installed; a transaction run in dnf's test mode does not count as an update.
+
 **What this protects against, and what not.** The updates are built into SAM's program on the machine, and SAM
 can only name one of them. Nobody can use the button to run something else. Someone who gets into your
 account needs your second factor too, and one that they add themselves does not work for a day or longer. It does not protect the machine from the
 people who run your SAM installation: they could change that program itself.
 
-If an update fails on Linux, its log is on the machine:
+If an update fails on Linux, check the machine's package-manager logs. On Fedora, dnf5 keeps
+them in `/var/log/dnf5.log`. SAM's update service journal also records lifecycle
+details:
 
 ```bash
 sudo journalctl -u sam-tool-update -u sam-machine
