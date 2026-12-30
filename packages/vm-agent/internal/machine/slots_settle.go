@@ -61,6 +61,9 @@ func (m *slotManager) keep(ctx context.Context) {
 	m.reopenSamTools(ctx)
 	watched := m.startSamToolsWatch(ctx)
 	defer func() { <-watched }()
+	quieted := make(chan struct{})
+	go func() { defer close(quieted); m.keepQuiet(ctx) }()
+	defer func() { <-quieted }()
 	select {
 	case <-m.answered:
 	case <-time.After(firstAnswerTimeout):

@@ -229,3 +229,12 @@ function parseNotFoundReceipt(error: unknown): VmPromptDeliveryReceipt | null {
     return null;
   }
 }
+
+export function isMissingActiveAgentSession(error: unknown): boolean {
+  return (
+    error instanceof NodeAgentHttpError &&
+    error.statusCode === 404 &&
+    error.responseBody.toLowerCase().includes('no active agent session found')
+  );
+}
+

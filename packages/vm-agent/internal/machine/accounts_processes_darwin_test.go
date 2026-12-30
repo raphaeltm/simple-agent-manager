@@ -4,6 +4,7 @@ package machine
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -35,8 +36,12 @@ func TestTheKernelListsTheProcessesOfAUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(found, func(p process) bool { return p.pid == os.Getpid() && p.started > 0 }) {
-		t.Errorf("the processes of user %d do not include this test (%d)", os.Getuid(), os.Getpid())
+	// The kernel keeps the first 16 bytes of the program's name, which the log shows.
+	name := filepath.Base(os.Args[0])
+	if !slices.ContainsFunc(found, func(p process) bool {
+		return p.pid == os.Getpid() && p.started > 0 && p.command != "" && strings.HasPrefix(name, p.command)
+	}) {
+		t.Errorf("the processes of user %d do not include this test (%d, %q): %+v", os.Getuid(), os.Getpid(), name, found)
 	}
 }
 

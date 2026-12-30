@@ -789,6 +789,24 @@ export async function updateSessionTopic(
   return stub.updateSessionTopic(sessionId, topic);
 }
 
+export async function recordInitialAttachmentDelivery(
+  env: Env,
+  projectId: string,
+  sessionId: string,
+  workspaceId: string,
+  deliveryState: 'failed' | 'queued'
+): Promise<void> {
+  await assertExactWriteAllowedIfArchiveEnabled(
+    env,
+    projectId,
+    sessionId,
+    'recordInitialAttachmentDelivery'
+  );
+  await callProjectDataWithRetry(env, projectId, 'recordInitialAttachmentDelivery', (stub) =>
+    stub.recordInitialAttachmentDelivery(sessionId, workspaceId, deliveryState)
+  );
+}
+
 export async function persistMessage(
   env: Env,
   projectId: string,

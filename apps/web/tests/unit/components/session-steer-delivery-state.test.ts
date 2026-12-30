@@ -225,7 +225,7 @@ describe('steer delivery state on the transcript row', () => {
     );
   });
 
-  it('queues by default and shows no delivery state for an ordinary message', async () => {
+  it('queues by default and shows failed delivery on the ordinary message itself', async () => {
     const { result, socket, sendFollowUpPrompt } = await sendWhileWorking();
     expect(sendFollowUpPrompt).toHaveBeenLastCalledWith(
       'proj-1',
@@ -237,12 +237,55 @@ describe('steer delivery state on the transcript row', () => {
     serverRow(socket, { kind: 'durable_prompt_delivery', deliveryId: 'delivery-1' });
     deliveryUpdate(socket, { deliveryIntent: 'queue', deliveryState: 'failed' });
     await waitFor(() => expect(userRow(result.current.messages).id).toBe('transcript-1'));
-    // Liveness: the update reached the row (it carries the label), but nothing renders.
+    // The existing not-delivered chip must cover ordinary messages too.
     await waitFor(() =>
       expect(userRow(result.current.messages).toolMetadata).toMatchObject({
         steerOutcome: 'failed',
       })
     );
-    expect(userMessageDelivery(userRow(result.current.messages))).toBeUndefined();
+    expect(userMessageDelivery(userRow(result.current.messages))).toEqual({
+      status: 'not_delivered',
+    });
   });
+
+  it.each(['failed', 'expired'])(
+    'shows persisted %s delivery after a reload',
+    async (deliveryState) => {
+      const snapshot = workingSession();
+      mocks.getChatSession.mockResolvedValue({
+        ...snapshot,
+        messages: [
+          {
+            id: 'persisted-file-message',
+            sessionId: 'sess-1',
+            role: 'user',
+            content: 'Read this file',
+            createdAt: 1,
+            sequence: 1,
+            toolMetadata: {
+              kind: 'durable_prompt_delivery',
+              deliveryIntent: 'queue',
+              deliveryState,
+              attachments: [
+                {
+                  uploadId: 'large',
+                  filename: 'synthetic.bin',
+                  size: 52428800,
+                  contentType: 'application/octet-stream',
+                },
+              ],
+            },
+          },
+        ],
+      });
+      const { result } = renderHook(() => useSessionLifecycle('proj-1', 'sess-1', false), {
+        wrapper,
+      });
+      await waitFor(() =>
+        expect(userMessageDelivery(userRow(result.current.messages))).toEqual({
+          status: 'not_delivered',
+        })
+      );
+    }
+  );
 });
