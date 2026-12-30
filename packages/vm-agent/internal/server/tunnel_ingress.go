@@ -57,6 +57,10 @@ func (s *Server) buildHTTPServers(mux *http.ServeMux) {
 		ReadTimeout: cfg.HTTPReadTimeout,
 		IdleTimeout: cfg.HTTPIdleTimeout,
 	}
+	if cfg.Socket != "" {
+		s.httpServer.Addr = cfg.Socket
+		s.httpServer.Handler = markLocalSocket(handler)
+	}
 	s.tunnelServer = newTunnelServer(cfg, handler)
 }
 
@@ -82,7 +86,7 @@ func newTunnelServer(cfg *config.Config, handler http.Handler) *http.Server {
 // After Stop, that is http.ErrServerClosed; any other error from one listener
 // closes the other so the process exits and systemd restarts it whole.
 func (s *Server) serveListeners() error {
-	mainListener, err := net.Listen("tcp", s.httpServer.Addr)
+	mainListener, err := s.listenMain()
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", s.httpServer.Addr, err)
 	}
@@ -121,6 +125,15 @@ func (s *Server) serveListeners() error {
 		}
 	}
 	return err
+}
+
+// listenMain binds the main listener: the agent's unix socket where one is configured, else its
+// TCP port.
+func (s *Server) listenMain() (net.Listener, error) {
+	if s.config != nil && s.config.Socket != "" {
+		return listenOnLocalSocket(s.config.Socket)
+	}
+	return net.Listen("tcp", s.httpServer.Addr)
 }
 
 func listenForTunnel(cfg config.TunnelConfig, address string) (net.Listener, error) {
