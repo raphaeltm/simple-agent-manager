@@ -106,10 +106,39 @@ func (s *Server) handleSendPrompt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Dispatch asynchronously — HandlePrompt blocks until the agent completes.
-	// trustedSource=false: a follow-up carries the user's own message text and
-	// must not be able to mark itself origin=system.
-	go host.HandlePrompt(context.Background(), syntheticReqID, promptParams, "control-plane", false)
+	// An unversioned caller (a subtask message, an attention answer, an orchestration stop) also takes
+	// the 202 as delivered, so the prompt is reserved and its turn put on record before that answer,
+	// as on the versioned path. Only the agent's run is left to the goroutine; it blocks until the
+	// agent completes. trustedSource=false: a follow-up carries the user's own message text and must
+	// not be able to mark itself origin=system.
+	accepted, ok, recordErr := host.AcceptPromptRecorded(context.Background(), syntheticReqID, promptParams,
+		"control-plane", false, "", nil, func() error {
+			if body.Housekeeping {
+				return nil
+			}
+			return s.recordAcceptedTurn(sessionID)
+		})
+	if recordErr != nil {
+		slog.Error("Prompt refused: its turn could not be put on record", "workspace", workspaceID,
+			"session", sessionID, "error", recordErr)
+		writeJSON(w, http.StatusConflict, map[string]interface{}{
+			"status":  "not_ready",
+			"reason":  turnNotSavedReason,
+			"message": "Agent could not save the turn; send the prompt again",
+		})
+		return
+	}
+	if !ok {
+		writeJSON(w, http.StatusConflict, map[string]interface{}{
+			"status":  "busy",
+			"message": "Agent is already processing a prompt",
+		})
+		return
+	}
+	if body.Housekeeping {
+		accepted.MarkHousekeeping()
+	}
+	go accepted.Run()
 
 	writeJSON(w, http.StatusAccepted, map[string]interface{}{
 		"status":    "prompting",

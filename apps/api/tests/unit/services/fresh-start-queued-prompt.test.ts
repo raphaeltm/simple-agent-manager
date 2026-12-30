@@ -118,3 +118,17 @@ describe('an Instant fresh start', () => {
     expect(projectData.getFreshStartQueuedPrompt).not.toHaveBeenCalled();
   });
 });
+
+// Kept apart from the block above: under its beforeEach mockReset, vitest 5.1.2 reported this
+// mock's thrown error as the test's failure although the code under test caught it.
+describe('a fresh start whose queued message cannot be read', () => {
+  it('keeps the previous start, so the wake goes on and the runner delivers the message', async () => {
+    projectData.getFreshStartQueuedPrompt.mockImplementationOnce(async () => {
+      throw new Error('ProjectData unavailable');
+    });
+    await expect(
+      instantStartWithQueuedPrompt(env, input, fresh, { queuedPromptStart: true })
+    ).resolves.toEqual(fresh);
+    expect(projectData.getFreshStartQueuedPrompt).toHaveBeenCalled();
+  });
+});

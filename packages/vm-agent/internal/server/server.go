@@ -98,6 +98,7 @@ type Server struct {
 	sessionCreations       map[string]chan struct{}          // guarded by sessionHostMu
 	rememberedSessionsMu   sync.Mutex                        // the files of session_restart_memory.go, and agentsEnding
 	agentsEnding           atomic.Bool                       // this agent is shutting down; set while holding rememberedSessionsMu
+	unsavedSessions        map[string]rememberedSession      // records that could not be written, by chat; rememberedSessionsMu
 	resumingSessions       map[string]bool                   // chats session_restart_resume.go is bringing back; sessionHostMu
 	restartBegan           atomic.Int64                      // Unix ms when this agent began to bring back the chats of the previous one
 	resumes                sync.WaitGroup                    // every return of a chat, until SAM is told how it went

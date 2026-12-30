@@ -205,6 +205,9 @@ func (s *Server) startAgentWithPromptObserved(host *acp.SessionHost, input agent
 	promptParams, err := buildInitialPromptParamsWithMessageID(initialPrompt, injectedInstructions, messageID)
 	if err != nil {
 		slog.Error("Failed to encode initial prompt", "workspace", workspaceID, "session", sessionID, "error", err)
+		if input.queuedDeliveryID == "" {
+			s.rememberTurnEnded(sessionID, false) // the first turn never began
+		}
 		if preAdmission != nil {
 			preAdmission("error", err)
 		}
@@ -225,6 +228,11 @@ func (s *Server) startAgentWithPromptObserved(host *acp.SessionHost, input agent
 	// legitimate origin=system producer (the injected instructions block).
 	accepted, ok := host.AcceptPrompt(ctx, syntheticReqID, promptParams, "server", true, "", observer)
 	if !ok {
+		// A prompt that holds the host (a wake message admitted first) owns the chat's turn on record,
+		// and its own turn end clears it. Otherwise the first turn never began and is not continued.
+		if host.Status() != acp.HostPrompting {
+			s.rememberTurnEnded(sessionID, false)
+		}
 		if observer == nil {
 			return
 		}

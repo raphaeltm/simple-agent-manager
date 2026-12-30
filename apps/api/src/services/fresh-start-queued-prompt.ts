@@ -5,9 +5,10 @@
  * queued follow-up message") while the person's queued message was then delivered as well, so the
  * agent answered it twice. When a person's message is queued, it is now the start's prompt and the
  * recovery text goes with it as instructions. The start carries the message's own delivery id, so
- * the VM agent records it as handed to that turn, and the delivery runner's later submit of the
- * same message is answered as a duplicate (`queuedPrompt` in the VM agent's start handler). That
- * VM receipt is the one record of "this message was handed to a turn"; nothing here writes.
+ * the VM agent takes the message when its agent admits that prompt (`admitQueuedInitialPrompt`).
+ * Until then the delivery runner's own submit of the message is refused as not ready; afterwards it
+ * is answered as a duplicate. A start that fails leaves the message to the runner. That VM receipt
+ * is the one record of "this message was handed to a turn"; nothing here writes.
  *
  * A VM agent that predates `queuedPromptStart` would refuse that later submit as a conflict, so
  * such an agent keeps the previous start.
@@ -43,7 +44,18 @@ export async function loadFreshStartQueuedPrompt(
   chatSessionId: string,
   recoveryPrompt: string
 ): Promise<FreshStartQueuedPrompt | null> {
-  const queued = await projectDataService.getFreshStartQueuedPrompt(env, projectId, chatSessionId);
+  let queued: Awaited<ReturnType<typeof projectDataService.getFreshStartQueuedPrompt>>;
+  try {
+    queued = await projectDataService.getFreshStartQueuedPrompt(env, projectId, chatSessionId);
+  } catch (error) {
+    // The wake goes on with its own prompt, and the runner delivers the message as before.
+    log.warn('fresh_start_queued_prompt.lookup_failed', {
+      projectId,
+      chatSessionId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  }
   if (!queued) return null;
   return {
     deliveryId: queued.id,
@@ -76,6 +88,7 @@ export async function resolveFreshStartQueuedPrompt(
     input.recoveryPrompt
   );
   if (!queued) return null;
+  let unreachable = false;
   const capabilities = await nodeAgentRequest(
     input.nodeId,
     env,
@@ -88,9 +101,16 @@ export async function resolveFreshStartQueuedPrompt(
       recoverContainerOnTimeout: false,
       noWakeContainer: true,
     }
-  ).catch(() => null);
+  ).catch(() => {
+    unreachable = true;
+    return null;
+  });
   if (!supportsQueuedPromptStart(capabilities)) {
-    log.info('fresh_start_queued_prompt.agent_unsupported', {
+    // Either way the start keeps the wake's own prompt and the runner delivers the message.
+    const event = unreachable
+      ? 'fresh_start_queued_prompt.capabilities_unavailable'
+      : 'fresh_start_queued_prompt.agent_unsupported';
+    log.info(event, {
       projectId: input.projectId,
       chatSessionId: input.chatSessionId,
       nodeId: input.nodeId,

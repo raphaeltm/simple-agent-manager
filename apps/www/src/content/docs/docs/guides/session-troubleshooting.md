@@ -476,8 +476,14 @@ continuing work that depends on them.
 When your message woke the chat, it is the fresh agent's first prompt and the recovery
 instructions come with it, so the agent answers your message once (`resolveFreshStartQueuedPrompt`
 in `apps/api/src/services/fresh-start-queued-prompt.ts`, `instantStartWithQueuedPrompt` in
-`apps/api/src/services/instant-transcript-fallback.ts`). An agent built before this change first
-answers SAM's recovery prompt and then your message.
+`apps/api/src/services/instant-transcript-fallback.ts`). The VM agent takes the message only when
+the fresh agent admits that prompt (`admitQueuedInitialPrompt` in
+`packages/vm-agent/internal/server/agent_session_start_helpers.go`), so if the agent fails to start,
+the message stays queued and SAM delivers it once an agent is running. The message is not carried,
+and SAM delivers it after the recovery prompt as before, when it has attached files, when SAM may
+already have sent it, or when its sender can no longer write to the chat
+(`freshStartQueuedPrompt` in `packages/project-data/src/do/fresh-start-queued-prompt.ts`). An agent
+built before this change also first answers SAM's recovery prompt and then your message.
 
 <!-- The existing failedRestoreAgentInstructions block is attached before asynchronous startup
 in handleStartAgentSession and consumed by AcceptedPrompt.Run, whichever prompt wins admission. -->

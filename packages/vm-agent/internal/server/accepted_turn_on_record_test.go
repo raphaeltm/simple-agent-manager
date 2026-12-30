@@ -176,6 +176,76 @@ func TestAStartedChatIsOnRecordWhenSAMHearsSo(t *testing.T) {
 			if err != nil || saved.TurnStartedAt == 0 {
 				t.Fatalf("SAM was told the chat started, and the disk then held no turn (%v)", err)
 			}
+			// The next agent, started from that disk, brings the first turn back as cut off.
+			if turn := restartFrom(t, vm, w.dir); turn == 0 {
+				t.Fatal("SAM was told the chat started, and the restart brought it back idle: the first message is lost")
+			}
+		})
+	}
+}
+
+// A start whose first turn cannot be saved is refused, before anything runs, and SAM's next try of the
+// same start is taken. The chat's own record is not saved either (a full disk when the chat begins), so
+// the refusal must come from the failed save, not from finding no record and taking the chat for one
+// that is not kept.
+func TestAStartWhoseTurnCannotBeSavedIsRefusedAndTakenLater(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("a read-only folder does not stop root")
+	}
+	for name, delivery := range map[string]map[string]any{
+		"unversioned start": {},
+		"versioned start":   {"deliveryId": "first", "messageId": "message-first", "protocolVersion": vmExecutionProtocolVersion},
+	} {
+		t.Run(name, func(t *testing.T) {
+			vm := newRentedVM(t)
+			s := vm.startAgent("success")
+			s.upsertWorkspaceRuntime("ws", "owner/repo", "main", "running", "token", workspaceRuntimeOpts{ProjectID: "project", ChatSessionID: "chat"})
+			if _, _, err := s.agentSessions.CreateRouted("ws", "session", "", "", "project", "chat"); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.store.InsertTab(persistence.Tab{ID: "session", WorkspaceID: "ws", Type: "chat"}); err != nil {
+				t.Fatal(err)
+			}
+			folder := s.rememberedSessionsDir()
+			if err := os.MkdirAll(folder, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(folder, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(folder, 0o700) })
+			body := map[string]any{"agentType": "claude-code", "initialPrompt": "begin"}
+			for key, value := range delivery {
+				body[key] = value
+			}
+
+			refused := nodeManagementPOST(t, s, s.handleStartAgentSession, "ws", "session", "/", body)
+			if refused.Code < http.StatusBadRequest {
+				t.Fatalf("a start whose turn was not saved was answered %d %s", refused.Code, refused.Body)
+			}
+			if _, versioned := delivery["deliveryId"]; versioned {
+				var answer versionedPromptResponse
+				if err := json.Unmarshal(refused.Body.Bytes(), &answer); err != nil {
+					t.Fatal(err)
+				}
+				if refused.Code != http.StatusConflict || answer.Status != "not_ready" || answer.Reason != turnNotSavedReason ||
+					answer.Receipt.State != persistence.PromptReceiptAccepted || answer.Receipt.CompletedAt != nil {
+					t.Fatalf("refusal = %d %+v", refused.Code, answer)
+				}
+			}
+			if got := vm.listed(s, "session"); got == "prompting" || got == "ready" {
+				t.Fatalf("the refused start ran the agent: %s", got)
+			}
+
+			if err := os.Chmod(folder, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if taken := nodeManagementPOST(t, s, s.handleStartAgentSession, "ws", "session", "/", body); taken.Code != http.StatusAccepted {
+				t.Fatalf("SAM's next try: %d %s", taken.Code, taken.Body)
+			}
+			if saved, err := s.readRememberedSession(rememberedSessionName("session")); err != nil || saved.TurnStartedAt == 0 {
+				t.Fatalf("the taken start left no turn on record: %+v %v", saved, err)
+			}
 		})
 	}
 }
@@ -310,4 +380,62 @@ func TestAnOwnMachineAcceptsWithoutPuttingATurnOnRecord(t *testing.T) {
 		t.Fatalf("own machine follow-up: %d", code)
 	}
 	waitUntil(t, vm.answered(s, "session", "next"), "the answer")
+}
+
+// A caller without a delivery id (a subtask message, an attention answer) also takes the 202 as
+// delivered, so it too is answered only once the turn is on disk.
+func TestAnUnversionedPromptIsOnRecordWhenSAMHearsSo(t *testing.T) {
+	vm := newRentedVM(t)
+	s := vm.startAgent("oncethenhang")
+	readyChat(t, vm, s)
+
+	s.rememberedSessionsMu.Lock()
+	answered := make(chan *answerSnapshot, 1)
+	go func() {
+		answered <- postWithSnapshot(t, s, s.handleSendPrompt, "session",
+			map[string]any{"prompt": "go on", "messageId": "message-unversioned"})
+	}()
+	time.Sleep(200 * time.Millisecond) // long enough for an early answer to be written
+	s.rememberedSessionsMu.Unlock()
+	w := <-answered
+	if w.Code != http.StatusAccepted || w.dir == "" {
+		t.Fatalf("follow-up: %d %s", w.Code, w.Body)
+	}
+	if turn := restartFrom(t, vm, w.dir); turn == 0 {
+		t.Fatal("the caller was told the prompt was taken, and the restart brought the chat back idle")
+	}
+}
+
+func TestAnUnversionedPromptWhoseTurnCannotBeSavedIsRefused(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("a read-only folder does not stop root")
+	}
+	vm := newRentedVM(t)
+	s := vm.startAgent("success")
+	readyChat(t, vm, s)
+	folder := s.rememberedSessionsDir()
+	if err := os.Chmod(folder, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o700) })
+	unversioned := map[string]any{"prompt": "go on", "messageId": "message-unversioned"}
+
+	refused := nodeManagementPOST(t, s, s.handleSendPrompt, "ws", "session", "/", unversioned)
+	var body struct{ Status, Reason string }
+	if err := json.Unmarshal(refused.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if refused.Code != http.StatusConflict || body.Status != "not_ready" || body.Reason != turnNotSavedReason {
+		t.Fatalf("a turn that was not saved was answered %d %+v", refused.Code, body)
+	}
+	if got := vm.listed(s, "session"); got != "ready" {
+		t.Fatalf("the refused prompt kept the agent: %s", got)
+	}
+
+	if err := os.Chmod(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if taken := nodeManagementPOST(t, s, s.handleSendPrompt, "ws", "session", "/", unversioned); taken.Code != http.StatusAccepted {
+		t.Fatalf("the next try: %d %s", taken.Code, taken.Body)
+	}
 }

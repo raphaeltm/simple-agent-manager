@@ -537,13 +537,20 @@ running task gets a line in the chat instead of a continuation.
 **A turn is on record before SAM hears it was taken.** On a rented VM the agent saves the turn's
 start to the chat's file, and reads it back, before it tells SAM a message or a chat's first prompt
 was accepted, so a restart at any moment after that still finds the turn and continues it
-(`AcceptPromptRecorded` in `internal/acp/session_host_prompt.go`, `recordAcceptedTurn`). A repeat of
+(`AcceptPromptRecorded` in `internal/acp/session_host_prompt.go`, `recordAcceptedTurn`). This holds
+for messages sent without a delivery id too (a subtask message, an attention answer). A repeat of
 the same delivery is answered as a duplicate only after that save. If the save fails (a full disk,
 for example), the message is refused with `409 not_ready` and reason `turn_not_saved`; nothing runs,
 no turn is stopped, and SAM sends it again later with its usual spacing (`writeTurnNotSavedResponse`;
-the `turn_not_saved` branch in `apps/api/src/services/vm-prompt-delivery-adapter.ts`). A refused
-chat start fails that start. SAM's own housekeeping question is not saved this way, and a chat that
-is not kept across restarts has no file to save to.
+the `turn_not_saved` branch in `apps/api/src/services/vm-prompt-delivery-adapter.ts`). If that
+refusal's answer is lost, SAM reads the receipt: a receipt still `accepted` was never claimed, so the
+agent never ran the message, and SAM sends it again (`UnclaimedReceiptSchema` in
+`apps/api/src/services/vm-prompt-delivery-adapter-schemas.ts`). A start whose first turn cannot be
+saved is refused the same way, before anything runs. A stop or cancel that ends the prompt while its
+turn is being saved wins, and the turn is not saved (`admitOnRecord` in
+`internal/acp/session_host_attempt.go`). SAM's own housekeeping question is not saved this way. A
+chat that is not kept across restarts has no file to save to; a chat whose file could not be
+written when it began is kept, and its file is written with the turn or the message is refused.
 
 **Messages sent meanwhile.** A message that finds no agent gets `404`, and SAM sends it again, at
 most 5 minutes apart, for 60 minutes (`DEFAULT_PROMPT_DELIVERY_TTL_MS`). With the default settings

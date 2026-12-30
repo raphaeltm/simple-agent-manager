@@ -209,7 +209,9 @@ func (s *Server) rememberTurnStarted(sessionID string) {
 // lost. An error means the turn is not on record and the prompt must be refused.
 //
 // Nothing is written where no turn is continued (an own machine, an Instant container), nor for a
-// chat with no record: that chat is not kept, so it ends with this agent rather than coming back idle.
+// chat that is not kept: it has no record and ends with this agent rather than coming back idle. A
+// chat whose record could not be written is kept, though: its record is written now, with the turn,
+// or the prompt is refused. Otherwise a later save could bring it back idle after a restart.
 func (s *Server) recordAcceptedTurn(sessionID string) error {
 	if !s.remembersSessions() || !s.fullRestartRecovery() {
 		return nil
@@ -221,14 +223,21 @@ func (s *Server) recordAcceptedTurn(sessionID string) error {
 	}
 	name := rememberedSessionName(sessionID)
 	remembered, err := s.readRememberedSession(name)
+	unwritten := false
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		unsaved, kept := s.unsavedSessions[sessionID]
+		if !kept {
+			return nil
+		}
+		remembered, err, unwritten = unsaved, nil, true
 	}
 	if err != nil {
 		return fmt.Errorf("chat record unreadable: %w", err)
 	}
-	if remembered.TurnStartedAt == 0 {
-		remembered.TurnStartedAt = time.Now().UnixMilli()
+	if remembered.TurnStartedAt == 0 || unwritten {
+		if remembered.TurnStartedAt == 0 {
+			remembered.TurnStartedAt = time.Now().UnixMilli()
+		}
 		if err := s.writeRememberedSession(remembered); err != nil {
 			return fmt.Errorf("turn not saved: %w", err)
 		}
@@ -240,6 +249,7 @@ func (s *Server) recordAcceptedTurn(sessionID string) error {
 	if saved.TurnStartedAt == 0 {
 		return errors.New("saved record holds no turn")
 	}
+	delete(s.unsavedSessions, sessionID)
 	return nil
 }
 
@@ -302,6 +312,11 @@ func (s *Server) forgetRememberedSessions(workspaceID string) {
 	for _, name := range s.rememberedSessionNames() {
 		if remembered, err := s.readRememberedSession(name); err == nil && remembered.WorkspaceID == workspaceID {
 			s.removeRememberedSession(name)
+		}
+	}
+	for sessionID, unsaved := range s.unsavedSessions {
+		if unsaved.WorkspaceID == workspaceID {
+			delete(s.unsavedSessions, sessionID)
 		}
 	}
 }
@@ -388,19 +403,28 @@ func (s *Server) saveRememberedSession(remembered rememberedSession) {
 		return
 	}
 	if remembered.Status == agentsessions.StatusStopped && !s.config.ResumeSessionsOnStart {
+		delete(s.unsavedSessions, remembered.SessionID)
 		s.removeRememberedSession(rememberedSessionName(remembered.SessionID))
 		return
 	}
 	if urlCarriesCredential(remembered.Profile.OpencodeBaseURL) {
 		// The record holds no credential, so this chat cannot be kept. It ends with the agent, as
 		// every chat did before chats were kept.
+		delete(s.unsavedSessions, remembered.SessionID)
 		s.removeRememberedSession(rememberedSessionName(remembered.SessionID))
 		slog.Warn("Chat will not come back after a restart: its model endpoint address carries a credential", "sessionId", remembered.SessionID)
 		return
 	}
 	if err := s.writeRememberedSession(remembered); err != nil {
 		slog.Warn("Chat will not come back after a restart: its settings were not saved", "sessionId", remembered.SessionID, "error", err)
+		// Kept so a prompt's turn is not taken for that of a chat that is not kept (recordAcceptedTurn).
+		if s.unsavedSessions == nil {
+			s.unsavedSessions = map[string]rememberedSession{}
+		}
+		s.unsavedSessions[remembered.SessionID] = remembered
+		return
 	}
+	delete(s.unsavedSessions, remembered.SessionID)
 }
 
 func (s *Server) writeRememberedSession(remembered rememberedSession) error {

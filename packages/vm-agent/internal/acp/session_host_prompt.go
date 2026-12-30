@@ -97,8 +97,7 @@ func (h *SessionHost) AcceptPromptRecorded(
 		return nil, false, nil
 	}
 	if record != nil {
-		if err := record(); err != nil {
-			attempt.releaseUnadmitted(h)
+		if err := attempt.admitOnRecord(h, record); err != nil {
 			promptCancel()
 			return nil, false, err
 		}

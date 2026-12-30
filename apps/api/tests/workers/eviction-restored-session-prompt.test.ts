@@ -258,13 +258,17 @@ type NodeCall = { path: string; body: Record<string, unknown> | null };
 function installReplacementVm(
   nodeId: string,
   workspaceId: string,
-  restore: string | Record<string, unknown>
+  restore: string | Record<string, unknown>,
+  agent: { queuedPromptStart: boolean } = { queuedPromptStart: true }
 ) {
   const restoreResponse = typeof restore === 'string' ? { status: restore } : restore;
   const calls: NodeCall[] = [];
   // The VM agent's receipt contract: a start that carried a queued delivery (`queuedPrompt`)
   // makes a later submit of that delivery a duplicate, not a turn (queued_prompt_start_test.go).
+  // An agent older than `queuedPromptStart` ignores the flag and records the start under its own
+  // fingerprint, so a later submit of a delivery a start carried is a conflict.
   const startedDeliveries = new Set<string>();
+  const oldAgentStarts = new Set<string>();
   const duplicates: NodeCall[] = [];
   const base = getNodeBackendBaseUrl(nodeId, testEnv);
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -279,11 +283,19 @@ function installReplacementVm(
       return Response.json({
         ...versionedPromptCapabilities(RUNTIME_IDENTITY),
         sessionRuntimeContract: { supported: true, version: 1 },
-        queuedPromptStart: true,
+        ...(agent.queuedPromptStart ? { queuedPromptStart: true } : {}),
       });
     }
     const start = /\/agent-sessions\/([^/]+)\/start$/.exec(url.pathname);
-    if (start && body?.queuedPrompt === true && typeof body.deliveryId === 'string') {
+    if (start && !agent.queuedPromptStart && typeof body?.deliveryId === 'string') {
+      oldAgentStarts.add(body.deliveryId);
+    }
+    if (
+      start &&
+      agent.queuedPromptStart &&
+      body?.queuedPrompt === true &&
+      typeof body.deliveryId === 'string'
+    ) {
       startedDeliveries.add(body.deliveryId);
       return Response.json(
         acceptedPromptResponse(start[1]!, body.deliveryId, RUNTIME_IDENTITY, Date.now()),
@@ -296,6 +308,15 @@ function installReplacementVm(
     const prompt = /\/agent-sessions\/([^/]+)\/prompt$/.exec(url.pathname);
     if (prompt) {
       const deliveryId = String(body?.deliveryId);
+      if (oldAgentStarts.has(deliveryId)) {
+        return Response.json(
+          {
+            ...acceptedPromptResponse(prompt[1]!, deliveryId, RUNTIME_IDENTITY, Date.now()),
+            status: 'conflict',
+          },
+          { status: 409 }
+        );
+      }
       if (startedDeliveries.has(deliveryId)) {
         duplicates.push(calls.pop()!);
         return Response.json({
@@ -738,6 +759,37 @@ describe('a task woken by a queued message that starts a fresh agent', () => {
     expect(vm.duplicates()).toHaveLength(1);
     expect(await deliveryState(f, `follow-up-${f.id}`)).toBe('acked');
     expect(await continuationRows(f)).toEqual([]);
+  });
+});
+
+describe('a task woken by a queued message on an agent older than queued-prompt starts', () => {
+  it('keeps the previous start and still delivers the queued message', async () => {
+    const f = await agentOnVm('task');
+    const followUp = 'Did CI pass? Fix it if not.';
+    await sleepAndQueueFollowUp(f, followUp);
+    expect(await runDueDelivery(f)).toMatchObject({ kind: 'retry' });
+    const replacement = await provisionReplacementWorkspace(f);
+    const vm = installReplacementVm(
+      replacement.nodeId,
+      replacement.workspaceId,
+      { status: 'degraded' },
+      { queuedPromptStart: false }
+    );
+
+    await runInDurableObject(taskRunner(f.taskId), (instance) => instance.alarm());
+    await waitForWakeReadiness(f);
+    for (let pass = 1; pass <= 4; pass++) {
+      if ((await runDueDelivery(f, Date.now() + pass * config.retryMaxMs)) === null) break;
+    }
+
+    // Liveness: the fresh agent was started, with the wake's own prompt rather than the message.
+    expect(vm.starts()).toHaveLength(1);
+    expect(vm.starts()[0]!.body?.queuedPrompt).toBeUndefined();
+    expect(vm.starts()[0]!.body?.deliveryId).not.toBe(`follow-up-${f.id}`);
+    // The runner delivered the message itself; an agent that cannot record it never sees it
+    // carried by a start, which would leave the message in a delivery conflict.
+    expect(vm.prompts().map((call) => call.body?.prompt)).toEqual([followUp]);
+    expect(await deliveryState(f, `follow-up-${f.id}`)).toBe('acked');
   });
 });
 

@@ -2,6 +2,7 @@ package acp
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -218,15 +219,31 @@ func (a *promptAttempt) completeCheckpoint(h *SessionHost, stopReason string, pr
 	return true
 }
 
-// releaseUnadmitted gives the host back for a prompt that was reserved but never admitted: nothing of
-// it was mirrored or reported, so no completion is published either. The attempt is closed first, so
-// a late noteTurnStarted cannot put it on record.
-func (a *promptAttempt) releaseUnadmitted(h *SessionHost) {
+// errPromptEndedBeforeAdmission refuses a reserved prompt that a stop, cancel, process exit or
+// checkpoint ended before its turn was put on record. Its own completion already released the host.
+var errPromptEndedBeforeAdmission = errors.New("prompt ended before admission")
+
+// admitOnRecord puts a reserved prompt's turn on record while the attempt is still open, under
+// terminalMu, so the write and any completion are ordered. A completion that came first wins: record
+// is not called, the attempt is left to it, and the caller is refused. A record that fails closes the
+// attempt here and gives the host back. Nothing of the prompt was mirrored or reported, so no
+// completion is published; a completion that comes later finds the attempt terminal. Either way the
+// attempt is closed once, and a cancelled turn is never left on record.
+func (a *promptAttempt) admitOnRecord(h *SessionHost, record func() error) error {
 	a.terminalMu.Lock()
-	a.terminal = true
+	if a.terminal || a.checkpointOwned {
+		a.terminalMu.Unlock()
+		return errPromptEndedBeforeAdmission
+	}
+	if err := record(); err != nil {
+		a.terminal = true
+		a.terminalMu.Unlock()
+		h.releasePrompt(a)
+		close(a.done)
+		return err
+	}
 	a.terminalMu.Unlock()
-	h.releasePrompt(a)
-	close(a.done)
+	return nil
 }
 
 // noteTurnStarted tells the host's owner that a turn began, only while the attempt is open. A process
