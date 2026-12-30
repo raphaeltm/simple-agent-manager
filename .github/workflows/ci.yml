@@ -924,7 +924,9 @@ jobs:
     # Blocking: a failure here fails the Durable Object Workers merge gate. Visual
     # audits only matter for reviewing a change, so they never run on push to main.
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft && (needs.changes.outputs.web-ui == 'true' || needs.changes.outputs.browser-install == 'true')
-    timeout-minutes: 45
+    # Observed 2026-12-30: green runs took 34 to 42 minutes, and the 45m limit stopped a run
+    # after 1400 of 1408 tests with none failed. Playwright's own per-test timeouts catch a hang.
+    timeout-minutes: 60
     # Pinned: Playwright cannot install Chromium on ubuntu-26.04 (ubuntu-latest since 2026-11-14).
     # Unpin with tasks/backlog/2026-11-15-vm-agent-reproducible-build-across-runners.md follow-ups.
     runs-on: ubuntu-24.04
