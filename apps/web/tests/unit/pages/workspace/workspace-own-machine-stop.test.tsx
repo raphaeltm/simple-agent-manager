@@ -272,6 +272,36 @@ describe('Workspace page: Stop that keeps the chat as sleeping', () => {
     expect(await screen.findByTestId('chat-page')).toBeInTheDocument();
   });
 
+  it('ignores a read that started before Stop and fails while Stop is pending', async () => {
+    const answer = deferred<typeof SLEEPING_ANSWER>();
+    mocks.stopWorkspace.mockReturnValue(answer.promise);
+    renderWorkspace();
+    await screen.findByRole('button', { name: 'Stop', exact: true });
+    // Hold the next poll read open, so it is still in flight when Stop is pressed.
+    let rejectHeld!: (err: Error) => void;
+    const readsBefore = mocks.getWorkspace.mock.calls.length;
+    mocks.getWorkspace.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectHeld = reject;
+        })
+    );
+    await waitFor(() => expect(mocks.getWorkspace.mock.calls.length).toBeGreaterThan(readsBefore));
+    await pressStop();
+    await waitFor(() => expect(mocks.stopWorkspace).toHaveBeenCalled());
+
+    // Stop has ended the row; the held read now fails with a 404.
+    rejectHeld(new Error('Workspace not found'));
+    await wait(30);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Workspace not found/)).not.toBeInTheDocument();
+    // Liveness: the workspace page is still rendered while Stop is pending.
+    expect(screen.getAllByText('Workspace A').length).toBeGreaterThan(0);
+
+    answer.resolve(SLEEPING_ANSWER);
+    expect(await screen.findByTestId('chat-page')).toBeInTheDocument();
+  });
+
   it('control: an ordinary Stop keeps the workspace page and shows it stopping', async () => {
     // As the API does: once Stop is accepted, the workspace reads back as stopping.
     mocks.stopWorkspace.mockImplementation(async () => {
@@ -288,6 +318,37 @@ describe('Workspace page: Stop that keeps the chat as sleeping', () => {
     const reads = mocks.getWorkspace.mock.calls.length;
     await wait(POLL_TICKS_MS);
     expect(mocks.getWorkspace.mock.calls.length).toBeGreaterThan(reads);
+  });
+
+  it('keeps a refused Stop’s message on screen while the page keeps polling', async () => {
+    const refusal =
+      'This chat has no agent session to save, so it cannot be stopped and kept. To end it on ' +
+      'your machine without keeping it, delete its workspace.';
+    mocks.stopWorkspace.mockRejectedValue(new Error(refusal));
+    renderWorkspace();
+    await pressStop();
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(refusal);
+    // The workspace still runs, so the page polls it; those reads must not erase the message.
+    const reads = mocks.getWorkspace.mock.calls.length;
+    await wait(POLL_TICKS_MS);
+    expect(mocks.getWorkspace.mock.calls.length).toBeGreaterThan(reads);
+    expect(screen.getByRole('alert')).toHaveTextContent(refusal);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss error' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('control: a failed poll read is cleared by the next successful one', async () => {
+    renderWorkspace();
+    await screen.findByRole('button', { name: 'Stop', exact: true });
+    // Poll reads fail while the page shows the workspace, then succeed again.
+    mocks.getWorkspace.mockRejectedValue(new Error('Network hiccup'));
+    await wait(POLL_TICKS_MS);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Network hiccup');
+    mocks.getWorkspace.mockResolvedValue(workspace());
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
   });
 
   it('goes to the dashboard when the workspace names no project', async () => {

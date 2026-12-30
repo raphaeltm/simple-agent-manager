@@ -572,17 +572,28 @@ describe('Node page', () => {
     });
   });
 
-  // On a person's own machine Stop saves the chat as sleeping and deletes the workspace before
-  // it answers; the card must leave the list rather than sit at "stopping" until the next load.
-  it('drops a workspace whose Stop kept the chat as sleeping, and says the chat was saved', async () => {
+  // On a person's own machine Stop saves the chat as sleeping and starts ending the workspace;
+  // the row can still be listed (as sleeping) when the answer arrives, or already be gone.
+  const SLEEPING_STOP_ANSWER = {
+    status: 'sleeping',
+    workspaceId: 'ws-1',
+    chatSessionId: 'chat-1',
+    snapshotExpiresAt: '2026-01-08T00:00:00.000Z',
+  } as const;
+
+  it('shows a workspace whose Stop kept the chat as sleeping, and says the chat was saved', async () => {
     mocks.stopWorkspace.mockImplementation(async () => {
-      mocks.listWorkspaces.mockResolvedValue([]);
-      return {
-        status: 'sleeping',
-        workspaceId: 'ws-1',
-        chatSessionId: 'chat-1',
-        snapshotExpiresAt: '2026-01-08T00:00:00.000Z',
-      };
+      // The deletion is queued but not done: the list still holds the row, now sleeping.
+      mocks.listWorkspaces.mockResolvedValue([
+        {
+          id: 'ws-1',
+          nodeId: 'node-1',
+          name: 'Workspace 1',
+          displayName: 'Workspace 1',
+          status: 'sleeping',
+        },
+      ]);
+      return SLEEPING_STOP_ANSWER;
     });
     renderNode('/nodes/node-1');
     fireEvent.click(await screen.findByRole('button', { name: 'Actions for Workspace 1' }));
@@ -592,10 +603,25 @@ describe('Node page', () => {
       await screen.findByText('Chat saved. It sleeps until you send it a message.')
     ).toBeInTheDocument();
     expect(mocks.stopWorkspace).toHaveBeenCalledWith('ws-1');
+    expect(await screen.findAllByText(/sleeping/i)).not.toHaveLength(0);
+    expect(screen.queryByText('Workspace stopping')).toBeNull();
+  });
+
+  it('drops the workspace once the list no longer holds it', async () => {
+    mocks.stopWorkspace.mockImplementation(async () => {
+      mocks.listWorkspaces.mockResolvedValue([]);
+      return SLEEPING_STOP_ANSWER;
+    });
+    renderNode('/nodes/node-1');
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for Workspace 1' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Stop' }));
+
+    expect(
+      await screen.findByText('Chat saved. It sleeps until you send it a message.')
+    ).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: 'Actions for Workspace 1' })).toBeNull()
     );
-    expect(screen.queryByText('Workspace stopping')).toBeNull();
   });
 
   it('control: an ordinary workspace Stop still shows the workspace stopping', async () => {

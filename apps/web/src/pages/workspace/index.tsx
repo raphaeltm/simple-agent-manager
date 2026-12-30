@@ -289,7 +289,6 @@ export function Workspace() {
         isMobile={isMobile}
         isRunning={core.isRunning}
         connectionToken={core.connectionToken}
-        error={core.error}
         gitChangeCount={nav.gitChangeCount}
         gitStatusStale={nav.gitStatusStale}
         worktrees={nav.worktrees}
@@ -302,7 +301,6 @@ export function Workspace() {
             ? navigate(`/projects/${core.workspace.projectId}`)
             : navigate('/dashboard')
         }
-        onClearError={() => core.setError(null)}
         onOpenFileBrowser={nav.handleOpenFileBrowser}
         onOpenGitChanges={nav.handleOpenGitChanges}
         onOpenCommandPalette={() => setShowCommandPalette(true)}
@@ -338,9 +336,7 @@ export function Workspace() {
           </Alert>
         )}
 
-      {isMobile && core.error && (
-        <MobileErrorBanner error={core.error} onClear={() => core.setError(null)} />
-      )}
+      {core.error && <MobileErrorBanner error={core.error} onClear={() => core.setError(null)} />}
 
       {core.isRunning && sessions.orphanedSessions.length > 0 && !sessions.dismissedOrphans && (
         <OrphanedSessionsBanner
@@ -540,7 +536,11 @@ export function Workspace() {
                 isRunning={core.isRunning}
                 isMobile={isMobile}
                 actionLoading={core.actionLoading}
-                onStop={core.handleStop}
+                onStop={() => {
+                  // Close the menu so Stop's answer, or its reason for refusing, is not hidden.
+                  setMobileMenuOpen(false);
+                  void core.handleStop();
+                }}
                 onRestart={core.handleRestart}
                 onRebuild={core.handleRebuild}
                 displayNameInput={core.displayNameInput}

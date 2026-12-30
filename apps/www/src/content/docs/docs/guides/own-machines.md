@@ -261,8 +261,8 @@ The files of a sleeping chat are deleted:
 
 **Stop** on a chat's workspace (on the machine's page or the workspace's page) puts the chat to sleep
 on your machine: SAM saves it, ends its processes, keeps its files as above and frees its place on the
-machine. The workspace's page then opens the chat, shown as sleeping, and the machine's page removes the
-workspace from its list. Send a message to go on with it. The stop button in the chat itself only
+machine. The workspace's page then opens the chat, shown as sleeping, and the machine's page shows the
+workspace as sleeping until SAM has removed it from the machine. Send a message to go on with it. The stop button in the chat itself only
 interrupts the agent.
 
 If SAM cannot save the chat, Stop says why and leaves it running. A chat whose agent never started has

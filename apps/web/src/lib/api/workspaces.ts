@@ -50,7 +50,7 @@ export async function updateWorkspacePortsPublic(
   });
 }
 
-/** A chat saved as sleeping: its workspace has ended, the next message wakes it. */
+/** A chat saved as sleeping: its workspace is being ended, the next message wakes it. */
 export interface SleepingWorkspaceResult {
   status: 'sleeping';
   workspaceId: string;
@@ -60,8 +60,8 @@ export interface SleepingWorkspaceResult {
 
 /**
  * What `POST /api/workspaces/:id/stop` answers. On a person's own machine Stop saves the chat
- * as sleeping and ends the workspace at once (`apps/api/src/routes/workspaces/workspace-stop.ts`),
- * so the workspace row is already gone when the answer arrives.
+ * as sleeping and starts ending the workspace (`apps/api/src/routes/workspaces/workspace-stop.ts`),
+ * so the workspace row may already be gone, or go soon after, when the answer arrives.
  */
 export type StopWorkspaceResult = { status: 'stopping' | 'stopped' } | SleepingWorkspaceResult;
 
@@ -73,7 +73,7 @@ export async function stopWorkspace(id: string): Promise<StopWorkspaceResult> {
 
 /**
  * True when Stop kept the chat as a sleeping chat instead of stopping the workspace. Callers must
- * stop reading the workspace (it is deleted) and point the person at the chat instead.
+ * stop reading the workspace (it is being deleted) and point the person at the chat instead.
  */
 export function isStopKeptChatSleeping(
   result: StopWorkspaceResult

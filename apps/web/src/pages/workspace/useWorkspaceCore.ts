@@ -67,10 +67,17 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
   // The polling interval reads current values via refs instead of depending on them.
   const loadWorkspaceStateRef = useRef<() => Promise<void>>(() => Promise.resolve());
   const workspaceStatusRef = useRef<string | undefined>(undefined);
-  // Set while a Stop request is in flight. On a person's own machine Stop deletes the workspace
-  // row before it answers, so a poll in that window would read a 404 and show it as an error.
+  // Set while a Stop request is in flight. On a person's own machine Stop ends the workspace
+  // while it answers, so a poll in that window can read a 404 and show it as an error.
   const stopInFlightRef = useRef(false);
+  // True when `error` came from a failed read, which the next successful read may clear.
+  const errorFromLoadRef = useRef(false);
   const navigate = useNavigate();
+
+  const showActionError = useCallback((err: unknown, fallback: string) => {
+    errorFromLoadRef.current = false;
+    setError(err instanceof Error ? err.message : fallback);
+  }, []);
 
   const isRunning = isWorkspaceOperational(workspace?.status);
 
@@ -105,8 +112,14 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
     if (!id) return;
 
     try {
-      setError(null);
       const workspaceData = await getWorkspace(id);
+      // A successful read clears only an error an earlier read showed. An action's error (a
+      // refused Stop says why and what to do instead) stays until the person dismisses it or
+      // acts again, or the 5 s poll would erase it before it can be read.
+      if (errorFromLoadRef.current) {
+        errorFromLoadRef.current = false;
+        setError(null);
+      }
       setWorkspace(workspaceData);
       workspaceStatusRef.current = workspaceData.status;
       setDisplayNameInput(workspaceData.displayName || workspaceData.name);
@@ -136,6 +149,7 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
       // A read that lands while Stop is ending the workspace can see it already deleted; Stop's
       // own answer decides what the page shows next.
       if (stopInFlightRef.current) return;
+      errorFromLoadRef.current = true;
       setError(err instanceof Error ? err.message : 'Failed to load workspace');
     } finally {
       setLoading(false);
@@ -237,9 +251,9 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
       stopInFlightRef.current = true;
       const result = await stopWorkspace(id);
       if (isStopKeptChatSleeping(result)) {
-        // The chat was saved as sleeping and its workspace has already ended, so this page has
-        // nothing left to show and must not poll the deleted row. Continue in the chat, which
-        // shows it as sleeping; the next message there wakes it.
+        // The chat was saved as sleeping and its workspace is being ended, so this page has
+        // nothing left to show and must not poll the row, which is about to be deleted. Continue
+        // in the chat, which shows it as sleeping; the next message there wakes it.
         workspaceStatusRef.current = 'sleeping';
         setWorkspace((prev) => (prev ? { ...prev, status: 'sleeping' } : null));
         navigate(
@@ -252,7 +266,7 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
       }
       setWorkspace((prev) => (prev ? { ...prev, status: 'stopping' } : null));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to stop workspace');
+      showActionError(err, 'Failed to stop workspace');
     } finally {
       stopInFlightRef.current = false;
       setActionLoading(false);
@@ -268,7 +282,7 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
         prev ? { ...prev, status: 'creating', errorMessage: null, bootLogs: [] } : null
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to restart workspace');
+      showActionError(err, 'Failed to restart workspace');
     } finally {
       setActionLoading(false);
     }
@@ -285,7 +299,7 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
         prev ? { ...prev, status: 'creating', errorMessage: null, bootLogs: [] } : null
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to rebuild workspace');
+      showActionError(err, 'Failed to rebuild workspace');
     } finally {
       setActionLoading(false);
     }
@@ -299,7 +313,7 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
       setWorkspace(updated);
       setDisplayNameInput(updated.displayName || updated.name);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to rename workspace');
+      showActionError(err, 'Failed to rename workspace');
     } finally {
       setRenaming(false);
     }

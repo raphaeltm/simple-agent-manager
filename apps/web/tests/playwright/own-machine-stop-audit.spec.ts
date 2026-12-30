@@ -60,7 +60,7 @@ const SLEEPING_ANSWER = {
   snapshotExpiresAt: '2027-01-06T07:41:32.000Z',
 };
 
-type StopAnswer = 'sleeping' | 'stopping';
+type StopAnswer = 'sleeping' | 'stopping' | 'refused';
 
 function fulfill(route: Route, body: unknown, status = 200) {
   return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -68,6 +68,7 @@ function fulfill(route: Route, body: unknown, status = 200) {
 
 interface Server {
   deleted: boolean;
+  stopping: boolean;
   workspaceReadsAfterStop: number;
 }
 
@@ -77,7 +78,7 @@ interface Server {
  * workspace row is gone, as in production: any further read is a 404.
  */
 async function setupWorkspacePage(page: Page, answer: StopAnswer): Promise<Server> {
-  const server: Server = { deleted: false, workspaceReadsAfterStop: 0 };
+  const server: Server = { deleted: false, stopping: false, workspaceReadsAfterStop: 0 };
   await page.addInitScript(() => {
     window.localStorage.setItem('sam-onboarding-wizard-dismissed-user-1', 'true');
   });
@@ -137,6 +138,8 @@ async function setupWorkspacePage(page: Page, answer: StopAnswer): Promise<Serve
         server.deleted = true;
         return fulfill(route, SLEEPING_ANSWER);
       }
+      if (answer === 'refused') return fulfill(route, REFUSAL, 409);
+      server.stopping = true;
       return fulfill(route, { status: 'stopping' });
     }
     if (path === `/api/workspaces/${WORKSPACE_ID}`) {
@@ -144,7 +147,8 @@ async function setupWorkspacePage(page: Page, answer: StopAnswer): Promise<Serve
         server.workspaceReadsAfterStop += 1;
         return fulfill(route, { error: 'NOT_FOUND', message: 'Workspace not found' }, 404);
       }
-      return fulfill(route, workspace());
+      // As the API does: once an ordinary Stop is accepted, the workspace reads back stopping.
+      return fulfill(route, workspace(server.stopping ? { status: 'stopping' } : {}));
     }
     if (path === `/api/workspaces/${WORKSPACE_ID}/agent-sessions`) return fulfill(route, []);
     return fulfill(route, {});
@@ -242,6 +246,35 @@ test.describe('Own-machine Stop: workspace page', () => {
     expect(new URL(page.url()).pathname).toBe(`/workspaces/${WORKSPACE_ID}`);
     await assertNoOverflow(page);
     await screenshot(page, 'own-machine-stop-workspace-ordinary');
+  });
+});
+
+// The longest refusal Stop gives (apps/api/src/services/own-machine-workspace-stop.ts).
+const REFUSAL = {
+  error: 'CONFLICT',
+  message:
+    'This chat has no agent session to save, so it cannot be stopped and kept. To end it on your ' +
+    'machine without keeping it, delete its workspace.',
+};
+
+test.describe('Own-machine Stop: refused', () => {
+  test('the reason stays on screen, wrapped, while the page keeps polling', async ({ page }) => {
+    await setupWorkspacePage(page, 'refused');
+    await page.goto(`/workspaces/${WORKSPACE_ID}`);
+    await expect(page.getByText('Running').first()).toBeVisible({ timeout: 10_000 });
+    await pressWorkspaceStop(page);
+    const alert = page.getByRole('alert').filter({ hasText: 'delete its workspace' });
+    await expect(alert).toBeVisible({ timeout: 10_000 });
+    await page.waitForTimeout(12_000); // more than two workspace poll intervals
+    await expect(alert).toBeVisible();
+    await expect(alert).toContainText(REFUSAL.message);
+    // Wrapped, not cut off: the whole sentence fits inside the banner.
+    const box = await alert.boundingBox();
+    expect(box!.x + box!.width).toBeLessThanOrEqual(page.viewportSize()!.width + 1);
+    await assertNoOverflow(page);
+    await screenshot(page, 'own-machine-stop-refused');
+    await alert.getByRole('button', { name: 'Dismiss error' }).click();
+    await expect(alert).toHaveCount(0);
   });
 });
 

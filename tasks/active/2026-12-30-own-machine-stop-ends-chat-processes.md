@@ -129,7 +129,16 @@ callers of the Stop endpoint use it:
 - [x] Workspace page (`useWorkspaceCore.handleStop`): opens the chat (`/projects/:id/chat/:sessionId`,
       or the dashboard without a project) and does not read the workspace again; no poll runs while
       Stop is in flight
-- [x] Node page (`handleStopWorkspace`): removes the card and says the chat is saved and sleeps
+- [x] Node page (`handleStopWorkspace`): shows the card as sleeping (the row is ended after the
+      answer, so it can still be listed for a moment) and says the chat is saved and sleeps
+- [x] Review fixes: a refused Stop's message stays on screen while the page polls (a failed read is
+      cleared by the next good read, an action's message only by dismissing it); the banner wraps
+      and shows on every viewport; the mobile menu closes when Stop is pressed from it; a read that
+      started before Stop and fails while Stop is pending shows no error. Tests:
+      `workspace-own-machine-stop.test.tsx` (7), `node.test.tsx` (3), Playwright "refused" at 375 and 1280
+- Deferred UI review notes (MEDIUM, no wrong state shown): a toast before the chat opens (workspace
+  tests have no toast provider), a busy indicator while Stop saves the chat, and the Node page's
+  optimistic "stopping" being replaced by the next poll. Kept for part 2.
 - [x] Rendered tests: `tests/unit/pages/workspace/workspace-own-machine-stop.test.tsx` (4) and
       `tests/unit/pages/node.test.tsx` (2 new); 3 and 1 of them go red without the fix, controls stay green
 - [x] Playwright audit `tests/playwright/own-machine-stop-audit.spec.ts` at 375 and 1280: no workspace
