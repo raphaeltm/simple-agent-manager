@@ -62,6 +62,13 @@ func startImpostor(t *testing.T) *impostor {
 // chat's run folder, and VM_AGENT_PORT still naming the port the chat used to listen on.
 func startMacChatAgent(t *testing.T, workspaceID string, port int) (*Server, *atomic.Int32) {
 	t.Helper()
+	return startLocalAgent(t, workspaceID, port, true)
+}
+
+// startLocalAgent starts the agent's real main listener: on a socket in a closed run folder when
+// withSocket is set, as a Mac chat's agent; otherwise on its loopback port, as every other agent.
+func startLocalAgent(t *testing.T, workspaceID string, port int, withSocket bool) (*Server, *atomic.Int32) {
+	t.Helper()
 	var mints atomic.Int32
 	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mints.Add(1)
@@ -83,10 +90,14 @@ func startMacChatAgent(t *testing.T, workspaceID string, port int) (*Server, *at
 	if err := os.Chmod(run, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	socket := ""
+	if withSocket {
+		socket = filepath.Join(run, "local.sock")
+	}
 	agent := &Server{config: &config.Config{
 		Port:                 port,
 		Host:                 "127.0.0.1",
-		Socket:               filepath.Join(run, "local.sock"),
+		Socket:               socket,
 		ControlPlaneURL:      controlPlane.URL,
 		WorkspaceID:          workspaceID,
 		CallbackToken:        "callback-token",
@@ -104,13 +115,17 @@ func startMacChatAgent(t *testing.T, workspaceID string, port int) (*Server, *at
 	})
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		conn, err := net.Dial("unix", agent.config.Socket)
+		network, address := "unix", socket
+		if !withSocket {
+			network, address = "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+		}
+		conn, err := net.Dial(network, address)
 		if err == nil {
 			_ = conn.Close()
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the agent never listened on its socket: %v", err)
+			t.Fatalf("the agent never listened on %s %s: %v", network, address, err)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -301,17 +316,48 @@ func TestTheHelperTheAgentInstallsAtStartReachesItsSocket(t *testing.T) {
 	if helper != agent.config.GitCredentialHelperPath {
 		t.Fatalf("credential.helper = %q, want %q", helper, agent.config.GitCredentialHelperPath)
 	}
-	cmd := exec.Command("/bin/sh", helper, "get")
-	cmd.Stdin = strings.NewReader("protocol=https\nhost=github.com\n\n")
-	cmd.Env = hermeticEnv("SAM_WORKSPACE_ID="+workspaceID, "VM_AGENT_PORT="+strconv.Itoa(imp.port))
-	got, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helper: %v (%q)", err, got)
-	}
+	got := gitCredentialFill(t, system, global, workspaceID, "VM_AGENT_PORT="+strconv.Itoa(imp.port))
 	if n := imp.connections.Load(); n != 0 {
 		t.Fatalf("the helper connected %d times to the chat holding the agent port", n)
 	}
 	if !strings.Contains(string(got), "password=fresh-token") || mints.Load() != 1 {
-		t.Fatalf("the helper did not get its credential from its own agent: %q, mints=%d", got, mints.Load())
+		t.Fatalf("git did not get its credential from the chat's own agent: %q, mints=%d", got, mints.Load())
+	}
+}
+
+// gitCredentialFill asks git for a github.com credential the way git does before a fetch or push,
+// through the helper git's system config names, and returns git's answer.
+func gitCredentialFill(t *testing.T, system, global, workspaceID string, extraEnv ...string) string {
+	t.Helper()
+	cmd := exec.Command(standaloneGitBinaryPath, "credential", "fill")
+	cmd.Stdin = strings.NewReader("protocol=https\nhost=github.com\n\n")
+	env := append([]string{"SAM_WORKSPACE_ID=" + workspaceID, "GIT_CONFIG_SYSTEM=" + system,
+		"GIT_CONFIG_GLOBAL=" + global, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=/bin/false"}, extraEnv...)
+	cmd.Env = hermeticEnv(env...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git credential fill: %v (%q)", err, out)
+	}
+	return string(out)
+}
+
+// An agent with no socket (a rented VM, an own Linux machine, Instant) installs a helper that reaches
+// its own loopback port, the one the agent was configured with, with no endpoint override.
+func TestTheHelperAnAgentWithoutASocketInstallsReachesItsPort(t *testing.T) {
+	const workspaceID = "ws-port-start"
+	lockStandaloneExchange(t, workspaceID)
+	agent, mints := startLocalAgent(t, workspaceID, freeLoopbackPort(t), false)
+	t.Cleanup(func() { _ = bootstrap.RemoveCredentialHelperFromHost(workspaceID) })
+	gitConfig := t.TempDir()
+	system, global := filepath.Join(gitConfig, "system"), filepath.Join(gitConfig, "global")
+	t.Setenv("GIT_CONFIG_SYSTEM", system)
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	agent.config.GitCredentialHelperPath = filepath.Join(t.TempDir(), "git-credential-sam")
+
+	ConfigureStandaloneGitCredentialHelper(agent.config)
+
+	got := gitCredentialFill(t, system, global, workspaceID)
+	if !strings.Contains(got, "password=fresh-token") || mints.Load() != 1 {
+		t.Fatalf("git did not get its credential from the agent on its port: %q, mints=%d", got, mints.Load())
 	}
 }
