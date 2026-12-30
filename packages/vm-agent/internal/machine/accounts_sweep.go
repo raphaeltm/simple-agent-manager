@@ -289,8 +289,18 @@ func (w *sweepWalk) leave(parent int, path, name string, es *unix.Stat_t, pendin
 		w.later = append(w.later, deepFolder{path: path, key: keyOf(es)})
 		return
 	}
+	if keptBySystem(es) {
+		// macOS keeps it for the user, as the next chat's own temporary folder: given to root, that chat
+		// could not write in it. It stays the user's, and the number waits for an administrator.
+		w.stuckAt(es.Uid, path, errKeptStuck)
+		return
+	}
 	w.takeAway(parent, path, name, es)
 }
+
+// errKeptStuck is why a folder macOS keeps for the user is stuck: it still holds something the walk
+// could not remove and did not leave out.
+var errKeptStuck = errors.New("macOS keeps this folder for the user, and something SAM could not remove is still in it: remove that as an administrator over ssh")
 
 // dir walks the folder open at fd, and owns fd. full: look at every entry below it, as in the walk,
 // since in a check it is a folder that came here since the round before. An entry that went between
@@ -306,6 +316,9 @@ func (w *sweepWalk) dir(ctx context.Context, fd int, path string, st *unix.Stat_
 	if look && w.verify {
 		w.changed++
 	}
+	// What a folder macOS keeps holds decides whether it is kept (keptByMacOS), so a check round looks at
+	// it whether it changed or not: a file the walk left out in it is left out again.
+	look = look || keptBySystem(st)
 	if look && w.looked != nil {
 		w.looked(path)
 	}

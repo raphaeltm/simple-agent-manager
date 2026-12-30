@@ -130,7 +130,9 @@ func (w *sweepWalk) unlinkSame(parent int, path, name string, es *unix.Stat_t, f
 			w.kept, w.keptNow = append(w.kept, path), true
 			return false
 		}
-		w.stuckAt(es.Uid, path, err)
+		if !keptBySystem(&now) {
+			w.stuckAt(es.Uid, path, err) // one macOS keeps is stuck in leave, with its own reason
+		}
 	} else {
 		w.refused(path, es, err)
 	}
