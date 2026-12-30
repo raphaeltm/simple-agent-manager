@@ -47,8 +47,15 @@ container that the stop was about to remove.
   (`noWakeContainer`, `recoverContainerOnTimeout: false` in `signalAgentStopBestEffort`,
   `chat-stop.ts`).
 
-- The container object of a chat that ended handles the end of its container itself and sets no
-  further alarm (`alarm`, `vm-agent-container.ts`). See "An empty machine took the slot again".
+- One second after its container was destroyed, the object of an ended chat is unloaded
+  (`unloadAfterDestroy`, `vm-agent-container.ts`). See "An empty machine took the slot again".
+  - The second is a timer that `waitUntil` holds, so the answer to the stop leaves first.
+  - The end is stored before the unload. The alarm and the teardown share that one write
+    (`storeRequestedEnd`), and the unload waits for an alarm that still runs.
+  - The stored state is read again right before the unload. A chat that started again is not unloaded.
+- The alarm of an ended chat stores the end and sets no further alarm (`alarm`), because an alarm
+  would load the object again.
+- The end of a container does not replace the error of a launch that failed (`persistRuntimeEnded`).
 
 A recovery that nobody ends runs as before, and so does the alarm of every chat that did not end.
 
@@ -73,13 +80,16 @@ Not covered here:
 - [x] After the end of a container, a chat that ended sets no further alarm, stores the end, and tries
       again if that fails (both test files). A chat that did not end keeps the library's alarm
       (`vm-agent-container-bootstrap-sdk.test.ts`)
-- [ ] The final commit, with the change to the alarm, measured on the test installation: not yet when
-      this record was written. The result is in the pull request, which is not merged without it
+- [x] The object is unloaded after the answer and after the end is stored, not while an alarm runs, and
+      not when the chat started again in that second (same file, with a controlled order)
+- [x] A failed launch keeps its error when its container ends (`instant-lifecycle-real-sql.test.ts`)
+- [ ] The final commit measured on the test installation: not yet when this record was written. The
+      result is in the pull request, which is not merged without it
 
 ## Measured again (test installation, 2026-12-29)
 
-The agent process was frozen in each run. These runs used commit `44f5aad66`, without the change to
-the alarm.
+The agent process was frozen in each run. These runs used commit `44f5aad66`, which did not unload
+the object.
 
 | What was ended                                             | Answer                      | Container gone |
 | ---------------------------------------------------------- | --------------------------- | -------------- |
@@ -103,22 +113,23 @@ was answered after 8 to 9 s and the chat's own machine was gone after 5 to 9 s. 
 Two of the empty machines stayed 39 and 35.5 minutes, until the next deployment. After two ordinary
 stops no machine came back.
 
-**Cause.** The alarm of the container library sets the next alarm, then handles the end of the
-container, then deletes that alarm. SAM's handling takes about 200 ms, and the next alarm has started
-by then. In the logs of all six chats that extra alarm is the last thing that ran. With no free slot
-it is also the call that Cloudflare answers with "no container instance". The alarm before it, which
-handles the end, never got that answer. After an ordinary stop the object is unloaded and the extra
-alarm is canceled. Why the object stays loaded after a stop during a recovery is not known. A run of
-the library's alarm in the local runtime, not kept as a test, shows the same order.
+**Cause.** Cloudflare gives a container object that stays loaded a machine, also when its container was
+just destroyed. The object of such a chat stayed loaded because requests to the frozen process were
+still open in it. The logs show three of them for each of four chats, 11 to 68 s old when the container
+was destroyed. After an ordinary stop Cloudflare unloads the object by itself.
 
-**Tried and taken out again.** Sending a stopped container no command, and ending the requests that
-still waited for it. Neither changed anything on the slot.
+**A wrong turn.** The last thing in the logs was an extra alarm of the container library, so a build
+prevented that alarm (`a045768c8`). It was tested with two chats, and in both an empty machine came
+back after 17 s. The alarm was not the cause.
 
-**A limit that stays.** Any other call to the container object of a chat without a running container
-also makes Cloudflare attach a machine until the object is unloaded, usually for 75 to 90 s. It was
-seen after both sleeping chats that were archived. The object is called in the same way without this
-change, but `main` was not run separately for this. Numbers and what to try:
-idea `01MB1Q01EAJ3H17DG2ERV2MFJ7`.
+**With the unload** (`d3d53a927`), no machine came back. The numbers are in the pull request.
+
+**Tried and taken out again.** Sending a stopped container no command, and ending from the container's
+side the requests that still waited for it. Neither changed anything on the slot.
+
+**A limit that stays.** Any call to the object of an ended chat loads it again, and Cloudflare then
+attaches a machine until the object is unloaded, usually for 75 to 90 s. It was seen after sleeping
+chats that were archived. Numbers and what to try: idea `01MB1Q01EAJ3H17DG2ERV2MFJ7`.
 
 ## Post-mortem
 
@@ -130,4 +141,6 @@ idea `01MB1Q01EAJ3H17DG2ERV2MFJ7`.
 once, so no test had a start that waits for a container that does not answer.
 
 **Prevention.** A start in the tests now waits for a stand-in container that hangs, like the library.
-The tests of the start's wait and of the alarm run the library itself.
+The tests of the start's wait, the alarm and the unload run the library itself. They cannot show that
+Cloudflare attaches a machine to a loaded object. Only the test installation shows that, so the slot is
+watched there after each stop.
