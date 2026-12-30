@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"sync/atomic"
 	"time"
+
+	acpsdk "github.com/coder/acp-go-sdk"
 )
 
 // --- Internal: helpers ---
@@ -263,5 +265,26 @@ func (h *SessionHost) publishPromptingForAttempt(attempt *promptAttempt) bool {
 	}
 	h.setStatusLocked(HostPrompting)
 	h.statusErr = ""
+	return true
+}
+
+func (h *SessionHost) markPromptStarted(attempt *promptAttempt, sessionID acpsdk.SessionId, blockCount int, viewerID string) bool {
+	if !h.publishPromptingForAttempt(attempt) {
+		return false
+	}
+	h.broadcastControl(MsgSessionPrompting, nil)
+	h.reportActivity("prompting")
+	h.startPromptActivityRereport()
+
+	fields := attempt.logFields(map[string]interface{}{
+		"acpSessionId": string(sessionID),
+		"blockCount":   blockCount,
+		"viewerId":     viewerID,
+	})
+	if attempt != nil {
+		fields["promptId"] = attempt.id
+	}
+	slog.Info("ACP: sending Prompt", "sessionID", string(sessionID), "blockCount", blockCount, "promptId", fields["promptId"])
+	h.reportLifecycle("info", "ACP Prompt started", fields)
 	return true
 }

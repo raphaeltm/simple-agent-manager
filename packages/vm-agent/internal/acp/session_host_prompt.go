@@ -493,27 +493,6 @@ func (h *SessionHost) startPromptWatchdog(
 	return promptDone
 }
 
-func (h *SessionHost) markPromptStarted(attempt *promptAttempt, sessionID acpsdk.SessionId, blockCount int, viewerID string) bool {
-	if !h.publishPromptingForAttempt(attempt) {
-		return false
-	}
-	h.broadcastControl(MsgSessionPrompting, nil)
-	h.reportActivity("prompting")
-	h.startPromptActivityRereport()
-
-	fields := attempt.logFields(map[string]interface{}{
-		"acpSessionId": string(sessionID),
-		"blockCount":   blockCount,
-		"viewerId":     viewerID,
-	})
-	if attempt != nil {
-		fields["promptId"] = attempt.id
-	}
-	slog.Info("ACP: sending Prompt", "sessionID", string(sessionID), "blockCount", blockCount, "promptId", fields["promptId"])
-	h.reportLifecycle("info", "ACP Prompt started", fields)
-	return true
-}
-
 // Guarded cancellation stops a captured process. Its monitor owns runtime
 // activity even when local SDK completion arrives after restart. Never publish
 // idle or overwrite that owner's status from this cancelled attempt.
