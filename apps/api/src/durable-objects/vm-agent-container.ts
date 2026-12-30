@@ -544,11 +544,15 @@ export class VmAgentContainer extends Container<Env> {
   private unloadInBackground(): void {
     this.unloadFailed = false;
     this.ctx.waitUntil(
-      this.unloadAfterDestroy().catch((error: unknown) => {
+      this.unloadAfterDestroy().catch(async (error: unknown) => {
         this.unloadFailed = true;
         log.warn('vm_agent_container_unload_failed', {
           errorName: error instanceof Error ? error.name : 'unknown',
         });
+        // A sleeping chat has no alarm that could store its end. Once it is stored, none is needed.
+        const status = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
+        if (status === 'stopping' && (await this.ctx.storage.getAlarm()) === null)
+          await this.ctx.storage.setAlarm(Date.now());
       })
     );
   }

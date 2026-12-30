@@ -535,6 +535,7 @@ describe('Instant session wake after idle sleep', () => {
       deleteAlarm: async () => {
         alarms.push('deleted');
       },
+      getAlarm: async () => (alarms.at(-1) === 'set' ? Date.now() : null),
       sync: async () => {},
     };
     const instance = new VmAgentContainer(
@@ -2219,6 +2220,29 @@ describe('Instant session wake after idle sleep', () => {
       // The end is stored, and only then the object is unloaded.
       await vi.waitFor(() => expect(unloads).toBe(1), { timeout: 3_000 });
       expect(containerStorage.get('lifecycleStatus')).toBe('stopped');
+      expect(alarms).toEqual(['deleted']);
+    });
+
+    it('archives it without waking its container when its end is stored only by an alarm', async () => {
+      await sleepOnContainerIdleTimeout();
+      const store = vi
+        .spyOn(container as unknown as { markRuntimeEnded(): Promise<void> }, 'markRuntimeEnded')
+        .mockRejectedValueOnce(new Error('storage is away'));
+
+      expect((await postChatAction('stop')).status).toBe(200);
+
+      // A sleeping chat has no alarm, so the failed unload sets one.
+      await vi.waitFor(() => expect(alarms).toEqual(['set']), { timeout: 3_000 });
+      expect(unloads).toBe(0);
+      await container.alarm();
+      await vi.waitFor(() => expect(unloads).toBe(1), { timeout: 3_000 });
+
+      expect(store).toHaveBeenCalledTimes(2);
+      expect(alarms).toEqual(['set', 'deleted', 'deleted']);
+      expect(containerStorage.get('lifecycleStatus')).toBe('stopped');
+      expect(vmAgent.starts).toBe(0);
+      expect(vmAgent.running).toBe(false);
+      expect(runtimeRows(), JSON.stringify(runtimeRows())).toEqual(ARCHIVED_ROWS);
     });
 
     it('archives the conversation without destroying another project member’s compute or backups', async () => {

@@ -72,8 +72,14 @@ function fixture(recover: boolean, neverAnswers = false, env = {} as Env) {
     }),
   };
   const boot: Promise<unknown>[] = [];
-  const setAlarm = vi.fn(async (_at: number) => {});
-  const deleteAlarm = vi.fn(async () => {});
+  let alarmAt: number | null = null;
+  const setAlarm = vi.fn(async (at: number) => {
+    alarmAt = at;
+  });
+  const deleteAlarm = vi.fn(async () => {
+    alarmAt = null;
+  });
+  const sync = vi.fn(async () => {});
   const abort = vi.fn();
   const ctx = {
     id: { toString: () => 'same-container' },
@@ -96,7 +102,8 @@ function fixture(recover: boolean, neverAnswers = false, env = {} as Env) {
       delete: async (k: string) => values.delete(k),
       setAlarm,
       deleteAlarm,
-      sync: vi.fn(async () => {}),
+      getAlarm: async () => alarmAt,
+      sync,
     },
   };
   const instance = new VmAgentContainer(
@@ -133,6 +140,7 @@ function fixture(recover: boolean, neverAnswers = false, env = {} as Env) {
     asked,
     setAlarm,
     deleteAlarm,
+    sync,
     abort,
     physical,
     statuses,
@@ -192,6 +200,18 @@ describe('the object after its container was destroyed', () => {
       .spyOn(f.instance as unknown as { markRuntimeEnded(): Promise<void> }, 'markRuntimeEnded')
       .mockResolvedValue(undefined);
     return { ...f, rows };
+  }
+  /** As sleep leaves it: the container is stopped, and the library deleted its alarm. */
+  async function slept() {
+    const f = await launched();
+    f.values.set('lifecycleStatus', 'sleeping');
+    f.physical.running = false;
+    await f.instance.alarm();
+    expect(f.deleteAlarm).toHaveBeenCalled();
+    f.setAlarm.mockClear();
+    f.deleteAlarm.mockClear();
+    f.physical.start.mockClear();
+    return f;
   }
 
   it('is unloaded after the teardown was answered, without an alarm', async () => {
@@ -261,6 +281,7 @@ describe('the object after its container was destroyed', () => {
   it('stays loaded, with its alarm, when the end cannot be stored', async () => {
     const f = await launched();
     f.rows.mockRejectedValueOnce(new Error('storage is away'));
+    f.setAlarm.mockClear();
 
     await f.instance.destroyForUser();
     await vi.waitFor(() => expect(f.rows).toHaveBeenCalledTimes(1), { timeout: 3_000 });
@@ -268,12 +289,45 @@ describe('the object after its container was destroyed', () => {
 
     expect(f.abort).not.toHaveBeenCalled();
     expect(f.deleteAlarm).not.toHaveBeenCalled();
+    expect(f.setAlarm).not.toHaveBeenCalled();
 
     // That alarm stores the end, and then the object is unloaded after all.
     await f.instance.alarm();
     expect(f.rows).toHaveBeenCalledTimes(2);
     expect(f.values.get('lifecycleStatus')).toBe('stopped');
     await vi.waitFor(() => expect(f.abort).toHaveBeenCalledTimes(1), { timeout: 3_000 });
+  });
+
+  it('gets an alarm when the end of a sleeping chat cannot be stored, and starts nothing', async () => {
+    const f = await slept();
+    f.rows.mockRejectedValueOnce(new Error('storage is away'));
+
+    await f.instance.destroyForUser();
+    await vi.waitFor(() => expect(f.setAlarm).toHaveBeenCalledTimes(1), { timeout: 3_000 });
+    expect(f.values.get('lifecycleStatus')).toBe('stopping');
+    expect(f.abort).not.toHaveBeenCalled();
+
+    await f.instance.alarm();
+    expect(f.values.get('lifecycleStatus')).toBe('stopped');
+    await vi.waitFor(() => expect(f.abort).toHaveBeenCalledTimes(1), { timeout: 3_000 });
+    expect(f.setAlarm).toHaveBeenCalledTimes(1);
+    expect(f.physical.start).not.toHaveBeenCalled();
+  });
+
+  it('gets no alarm when a sleeping chat is unloaded, or fails to be after its end is stored', async () => {
+    const f = await slept();
+    f.sync.mockRejectedValueOnce(new Error('storage is away'));
+
+    await f.instance.destroyForUser();
+    await vi.waitFor(() => expect(f.values.get('lifecycleStatus')).toBe('stopped'), {
+      timeout: 3_000,
+    });
+    await pause(50);
+    expect(f.abort).not.toHaveBeenCalled();
+
+    await f.instance.destroyForUser();
+    await vi.waitFor(() => expect(f.abort).toHaveBeenCalledTimes(1), { timeout: 3_000 });
+    expect(f.setAlarm).not.toHaveBeenCalled();
   });
 
   it('is unloaded once when an alarm comes before and one after', async () => {
@@ -375,6 +429,13 @@ describe('the time before the object is unloaded', () => {
     sqlite
       .prepare('INSERT INTO platform_settings(key,value,updated_at) VALUES (?,?,CURRENT_TIMESTAMP)')
       .run(NAME, `${value}`);
+    expectDefault(await unloadedAfter(env));
+  });
+
+  it.each(['', 'null', 'soon', '"700"'])('is the default when `%s` is stored', async (value) => {
+    sqlite
+      .prepare('INSERT INTO platform_settings(key,value,updated_at) VALUES (?,?,CURRENT_TIMESTAMP)')
+      .run(NAME, value);
     expectDefault(await unloadedAfter(env));
   });
 
