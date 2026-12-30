@@ -163,8 +163,24 @@ a different version and an expired refusal still attempted, unchanged native and
 fallback inodes/bytes, and visible refusal-record failure. The first persistence
 test incorrectly expected `os.PathError`; atomic rename returns `os.LinkError`,
 so the assertion was corrected to observe that actual filesystem error.
-The focused race suite passes (2.007s). Fresh full suite, refusal-record mutation
-controls and source review remain pending before readiness.
+The focused race suite passes (2.007s), as does the full machine race suite
+(236.564s). All 23 adapted guard-removal/reversal controls fail at named
+behavioral assertions, including independent refusal-record removal at each
+native-label check. The isolated mutation checkout was restored and removed.
+Current Go vet, full build, Darwin arm64 test compilation, integration compilation
+(0.006s), website build and formatting checks pass. Go, security, test, doc-sync
+and completion reviewers approve this delta. The coordinator read all changed
+runtime files at `68eded29c` and has no open code objection; this is source review,
+not live acceptance.
+
+Live recovery must follow the guide on the same enrolled staging machine: manually
+poison only the disposable SAM executable label, restart the actual service and
+observe `203/EXEC`, then reinstall from a freshly downloaded verified binary with
+no new join code. Verify installed-policy label, running service, renewed heartbeat
+and the same SAM machine identity, followed by another reply in its original chat.
+Publish exact download/install commands only after that real test. No server has
+been rented for this candidate; full CI, enforcing proof and annotated Library
+video remain blocking gates.
 
 ## CI fixture correction history
 
