@@ -481,6 +481,37 @@ func TestAWaitingNoteNeverStandsBeforeTheEndOfContainers(t *testing.T) {
 	if project, err := os.ReadFile(d.note(first)); err != nil || !strings.Contains(string(project), composeProject("A")) {
 		t.Errorf("the chat's containers were not asked to end: %q %v", project, err)
 	}
+	// SAM asks again for the deletion before the next try is due: Docker was asked for this run already.
+	if err := os.Remove(d.note(first)); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Remove(t.Context(), "A"); err == nil {
+		t.Fatal("the deletion went before the next try")
+	}
+	if exists(d.note(first)) {
+		t.Error("Docker was asked again at a retry with no run in between")
+	}
+}
+
+// A chat that woke on a waiting number restarts the count of tries that found what the account made:
+// two sightings with hours of the chat's own work between them do not retire the number.
+func TestAWakeRestartsTheCountTowardsRetiring(t *testing.T) {
+	l, w := onAMacWithLaunchd(t)
+	first := newChat(t, l, "A")
+	id := firstUserID + first
+	w.set(func() { w.missed[id] = true }) // still exiting when the sleep looks
+	if err := l.RemoveKeepingFiles(t.Context(), "A"); err == nil {
+		t.Fatal("a sleep with a process left went")
+	}
+	w.set(func() { w.missed[id] = false })
+	if got := newChat(t, l, "A"); got != first {
+		t.Fatalf("the chat woke on %d", got)
+	}
+	timePasses(t, l.layout, first, 3*clearRetireAfter) // the chat ran for three hours
+	w.set(func() { w.missed[id] = true })              // and a process is still exiting at its end
+	if err := l.Remove(t.Context(), "A"); err == nil || l.layout.isRetired(first) {
+		t.Fatalf("the deletion says %v, retired %v; want the number waiting", err, l.layout.isRetired(first))
+	}
 }
 
 // A chat that sleeps keeps its number, so launchd's record keeps nothing back: no note, and the
@@ -558,11 +589,14 @@ func TestAClearNumberBehindAHeldOneIsReachedByTheNextChat(t *testing.T) {
 	if note, _ := readNote(l.layout.clearing(0)); note.Attempts < 2 {
 		t.Fatalf("the first chat did not try held 0: %+v", note)
 	}
+	// The next chat comes once held 0 is due again too: the number whose last try is the oldest goes
+	// first, so the clear one behind it is reached.
+	timePasses(t, l.layout, 0, clearRetryMax)
 	if got := newChat(t, l, "D"); got != 1 || exists(l.layout.clearing(1)) {
 		t.Errorf("the next chat got %d, want the clear number 1 behind held 0", got)
 	}
-	if _, waiting := l.layout.waiting(0, time.Now()); !waiting {
-		t.Error("held 0 is no longer waiting")
+	if _, ok := readNote(l.layout.clearing(0)); !ok {
+		t.Error("held 0 is no longer noted")
 	}
 }
 

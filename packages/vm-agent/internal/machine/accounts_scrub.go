@@ -354,9 +354,9 @@ func (a accountLauncher) checkClaimed(slotDir string, number int) error {
 	checked := a.clearForNew(ctx, number)
 	cancel()
 	// As on release: clear, the number's waiting note goes; not clear, it waits for its next try. Only
-	// something the user made retires it, found when the number has not been clear for clearRetireAfter
-	// (from the first try that was not clear, whatever held it then). Before that, something seen once
-	// may be gone at the next look, such as a process that was still exiting.
+	// something the user made retires it, once every try for clearRetireAfter found such a thing,
+	// counted from the first that did (LeftSince). Something seen once may be gone at the next look,
+	// such as a process that was still exiting.
 	err := a.layout.settle(number, checked, time.Now())
 	if err == nil {
 		err = checked // retired: settle lets a release go then, but this chat does not get the number

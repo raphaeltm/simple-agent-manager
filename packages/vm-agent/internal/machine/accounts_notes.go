@@ -18,9 +18,9 @@ import (
 // A number whose user is not clear waits, and a note says why (clearing): the check found something
 // (found), or it could not look or a step of the clear failed (could not look), with how many tries
 // there were and when the last one was. Tries are spaced (retryAfter). A try that ends with the user
-// clear frees the number. A release that still finds something left clearRetireAfter after its first
-// try retires the number (retired), and so does the check before a new chat when it finds something;
-// only what the user itself could have made counts (isLeftover). A retired number goes to no chat
+// clear frees the number. When every try for clearRetireAfter, on release or before a new chat, found
+// something the user itself could have made (isLeftover), counted from the first that did, the number
+// retires (retired). A retired number goes to no chat
 // again, until an uninstall deletes the notes with everything else or the owner deletes its note.
 const (
 	defaultClearRetireAfter = time.Hour
@@ -73,6 +73,9 @@ type accountNote struct {
 	// the bound that retires the number, so a held number does not retire on one sighting of a process
 	// that was still exiting.
 	LeftSince time.Time `json:"leftSince,omitzero"`
+	// RanAgain: the chat ran again on the number since the note was written (it woke), so what it runs
+	// now is ended before the next try is due (endWhatRuns).
+	RanAgain bool `json:"ranAgain,omitempty"`
 	// Soon: the walk for the user's files got further in the last try, which does not count as a try
 	// that failed, and the next one comes after sweepRetryPause.
 	Soon bool `json:"soon,omitempty"`
@@ -107,6 +110,43 @@ func (l Layout) waiting(number int, now time.Time) (accountNote, bool) {
 		return note, !errors.Is(err, os.ErrNotExist)
 	}
 	return note, now.Before(note.nextTry())
+}
+
+// dueLongestUntried is the number with a waiting note whose next try is due and whose last try is the
+// oldest, or -1. Numbers that chats have (taken) or that claim refuses for another reason are left out.
+func (l Layout) dueLongestUntried(taken map[int]bool, refused func(int) bool, now time.Time) int {
+	entries, err := os.ReadDir(filepath.Join(l.State(), "clearing"))
+	if err != nil {
+		return -1
+	}
+	pick, oldest := -1, time.Time{}
+	for _, entry := range entries {
+		number, err := strconv.Atoi(entry.Name())
+		if err != nil || number < 0 || number >= accountLimit || taken[number] || refused(number) {
+			continue
+		}
+		note, waiting := l.waiting(number, now)
+		if waiting {
+			continue
+		}
+		if pick < 0 || note.LastTry.Before(oldest) || (note.LastTry.Equal(oldest) && number < pick) {
+			pick, oldest = number, note.LastTry
+		}
+	}
+	return pick
+}
+
+// ranAgain restarts the count of tries that found what the account made, for a chat that runs again
+// on its number (LeftSince), and marks that it runs again (RanAgain).
+func (l Layout) ranAgain(number int) {
+	note, ok := readNote(l.clearing(number))
+	if !ok || (note.LeftSince.IsZero() && note.RanAgain) {
+		return
+	}
+	note.LeftSince, note.RanAgain = time.Time{}, true
+	if err := writeNote(l.clearing(number), note); err != nil {
+		slog.Warn("machine: a workspace account's note is not updated after its workspace ran again", "user", accountName(number), "error", err)
+	}
 }
 
 // noted says whether a number has a waiting note, due or not. One that cannot be looked at counts.
@@ -174,6 +214,7 @@ func (l Layout) settle(number int, failed error, now time.Time) error {
 	}
 	var walking sweepPending
 	note.Reason, note.LastTry, note.Soon = failed.Error(), now, errors.As(failed, &walking) && walking.progress
+	note.RanAgain = false // this try's release ended what ran
 	if !note.Soon {
 		note.Attempts++
 	}
