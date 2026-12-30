@@ -27,12 +27,13 @@ container with `--pids-limit 8192` (`internal/machine/container.go`, `slotProces
 - [x] `childenv.LimitChatProcesses` (darwin): set soft and hard `RLIMIT_NPROC`, read back, error when not in place
 - [x] Non-darwin: no-op returning 0 (`process_limit_other.go`)
 - [x] Agent: `config.ChatProcessLimit` from `SAM_CHAT_PROCESS_LIMIT`; `limitChatProcesses` in standalone mode before hardening; refuse to start on error
-- [x] Service: `accountLauncher.processLimitEntry` reads `/opt/sam/state/chat-process-limit` at each chat start, passes the limit, logs it
+- [x] Service: `accountLauncher.processLimitEntry` reads `/opt/sam/state/chat-process-limit` at each chat start, passes the limit, logs it once per start (a warning with a note for a bad, unreadable or lowered value)
+- [x] Named refusal (`errChatProcessLimit`) reaches the chat's start error (`TestARefusedProcessLimitIsTheChatsStartError`)
 - [x] Tests: resolver table; Linux no-op; service default, file set while asleep reaches the wake, bad and unreadable file; agent start path through `loadAgentConfig` (darwin, run on the Mac)
 - [x] Guards deleted once: see PR
 - [x] Docs: own-machines guide section, `reference/vm-agent.md` row
 - [ ] Mac proof (rb9h's item 7): `ulimit -u` 1024 in a new chat, bounded spawn stops at the cap, liveness of another chat and the service, delete → 0 processes; totals before and at peak
-- [ ] darwin tests run on the Mac
+- [x] darwin tests run on the Mac (18:2xZ, ssh user, ad-hoc signed): start path 7/7 PASS; cap test PASS (account 24, limit 34, 10 of 40 sleeps started, then EAGAIN; machine 294 before, ~304 at peak); with the limit call removed both go red
 
 ## Acceptance criteria
 
