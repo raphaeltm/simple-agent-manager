@@ -36,17 +36,34 @@ packages/vm-agent/internal/machine/testdata/NativeExecutableCopy.tla` from the
 repository root. Run the negative control from a scratch config with only the
 boolean changed; keep generated traces out of the repository.
 
-| Event | Preconditions | Durable effect and result |
-| --- | --- | --- |
-| Ordinary or warm launch | Trusted native file and directories; copy succeeds | Fresh distinct inode is bound; native inode never receives Docker relabel |
-| Concurrent launch/replacement | Existing hardening lock | Complete old or new executable copy; mounted old inode remains immutable |
-| Startup from old relabeled install | Working native process; policy available | Repair only fixed native executable before launches |
-| Install or upgrade | Verified executable staged; final-path policy lookup succeeds | Label staged inode before publication; failure preserves installed version |
-| Rollback | Previous inode exists and policy repair succeeds | Repaired previous version atomically replaces current |
-| Unsafe path or repair failure | Symlink, unsafe ownership/mode, missing policy or failed label write | Refuse operation; no container launch or restart into failed executable |
+| Event                              | Preconditions                                                        | Durable effect and result                                                  |
+| ---------------------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Ordinary or warm launch            | Trusted native file and directories; copy succeeds                   | Fresh distinct inode is bound; native inode never receives Docker relabel  |
+| Concurrent launch/replacement      | Existing hardening lock                                              | Complete old or new executable copy; mounted old inode remains immutable   |
+| Startup from old relabeled install | Working native process; policy available                             | Repair only fixed native executable before launches                        |
+| Install or upgrade                 | Verified executable staged; final-path policy lookup succeeds        | Label staged inode before publication; failure preserves installed version |
+| Rollback                           | Previous inode exists and policy repair succeeds                     | Repaired previous version atomically replaces current                      |
+| Unsafe path or repair failure      | Symlink, unsafe ownership/mode, missing policy or failed label write | Refuse operation; no container launch or restart into failed executable    |
 
 An already stopped service whose executable is denied needs installer recovery;
 startup code cannot repair a program the kernel refuses to execute.
+
+Completion review found a second interleaving: the trial timer is scheduled
+before startup repair. Startup now takes the same native lock so its pinned old
+bytes cannot overwrite a completed rollback. The separate maintained model
+`NativeRepairRollback.{tla,cfg}` checks one repair and one rollback: TLC generated
+9 states / 7 distinct, depth 4, `RollbackWins` and eventual `Complete` pass.
+Setting `ProtectRepair = FALSE` violates `RollbackWins` at depth 4 (read failed
+version, restore previous, publish stale failed version). A controlled native
+repair/rollback test exercises this lock and final executable bytes. This model
+omits policy/kernel failures and filesystem durability; those remain test gates.
+
+Guard-removal controls on the prior candidate independently failed behavioral
+assertions for both native bind builders, ordinary consume exclusion, warming
+responsiveness, raw policy lookup, fresh-inode repair, path substitution refusal,
+repair verification, and all four lifecycle policy guards (12 controls). The
+isolated mutation checkout is restored after each control; no mutated source is
+published. Refresh controls for the startup serialization change before ready.
 
 ## Checklist
 

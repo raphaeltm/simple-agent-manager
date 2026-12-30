@@ -37,6 +37,8 @@ SELinux on and leaves the labels of your home and other files alone.
 Chats and agent installation use a separate executable copy, so container labels cannot stop
 SAM's native background service or its update unit from starting. SAM repairs its own executable
 using your installed SELinux policy during installation, startup, upgrades and rollback.
+If an older SAM release already left its service unable to execute, run the installer again
+from a freshly downloaded SAM binary; a service that cannot start cannot repair itself.
 Keep Docker's built-in seccomp profile. SAM refuses to start a chat with SELinux if that profile
 is missing or replaced. Each chat and its Docker helper keep their own private SELinux categories;
 SAM does not install a broader policy or disable label checks.

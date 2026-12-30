@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestEveryNativeLifecycleRefusesLabelFailure(t *testing.T) {
@@ -73,5 +74,54 @@ func TestEveryNativeLifecycleRefusesLabelFailure(t *testing.T) {
 				t.Fatal("label refusal changed native bytes")
 			}
 		})
+	}
+}
+
+func TestStartupRepairCannotPublishAfterRollback(t *testing.T) {
+	l, source := executableFixture(t)
+	if err := os.WriteFile(l.previousBinary(), []byte("previous working version"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	saved := nativeExecutableLabel
+	nativeExecutableLabel = func(_ context.Context, object, _ string) error {
+		if object != source {
+			return nil
+		}
+		captured, err := os.ReadFile(source)
+		if err != nil {
+			return err
+		}
+		close(entered)
+		<-release // Startup opened the failed version; disk/policy work stalls.
+		return replaceFile(source, captured, 0o755)
+	}
+	t.Cleanup(func() { nativeExecutableLabel = saved })
+	repairDone := make(chan error, 1)
+	go func() { repairDone <- l.restoreNativeExecutable(t.Context()) }()
+	select {
+	case <-entered:
+	case err := <-repairDone:
+		t.Fatalf("repair did not start: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("repair did not reach its native read")
+	}
+	if hardening.TryLock() {
+		hardening.Unlock()
+		close(release)
+		<-repairDone
+		t.Fatal("rollback can publish while startup repair holds stale bytes")
+	}
+	rollbackDone := make(chan error, 1)
+	go func() { rollbackDone <- l.undoUpdate("blocked startup repair test") }()
+	close(release)
+	if err := <-repairDone; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-rollbackDone; !errors.Is(err, errUpdated) {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(source); string(raw) != "previous working version" {
+		t.Fatalf("startup repair undid rollback: %q", raw)
 	}
 }

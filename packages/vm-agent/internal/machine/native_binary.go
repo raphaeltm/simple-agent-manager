@@ -23,6 +23,17 @@ func (l Layout) warmBinary() string { return filepath.Join(l.Root, "container-bi
 // or ordinary chat starts while npm or an agent download is slow.
 var warmingExecutable sync.Mutex
 
+func (l Layout) restoreNativeExecutable(ctx context.Context) error {
+	// beginTrial may already have scheduled rollback. A slow startup repair
+	// must not publish the failed version after rollback has restored its prior.
+	hardening.Lock()
+	defer hardening.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return nativeExecutableLabel(ctx, l.Binary(), l.Binary())
+}
+
 // checkExecutablePath refuses links and paths writable by somebody other than
 // this service (root on an installed machine). Root-owned sticky ancestors such
 // as /tmp cannot let another user replace a directory owned by this service.
