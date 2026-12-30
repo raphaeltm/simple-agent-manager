@@ -64,7 +64,7 @@ planned. No raw production logs or identifiers belong in this public record.
       PR (`tasks/backlog/2026-12-29-instant-temporary-credential-wake.md`).
 - [x] Document retry schedule and worst-case latency; update behavior docs.
 - [x] Complete lint/typecheck/test/build and local specialist/task-completion review.
-- [ ] Verify normal and controlled-failure rented-VM wakes on staging2 through installer;
+- [x] Verify normal and controlled-failure rented-VM wakes on staging2 through installer;
       clean resources immediately; upload annotated MP4.
 - [ ] Finish PR/CI/CodeRabbit gates, merge and watch main CI. Never release production.
 - [x] Add PR/proof note to original incident idea and leave it open; record post-release
@@ -74,6 +74,54 @@ planned. No raw production logs or identifiers belong in this public record.
 
 Rules 49, 54, 58, 61, 66, 67, 81; `vm-wake-event-delivery-handoff.test.ts`;
 `session-snapshot-recovery-budget.ts`; `callbackretry/retry.go`.
+
+## Final implementation and live proof (2026-12-30)
+
+Exact runtime candidate `6904404cb1bf32f025a709a4e077250ad4bc92f2` deployed
+once through the staging2 installation service, completing at 08:12:11 UTC.
+A fresh rented 2-vCPU/4-GB VM reported the expected agent content release and a
+fresh heartbeat. The version remained unchanged after the test-only configuration.
+Darwin ARM64 build and full vet passed on that exact commit.
+
+Ordinary direct sleep/wake passed with local AI routing enabled: saved file
+matches, one queued wake message produces one reply, task stays nonterminal,
+same node, zero credential-forwarder requests. A healthy forwarding/restart
+control passed before any fault was armed. The single four-second credential
+HTTP503 fault then passed at 08:43:32 UTC: three refusals, followed by a forwarded
+successful credential request; same VM, original file, one reply, task not failed.
+Its whole command took 122 seconds including save/sleep/restore/startup; the
+injected outage was four seconds. Playwright verified dashboard/projects and the
+recovered reply in the real chat with zero page errors. Scratch-harness fixes
+joined streamed reply fragments in returned order and selected the unique main
+content element; no duplicate prompt or shipping-code change was needed.
+
+The disposable VM alone used supported `SAM_AI_PROXY_LOCAL_ENABLED=false` for
+the fault step. No shared Worker setting, certificate authority, response rewriting
+or shipping fault switch was added. This is live credential-request HTTP503 proof
+with a controlled loopback stand-in, not live database overload. The four-second
+D1 handoff-failure/re-sleep/re-wake case is local proof on real migrated SQL.
+Local AI routing enabled retry is covered by the real agent integration tests.
+Instant's accepted separate long-outage exhaustion limitation remains tracked;
+old agents receive only the API half until their nodes are replaced.
+
+All test chats, four observed workspaces, the one owned VM and the disposable
+project were removed immediately, confirmed at 08:45:42 UTC. Staging2 was released
+at 08:46:28 UTC and handed to the next task. The protected user-owned Mac was
+untouched; read-only checks confirmed fresh post-deployment heartbeats before
+and after cleanup. Owner-conditional/coordinator/Mac-agent clearance preceded
+the one deploy. Primary staging and production were not deployed by this task.
+
+[Verified 29-second annotated staging recording](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MB3261MA38XAT8MAP4VXNT36).
+The exact downloaded Library copy was decoded and played fully at normal speed,
+with every cut checked at desktop and phone width. Final independent completion
+review passes A–F with no blocking implementation finding. CI and merge/main
+monitoring remain explicit final workflow gates in PR #3392. The earlier green
+SonarCloud job reported no analysis; it is not a Sonar pass. The final head must
+receive a real pass or the repository's accepted exception and fresh gate run.
+The incident idea remains open for its owner-approved post-release check.
+
+The following sections preserve chronological pre-proof checkpoints; their
+pending staging statements are superseded by this final block.
 
 ## Validation checkpoint
 
