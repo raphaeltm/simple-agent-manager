@@ -1,4 +1,4 @@
-# Own Mac: clean-up removes an account's cron jobs with the system's own tool
+# Own Mac: clean-up removes an account's scheduled jobs with the system's own tools
 
 ## Problem
 
@@ -25,8 +25,9 @@ user's cron table without the service deleting the file itself.
   only, but Apple's `at.c` also matches a job's file name, and the clear already lists the user's
   files in `jobs/` (`ownedIn`). So the clear could run `atrm` for each job it found as the user's.
   Corrected 2026-12-30 after the task-completion review: the first version said no tool could do it.
-  Whether the clear does this depends on whether an account can submit an at job on a default Mac;
-  the coordinator decides on the live answer.
+  The coordinator made this depend on a live fact. On the staging Mac (2026-12-30), a chat's
+  account, with no admin rights, submitted an at job (exit 0), and its file appeared in `jobs/`,
+  owned by the account. So the clear removes at jobs too (`removeAtJobs`).
 - The look for a table (`os.Lstat`) could be refused too. The tool must not depend on it. It runs
   every time, and the check decides.
 
@@ -42,12 +43,27 @@ user's cron table without the service deleting the file itself.
 - The tool has its own bound (`cronToolTimeout`, 10 s), so a hang leaves the clear's time to the
   steps and the check. The warning carries the look's error too.
 - Unit tests never run the computer's clear tools: `stubTheKernel` stubs `hostRun`.
+- `removeAtJobs(ctx, name, found)` runs after the jobs are listed: `/usr/bin/atrm <file name>...`
+  for each file in `jobs/` that the listing found as the user's and that is named as at names a job
+  (queue letter and 13 hex digits). Names go 256 to a run (`atToolBatch`), under one 30 s bound for
+  all (`atToolTimeout`). A failure is logged with the user; what is left, the clear tries to delete
+  next and the check finds. Unlike cron, this needs the listing: if the folder cannot be read, the
+  number waits as before.
+- `fileOwner` is the owner lookup behind `ownedIn`, so tests can plant job files as the chat's user.
 - No new privilege, and no Full Disk Access: the service already runs as root.
 
 ## Arithmetic (rule 81)
 
-There is no count bound. One tool run per clear, under the clear's own context, like `ipcrm` and
-`diskutil` there. A release or claim gains one short process start.
+cron: no count bound, one `crontab` run per clear, at most 10 s (`cronToolTimeout`).
+
+at: `atToolBatch` = 256 names per `atrm` run, all runs within `atToolTimeout` = 30 s. `atrm` reads
+`jobs/` once per run and compares each entry with each name given. The outer probable limit is
+10,000 jobs from one account: 40 runs, each comparing 10,000 entries with 256 names (about 2.6M
+string compares, milliseconds), so a few seconds in all, mostly process starts. At 100,000 jobs
+(400 runs, each scanning 100,000 entries), the 30 s bound can run out. What is left stays found,
+the number waits, and each later try (1, 2, 4, 8, 16 min, then every 30 min;
+`SAM_ACCOUNT_CLEAR_RETRY_MAX`) removes more, because removed jobs are gone. Before this change, that
+number waited until an administrator removed the jobs.
 
 ## Checklist
 
@@ -68,8 +84,15 @@ There is no count bound. One tool run per clear, under the clear's own context, 
 - [ ] Machine package passes on its own (passed at 8fb0958d2, 257 s; rerun after the review fixes)
 - [x] Reviews (go-specialist, security-auditor, test-engineer, task-completion-validator): no
       CRITICAL; findings addressed above. at jobs pending the coordinator's decision
+- [x] at jobs (coordinator's option b): `removeAtJobs` with tests through release and claim
+      (`accounts_atrm_test.go`): 300 jobs (more than one batch) removed in one clean-up in two runs;
+      no jobs, no run; only the user's own, job-named files in `jobs/` go to atrm (another user's
+      job, an odd name, the user's spool output are not given); atrm fails or exits 0 and leaves
+      them: the number is held, failure logged with the user. Mutations: no atrm call; no name
+      filter; no folder filter; no batching; no log. Each turned its intended test red
 - [ ] Combined staging2 tree, deploy, live on the Mac: a throwaway cron table for a released
-      account is removed by the clean-up, and its number goes to the next chat
+      account is removed by the clean-up, and its number goes to the next chat; the at job the
+      tester submitted as `_samws5` is removed when that number is cleared
 
 ## Acceptance criteria
 
@@ -77,3 +100,4 @@ There is no count bound. One tool run per clear, under the clear's own context, 
   delete it itself, and the number is given to the next chat.
 - If the tool fails, the number is held, and the log names the user and the tool's error.
 - If the look for a table is refused, the tool still runs, and the number waits.
+- An account's at jobs are removed by `atrm` on release and claim; if they stay, the number is held.

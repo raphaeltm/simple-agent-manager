@@ -78,6 +78,15 @@ func scheduled(name string, id int) ([]string, error) {
 	return found, nil
 }
 
+// fileOwner says which user owns a file; tests replace it, since they cannot own files as a chat's user.
+var fileOwner = func(info fs.FileInfo) (int, bool) {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, false
+	}
+	return int(stat.Uid), true
+}
+
 // ownedIn lists what a user owns right inside a folder.
 func ownedIn(folder string, id int) ([]string, error) {
 	entries, err := os.ReadDir(folder)
@@ -96,7 +105,7 @@ func ownedIn(folder string, id int) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if stat, ok := info.Sys().(*syscall.Stat_t); ok && int(stat.Uid) == id {
+		if owner, ok := fileOwner(info); ok && owner == id {
 			owned = append(owned, filepath.Join(folder, entry.Name()))
 		}
 	}
@@ -194,8 +203,40 @@ func removeCronTable(ctx context.Context, name string) {
 	slog.Warn("machine: the system's tool did not remove the cron jobs of a user", "user", name, "error", err, "look", lookErr)
 }
 
-// clear ends the user, then has the system's tool remove its cron jobs (removeCronTable) and deletes
-// what of its jobs for cron and at is left, turns on the jobs it turned off in launchd,
+// cronToolTimeout bounds crontab's removal of a user's cron jobs (removeCronTable); atToolTimeout
+// bounds atrm's removal of all a user's at jobs, atToolBatch names at a time (removeAtJobs).
+const (
+	cronToolTimeout = 10 * time.Second
+	atToolTimeout   = 30 * time.Second
+	atToolBatch     = 256
+)
+
+// atJobName matches the name at gives a job's file: its queue's letter, then the job's number and time
+// in hex. Only such a name goes to atrm, which takes job numbers and these names.
+var atJobName = regexp.MustCompile(`^[a-zA-Z=][0-9a-f]{13}$`)
+
+// removeAtJobs has the system's own tool remove the jobs for at that the clear found as the user's, as
+// removeCronTable does for cron: no tool removes one user's at jobs, but atrm removes a job by the
+// name of its file. Names go in batches of atToolBatch under one bound for all. What it leaves, the
+// clear tries to delete next and the check finds.
+func removeAtJobs(ctx context.Context, name string, found []string) {
+	var jobs []string
+	for _, path := range found {
+		if filepath.Dir(path) == filepath.Join(scheduleRoot, "jobs") && atJobName.MatchString(filepath.Base(path)) {
+			jobs = append(jobs, filepath.Base(path))
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, atToolTimeout)
+	defer cancel()
+	for batch := range slices.Chunk(jobs, atToolBatch) {
+		if err := hostRun(ctx, "/usr/bin/atrm", batch...); err != nil {
+			slog.Warn("machine: the system's tool did not remove the at jobs of a user", "user", name, "jobs", len(batch), "error", err)
+		}
+	}
+}
+
+// clear ends the user, then has the system's tools remove its jobs for cron and at (removeCronTable,
+// removeAtJobs) and deletes what of them is left, turns on the jobs it turned off in launchd,
 // deletes launchd's record of its login items, its mailbox, its System V objects and its mounts. Its files in the places open to every user are the walk's
 // (files.try, in release). Each step runs even when one before it failed.
 func (macJanitor) clear(ctx context.Context, a accountLauncher, number int) error {
@@ -204,6 +245,7 @@ func (macJanitor) clear(ctx context.Context, a accountLauncher, number int) erro
 	removeCronTable(ctx, name)
 	found, err := scheduled(name, id)
 	failed = errors.Join(failed, err)
+	removeAtJobs(ctx, name, found)
 	items, err := launchdLeft(id)
 	failed = errors.Join(failed, err)
 	// Any user can send mail to another, so the clear deletes the mailbox but the check does not count it.

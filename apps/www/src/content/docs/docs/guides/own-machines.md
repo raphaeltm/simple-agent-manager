@@ -460,7 +460,8 @@ On a Mac, SAM reuses its hidden user accounts. After a chat ends, its account st
 uninstalling deletes it. macOS may refuse that to the Terminal app. The command then says so: allow
 Terminal under **Privacy & Security**, **Full Disk Access** in System Settings, and run it again.
 
-Before an account goes to another chat, SAM clears what was left there, and uses macOS's own `crontab`
-tool for an account's cron jobs. An account that cannot be cleared goes to no other chat.
+Before an account goes to another chat, SAM clears what was left there, and uses macOS's own tools for
+an account's scheduled jobs: `crontab` for its cron jobs and `atrm` for its `at` jobs. An account that
+cannot be cleared goes to no other chat.
 
 You can also do these things [through the API](/docs/reference/api/#machines-you-add-yourself).

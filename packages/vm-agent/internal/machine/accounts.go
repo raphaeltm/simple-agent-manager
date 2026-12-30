@@ -40,8 +40,6 @@ const (
 	// killAllTimeout bounds the user's own kill -1.
 	killAllTimeout = 2 * time.Second
 	shareTimeout   = 10 * time.Second
-	// cronToolTimeout bounds crontab's removal of a user's cron jobs (removeCronTable).
-	cronToolTimeout = 10 * time.Second
 	// The packet filter's rules below com.apple are read by the rules every Mac has.
 	filterAnchor = "com.apple/org.simple-agent-manager"
 )
