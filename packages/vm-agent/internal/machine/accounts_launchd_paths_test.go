@@ -1015,3 +1015,29 @@ func TestADeletionWaitsForTheWalkUpToTheListsBound(t *testing.T) {
 		t.Error("a workspace with no number waits for the walk")
 	}
 }
+
+// After a restart of the service no release has asked for the walk yet: the number's note says whether
+// its deletion waits for a walk that was getting further.
+func TestAfterARestartTheNoteSaysTheDeletionWaitsForTheWalk(t *testing.T) {
+	l, _ := onAMacWithLaunchd(t)
+	was := files
+	t.Cleanup(func() { files = was })
+	files = newFileSweeper()
+	number := newChat(t, l, "A")
+	now := time.Now()
+	for _, c := range []struct {
+		note accountNote
+		want bool
+	}{
+		{accountNote{Since: now.Add(-time.Minute), Reason: "walking", Soon: true}, true},
+		{accountNote{Since: now.Add(-time.Minute), Reason: "a mount"}, false},
+		{accountNote{Since: now.Add(-inventoryTimeout - time.Minute), Reason: "walking", Soon: true}, false},
+	} {
+		if err := writeNote(l.layout.clearing(number), c.note); err != nil {
+			t.Fatal(err)
+		}
+		if got := l.waitsOnWalk("A", now); got != c.want {
+			t.Errorf("note %+v: waits on the walk %v, want %v", c.note, got, c.want)
+		}
+	}
+}

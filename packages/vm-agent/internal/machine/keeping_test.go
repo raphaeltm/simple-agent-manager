@@ -451,6 +451,68 @@ func TestAFullDiskGoesPastADiscardThatWaitsForSomethingElse(t *testing.T) {
 	}
 }
 
+// noWalk is a launcher whose removals wait for no walk shared by every slot, as on a Linux VM.
+type noWalk struct{ launcher }
+
+func markedForDeletion(r *rig, ids ...string) (marked []string) {
+	r.slots.mu.Lock()
+	defer r.slots.mu.Unlock()
+	for _, id := range ids {
+		if slot := r.slots.slots[id]; slot != nil && slot.Deleting {
+			marked = append(marked, id)
+		}
+	}
+	return marked
+}
+
+// When the removal fails for every chat (Docker down, say), a full disk on a machine with no walk gives
+// up one sleeping chat and stops, in this tidy and the next: it never follows the Mac's rule.
+func TestAFullDiskWithEveryRemovalFailingGivesUpOneChatWithoutAWalk(t *testing.T) {
+	l := &stubLauncher{}
+	r := newRig(t, noWalk{l})
+	ids := []string{"A", "B", "C", "D"}
+	for i, id := range ids {
+		r.asleep(t, id)
+		if err := r.slots.change(id, func(s *Slot) { s.KeptAt = s.KeptAt.Add(time.Duration(i-10) * time.Hour) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.mu.Lock()
+	l.removeFails = 100
+	l.mu.Unlock()
+	r.slots.diskPercent = func() (float64, error) { return 99, nil }
+	for range 2 {
+		r.slots.tidy(context.Background(), keptRules{Days: 7, DiskPercent: 80})
+		if got := markedForDeletion(r, ids...); !slices.Equal(got, []string{"A"}) {
+			t.Fatalf("marked for deletion %v, want only A", got)
+		}
+	}
+}
+
+// On a Mac, a failure of the whole machine gives up at most stuckDiscards sleeping chats, in this tidy
+// and the next; one stuck account alone holds nothing back (TestAFullDiskGoesPastADiscardThatWaitsForSomethingElse).
+func TestAFullDiskWithEveryRemovalFailingGivesUpTwoChatsOnAMac(t *testing.T) {
+	l := &stubLauncher{}
+	r := newRig(t, l)
+	ids := []string{"A", "B", "C", "D"}
+	for i, id := range ids {
+		r.asleep(t, id)
+		if err := r.slots.change(id, func(s *Slot) { s.KeptAt = s.KeptAt.Add(time.Duration(i-10) * time.Hour) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.mu.Lock()
+	l.removeFails = 100
+	l.mu.Unlock()
+	r.slots.diskPercent = func() (float64, error) { return 99, nil }
+	for range 2 {
+		r.slots.tidy(context.Background(), keptRules{Days: 7, DiskPercent: 80})
+		if got := markedForDeletion(r, ids...); !slices.Equal(got, []string{"A", "B"}) {
+			t.Fatalf("marked for deletion %v, want A and B", got)
+		}
+	}
+}
+
 // The machine's page shows a reading that may be seconds old. The clean-up must not go by that one.
 func TestTheCleanUpStopsAsSoonAsTheDiskHasRoom(t *testing.T) {
 	r := newRig(t, &stubLauncher{})

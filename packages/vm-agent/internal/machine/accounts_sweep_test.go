@@ -1389,23 +1389,35 @@ func TestAnInterruptedCallIsMadeAgain(t *testing.T) {
 // reports. One that is gone, or belongs to a user that is not a chat's, is left out.
 func TestATempFolderWhoseOwnerCannotBeReadIsStillWalked(t *testing.T) {
 	base := t.TempDir()
-	for _, name := range []string{"chat", "blocked", "gone", "other"} {
+	for _, name := range []string{"chat", "blocked", "gone", "other", "interrupted"} {
 		if err := os.MkdirAll(filepath.Join(base, "aa", name), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	wasPattern, wasStat := chatsTempPattern, walkFstatat
-	t.Cleanup(func() { chatsTempPattern, walkFstatat = wasPattern, wasStat })
-	chatsTempPattern = filepath.Join(base, "*", "*")
+	if err := os.WriteFile(filepath.Join(base, "afile"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	closed := os.Geteuid() != 0 // root reads a folder whatever its mode
+	if closed {
+		if err := os.Mkdir(filepath.Join(base, "bb"), 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wasBase, wasStat := chatsTemp, walkFstatat
+	t.Cleanup(func() { chatsTemp, walkFstatat = wasBase, wasStat })
+	chatsTemp = base
 	interrupted := false
 	walkFstatat = func(dir int, name string, st *unix.Stat_t, flags int) error {
 		switch filepath.Base(name) {
 		case "chat":
+			*st = unix.Stat_t{Mode: unix.S_IFDIR | 0o700, Uid: firstUserID + 3}
+			return nil
+		case "interrupted":
 			if !interrupted {
 				interrupted = true
 				return unix.EINTR
 			}
-			*st = unix.Stat_t{Mode: unix.S_IFDIR | 0o700, Uid: firstUserID + 3}
+			*st = unix.Stat_t{Mode: unix.S_IFDIR | 0o700, Uid: 501}
 			return nil
 		case "blocked":
 			return unix.EACCES
@@ -1414,11 +1426,18 @@ func TestATempFolderWhoseOwnerCannotBeReadIsStillWalked(t *testing.T) {
 		}
 		return unix.Fstatat(dir, name, st, flags)
 	}
+	want := map[string]bool{filepath.Join(base, "aa", "chat"): true, filepath.Join(base, "aa", "blocked"): true}
+	if closed {
+		want[filepath.Join(base, "bb")] = true // a level that cannot be read is a root itself
+	}
 	got := map[string]bool{}
 	for _, root := range chatsTempFolders() {
-		got[filepath.Base(root)] = true
+		got[root] = true
 	}
-	if want := map[string]bool{"chat": true, "blocked": true}; !maps.Equal(got, want) || !interrupted {
+	if !maps.Equal(got, want) || !interrupted {
 		t.Errorf("roots %v (interrupted %v), want %v", got, interrupted, want)
+	}
+	if roots := sweepRoots(accountLauncher{layout: Layout{Root: t.TempDir()}}); !slices.Contains(roots, filepath.Join(base, "aa", "chat")) {
+		t.Errorf("the walk's roots %v leave out the chat's temp folder", roots)
 	}
 }

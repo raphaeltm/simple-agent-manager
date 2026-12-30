@@ -378,6 +378,9 @@ func newRigAt(t *testing.T, l launcher, layout Layout) *rig {
 	id := &Identity{NodeID: "NODE1", UserID: "user1", RuntimeIncarnationID: "inc1", CallbackToken: testNodeToken,
 		MachineKey: "key", ControlPlaneURL: sam.URL}
 	stub, _ := l.(*stubLauncher)
+	if hidden, ok := l.(noWalk); ok {
+		stub, _ = hidden.launcher.(*stubLauncher)
+	}
 	if stub != nil {
 		stub.servers = map[string]*httptest.Server{}
 	}

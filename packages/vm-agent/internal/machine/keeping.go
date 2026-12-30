@@ -241,10 +241,9 @@ func (m *slotManager) tidy(ctx context.Context, rules keptRules) {
 			m.measure(ctx, slot)
 		}
 	}
-	// A discard whose files wait for the walk of the shared places frees nothing yet, and neither
-	// would another while that walk holds it up: no other sleeping chat is given up for the disk until
-	// it has ended, in this tidy or a later one, up to the walk's own bound (walkWaiter). A discard
-	// that waits for anything else is that number's own, and the next sleeping chat goes instead.
+	// A discard that has not ended frees nothing yet, and when the removal fails for every chat (Docker
+	// down, say) the next would not either: no other sleeping chat is given up for the disk meanwhile,
+	// in this tidy or a later one (discarding).
 	for _, step := range []func(*Slot) bool{
 		func(slot *Slot) bool { m.dropCaches(ctx, slot); return true },
 		func(slot *Slot) bool {
@@ -267,16 +266,21 @@ func (m *slotManager) tidy(ctx context.Context, rules keptRules) {
 // Mac's walk for files of released accounts.
 type walkWaiter interface {
 	// waitsOnWalk says whether the removal of the workspace waits for that walk, and has for less
-	// than the walk's bound.
+	// than the bound of its list of folders.
 	waitsOnWalk(workspaceID string, now time.Time) bool
 }
 
-// discarding says whether kept files are being deleted, and that waits for the walk.
+// stuckDiscards is how many discards that have not ended, for any reason, hold back the clean-up of
+// a full disk on a Mac. It keeps a failure of the whole machine (a clear that fails for every account)
+// from marking every sleeping chat: at most this many are given up. It is not 1, because one account
+// that is stuck for good (a mount the clear cannot undo, say) must not stop all clean-up. Two stuck
+// for good do stop it, until one settles.
+const stuckDiscards = 2
+
+// discarding says whether kept files are being deleted in a way that holds back the clean-up of a full
+// disk: any discard that has not ended; on a Mac, one that waits for the walk, for up to its bound, or
+// stuckDiscards of any kind.
 func (m *slotManager) discarding() bool {
-	walker, ok := m.launcher.(walkWaiter)
-	if !ok {
-		return false
-	}
 	m.mu.Lock()
 	var deleting []string
 	for id, slot := range m.slots {
@@ -285,6 +289,10 @@ func (m *slotManager) discarding() bool {
 		}
 	}
 	m.mu.Unlock()
+	walker, ok := m.launcher.(walkWaiter)
+	if !ok || len(deleting) >= stuckDiscards {
+		return len(deleting) > 0
+	}
 	now := time.Now()
 	return slices.ContainsFunc(deleting, func(id string) bool { return walker.waitsOnWalk(id, now) })
 }
@@ -297,23 +305,20 @@ func (m *slotManager) crowded(limit float64) bool {
 	return err == nil && limit > 0 && used >= limit
 }
 
-// asleepLocked runs work on kept files, unless a chat took them over since they were listed. It says
-// whether the work failed.
-func (m *slotManager) asleepLocked(slot *Slot, work func() error) bool {
+// asleepLocked runs work on kept files, unless a chat took them over since they were listed.
+func (m *slotManager) asleepLocked(slot *Slot, work func() error) {
 	defer m.lock(slot.WorkspaceID)()
 	if !slices.ContainsFunc(m.allSleeping(), func(s *Slot) bool { return s.WorkspaceID == slot.WorkspaceID }) {
-		return false
+		return
 	}
 	if err := work(); err != nil {
 		slog.Error("machine: kept files not cleaned up", "workspaceId", slot.WorkspaceID, "error", err)
-		return true
 	}
-	return false
 }
 
-// discard deletes kept files, and says whether that ended.
-func (m *slotManager) discard(ctx context.Context, slot *Slot, why string) bool {
-	return !m.asleepLocked(slot, func() error {
+// discard deletes kept files.
+func (m *slotManager) discard(ctx context.Context, slot *Slot, why string) {
+	m.asleepLocked(slot, func() error {
 		if err := m.change(slot.WorkspaceID, func(s *Slot) { s.Deleting = true }); err != nil {
 			return err
 		}

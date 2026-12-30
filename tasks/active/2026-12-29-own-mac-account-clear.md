@@ -323,9 +323,12 @@ accounts` shows "files of the workspace are still looked for", the phase (walk o
       chat; end it; the next chat on the same number finds none
 - [ ] Live: a leftover the clear cannot remove makes the number wait, then retires it; the next
       chat gets a different number; `machine accounts` shows the states
-- [ ] Live: files left in places open to every user are cleared; a mounted disk image is unmounted
-- [ ] Live: kept folders refuse a marker written by the chat user
-- [ ] Live: a waiting number recovers once its leftover is gone
+- [x] Live: files left in places open to every user are cleared; a mounted disk image is unmounted
+      (01:36-01:54Z at 36144eb2b; 02:26-02:29Z at 378acc802)
+- [x] Live: kept folders refuse a marker written by the chat user (probe as a chat account 02:00Z:
+      refused in all five open-by-mode folders macOS keeps; a chat cannot make ~/Library/Messages,
+      Safari or Mail, 02:33Z)
+- [x] Live: a waiting number recovers once its leftover is gone (number 0, 01:54:09Z)
 - [x] Live 2026-12-29 (8b989f852): a new chat failed on the deny-list write (no Full Disk Access);
       number 0 waited on macOS's per-user folders (sunlnk). Fixed by 8-10 above.
 - [x] Probed under launchd (not ssh, which has wider file access): shared places, the chat's
@@ -347,23 +350,27 @@ accounts` shows "files of the workspace are still looked for", the phase (walk o
 - [x] 1 and 3 (retired by this branch's own bug at ca4deb911, two from my probes) brought back by hand
       at 00:42Z with `rm /opt/sam/state/retired/<n>`, per the owner procedure; recorded before and after.
       4 stays retired as the restart/update case
-- [ ] Live: a chat attaches a disk image; after it ends the forced unmount worked and the number is clear;
-      the chat can write in its macOS temp folder (DARWIN_USER_TEMP_DIR)
-- [ ] Live: number 4 stays retired across a service restart and an update, then is brought back by hand
+- [x] Live: a chat attaches a disk image; after it ends the forced unmount worked and the number is clear;
+      the chat can write in its macOS temp folder (DARWIN_USER_TEMP_DIR) (01:36-01:54Z)
+- [x] Live: number 4 stays retired across a service restart and an update, then is brought back by hand
+      (updates 01:19, 01:33, 01:47Z; restart 01:56:10Z; note removed 01:56:37Z)
 - [ ] Re-review (security-auditor, go-specialist) of b5a48f186..head
 - [x] Measure the walk and the list of the whole volume on the test Mac (table above)
-- [ ] Live: files with flags set, in the home and in a shared place, go with the release
-- [ ] Live: `machine accounts` shows the last walk and the count left out by macOS
-- [ ] Live: a chat sleeps and wakes with its files and a `git clone --local` copy in /tmp intact;
-      after its number is given up, both are gone
-- [ ] Live (as root): a folder of a released user that keeps files of others is root's and closed
-- [ ] Live: delete a chat while it goes to sleep, and delete the old chat as its woken
-      workspace ends; afterwards no file of it anywhere, and the number not handed out before a walk
+- [x] Live: files with flags set, in the home and in a shared place, go with the release (02:27Z, 02:29Z)
+- [x] Live: `machine accounts` shows the last walk and the count left out by macOS
+- [x] Live: a chat sleeps and wakes with its files and a `git clone --local` copy in /tmp intact;
+      after its number is given up, both are gone (chat B, 02:23-02:29Z)
+- [x] Live (as root): a folder of a released user that keeps files of others is root's and closed (02:27Z)
+- [x] Live: delete a chat while it goes to sleep, and while it wakes; afterwards no file of it
+      anywhere, and the number not handed out before a walk (sleep try 2 02:47Z, wake try 2 02:59Z;
+      each try 1 missed the window)
 - [ ] Live: guarded folders under `chats/N/home/Library` after an Xcode or simulator chat; can the
-      chat's user write there (if so, the number is held or retired by the existing mechanism)
+      chat's user write there (if so, the number is held or retired by the existing mechanism).
+      Shown: a chat cannot make Messages, Safari or Mail itself (02:33Z). Not shown live: an Xcode
+      or simulator chat (no Xcode chat run on the test Mac)
 - [ ] Live: rerun `TestAccountsOnARealMac` (integration build) on the test Mac
-- [ ] Live: the integration build without a single named test refuses to run
-- [ ] Darwin as root on the test Mac: `TestAWalkLeavesOutAGuardedFolderOfAChatOnlyWhileItIsClosed`,
+- [x] Live: the integration build without a single named test refuses to run (0e947f566)
+- [x] Darwin as root on the test Mac (0e947f566, 7 passed, none skipped): `TestAWalkLeavesOutAGuardedFolderOfAChatOnlyWhileItIsClosed`,
       `TestTheWalksRunAtTheLowestPriority`, and the four darwin tests run at 19:18Z
 - [ ] Task-completion-validator re-review; final full security review on the final diff
 
