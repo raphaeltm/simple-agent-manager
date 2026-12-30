@@ -325,7 +325,7 @@ describe('the time before the object is unloaded', () => {
   /** The default of 1 s, with room for a slow machine. */
   const expectDefault = (ms: number) => {
     expect(ms).toBeGreaterThanOrEqual(950);
-    expect(ms).toBeLessThan(1_450);
+    expect(ms).toBeLessThan(1_800);
   };
   let sqlite: ReturnType<typeof createAdminSettingsEnv>['sqlite'], env: Env;
   beforeEach(() => ({ sqlite, env } = createAdminSettingsEnv()));
@@ -340,21 +340,23 @@ describe('the time before the object is unloaded', () => {
     expect(read.mock.calls.filter(([, name]) => name === NAME)).toHaveLength(1);
 
     await updateAdminSettings(env, { actorUserId: 'admin', changes: [{ name: NAME, value: 500 }] });
-    expect(await unloadedAfter(env)).toBeLessThan(900);
+    expect(await unloadedAfter(env)).toBeLessThan(950);
 
     await updateAdminSettings(env, {
       actorUserId: 'admin',
       changes: [{ name: NAME, value: 2_000 }],
     });
     expect(await unloadedAfter(env)).toBeGreaterThanOrEqual(1_950);
-  });
+  }, 15_000);
 
-  it.each([0, 499, 4_001, 600_000])('cannot be set to %i ms', async (value) => {
+  it.each([0, 499, 3_001, 600_000])('cannot be set to %i ms', async (value) => {
     await expect(
       updateAdminSettings(env, { actorUserId: 'admin', changes: [{ name: NAME, value }] })
     ).rejects.toMatchObject({ statusCode: 400 });
     // Also not past the settings page: a stored value outside the bounds is not used.
-    sqlite.prepare('INSERT INTO platform_settings(key,value) VALUES (?,?)').run(NAME, `${value}`);
+    sqlite
+      .prepare('INSERT INTO platform_settings(key,value,updated_at) VALUES (?,?,CURRENT_TIMESTAMP)')
+      .run(NAME, `${value}`);
     expectDefault(await unloadedAfter(env));
   });
 

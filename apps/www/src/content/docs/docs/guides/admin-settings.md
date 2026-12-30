@@ -613,7 +613,7 @@ belongs to it (`unloadAfterDestroy` in `apps/api/src/durable-objects/vm-agent-co
 that object is loaded, Cloudflare can give it an empty machine, which holds one of your container
 slots. `operations.instantUnloadDelayMs` sets how many milliseconds SAM waits between the two, so that
 the answer to the stop arrives first. The default is 1,000; admins can set a whole number from 500 to
-4,000. SAM never unloads the object before the end of the chat is stored, whatever you set. If the
+3,000. SAM never unloads the object before the end of the chat is stored, whatever you set. If the
 setting cannot be read within the default time, the default applies.
 
 ## Archiving ended chats

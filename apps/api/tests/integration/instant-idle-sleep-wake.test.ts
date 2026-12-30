@@ -969,7 +969,7 @@ describe('Instant session wake after idle sleep', () => {
           vmAgent.waits += 1;
           await neverAnswer(abort ?? new AbortController().signal);
         }
-        vmAgent.start();
+        await vmAgent.start();
       }
     );
     container = newContainer();
