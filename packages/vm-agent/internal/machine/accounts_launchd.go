@@ -189,8 +189,8 @@ func turnOnAgain(ctx context.Context, id string) (err error) {
 	return nil
 }
 
-// turnedOffLeft is what the check says of the user's turned-off jobs: a leftover, or an error when it
-// could not look.
+// turnedOffLeft is what the check says of the user's turned-off jobs: held by launchd, or an error when
+// it could not look.
 func turnedOffLeft(ctx context.Context, name, id string) error {
 	off, entries, asked, err := turnedOff(ctx, id)
 	if asked {
@@ -201,18 +201,48 @@ func turnedOffLeft(ctx context.Context, name, id string) error {
 	var unread unreadableList
 	switch {
 	case errors.As(err, &unread):
-		return leftover{fmt.Sprintf("%s left launchd a list of turned-off jobs SAM cannot read (%v)", name, unread.error)}
+		return heldByLaunchd{fmt.Sprintf("%s left launchd a list of turned-off jobs SAM cannot read (%v)", name, unread.error)}
 	case err != nil:
 		return err
 	case entries > launchdEnableLimit:
 		// Not "delete the record": launchd keeps the jobs turned off until the Mac restarts, and the
 		// check, finding no record, would let the next chat have them. The bound is on the whole
 		// record, whose entries stay for the next chat, turned on or not.
-		return leftover{fmt.Sprintf("%s left launchd's record of it %d jobs, more than the %d SAM reads, %d of them turned off: as an administrator over ssh, list them with launchctl print-disabled user/%s and turn each on with launchctl enable user/%s/<label>", name, entries, launchdEnableLimit, len(off), id, id)}
+		return heldByLaunchd{fmt.Sprintf("%s left launchd's record of it %d jobs, more than the %d SAM reads, %d of them turned off: as an administrator over ssh, list them with launchctl print-disabled user/%s and turn each on with launchctl enable user/%s/<label>", name, entries, launchdEnableLimit, len(off), id, id)}
 	case len(off) > 0:
-		return leftover{fmt.Sprintf("%s still has jobs turned off in launchd, such as %q: turn them on with launchctl enable as an administrator over ssh", name, truncate(off[0]))}
+		return heldByLaunchd{fmt.Sprintf("%s still has jobs turned off in launchd after SAM turned on those it could, such as %q: turn them on with launchctl enable user/%s/<label> as an administrator over ssh", name, truncate(off[0]), id)}
 	}
 	return nil
+}
+
+// heldByLaunchd is what the user left in launchd's record of it that SAM could not undo: a list SAM
+// cannot read, more entries than it reads, or jobs still turned off after it turned on those it could.
+// A chat can cause each on purpose, and SAM looks again at every try, so it keeps the number back
+// until an administrator clears it and never retires it. The chat's deletion goes on (remove).
+type heldByLaunchd struct{ what string }
+
+func (h heldByLaunchd) Error() string { return h.what }
+
+// onlyHeldByLaunchd says whether every error in err is held by launchd: then nothing else of the user
+// is left and the chat may go, with its number kept back.
+func onlyHeldByLaunchd(err error) bool {
+	switch e := err.(type) {
+	case nil:
+		return false
+	case heldByLaunchd:
+		return true
+	case interface{ Unwrap() []error }:
+		all := e.Unwrap()
+		for _, one := range all {
+			if one != nil && !onlyHeldByLaunchd(one) {
+				return false
+			}
+		}
+		return len(all) > 0
+	case interface{ Unwrap() error }:
+		return onlyHeldByLaunchd(e.Unwrap())
+	}
+	return false
 }
 
 func truncate(text string) string {

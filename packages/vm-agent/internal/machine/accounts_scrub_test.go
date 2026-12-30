@@ -706,6 +706,7 @@ func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
 		plant   string // under scheduleRoot, or launchdRecords for a .plist
 		found   bool
 		planted bool
+		held    bool // by launchd: kept back, never retired
 		blind   bool
 	}{
 		{name: "clear", check: onTheCheck{pgrepErr: none}},
@@ -721,12 +722,12 @@ func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
 		{name: "mail another chat sent it", check: onTheCheck{pgrepErr: none}, mail: true},
 		{name: "a table for cron", check: onTheCheck{pgrepErr: none}, plant: filepath.Join("tabs", accountName(2)), found: true},
 		{name: "a login item in launchd's record", check: onTheCheck{pgrepErr: none}, plant: "loginitems." + strconv.Itoa(firstUserID+2) + ".plist", found: true},
-		{name: "a job it turned off in launchd", check: onTheCheck{pgrepErr: none, turnedOff: turnedOffList("com.example.a", "enabled", "com.example.b", "disabled")}, found: true},
+		{name: "a job it turned off in launchd", check: onTheCheck{pgrepErr: none, turnedOff: turnedOffList("com.example.a", "enabled", "com.example.b", "disabled")}, held: true},
 		{name: "jobs it turned off and turned on again", check: onTheCheck{pgrepErr: none, turnedOff: turnedOffList("com.example.a", "enabled", "com.example.b", "enabled")}},
 		{name: "launchd's record of jobs turned off kept, with none turned off", check: onTheCheck{pgrepErr: none}, plant: "disabled." + strconv.Itoa(firstUserID+2) + ".plist"},
-		{name: "a line of launchd's list SAM cannot read", check: onTheCheck{pgrepErr: none, turnedOff: turnedOffList("com.example.a", "enabled") + "\t\t\"b\" => maybe\n"}, found: true},
-		{name: "a label over two lines", check: onTheCheck{pgrepErr: none, turnedOff: "\n\tdisabled services = {\n\t\t\"a\n\" => disabled\n\t}\n"}, found: true},
-		{name: "more jobs turned off than SAM turns on again", check: onTheCheck{pgrepErr: none, turnedOff: manyTurnedOff(launchdEnableLimit + 1)}, found: true},
+		{name: "a line of launchd's list SAM cannot read", check: onTheCheck{pgrepErr: none, turnedOff: turnedOffList("com.example.a", "enabled") + "\t\t\"b\" => maybe\n"}, held: true},
+		{name: "a label over two lines", check: onTheCheck{pgrepErr: none, turnedOff: "\n\tdisabled services = {\n\t\t\"a\n\" => disabled\n\t}\n"}, held: true},
+		{name: "more jobs turned off than SAM turns on again", check: onTheCheck{pgrepErr: none, turnedOff: manyTurnedOff(launchdEnableLimit + 1)}, held: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			l, r := onAMac(t)
@@ -759,8 +760,8 @@ func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
 				t.Cleanup(func() { _ = os.Remove(path) })
 			}
 			err := macJanitor{}.leftovers(t.Context(), l, 2, true)
-			if isLeftover(err) != c.found || isFound(err) != (c.found || c.planted) || (err != nil && !c.found && !c.planted) != c.blind {
-				t.Errorf("the check says %v (leftover %v, found %v)", err, isLeftover(err), isFound(err))
+			if isLeftover(err) != c.found || isFound(err) != (c.found || c.planted || c.held) || onlyHeldByLaunchd(err) != c.held || (err != nil && !c.found && !c.planted && !c.held) != c.blind {
+				t.Errorf("the check says %v (leftover %v, found %v, held by launchd %v)", err, isLeftover(err), isFound(err), onlyHeldByLaunchd(err))
 			}
 		})
 	}

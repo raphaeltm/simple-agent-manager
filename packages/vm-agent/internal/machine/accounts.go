@@ -529,7 +529,14 @@ func (a accountLauncher) remove(ctx context.Context, workspaceID string, keep bo
 	if note, waiting := a.layout.waiting(number, time.Now()); waiting {
 		return fmt.Errorf("%s is not clear yet (%s, %d tries), and is tried again at %s: %s", accountName(number), note.State, note.Attempts, note.nextTry().UTC().Format(time.RFC3339), note.Reason)
 	}
-	return a.layout.settle(number, a.release(ctx, workspaceID, number, keep), time.Now())
+	err = a.layout.settle(number, a.release(ctx, workspaceID, number, keep), time.Now())
+	if onlyHeldByLaunchd(err) {
+		// Nothing else of the user is left: the chat goes, and its note keeps the number from the next
+		// chat until a try finds launchd's record clear.
+		slog.Warn("machine: launchd keeps a workspace account's number back, and the workspace goes", "user", accountName(number), "error", err)
+		return nil
+	}
+	return err
 }
 
 // RemoveKeepingFiles ends a chat that goes to sleep: its number stays its own, with its files, for

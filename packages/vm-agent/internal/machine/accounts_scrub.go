@@ -213,7 +213,8 @@ func (p planted) Error() string { return p.what }
 // isFound says whether the check found something, rather than could not look.
 func isFound(err error) bool {
 	var put planted
-	return isLeftover(err) || errors.As(err, &put)
+	var held heldByLaunchd
+	return isLeftover(err) || errors.As(err, &put) || errors.As(err, &held)
 }
 
 // leftovers says what of a user is still on this Mac: a process, a job, a System V object it made, a
