@@ -139,19 +139,22 @@ describe('useWorkspacePorts', () => {
     ['workspace sleeping', 'https://ws.example.com', 'ws-1', 'tok-1', 'sleeping'],
     ['workspace stopped', 'https://ws.example.com', 'ws-1', 'tok-1', 'stopped'],
     ['workspace deleted', 'https://ws.example.com', 'ws-1', 'tok-1', 'deleted'],
-  ] as const)('returns empty ports when %s', async (_name, workspaceUrl, workspaceId, token, status) => {
-    const { result } = renderHook(
-      () => useWorkspacePorts(workspaceUrl, workspaceId, token, status),
-      { wrapper: createWrapper() }
-    );
+  ] as const)(
+    'returns empty ports when %s',
+    async (_name, workspaceUrl, workspaceId, token, status) => {
+      const { result } = renderHook(
+        () => useWorkspacePorts(workspaceUrl, workspaceId, token, status),
+        { wrapper: createWrapper() }
+      );
 
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(mockListWorkspacePorts).not.toHaveBeenCalled();
-    expect(result.current.ports).toEqual([]);
-    expect(result.current.loading).toBe(false);
-  });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(mockListWorkspacePorts).not.toHaveBeenCalled();
+      expect(result.current.ports).toEqual([]);
+      expect(result.current.loading).toBe(false);
+    }
+  );
 
   it('keeps stale ports visible during a background failure', async () => {
     mockListWorkspacePorts.mockResolvedValueOnce(makePortsResponse([PORT_A, PORT_B]));
@@ -446,7 +449,10 @@ describe('useWorkspacePorts', () => {
     expect(result.current.ports).toEqual([PORT_B]);
 
     const serializedQueryKeys = JSON.stringify(
-      client.getQueryCache().getAll().map((query) => query.queryKey)
+      client
+        .getQueryCache()
+        .getAll()
+        .map((query) => query.queryKey)
     );
     expect(serializedQueryKeys).not.toContain('tok-1');
     expect(serializedQueryKeys).not.toContain('tok-2');
@@ -468,5 +474,49 @@ describe('useWorkspacePorts', () => {
     setVisibility('visible');
     await advancePoll();
     expect(mockListWorkspacePorts).toHaveBeenCalledTimes(1);
+  });
+
+  describe('paused (the workspace page while Stop waits)', () => {
+    function renderPausable(client: QueryClient) {
+      return renderHook(
+        ({ paused }: { paused: boolean }) =>
+          useWorkspacePorts('https://ws.example.com', 'ws-1', 'tok-1', 'running', paused),
+        { initialProps: { paused: false }, wrapper: createWrapper(client) }
+      );
+    }
+    const abortedReads = () =>
+      mockListWorkspacePorts.mock.calls.filter((args) =>
+        args.some((a) => a instanceof AbortSignal && a.aborted)
+      ).length;
+
+    // Stale: a 30 s pause outlasts the 15 s freshness, so turning the query back on already
+    // reads. Fresh: a 5 s pause inside it, so only the resume itself reads.
+    it.each([
+      ['stale', 30_000],
+      ['fresh', 5_000],
+    ] as const)(
+      'keeps the ports, reads nothing while paused, and reads exactly once on resume (%s data)',
+      async (_label, pauseMs) => {
+        mockListWorkspacePorts.mockResolvedValue(makePortsResponse([PORT_A]));
+        const client = new QueryClient({
+          defaultOptions: { queries: { gcTime: 0, retry: false, staleTime: 15_000 } },
+        });
+        const { result, rerender } = renderPausable(client);
+        await flushQueries();
+        expect(result.current.ports).toEqual([PORT_A]);
+
+        mockListWorkspacePorts.mockClear();
+        rerender({ paused: true });
+        await advancePoll(pauseMs);
+        expect(mockListWorkspacePorts).not.toHaveBeenCalled();
+        expect(result.current.ports).toEqual([PORT_A]);
+
+        rerender({ paused: false });
+        await flushQueries();
+        expect(mockListWorkspacePorts).toHaveBeenCalledTimes(1);
+        expect(abortedReads()).toBe(0);
+        expect(result.current.ports).toEqual([PORT_A]);
+      }
+    );
   });
 });

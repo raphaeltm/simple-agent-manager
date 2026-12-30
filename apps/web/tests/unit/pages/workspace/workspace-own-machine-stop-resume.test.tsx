@@ -265,57 +265,79 @@ describe('Workspace page: reads of the machine resume at once after a refused St
   /** Far inside the minute between ticks, and loose enough for a loaded test machine. */
   const RESUME_WITHIN = { timeout: 3_000 };
 
+  // Each test waits for several reads, each allowed 3-5 s on a loaded machine.
+  const TEST_TIMEOUT_MS = 20_000;
+
+  /**
+   * Presses Stop, refuses it, and returns how many reads each reader had made just before the
+   * refusal, so only a read made after it counts as the resume.
+   */
   async function refuseStop() {
     const answer = deferred<never>();
     mocks.stopWorkspace.mockReturnValue(answer.promise);
     await pressStop();
     await waitFor(() => expect(mocks.stopWorkspace).toHaveBeenCalled());
     await wait(50);
+    const before = {
+      ports: mocks.listWorkspacePorts.mock.calls.length,
+      events: mocks.listWorkspaceEvents.mock.calls.length,
+      git: mocks.getGitStatus.mock.calls.length,
+      worktrees: mocks.getWorktrees.mock.calls.length,
+    };
     answer.reject(new Error('The machine is busy. Try again.'));
     expect(await screen.findByText('The machine is busy. Try again.')).toBeInTheDocument();
+    return before;
   }
 
-  it('ports are read again at once, not at the next tick', async () => {
-    renderWorkspace();
-    expect(
-      await screen.findByRole('link', { name: 'Open port 3000 (web)' }, { timeout: 5_000 })
-    ).toBeInTheDocument();
-    const readsBefore = mocks.listWorkspacePorts.mock.calls.length;
-    await refuseStop();
-    await waitFor(
-      () => expect(mocks.listWorkspacePorts.mock.calls.length).toBeGreaterThan(readsBefore),
+  it(
+    'ports are read again at once, not at the next tick',
+    async () => {
+      renderWorkspace();
+      expect(
+        await screen.findByRole('link', { name: 'Open port 3000 (web)' }, { timeout: 5_000 })
+      ).toBeInTheDocument();
+      const readsBefore = (await refuseStop()).ports;
+      await waitFor(
+        () => expect(mocks.listWorkspacePorts.mock.calls.length).toBeGreaterThan(readsBefore),
 
-      RESUME_WITHIN
-    );
-  });
+        RESUME_WITHIN
+      );
+    },
+    TEST_TIMEOUT_MS
+  );
 
-  it('events are read again at once, not at the next tick', async () => {
-    renderWorkspace();
-    await waitFor(() => expect(mocks.listWorkspaceEvents).toHaveBeenCalled(), { timeout: 5_000 });
-    const readsBefore = mocks.listWorkspaceEvents.mock.calls.length;
-    await refuseStop();
-    await waitFor(
-      () => expect(mocks.listWorkspaceEvents.mock.calls.length).toBeGreaterThan(readsBefore),
+  it(
+    'events are read again at once, not at the next tick',
+    async () => {
+      renderWorkspace();
+      await waitFor(() => expect(mocks.listWorkspaceEvents).toHaveBeenCalled(), { timeout: 5_000 });
+      const readsBefore = (await refuseStop()).events;
+      await waitFor(
+        () => expect(mocks.listWorkspaceEvents.mock.calls.length).toBeGreaterThan(readsBefore),
 
-      RESUME_WITHIN
-    );
-  });
+        RESUME_WITHIN
+      );
+    },
+    TEST_TIMEOUT_MS
+  );
 
-  it('git status and worktrees are read again at once, not at the next tick', async () => {
-    renderWorkspace();
-    await waitFor(() => expect(mocks.getGitStatus).toHaveBeenCalled(), { timeout: 5_000 });
-    await waitFor(() => expect(mocks.getWorktrees).toHaveBeenCalled(), { timeout: 5_000 });
-    const gitBefore = mocks.getGitStatus.mock.calls.length;
-    const worktreesBefore = mocks.getWorktrees.mock.calls.length;
-    await refuseStop();
-    await waitFor(
-      () => expect(mocks.getGitStatus.mock.calls.length).toBeGreaterThan(gitBefore),
-      RESUME_WITHIN
-    );
-    await waitFor(
-      () => expect(mocks.getWorktrees.mock.calls.length).toBeGreaterThan(worktreesBefore),
+  it(
+    'git status and worktrees are read again at once, not at the next tick',
+    async () => {
+      renderWorkspace();
+      await waitFor(() => expect(mocks.getGitStatus).toHaveBeenCalled(), { timeout: 5_000 });
+      await waitFor(() => expect(mocks.getWorktrees).toHaveBeenCalled(), { timeout: 5_000 });
+      const { git: gitBefore, worktrees: worktreesBefore } = await refuseStop();
+      await waitFor(
+        () => expect(mocks.getGitStatus.mock.calls.length).toBeGreaterThan(gitBefore),
+        RESUME_WITHIN
+      );
+      await waitFor(
+        () => expect(mocks.getWorktrees.mock.calls.length).toBeGreaterThan(worktreesBefore),
 
-      RESUME_WITHIN
-    );
-  });
+        RESUME_WITHIN
+      );
+    },
+    TEST_TIMEOUT_MS
+  );
 });

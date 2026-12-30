@@ -81,7 +81,12 @@ interface Server {
 }
 
 /** The reads that go to the machine itself rather than to SAM's API. */
-const HOST_READS = ['/ports', '/events', '/git/status', '/worktrees'];
+const HOST_READS = ['/ports', '/events', '/git/status', '/worktrees', '/agent-sessions'];
+/**
+ * The reads a refused Stop starts again at once. The agent-sessions list comes back with the
+ * page's own workspace poll, so it is not expected within the resume window.
+ */
+const RESUMED_AT_ONCE = ['/ports', '/events', '/git/status', '/worktrees'];
 
 /**
  * Workspace page mocks. The chat page after the redirect is served by the shared sleeping-chat
@@ -203,6 +208,8 @@ async function setupWorkspacePage(
     }
     if (path.endsWith('/agent-sessions')) return fulfill(route, { sessions: [] });
     if (path.endsWith('/events')) return fulfill(route, { events: [], nextCursor: null });
+    // A valid answer, so the ports query holds data and only the resume can read it again.
+    if (path.endsWith('/ports')) return fulfill(route, { state: 'ready', ports: [] });
     if (path.endsWith('/worktrees')) return fulfill(route, { worktrees: [] });
     if (path.endsWith('/git/status'))
       return fulfill(route, { staged: [], unstaged: [], untracked: [] });
@@ -363,7 +370,7 @@ test.describe('Own-machine Stop: refused', () => {
     await expect
       .poll(
         () =>
-          HOST_READS.filter(
+          RESUMED_AT_ONCE.filter(
             (k) =>
               !server.hostReads.some(
                 (r) =>

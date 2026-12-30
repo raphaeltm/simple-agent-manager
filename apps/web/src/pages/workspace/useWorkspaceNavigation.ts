@@ -151,7 +151,7 @@ export function useWorkspaceNavigation(
   const [remoteBranches, setRemoteBranches] = useState<Array<{ name: string }>>([]);
   const [remoteBranchesLoading, setRemoteBranchesLoading] = useState(false);
 
-  const refreshWorktrees = useCallback(
+  const loadWorktrees = useCallback(
     async (signal?: AbortSignal) => {
       if (!id || !workspaceUrl || !connectionToken || !isRunning || machineReadsPaused) return;
       try {
@@ -159,14 +159,15 @@ export function useWorkspaceNavigation(
         const response = await getWorktrees(workspaceUrl, id, connectionToken, signal);
         if (!signal?.aborted) setWorktrees(response.worktrees ?? []);
       } catch {
-        // A cancelled read keeps what is shown.
-        if (!signal?.aborted) setWorktrees([]);
+        // A failed or cancelled read keeps what is shown, as the other machine reads do.
       } finally {
         setWorktreeLoading(false);
       }
     },
     [id, workspaceUrl, connectionToken, isRunning, machineReadsPaused]
   );
+  // The public refresh takes no arguments, so an event passed to it cannot become a signal.
+  const refreshWorktrees = useCallback(() => loadWorktrees(), [loadWorktrees]);
 
   const fetchRemoteBranches = useCallback(async () => {
     if (!id || !workspaceUrl || !connectionToken || !isRunning || machineReadsPaused) return;
@@ -183,9 +184,9 @@ export function useWorkspaceNavigation(
 
   useEffect(() => {
     const controller = new AbortController();
-    void refreshWorktrees(controller.signal);
+    void loadWorktrees(controller.signal);
     return () => controller.abort();
-  }, [refreshWorktrees]);
+  }, [loadWorktrees]);
 
   // Reset worktree URL param if active worktree no longer exists
   useEffect(() => {

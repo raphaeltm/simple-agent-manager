@@ -118,7 +118,8 @@ export function useWorkspacePorts(
   useEffect(() => {
     const resumed = wasPausedRef.current && !paused;
     wasPausedRef.current = paused;
-    if (resumed && enabled) void refetch();
+    // Data older than the 15 s freshness is already being read again; join that read.
+    if (resumed && enabled) void refetch({ cancelRefetch: false });
   }, [paused, enabled, refetch]);
 
   const ports: DetectedPort[] = shown && !terminalPortsState ? lastReadyPorts : [];
