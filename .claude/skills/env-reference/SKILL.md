@@ -443,8 +443,8 @@ per-slice and per-run admission budgets, and the verified R2 manifest writes.
 - `PROJECT_EVENT_DELIVERY_ATTEMPT_MAX_PER_BATCH` — Maximum recorded delivery attempts for one event delivery batch (default: `10`)
 - `PROJECT_EVENT_SCHEDULE_MAX_SCHEDULES` — Maximum active schedules per project (default: `128`)
 - `PROJECT_EVENT_SCHEDULE_MAX_WATCHES` — Maximum active or paused standing watches per project (default: `64`)
-- `PROJECT_EVENT_SCHEDULE_MAX_RETAINED_SCHEDULES` — Maximum retained schedule records of all states per project; cancelling does not free retained capacity (default: `4096`)
-- `PROJECT_EVENT_SCHEDULE_MAX_RETAINED_WATCHES` — Maximum retained watch records of all states per project; revoking does not free retained capacity (default: `256`)
+- `PROJECT_EVENT_SCHEDULE_MAX_RETAINED_SCHEDULES` — Maximum schedules created per project in the last 24 hours, in any state; cancelling does not free a place, older records do not count (default: `4096`)
+- `PROJECT_EVENT_SCHEDULE_MAX_RETAINED_WATCHES` — Maximum standing watches created per project in the last 24 hours, in any state; revoking does not free a place, older records do not count (default: `256`)
 - `PROJECT_EVENT_SCHEDULE_PROMPT_MAX_BYTES` — Maximum scheduled action prompt size in UTF-8 bytes; task submission also enforces MAX_TASK_MESSAGE_LENGTH (default: `32768`)
 - `PROJECT_EVENT_SCHEDULE_MAX_HORIZON_MS` — Maximum future scheduling horizon (30 days) (default: `2592000000`)
 - `PROJECT_EVENT_SCHEDULE_LATE_GRACE_MS` — Maximum late admission grace after due time (default: `86400000`)
@@ -853,11 +853,12 @@ The agent renews each workspace callback token after a successful node heartbeat
 - `MCP_TOKEN_RENEWAL_MAX_RETRY_DELAY` — Longest delay between renewal checks or retries (default: `1h`)
 - `MCP_TOKEN_RENEWAL_SETTLING_WINDOW` — How long after the last harness background work or agent output a session still counts as busy, so a renewal restart waits; agents on a local SAM tools address (rented VMs, own Linux machines and Macs) are never restarted for renewal (default: `5m`)
 - `SAM_TOOLS_PROXY_ENABLED` — Give devcontainer agents (rented VMs) a local SAM tools address with no token; the VM agent adds the chat's token and forwards. `false` restores the direct configuration. On own Linux machines and Macs the machine service opens the listener and these settings do not apply (default: `true`)
+- `SAM_AI_PROXY_LOCAL_ENABLED` — Give devcontainer agents that use SAM as their AI provider the same local address and a stand-in key; the VM agent adds the workspace's credential. `false` restores the direct configuration and records each such start. Temporary; separate from `SAM_TOOLS_PROXY_ENABLED`, but the other `SAM_TOOLS_PROXY_*` settings apply to both (default: `true`)
 - `SAM_TOOLS_FILTER_CHECK_INTERVAL` — Own Macs: how often the machine service (`vm-agent machine run`) checks the packet filter rules that keep each chat's SAM tools port to its workspace, closes every listener while they are not in force, and retries ports and listeners it lacks; a Go duration (default: `15s`). The service definition SAM installs sets none, and an update rewrites it
 - `SAM_TOOLS_PROXY_RESPONSE_HEADER_TIMEOUT` — How long the SAM tools proxy waits for the control plane's response headers; streamed bodies are not limited (default: `10m`)
 - `SAM_TOOLS_PROXY_READ_HEADER_TIMEOUT` — How long the SAM tools proxy waits for an agent's request headers (default: `30s`)
 - `SAM_TOOLS_PROXY_MAX_IDLE_CONNS_PER_HOST` — Idle connections the SAM tools proxy keeps open to the control plane (default: `16`)
-- `SAM_TOOLS_PROXY_INSPECT_TIMEOUT` — How long an agent start may spend finding the devcontainer's network namespace and confirming it after the listener opened (default: `15s`)
+- `SAM_TOOLS_PROXY_INSPECT_TIMEOUT` — How long one try at finding the devcontainer's network namespace and confirming it may take; a failed try is repeated once (default: `15s`)
 - `SAM_TOOLS_PROXY_IDLE_TIMEOUT` — How long the SAM tools proxy keeps an agent's idle keep-alive connection open; requests in flight are not limited (default: `2m`)
 - `MSG_AUTH_RENEWAL_WAIT` — How long chat-message delivery may stay paused on a rejected (401) workspace token before the pause is reported as an error (default: `15m`). Held messages are kept either way.
 

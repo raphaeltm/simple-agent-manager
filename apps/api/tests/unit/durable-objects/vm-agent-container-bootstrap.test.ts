@@ -31,7 +31,11 @@ function fixture() {
         values.set(key, value);
       }),
       delete: vi.fn(async (key: string) => values.delete(key)),
+      deleteAlarm: vi.fn(async () => {}),
+      sync: vi.fn(async () => {}),
     },
+    waitUntil: vi.fn(),
+    abort: vi.fn(),
   };
   const instance = new VmAgentContainer(
     ctx as unknown as DurableObjectState<Record<string, never>>,

@@ -357,7 +357,12 @@ describe('POST /api/projects/:projectId/sessions/:sessionId/stop cleanup', () =>
         'acp-live-1',
         expect.anything(),
         'user-stop-1',
-        { requestTimeoutMs: expect.any(Number) },
+        {
+          requestTimeoutMs: expect.any(Number),
+          // The chat is about to end, so its signals must not start or recover a container.
+          noWakeContainer: true,
+          recoverContainerOnTimeout: false,
+        },
       ];
       expect(mocks.cancelAgentSessionOnNode).toHaveBeenCalledWith(...expectedArgs);
       expect(mocks.stopAgentSessionOnNode).toHaveBeenCalledWith(...expectedArgs);

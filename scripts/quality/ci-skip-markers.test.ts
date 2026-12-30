@@ -85,7 +85,11 @@ describe('CI skip markers in squash inputs', () => {
     const step = job.steps!.find((s) => s.name === 'Reject CI skip markers')!;
     expect(step.run).toBe('pnpm exec tsx scripts/quality/check-ci-skip-markers.ts');
     expect(step.if).toBe("github.event_name == 'pull_request'");
-    expect(job).toHaveProperty('permissions', { contents: 'read', 'pull-requests': 'read' });
+    expect(job).toHaveProperty('permissions', {
+      actions: 'read',
+      contents: 'read',
+      'pull-requests': 'read',
+    });
     expect(step.env?.GITHUB_TOKEN).toBe('${{ github.token }}');
   });
 });

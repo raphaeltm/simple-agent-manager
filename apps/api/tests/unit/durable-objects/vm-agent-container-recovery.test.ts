@@ -1018,9 +1018,11 @@ describe('VmAgentContainer snapshot recovery state machine', () => {
     expect(timeout).toHaveBeenCalledWith(90001);
 
     expect(result).toEqual({ ok: true, status: 'running' });
-    expect(fake.startRuntime).toHaveBeenCalledWith(launchConfig, {
-      nodeCallbackToken: 'fresh-node-token',
-    });
+    expect(fake.startRuntime).toHaveBeenCalledWith(
+      launchConfig,
+      { nodeCallbackToken: 'fresh-node-token' },
+      expect.any(AbortSignal)
+    );
     const capabilityRequest = fake.containerFetch.mock.calls[0]?.[0] as Request;
     expect(capabilityRequest.method).toBe('GET');
     expect(new URL(capabilityRequest.url).pathname).toBe(
@@ -1717,7 +1719,8 @@ describe('VmAgentContainer replacement classification', () => {
   it('keeps an explicit stop terminal and does not create recovery state', async () => {
     const { fake, values } = makeRecoveryFake({ lifecycle: 'stopping' });
     const markRuntimeEnded = vi.fn().mockResolvedValue(undefined);
-    Object.assign(fake, { markRuntimeEnded });
+    const { storeRequestedEnd } = VmAgentContainer.prototype as unknown as Record<string, unknown>;
+    Object.assign(fake, { markRuntimeEnded, storeRequestedEnd });
     const onStop = (
       VmAgentContainer.prototype as unknown as {
         onStop: (this: unknown, input: { exitCode: number; reason: 'exit' }) => Promise<void>;

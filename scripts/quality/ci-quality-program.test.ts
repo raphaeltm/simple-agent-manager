@@ -71,7 +71,19 @@ describe('deterministic quality-program CI wiring', () => {
     expect(secretScan).toContain('fetch-depth: 0');
     expect(secretScan).toContain('pnpm quality:gitleaks:current');
     expect(secretScan).toContain('pnpm quality:gitleaks:pr');
-    expect(secretScan).not.toContain('upload-artifact');
+    // No scanner artifacts. Only the staging record fingerprint may leave this job.
+    const steps = parse(secretScan)['secret-scan'].steps;
+    expect(
+      steps.filter((step: { uses?: string }) => step.uses?.includes('upload-artifact'))
+    ).toEqual([
+      expect.objectContaining({
+        if: "steps.staging.outputs.receipt != ''",
+        with: expect.objectContaining({
+          name: '${{ steps.staging.outputs.receipt }}',
+          path: '${{ runner.temp }}/staging-receipt.txt',
+        }),
+      }),
+    ]);
 
     const govulncheck = jobBlock(ci, 'go-vulnerability-diff');
     expect(govulncheck).toContain('needs: [changes]');

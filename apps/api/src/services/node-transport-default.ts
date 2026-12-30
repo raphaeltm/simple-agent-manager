@@ -122,9 +122,8 @@ export async function resolveNewManagedNodeTransport(
       nodeId: node.id,
       error: probe.error instanceof Error ? probe.error.message : String(probe.error),
     });
-    // Not a ProviderError, so the TaskRunner fails the task permanently, as it does for an
-    // explicit tunnel or a provider rate limit today. Retrying transient Cloudflare failures is
-    // tracked in tasks/backlog/2026-12-27-transient-tunnel-api-errors-fail-tasks.md.
+    // provisionNode proves whether any provider create was sent before routing a transient
+    // tunnel API error to the caller's bounded retry. Provider rate limits remain fail-fast.
     throw probe.error;
   }
 

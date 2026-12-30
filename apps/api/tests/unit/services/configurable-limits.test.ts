@@ -516,10 +516,10 @@ describe('Env interface — new configurable limit env vars', () => {
 // =============================================================================
 
 describe('workspace create — count limit removed', () => {
-  const crudSource = readFileSync(
-    resolve(process.cwd(), 'src/routes/workspaces/workspace-create.ts'),
-    'utf8'
-  );
+  // The route and the helpers it moved its queries into (rule 18 split).
+  const crudSource = ['workspace-create.ts', 'workspace-create-helpers.ts']
+    .map((file) => readFileSync(resolve(process.cwd(), 'src/routes/workspaces', file), 'utf8'))
+    .join('\n');
 
   it('still counts active workspaces per node (for telemetry)', () => {
     expect(crudSource).toContain('nodeWorkspaceCount');
