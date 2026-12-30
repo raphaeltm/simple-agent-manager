@@ -268,6 +268,24 @@ describe('the object after its container was destroyed', () => {
 
     expect(f.abort).not.toHaveBeenCalled();
     expect(f.deleteAlarm).not.toHaveBeenCalled();
+
+    // That alarm stores the end, and then the object is unloaded after all.
+    await f.instance.alarm();
+    expect(f.rows).toHaveBeenCalledTimes(2);
+    expect(f.values.get('lifecycleStatus')).toBe('stopped');
+    await vi.waitFor(() => expect(f.abort).toHaveBeenCalledTimes(1), { timeout: 3_000 });
+  });
+
+  it('is unloaded once when an alarm comes before and one after', async () => {
+    const f = await launched();
+
+    await f.instance.destroyForUser();
+    await f.instance.alarm();
+    await vi.waitFor(() => expect(f.abort).toHaveBeenCalledTimes(1), { timeout: 3_000 });
+    await f.instance.alarm();
+    await pause(1_200);
+
+    expect(f.abort).toHaveBeenCalledTimes(1);
   });
 
   it('stays loaded, with its alarm, when the chat started again in the meantime', async () => {

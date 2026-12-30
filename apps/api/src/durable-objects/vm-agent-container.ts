@@ -176,6 +176,11 @@ export class VmAgentContainer extends Container<Env> {
   private storingEnd: Promise<void> | null = null;
   /** The alarm that runs now, or the last one. */
   private latestAlarm: Promise<void> = Promise.resolve();
+  /**
+   * An unload failed, for example because the end could not be stored; the alarm that stores it
+   * unloads then. Memory is enough: only an object that stays loaded needs that, and it keeps this.
+   */
+  private unloadFailed = false;
 
   constructor(ctx: DurableObjectState<Record<string, never>>, env: Env) {
     super(ctx, env);
@@ -533,9 +538,14 @@ export class VmAgentContainer extends Container<Env> {
       await this.ctx.storage.delete(SAM_TOOLS_AUTH_KEY);
     });
     await this.destroy();
+    this.unloadInBackground();
+  }
+
+  private unloadInBackground(): void {
+    this.unloadFailed = false;
     this.ctx.waitUntil(
       this.unloadAfterDestroy().catch((error: unknown) => {
-        // The alarm is still set and stores the end if that failed. Only the machine may come back.
+        this.unloadFailed = true;
         log.warn('vm_agent_container_unload_failed', {
           errorName: error instanceof Error ? error.name : 'unknown',
         });
@@ -672,6 +682,7 @@ export class VmAgentContainer extends Container<Env> {
     if (!ended || this.ctx.container?.running) return super.alarm(...args);
     await this.onStop({ exitCode: 0, reason: 'exit' });
     await this.ctx.storage.deleteAlarm();
+    if (this.unloadFailed) this.unloadInBackground();
   }
 
   override async onStop(params: {
