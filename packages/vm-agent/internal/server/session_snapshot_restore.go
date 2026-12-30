@@ -240,7 +240,7 @@ func (s *Server) restoreSessionSnapshot(ctx context.Context, parts *restoredSnap
 		return nil, fmt.Errorf("resume saved agent context: workspace session admission is fenced")
 	}
 	if freshHarness {
-		if restoreErr := host.SelectAgent(ctx, savedAgentType); restoreErr != nil {
+		if _, restoreErr := host.SelectAgent(ctx, savedAgentType); restoreErr != nil {
 			return nil, fmt.Errorf("start restored agent context: %w", restoreErr)
 		}
 	} else if restoreErr := host.RestoreAgent(ctx, savedAgentType); restoreErr != nil {

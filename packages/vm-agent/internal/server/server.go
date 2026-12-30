@@ -98,12 +98,15 @@ type Server struct {
 	sessionCreations       map[string]chan struct{}          // guarded by sessionHostMu
 	rememberedSessionsMu   sync.Mutex                        // the files of session_restart_memory.go, and agentsEnding
 	agentsEnding           atomic.Bool                       // this agent is shutting down; set while holding rememberedSessionsMu
-	resumingSessions       map[string]bool                   // chats session_restart_resume.go is bringing back; sessionHostMu
-	restartBegan           atomic.Int64                      // Unix ms when this agent began to bring back the chats of the previous one
-	resumes                sync.WaitGroup                    // every return of a chat, until SAM is told how it went
-	sessionMcpServers      map[string][]acp.McpServerEntry   // hostKey → MCP servers for ACP injection
-	sessionProfileOvr      map[string]profileOverrides       // hostKey → model/permissionMode/effort overrides from agent profiles
-	sessionTaskCtx         map[string]taskCallbackContext    // hostKey → task callback ownership context
+	unsavedSessions        map[string]rememberedSession      // records that could not be written, by chat; rememberedSessionsMu
+	queuedStartsMu         sync.Mutex
+	queuedStarts           map[string]struct{}             // queued starts under way, by workspace:session:delivery (beginQueuedStart)
+	resumingSessions       map[string]bool                 // chats session_restart_resume.go is bringing back; sessionHostMu
+	restartBegan           atomic.Int64                    // Unix ms when this agent began to bring back the chats of the previous one
+	resumes                sync.WaitGroup                  // every return of a chat, until SAM is told how it went
+	sessionMcpServers      map[string][]acp.McpServerEntry // hostKey → MCP servers for ACP injection
+	sessionProfileOvr      map[string]profileOverrides     // hostKey → model/permissionMode/effort overrides from agent profiles
+	sessionTaskCtx         map[string]taskCallbackContext  // hostKey → task callback ownership context
 	store                  *persistence.Store
 	executionRuntimeID     string
 	errorReporter          *errorreport.Reporter
@@ -131,6 +134,9 @@ type Server struct {
 	callbackResumeC        chan struct{}
 	nodeRepairLastAt       time.Time
 	nodeRepairNow          func() time.Time
+	// turnRecordingHook runs when a prompt reaches the step that puts its turn on record, before
+	// that step takes the records' lock. Tests only: it marks the prompt as waiting on that lock.
+	turnRecordingHook func()
 	// restartCheckedHook runs after a restart passed its unlocked credential check and before the
 	// claim re-reads under nodeCallbackMu. Tests only: it lets a write land in that gap.
 	restartCheckedHook     func()
