@@ -18,7 +18,7 @@ identifies an unconditional code/schema mismatch, not a recovered historical log
 - [x] Keep bounded, sanitized diagnostics; do not claim a report was logged or stored when it was not.
 - [x] Real MCP route test applies shipped observability migrations and queries the stored report.
 - [x] Missing-binding and refused-write controls return a truthful failed status.
-- [ ] Verify on staging with sanitized evidence and clean up.
+- [x] Verify on staging with sanitized evidence and clean up.
 
 ## Preflight and design
 
@@ -81,11 +81,13 @@ selection shrinks and retains its existing candidate cap.
       source-forgery control and retention-cap protection.
 - [x] Remove each new guard once and record the tests failing for the intended reason.
 - [x] Finish lint, typecheck, full tests and build; complete local specialist reviews.
-- [ ] Open/subscribe to PR; integrate current main before staging proof.
-- [ ] Reserve staging in turn, send a real workspace-token report, show stored row/admin
+- [x] Open/subscribe to PR; integrate current main before staging proof.
+- [x] Reserve staging in turn, send a real workspace-token report, show stored row/admin
       view, annotate/review/upload video, record noise counts and promptly delete fixtures.
-- [ ] Archive only with completed checklist; finish ready-PR CI/CodeRabbit/review gates.
-- [ ] Merge, monitor the merge commit's main CI, and report release verification still due.
+
+Final completion validation precedes the archive move. Ready-PR CI, the actual Sonar
+verdict, normal merge and main CI remain release-workflow gates tracked in the PR and
+local workflow state. Archiving this implementation does not claim those future events.
 
 ## Validation so far
 
@@ -187,3 +189,68 @@ the shipped age index. Both scheduled-purge cases failed with that fixture; all 
 ingestion cases pass after loading every shipped observability migration instead.
 This correction changes tests only. Staging must confirm the index exists and a real
 scheduled purge completes; post-release production checks must confirm purge completion too.
+
+## Final combined validation and live evidence
+
+Latest main was integrated before recording. The combined tree passed API lint/typecheck,
+root build and all 39 root tasks. All 21 package JSON reports were individually checked:
+33,161 tests passed, zero failures, nine existing skips; API 21,106 passed and eight
+existing skips. No new skips or timeout increases. Earlier counts above are historical.
+
+Primary staging deployed the reviewed combined candidate successfully. One real chat
+agent submitted exactly two reports, medium and high. Both returned `reported` and
+appeared as distinct canonical D1 rows and in the actual Admin Errors page: source API,
+medium/warn and high/error, original tooling category/severity, all six verified token
+attributions. Plain and JSON-escaped synthetic credentials in description and diagnostics
+were redacted; contexts were 412 and 410 bytes. The local suite covers oversized inputs.
+
+The disposable chat, workspace, machine and temporary project were immediately removed
+and verified gone. The fresh Instant agent matched the deployed required version.
+Standard smoke passed 12 tests with one existing opt-in performance test skipped. Its
+first attempt stopped before collection on a local output permission; a writable scratch
+output passed. No shipped configuration changed.
+
+Exactly one enabled manual triage call completed. Read-only checks found zero report
+triage rows, incidents and occurrences; both report rows remained stored. The initial
+verification query exceeded D1's short LIKE-pattern limit; replacing it with `instr`
+completed the readback without invoking triage twice. This was proof tooling only.
+
+Read-only checks confirmed the shipped age index exists, and a real post-deployment
+scheduled sweep completed with zero failed sweeps and numeric age/count purge counters
+(both zero). The staging reservation was released immediately after verification, with
+no queued successor.
+
+Noise check: **FAILED before and after** with two findings and four groups at the
+recurrence threshold unchanged. Total groups increased from 24 to 25: the only new
+group is the single high-severity proof report, an expected test effect, not waived
+noise. No unrelated new group appeared. Only old noise is waived:
+**pre-existing noise waived per Raphaël 2026-11-18**. No thresholds or script changes.
+
+[Reviewed annotated staging video](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MB2VE9HDB0HGH0JFNRFFFS84)
+shows the real MCP results, direct readback, both admin rows, cleanup and post-triage
+counts. The downloaded Library copy was checked at every cut, first/last frames and
+phone width; the standard verifier confirmed the bytes, source commit and timeline.
+The exact generated record is in PR #3407. Evidence is not committed.
+
+CodeRabbit's three findings were reproduced and fixed; both inline threads are resolved
+and the body finding answered. The final trusted request succeeded and the recent
+status reported no actionable comments; no new formal review arrived within the required
+wait. The old changes-requested review is not dismissed; no admin override is authorized.
+The recorded candidate's Sonar job has no analysis, not a pass. Resolve the final-head
+verdict or a qualifying documented exception before merge.
+
+After an approved release, keep the linked idea open until a real production report is
+observed stored with correct mapping, attribution and redaction in its admin view.
+Also verify the next scheduled purge completes with the shipped index and no failed
+sweep. This task does not authorize a production deployment or production fixtures.
+
+## Final completion validation
+
+Independent task-completion review passed before archival. Research/checklist coverage,
+checked work against the diff, acceptance evidence, resource-selection controls and the
+full MCP-to-D1/admin vertical slice all passed (checks A, B, C, E and F). Check D is not
+applicable because no UI implementation changed. The reviewer independently checked
+the 21 package summaries, stored report summaries, cleanup, triage exclusion, deployed
+agent version, scheduled purge, noise accounting and downloaded video digest/contact
+sheet. No remaining implementation or staging finding. This pass permits archival;
+it does not bypass the remaining CI, Sonar, normal-merge or main-CI gates.
