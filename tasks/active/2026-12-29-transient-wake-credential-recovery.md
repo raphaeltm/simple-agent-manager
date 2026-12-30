@@ -124,3 +124,28 @@ wake suite passes98 cases and eight eviction SQL controls; API lint/typecheck pa
 A final handoff compare-and-set refusal also records positive supersession; a real
 SQL interleaving proves it stops the old wake. All six added authority guard
 mutations fail their intended assertions and are restored (34 total mutations).
+
+## Actual-main integration checkpoint (2026-12-30)
+
+Restart #3391 landed as `0a52527e8`; the actual main merge is integrated. Its
+gateway/config and reference-document conflicts preserve the reviewed split and
+credential section. VM-agent and API production source is byte-identical to the
+previously tested candidate. Both independent merge reviewers found no blockers.
+
+After rebuilding shared dependencies, the six-file real-SQL integration run passes
+134/134 tests; schedule admission passes 7/7. Root lint22/22, typecheck36/36 and
+build18/18 pass. Darwin ARM64 build, full Go vet and affected config/ACP/server
+race tests pass. Prior CI passed all source checks, including SonarCloud; its
+remaining failure is the required staging recording, also reflected by the
+aggregate evidence gate. No production deployment has been performed.
+
+Staging2 is reserved after the Mac overnight run. Verification will use a fresh
+owned rented VM and the test-user account, preserving all other users' resources.
+First verify ordinary sleep/wake directly against staging. Then configure only the
+owned VM's localhost forwarder, confirm the agent build is unchanged, and exercise
+one four-second credential-request HTTP 503 window. No shared database load or
+shipping fault switch is used. A failed database write during handoff is proven
+only by the local test on the real migrated SQL schema. Record both live flows and
+cleanup; delete owned workspaces, VM and project in the same reservation. The
+longer fault experiment is skipped. Final coordinator clearance after the Mac
+releases staging2, live proof, CI and merge remain outstanding.
