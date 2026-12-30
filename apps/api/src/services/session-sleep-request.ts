@@ -3,7 +3,7 @@ import type { NodeLifecycle } from '../durable-objects/node-lifecycle';
 import type { Env } from '../env';
 import { parseJsonRecord } from '../lib/runtime-validation';
 import { AppError } from '../middleware/error';
-import { getNodeAgentRequestTimeoutMs } from './node-agent';
+import { getNodeAgentRequestTimeoutMs, isNodeAgentTransportError } from './node-agent';
 import { SessionSleepError, type SessionSleepErrorKind } from './session-sleep-errors';
 import { isSafeSleepDeferral, sleepWorkspaceSession } from './session-sleep-execution';
 import type { SleepWorkspaceSessionResult } from './session-sleep-teardown';
@@ -15,9 +15,31 @@ export interface SessionSleepRequest {
   reason: string;
 }
 
+/**
+ * Named sleep failures a caller tells apart (`services/own-machine-workspace-stop.ts`). Workers RPC
+ * rethrows a custom-named error as a plain `Error`, with the name folded into the message, so the
+ * DO returns these as data and the caller rebuilds them with their name. Anything else still
+ * rejects the RPC unchanged.
+ */
+export const SESSION_SLEEP_NAMED_FAILURES = [
+  'RequiredSleepTurnEndError',
+  'SessionSleepRuntimeChangedError',
+  'NodeAgentHttpError',
+  'NodeAgentFetchError',
+] as const;
+export type SessionSleepNamedFailure = (typeof SESSION_SLEEP_NAMED_FAILURES)[number];
+
+function isNamedSleepFailure(error: unknown): error is Error & { name: SessionSleepNamedFailure } {
+  return (
+    error instanceof Error &&
+    (SESSION_SLEEP_NAMED_FAILURES as readonly string[]).includes(error.name)
+  );
+}
+
 type SessionSleepRequestOutcome =
   | { status: 'completed'; result: SleepWorkspaceSessionResult }
   | { status: 'refused'; kind: SessionSleepErrorKind | null; message: string }
+  | { status: 'failed'; name: SessionSleepNamedFailure; message: string }
   | {
       status: 'app_error';
       statusCode: number;
@@ -60,6 +82,16 @@ export function runSessionSleepRequest(
           // details are JSON too, so carry that same representation explicitly.
           detailsJson: error.details ? JSON.stringify(error.details) : null,
         };
+      if (isNamedSleepFailure(error))
+        return { status: 'failed', name: error.name, message: error.message };
+      // A node-agent call with no HTTP answer (the save request after a successful pause, for
+      // example) would otherwise cross the RPC unnamed and read as a server fault.
+      if (isNodeAgentTransportError(error))
+        return {
+          status: 'failed',
+          name: 'NodeAgentFetchError',
+          message: error instanceof Error ? error.message : String(error),
+        };
       throw error;
     }
   );
@@ -87,6 +119,11 @@ export async function sleepWorkspaceSessionForRequest(
       outcome.message,
       outcome.detailsJson ? parseJsonRecord(outcome.detailsJson, 'sleep error details') : undefined
     );
+  if (outcome.status === 'failed') {
+    const failure = new Error(outcome.message);
+    failure.name = outcome.name;
+    throw failure;
+  }
   if (outcome.kind) throw new SessionSleepError(outcome.kind, outcome.message);
   throw new Error(outcome.message);
 }
