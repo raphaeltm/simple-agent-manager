@@ -25,9 +25,11 @@ user's cron table without the service deleting the file itself.
   only, but Apple's `at.c` also matches a job's file name, and the clear already lists the user's
   files in `jobs/` (`ownedIn`). So the clear could run `atrm` for each job it found as the user's.
   Corrected 2026-12-30 after the task-completion review: the first version said no tool could do it.
-  The coordinator made this depend on a live fact. On the staging Mac (2026-12-30), a chat's
-  account, with no admin rights, submitted an at job (exit 0), and its file appeared in `jobs/`,
-  owned by the account. So the clear removes at jobs too (`removeAtJobs`).
+  The coordinator made this depend on a live fact: a check on the staging Mac (2026-12-30) showed
+  that an at job can belong to a chat's account. So the clear removes at jobs too (`removeAtJobs`).
+- `atrm` accepts any name as job number 0 as well, so as root it could match a job of another
+  user. It runs as the account instead (`runAs`), so its own owner check limits it to that
+  account's jobs.
 - The look for a table (`os.Lstat`) could be refused too. The tool must not depend on it. It runs
   every time, and the check decides.
 
@@ -43,14 +45,17 @@ user's cron table without the service deleting the file itself.
 - The tool has its own bound (`cronToolTimeout`, 10 s), so a hang leaves the clear's time to the
   steps and the check. The warning carries the look's error too.
 - Unit tests never run the computer's clear tools: `stubTheKernel` stubs `hostRun`.
-- `removeAtJobs(ctx, name, found)` runs after the jobs are listed: `/usr/bin/atrm <file name>...`
+- `removeAtJobs(ctx, name, id, found)` runs after the jobs are listed: `/usr/bin/atrm <file name>...`
   for each file in `jobs/` that the listing found as the user's and that is named as at names a job
-  (queue letter and 13 hex digits). Names go 256 to a run (`atToolBatch`), under one 30 s bound for
-  all (`atToolTimeout`). A failure is logged with the user; what is left, the clear tries to delete
+  (queue letter and 13 hex digits), as the account (`runAs`: its uid and gid, `/` as working
+  folder, a fixed `PATH`). Names go 256 to a run (`atToolBatch`), under one 30 s bound for
+  all (`atToolTimeout`); a run that would start after the bound is not started. A failure is logged with the user; what is left, the clear tries to delete
   next and the check finds. Unlike cron, this needs the listing: if the folder cannot be read, the
   number waits as before.
 - `fileOwner` is the owner lookup behind `ownedIn`, so tests can plant job files as the chat's user.
 - No new privilege, and no Full Disk Access: the service already runs as root.
+- Both tools live in `accounts_schedules.go`, split from `accounts_scrub.go` to keep it under
+  500 lines.
 
 ## Arithmetic (rule 81)
 
@@ -62,12 +67,15 @@ at: `atToolBatch` = 256 names per `atrm` run, all runs within `atToolTimeout` = 
 string compares, milliseconds), so a few seconds in all, mostly process starts. At 100,000 jobs
 (400 runs, each scanning 100,000 entries), the 30 s bound can run out. What is left stays found,
 the number waits, and each later try (1, 2, 4, 8, 16 min, then every 30 min;
-`SAM_ACCOUNT_CLEAR_RETRY_MAX`) removes more, because removed jobs are gone. Before this change, that
-number waited until an administrator removed the jobs.
+`SAM_ACCOUNT_CLEAR_RETRY_MAX`) removes more, because removed jobs are gone. A number whose leftover
+every try for an hour found is retired (`SAM_ACCOUNT_CLEAR_RETIRE_AFTER`). That hour holds six
+tries (at 0, 1, 3, 7, 15 and 31 minutes). Estimated at a few hundred milliseconds a run, each try
+removes some tens of thousands of jobs, so 100,000 jobs go within the hour; many more would retire
+the number, which then needs an administrator, as every number did before this change.
 
 ## Checklist
 
-- [x] `removeCronTable` in `accounts_scrub.go`, called from `clear()`
+- [x] `removeCronTable` in `accounts_schedules.go` (split from `accounts_scrub.go`), called from `clear()`
 - [x] Tests through the real entry points (`accounts_crontab_test.go`): release and claim with a
       table the service may not delete; no table (no log); the tool fails (number held, warning
       logged with the user); the look is refused (the tool still runs, the number waits, neither
@@ -90,9 +98,21 @@ number waited until an administrator removed the jobs.
       job, an odd name, the user's spool output are not given); atrm fails or exits 0 and leaves
       them: the number is held, failure logged with the user. Mutations: no atrm call; no name
       filter; no folder filter; no batching; no log. Each turned its intended test red
+- [x] Sleep (coordinator, 2026-12-30): a sleeping chat's account kept its table, so a per-minute job
+      could still run between the 15 s sleep checks. Sleep runs the same `clear` as release
+      (`release(keep=true)`), so `crontab -r` already runs on sleep and the table is not restored on
+      wake. Test through `RemoveKeepingFiles` (sleep case in
+      `TestACronTableTheServiceMayNotDeleteIsRemovedByTheSystemTool`); guide and `security.md` say so
+- [x] Second review round (go-specialist, security-auditor, test-engineer), no CRITICAL or HIGH:
+      atrm runs as the account (`runAs`; the test fails if it runs as anyone else); no run starts
+      after the bound; a failed batch does not stop the next; atrm failing is not a failed step;
+      both tools' bounds asserted; queue letters vary; the remove loop reports the first refusal
+      and a count; comments name atrm
 - [ ] Combined staging2 tree, deploy, live on the Mac: a throwaway cron table for a released
-      account is removed by the clean-up, and its number goes to the next chat; the at job the
-      tester submitted as `_samws5` is removed when that number is cleared
+      account is removed by the clean-up, and its number goes to the next chat; a throwaway at job
+      of a released account is removed when that number is cleared. First, on the old build, show
+      that the clean-up alone leaves both and the numbers wait. A per-minute job writing to a marker
+      stops after the chat is deleted, and after a chat sleeps (marker watched 3+ minutes)
 
 ## Acceptance criteria
 

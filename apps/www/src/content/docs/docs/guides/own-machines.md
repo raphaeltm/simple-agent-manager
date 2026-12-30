@@ -251,7 +251,9 @@ containers the agent started and the data inside them. On Linux, files outside t
 home folder, such as in `/tmp`, are not kept either.
 
 A Mac keeps the chat's user account as well, with its simulators, and the files the chat left in shared
-folders such as `/tmp`: SAM removes those only when the chat is deleted.
+folders such as `/tmp`: SAM removes those only when the chat is deleted. Not kept are the account's
+scheduled jobs (`cron` and `at`): going to sleep removes them, and they do not come back when the chat
+wakes.
 
 SAM also keeps a small backup of a sleeping chat. On a Mac the backup has nothing from the account's
 `Library` folder, where Xcode keeps simulators, build output and signing keys. If the machine is off or

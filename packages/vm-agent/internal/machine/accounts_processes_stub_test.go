@@ -35,9 +35,10 @@ func stubTheKernel() func() {
 	userProcesses = func(int) ([]process, error) { return nil, nil }
 	endProcess = func(int, process) error { return nil }
 	endAllAs = func(context.Context, accountLauncher, int) {}
-	// The clear's tools (crontab, ipcrm, diskutil, launchctl enable) never run on this computer: a test
-	// that wants them sees its own stand-in.
+	// The clear's tools (crontab, atrm, ipcrm, diskutil, launchctl enable) never run on this computer: a
+	// test that wants them sees its own stand-in.
 	hostRun = func(context.Context, string, ...string) error { return nil }
+	runAs = func(context.Context, int, string, ...string) error { return nil }
 	// macOS's lists of entries (ls -le, chmod +a) only run on a Mac; tests on one use onAMac's.
 	accessLists = &listedEntries{lists: map[string][]string{}}
 	// The clear of a released user deletes what that user owns in the shared places, and a test's user

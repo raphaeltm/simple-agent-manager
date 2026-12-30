@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // atTool stands in for the Mac's atrm, run as root, on a Mac whose service may not delete a job's file
@@ -23,6 +24,7 @@ type atTool struct {
 	batches [][]string
 	owners  map[string]int // job file name: user ID
 	fails   bool
+	failRun int  // only this run (1-based) fails, if set
 	ignores bool // says it worked, and leaves the files
 }
 
@@ -42,8 +44,8 @@ func (a *atTool) set(change func()) {
 // withCronTool, whose plantingRoots gives the jobs folder.
 func withAtTool(t *testing.T) *atTool {
 	t.Helper()
-	tool, inner, wasOwner := &atTool{owners: map[string]int{}}, hostRun, fileOwner
-	t.Cleanup(func() { hostRun, fileOwner = inner, wasOwner })
+	tool, inner, wasOwner := &atTool{owners: map[string]int{}}, runAs, fileOwner
+	t.Cleanup(func() { runAs, fileOwner = inner, wasOwner })
 	fileOwner = func(info fs.FileInfo) (int, bool) {
 		tool.mu.Lock()
 		defer tool.mu.Unlock()
@@ -52,14 +54,23 @@ func withAtTool(t *testing.T) *atTool {
 		}
 		return wasOwner(info)
 	}
-	hostRun = func(ctx context.Context, name string, args ...string) error {
+	runAs = func(ctx context.Context, id int, name string, args ...string) error {
 		if name != "/usr/bin/atrm" {
-			return inner(ctx, name, args...)
+			return inner(ctx, id, name, args...)
 		}
 		tool.mu.Lock()
 		defer tool.mu.Unlock()
+		// atrm checks who asks: run as anyone but the job's user, it removes nothing.
+		for _, job := range args {
+			if owner, ok := tool.owners[job]; ok && owner != id {
+				t.Errorf("atrm ran as %d for a job of %d", id, owner)
+			}
+		}
+		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > atToolTimeout {
+			t.Errorf("atrm ran without its own bound (deadline %v, set %v)", time.Until(deadline), ok)
+		}
 		tool.batches = append(tool.batches, slices.Clone(args))
-		if tool.fails {
+		if tool.fails || tool.failRun == len(tool.batches) {
 			return errors.New("exit status 1: atrm: not allowed")
 		}
 		if tool.ignores {
@@ -82,7 +93,7 @@ func plantJobs(t *testing.T, tool *atTool, number, count int) []string {
 	folder := filepath.Join(scheduleRoot, "jobs")
 	var paths []string
 	for i := range count {
-		name := fmt.Sprintf("a%05x%08x", i+1, 0x1d23541)
+		name := fmt.Sprintf("%c%05x%08x", "ab="[i%3], i+1, 0x1d23541) // at's queue, batch's, a running job
 		path := filepath.Join(folder, name)
 		if err := os.WriteFile(path, []byte("#!/bin/sh\ntrue\n"), 0o700); err != nil {
 			t.Fatal(err)
@@ -121,7 +132,7 @@ func TestAtJobsTheServiceMayNotDeleteAreRemovedByTheSystemTool(t *testing.T) {
 			t.Fatalf("the release of a chat whose jobs atrm removes: %v", err)
 		}
 		runs := tool.runs()
-		if anyLeft(jobs) || len(runs) != 2 || len(runs[0]) != atToolBatch || !slices.Equal(slices.Sorted(slices.Values(slices.Concat(runs...))), names(jobs)) {
+		if anyLeft(jobs) || len(runs) != 2 || len(runs[0]) != atToolBatch || !slices.Equal(slices.Sorted(slices.Values(slices.Concat(runs...))), slices.Sorted(slices.Values(names(jobs)))) {
 			t.Fatalf("jobs left %v; atrm ran %d times with %d names, want 2 runs naming each job", anyLeft(jobs), len(runs), len(slices.Concat(runs...)))
 		}
 		if exists(l.layout.clearing(first)) || l.layout.isRetired(first) {
@@ -252,4 +263,62 @@ func atWarned(logs *lockedBuffer) string {
 		}
 	}
 	return ""
+}
+
+// When one run of atrm fails, the others still run and remove their jobs; what the failed run left
+// keeps the number, and the next try, which finds fewer, removes the rest.
+func TestAFailedAtrmRunDoesNotStopTheOthers(t *testing.T) {
+	l, _ := onAMacWithLaunchd(t)
+	withCronTool(t)
+	tool := withAtTool(t)
+	tool.set(func() { tool.failRun = 1 })
+	first := newChat(t, l, "A")
+	jobs := plantJobs(t, tool, first, atToolBatch+10)
+	if err := l.Remove(t.Context(), "A"); err == nil {
+		t.Fatal("a chat whose jobs stayed was removed")
+	}
+	runs := tool.runs()
+	if len(runs) != 2 {
+		t.Fatalf("atrm ran %d times, want 2", len(runs))
+	}
+	in := func(batch []string) (paths []string) {
+		for _, job := range batch {
+			paths = append(paths, filepath.Join(scheduleRoot, "jobs", job))
+		}
+		return paths
+	}
+	if failed, second := in(runs[0]), in(runs[1]); slices.ContainsFunc(failed, func(p string) bool { return !exists(p) }) || anyLeft(second) {
+		t.Fatalf("the failed run's jobs went, or the second run's stayed (%v)", anyLeft(second))
+	}
+	tool.set(func() { tool.failRun = 0 })
+	timePasses(t, l.layout, first, clearRetryMax)
+	if err := endChat(t, l, "A"); err != nil {
+		t.Fatalf("the next try did not clear the rest: %v", err)
+	}
+	if anyLeft(jobs) || exists(l.layout.clearing(first)) {
+		t.Errorf("jobs left %v, number waits %v", anyLeft(jobs), exists(l.layout.clearing(first)))
+	}
+}
+
+// Where the service may delete a job itself, a failing atrm changes nothing: the clear deletes the job,
+// and the number goes to the next chat.
+func TestAFailingAtrmIsNoFailedStepWhereTheServiceMayDelete(t *testing.T) {
+	l, _ := onAMacWithLaunchd(t)
+	withCronTool(t)
+	tool := withAtTool(t)
+	tool.set(func() { tool.fails = true })
+	first := newChat(t, l, "A")
+	jobs := plantJobs(t, tool, first, 2)
+	if err := os.Chmod(filepath.Join(scheduleRoot, "jobs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := endChat(t, l, "A"); err != nil {
+		t.Fatalf("the release failed although the clear could delete the jobs: %v", err)
+	}
+	if anyLeft(jobs) || len(tool.runs()) != 1 {
+		t.Errorf("jobs left %v, atrm runs %d", anyLeft(jobs), len(tool.runs()))
+	}
+	if got := newChat(t, l, "B"); got != first {
+		t.Errorf("the next chat got %d, want %d", got, first)
+	}
 }

@@ -285,7 +285,7 @@ func TestJobsAndRecordsOfAUserAreFound(t *testing.T) {
 	plantingRoots(t)
 	me, name := os.Getuid(), "_samws7"
 	table := filepath.Join(scheduleRoot, "tabs", name)
-	job := filepath.Join(scheduleRoot, "jobs", "a0000101a2b3c")
+	job := filepath.Join(scheduleRoot, "jobs", "a0000101a2b3c4")
 	output := filepath.Join(scheduleRoot, "spool", "out")
 	items := filepath.Join(launchdRecords, "loginitems."+strconv.Itoa(me)+".plist")
 	mail := filepath.Join(mailRoot, name)

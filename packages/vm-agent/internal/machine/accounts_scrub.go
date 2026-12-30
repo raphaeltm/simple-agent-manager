@@ -6,11 +6,11 @@ package machine
 // chat.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,7 +35,7 @@ var (
 var janitor accountJanitor = macJanitor{}
 
 // hostOutput runs the Mac's tools for the check (ipcs, pgrep), hostRun those of the clear (crontab,
-// ipcrm, diskutil, launchctl enable), listMounts asks the kernel for a user's mounts, and findShared runs find; tests replace
+// ipcrm, diskutil, launchctl enable), runAs atrm as the user, listMounts asks the kernel for a user's mounts, and findShared runs find; tests replace
 // them.
 var (
 	hostOutput = output
@@ -184,57 +184,6 @@ func unmount(ctx context.Context, id int) error {
 	return failed
 }
 
-// removeCronTable has the system's own tool remove a user's cron jobs. On a Mac whose service has no
-// Full Disk Access, deleting the table is refused, while the tool may remove it. The tool runs whether a
-// table is seen or not, since that look can be refused too; with no table it only says so. Its failure
-// is logged, not a failed step: what it leaves, the check finds (leftovers), and decides on.
-// It has its own short bound, so a tool that hangs leaves the clear's time to the steps and the check.
-func removeCronTable(ctx context.Context, name string) {
-	ctx, cancel := context.WithTimeout(ctx, cronToolTimeout)
-	defer cancel()
-	err := hostRun(ctx, "/usr/bin/crontab", "-u", name, "-r")
-	if err == nil {
-		return
-	}
-	_, lookErr := os.Lstat(filepath.Join(scheduleRoot, "tabs", name))
-	if errors.Is(lookErr, os.ErrNotExist) {
-		return // there was none
-	}
-	slog.Warn("machine: the system's tool did not remove the cron jobs of a user", "user", name, "error", err, "look", lookErr)
-}
-
-// cronToolTimeout bounds crontab's removal of a user's cron jobs (removeCronTable); atToolTimeout
-// bounds atrm's removal of all a user's at jobs, atToolBatch names at a time (removeAtJobs).
-const (
-	cronToolTimeout = 10 * time.Second
-	atToolTimeout   = 30 * time.Second
-	atToolBatch     = 256
-)
-
-// atJobName matches the name at gives a job's file: its queue's letter, then the job's number and time
-// in hex. Only such a name goes to atrm, which takes job numbers and these names.
-var atJobName = regexp.MustCompile(`^[a-zA-Z=][0-9a-f]{13}$`)
-
-// removeAtJobs has the system's own tool remove the jobs for at that the clear found as the user's, as
-// removeCronTable does for cron: no tool removes one user's at jobs, but atrm removes a job by the
-// name of its file. Names go in batches of atToolBatch under one bound for all. What it leaves, the
-// clear tries to delete next and the check finds.
-func removeAtJobs(ctx context.Context, name string, found []string) {
-	var jobs []string
-	for _, path := range found {
-		if filepath.Dir(path) == filepath.Join(scheduleRoot, "jobs") && atJobName.MatchString(filepath.Base(path)) {
-			jobs = append(jobs, filepath.Base(path))
-		}
-	}
-	ctx, cancel := context.WithTimeout(ctx, atToolTimeout)
-	defer cancel()
-	for batch := range slices.Chunk(jobs, atToolBatch) {
-		if err := hostRun(ctx, "/usr/bin/atrm", batch...); err != nil {
-			slog.Warn("machine: the system's tool did not remove the at jobs of a user", "user", name, "jobs", len(batch), "error", err)
-		}
-	}
-}
-
 // clear ends the user, then has the system's tools remove its jobs for cron and at (removeCronTable,
 // removeAtJobs) and deletes what of them is left, turns on the jobs it turned off in launchd,
 // deletes launchd's record of its login items, its mailbox, its System V objects and its mounts. Its files in the places open to every user are the walk's
@@ -245,15 +194,22 @@ func (macJanitor) clear(ctx context.Context, a accountLauncher, number int) erro
 	removeCronTable(ctx, name)
 	found, err := scheduled(name, id)
 	failed = errors.Join(failed, err)
-	removeAtJobs(ctx, name, found)
+	removeAtJobs(ctx, name, id, found)
 	items, err := launchdLeft(id)
 	failed = errors.Join(failed, err)
 	// Any user can send mail to another, so the clear deletes the mailbox but the check does not count it.
+	// The first refusal and a count: thousands of joined errors would take minutes to print.
+	var refused error
+	refusals := 0
 	for _, path := range slices.Concat(found, items, []string{filepath.Join(mailRoot, name)}) {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			failed = errors.Join(failed, err)
+			refused, refusals = cmp.Or(refused, err), refusals+1
 		}
 	}
+	if refusals > 1 {
+		refused = fmt.Errorf("%w (and %d more)", refused, refusals-1)
+	}
+	failed = errors.Join(failed, refused)
 	if listing, err := hostOutput(ctx, "/usr/bin/ipcs", "-a"); err != nil {
 		failed = errors.Join(failed, err)
 	} else {
@@ -309,8 +265,7 @@ func (macJanitor) leftovers(ctx context.Context, a accountLauncher, number int, 
 	}
 	items, unseen := launchdLeft(id)
 	if found = append(found, items...); len(found) > 0 {
-		// A Mac without Full Disk Access for the service keeps it from removing them, and a chat there cannot
-		// make them either: someone did, over ssh. Say who can remove them.
+		// Neither the system's tools nor the clear removed them (removeCronTable, removeAtJobs). Say who can.
 		return leftover{fmt.Sprintf("jobs of %s are still there, such as %q: remove them as an administrator over ssh", name, found[0])}
 	}
 	if unseen != nil {

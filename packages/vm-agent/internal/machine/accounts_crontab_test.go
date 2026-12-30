@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // cronTool stands in for the Mac's crontab, run as root, on a Mac whose service has no Full Disk
@@ -54,6 +55,9 @@ func withCronTool(t *testing.T) *cronTool {
 		}
 		tool.mu.Lock()
 		defer tool.mu.Unlock()
+		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > cronToolTimeout {
+			t.Errorf("crontab ran without its own bound (deadline %v, set %v)", time.Until(deadline), ok)
+		}
 		tool.ran = append(tool.ran, append([]string{name}, args...))
 		if tool.fails {
 			return errors.New("exit status 1: crontab: not allowed")
@@ -136,6 +140,27 @@ func TestACronTableTheServiceMayNotDeleteIsRemovedByTheSystemTool(t *testing.T) 
 		}
 		if got := newChat(t, l, "B"); got != first {
 			t.Errorf("the next chat got %d, want %d", got, first)
+		}
+	})
+	t.Run("sleep", func(t *testing.T) {
+		// A sleeping chat keeps its number and files, not its cron jobs: none runs while it sleeps, and
+		// the chat that wakes finds no table.
+		l, _ := onAMacWithLaunchd(t)
+		tool := withCronTool(t)
+		first := newChat(t, l, "A")
+		tool.forget()
+		table := plantTable(t, first, 0o555)
+		if err := l.RemoveKeepingFiles(t.Context(), "A"); err != nil {
+			t.Fatalf("the sleep of a chat whose cron table the tool removes: %v", err)
+		}
+		if exists(table) || !ranTheTool(tool, first) {
+			t.Fatalf("the table is still there (%v), or the tool did not run: %q", exists(table), tool.calls())
+		}
+		if exists(l.layout.clearing(first)) || l.layout.isRetired(first) {
+			t.Fatalf("the number waits (%v) or is retired (%v)", exists(l.layout.clearing(first)), l.layout.isRetired(first))
+		}
+		if got := newChat(t, l, "A"); got != first || exists(table) {
+			t.Errorf("the chat woke on %d (want %d), table back %v", got, first, exists(table))
 		}
 	})
 	t.Run("claim", func(t *testing.T) {
@@ -226,6 +251,7 @@ func TestACronTableTheToolLeavesKeepsTheNumber(t *testing.T) {
 			if err := endChat(t, l, "A"); err != nil {
 				t.Fatal(err)
 			}
+			tool.forget()
 			table := plantTable(t, first, 0o555)
 			tool.mu.Lock()
 			tool.fails, tool.ignores = !tc.ignores, tc.ignores
