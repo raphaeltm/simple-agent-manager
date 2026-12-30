@@ -568,7 +568,9 @@ it sends its prompt if the agent came up and reports a failed start if it did no
 (`SessionHost.WaitForAgentSelection`). The agent's own crash restart is not such a selection, so a
 start that arrives during one is reported failed, as before. A plain start that arrives while a
 queued start of the same chat is under way leaves the chat to it, so SAM's recovery text and the
-person's message are not both answered (`queuedStartUnderWay`). A
+person's message are not both answered (`queuedStartUnderWay`). A plain start that arrives, or
+comes back from waiting for a selection, after the queued start has finished is not held back and can
+answer the message again. A
 chat that is not kept across restarts has no file to save to; a chat whose file could not be written
 when it began is kept, and its file is written with the turn or the message is refused.
 

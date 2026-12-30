@@ -3,7 +3,7 @@
 ## Problem
 
 Review of PR #3405 (wake double answer and accept window) noted eight narrow cases around a chat
-start that it does not close. Cases 3 and 6 come from the steps it adds; the others behave as before
+start that it does not close. Cases 3, 6 and 7 come from the steps it adds; the others behave as before
 that PR:
 
 1. Access changes while a start is running.

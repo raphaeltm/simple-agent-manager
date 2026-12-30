@@ -486,3 +486,18 @@ func TestExecutionProtocolIDsAreURLSafeAndBounded(t *testing.T) {
 		}
 	}
 }
+
+// A prompt for a chat with no session host yet (after a restart, before the host reopens) is refused
+// with this exact text. The API reads the text, not just the 404, to tell this refusal from a proxy or
+// tunnel miss: an attention answer is released for the person to send again (chat-attention.ts,
+// isAgentRefusalBeforeDispatch), and the prompt and steer adapters and the Instant runtime treat it as
+// "not dispatched". Changing the text breaks all of them.
+func TestAPromptForAChatWithNoSessionHostIsRefusedWithTheTextSAMReads(t *testing.T) {
+	s := newContractTestServer()
+	s.config.NodeID = "node-test" // the node nodeManagementPOST signs for
+	rec := nodeManagementPOST(t, s, s.handleSendPrompt, "ws", "session", "/",
+		map[string]any{"prompt": "my answer", "protocolVersion": vmExecutionProtocolVersion, "deliveryId": "attention-answer"})
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "no active agent session found") {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+}

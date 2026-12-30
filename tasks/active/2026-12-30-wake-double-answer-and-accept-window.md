@@ -101,9 +101,11 @@ Follow-up to #3391 (merged as 0a52527e8), which keeps chats on rented VMs going 
       bow-out (10 of 10); the queued-first order passes with and without it, because telling its two paths
       apart needs a pause point inside the queued start (a production change, not taken). L1 (retry of
       another agent type skipped) and L2 (two pre-existing double-answer orderings): backlog cases 7 and 8.
-      L3 (no test of the bow-out's marker clear): not testable without that pause point; noted in the PR
+      L3 (no test of the bow-out's marker clear): tested after all, by registering the queued start directly
+      (`TestAPlainStartThatLeavesTheChatToAQueuedStartEndsItsTurnOnRecord`, red with the clear removed)
 - [x] First staging run at 20f3c0ede (04:35 to 05:07Z on `staging`): all cases passed (Claude restart,
-      fresh-start wake answered once, Codex in SAM mode answered across a restart). The recordings were lost
+      fresh-start wake answered once, Codex answered across a restart). That Codex chat ran on the user's
+      Codex OAuth credential, not in SAM mode, so it did not exercise the #3340 local route (see run 2). The recordings were lost
       when the workspace was replaced at a wake (they did not fit in the save), so the run is repeated
 - [x] Merged main 5eae5fdb5 into the branch (eb24381ba)
 - [x] Second staging run at 5a7f0be78 (07:42 to 08:30Z on `staging`), recordings in the Library under
@@ -141,8 +143,10 @@ Follow-up to #3391 (merged as 0a52527e8), which keeps chats on rented VMs going 
       its agent starts; a queued start whose save fails leaves the message open.
 - [x] The runner marks the chat working for a duplicate only while its turn runs (unit and worker tests).
 - [x] A refused attention answer is released, one that may have run is kept (`chat-prompt-cancel.test.ts`).
-- [x] A plain start and a queued start of one chat answer the message once, in either order (the
-      queued-first order does not discriminate; see the round 5 review note)
+- [x] A plain start and a queued start of one chat answer the message once when they overlap, in either
+      order of arrival (the queued-first order does not discriminate; see the round 5 review note). A plain
+      start that arrives, or comes back from waiting, after the queued turn has ended can still answer
+      again: backlog case 8
       (`TestAPlainStartLeavesAQueuedStartsMessageToIt`); overlapping selections are all waited for
       (`TestWaitForAgentSelectionCoversOverlappingSelections`).
 - [x] A start that finds another selection under way waits for it: its prompt runs when the agent comes up, the

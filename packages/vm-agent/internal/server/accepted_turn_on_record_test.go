@@ -719,3 +719,29 @@ func TestAQueuedStartWhoseMessageWasTakenElsewhereLeavesNoTurnOnRecord(t *testin
 		t.Fatalf("status %s", got)
 	}
 }
+
+// A plain start that leaves the chat to a queued start under way does not run the turn it put on
+// record, so it ends that turn: otherwise a restart before the queued start admits its message would
+// continue a turn that nothing ran. The queued start is registered directly, so the plain start always
+// finds it under way.
+func TestAPlainStartThatLeavesTheChatToAQueuedStartEndsItsTurnOnRecord(t *testing.T) {
+	vm := newRentedVM(t)
+	s := vm.startAgent("success")
+	queuedStartChat(t, s)
+	logs := captureLog(t)
+	if !s.beginQueuedStart("ws", "session", "queued") {
+		t.Fatal("the queued start was not registered")
+	}
+	t.Cleanup(func() { s.endQueuedStart("ws", "session", "queued") })
+	if started := nodeManagementPOST(t, s, s.handleStartAgentSession, "ws", "session", "/",
+		map[string]any{"agentType": "claude-code", "initialPrompt": "begin"}); started.Code != http.StatusAccepted {
+		t.Fatalf("start: %d %s", started.Code, started.Body)
+	}
+	waitUntil(t, func() bool {
+		return len(logs.lines("Agent start left to the queued start of this chat")) > 0
+	}, "the plain start to leave the chat to the queued start")
+	if vm.record(s, "session").Conversation == "" {
+		t.Fatal("the chat has no record, so its turn could not be checked")
+	}
+	waitUntil(t, func() bool { return vm.record(s, "session").TurnStartedAt == 0 }, "the plain start's turn to end on record")
+}
