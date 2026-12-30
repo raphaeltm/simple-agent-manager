@@ -260,7 +260,7 @@ chats, about a minute for one with a million files.
 A chat on a Mac cannot schedule a job of its own: macOS refuses its account `cron`, `at` and launchd
 jobs, so nothing it scheduled runs while it sleeps. SAM cannot remove such a job either, and does not need
 the extra access that would allow it. Only an administrator of the Mac, such as over ssh, can make one for
-a chat's account. If one is there when the chat goes to sleep, the chat stays on "stopping", its files
+a chat's account. If a `cron` or `at` job is there when the chat goes to sleep, the chat stays on "stopping", its files
 stay, and you cannot write in it. The machine service tries again after 1, 2, 4, 8 and 16 minutes, then
 every 30 minutes. The chat finishes going to sleep at the first try that finds the job gone, or after
 about an hour, when the account's number is retired: the chat keeps that number and its files. The
@@ -473,8 +473,8 @@ On a Mac, SAM reuses its hidden user accounts. After a chat ends, its account st
 uninstalling deletes it. macOS may refuse that to the Terminal app. The command then says so: allow
 Terminal under **Privacy & Security**, **Full Disk Access** in System Settings, and run it again.
 
-Before an account goes to another chat, SAM clears what was left there. If an administrator made a
-scheduled job for the account, SAM cannot remove it: the account's number waits, and after an hour of tries
+Before an account goes to another chat, SAM clears what was left there. If an administrator made a `cron` or `at`
+job for the account, SAM cannot remove it: the account's number waits, and after an hour of tries
 that all find the job, it is retired and goes to no chat again. Deleting the chat finishes once the job is
 gone or the number is retired. `sudo /opt/sam/bin/vm-agent machine accounts` lists waiting and retired
 numbers, with what holds them. To clear the job, run these as an administrator on the Mac, with the
