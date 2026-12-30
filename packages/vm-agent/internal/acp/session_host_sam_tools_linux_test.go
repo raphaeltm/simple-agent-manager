@@ -127,6 +127,25 @@ func TestAIRoute_HostNetworkContainerIsRefused(t *testing.T) {
 	f.assertRefused(t, f.startAgentAs(h.agentType, f.samAICredential(h)), samToolsFallbackHostNetwork, "network_mode: host")
 }
 
+// A person's own sign-in in the same container starts as before the route, for now
+// (tasks/backlog/2026-12-28-sam-tools-proxy-fail-closed.md).
+func TestAIRoute_HostNetworkOwnSignInsTemporarilyFallBack_PendingFailClosed(t *testing.T) {
+	own, err := samtools.NamespaceID("/proc/self/ns/net")
+	if err != nil {
+		t.Skipf("own network namespace unreadable: %v", err)
+	}
+	for _, s := range ownSignIns() {
+		t.Run(s.name, func(t *testing.T) {
+			f := newOwnSignInFixture(t, func(c *SamToolsConfig) {
+				c.Proxy.Listen = nil
+				c.HostNamespaceID = own
+			})
+			f.host.SetMcpServers(nil)
+			f.assertFellBack(t, s, f.start(t, s), samToolsFallbackHostNetwork, "warn", "devcontainer")
+		})
+	}
+}
+
 // On a node whose workspaces run on the Docker user's daemon, a host-networked devcontainer shares
 // that daemon's namespace, not the VM's, and so does every other host-networked container on the
 // node. A listener there would serve them all, so the start falls back as for the VM's network.

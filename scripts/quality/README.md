@@ -111,14 +111,39 @@ Boundary guidance and sanctioned Valibot patterns are in
 ## SonarCloud on PR head
 
 `pnpm quality:sonarcloud-head` (`check-sonarcloud-head.ts`; classification and verdict in
-`sonarcloud-head-gate.ts`, the exception in `sonarcloud-exception.ts`, API clients in
+`sonarcloud-head-gate.ts`, the verdict wait in `sonarcloud-verdict-wait.ts`, the exception in `sonarcloud-exception.ts`, API clients in
 `sonarcloud-clients.ts`) is the CI job `SonarCloud on PR head`. SonarCloud runs as Automatic
 Analysis, a GitHub App (`sonarqubecloud`, app id 12526) that posts the check run `SonarCloud Code
 Analysis`; no workflow produced it before, so a red or absent result never failed CI. The job runs
 on ready PRs after every other job except PR Evidence (the gate's `needs`, minus itself; the gate
-depends on it), reads that app's runs on `github.event.pull_request.head.sha` once (the newest
-decides; a newer run without a verdict cannot hide a failure),
-and never waits for SonarCloud on a runner. The retry is re-running this one job: its summary
+depends on it), reads that app's runs on `github.event.pull_request.head.sha` (the newest
+decides; a newer run without a verdict cannot hide a failure), and decides a posted result at once.
+
+**Bounded verdict wait.** While SonarCloud is still analysing or has not posted, the job re-reads
+every `SONARCLOUD_GATE_VERDICT_POLL_SECONDS` (default and floor 30 s) until a verdict or until
+`SONARCLOUD_GATE_VERDICT_WAIT_SECONDS` (default 25 min, clamped in code to 30 min) after this
+workflow run's `created_at`, then decides as below. The clock is the run's creation from the API,
+never a commit date; a re-run keeps it, so a re-run does not wait again. A manual run with no
+`GITHUB_RUN_ID` does not wait. Why: on a quiet queue the job's `needs` can finish before
+SonarCloud. On the 45 completed ready-PR runs of 2026-12-28 the job would have started a median 26
+min after the run's creation (fastest quarter 14 min or less), and 3 of the 45 heads were still
+being analysed then; all three ended green, so deciding at once would have blocked three good PRs.
+The 25 min is the p99 (and maximum) of SonarCloud's completion over the 93 analysed heads of the
+last 100 merged PRs, 1494 s after the head's first pull_request CI run was created (median 535 s,
+p90 816 s), rounded up. Runner cost: a job that starts after 25 min, or finds a result posted,
+waits nothing; otherwise it waits on the runner it already holds until the result, at most
+(25 - m) minutes. On 2026-12-28 that was 3 of 45 runs still being analysed, waiting 2, 3 and 6
+minutes. A head SonarCloud never analyses (7 of the last 100 merged heads; about a quarter of all
+pushes) waits the full (25 - m) whenever the job starts before minute 25 (21 of those 45 runs did),
+between about 1 run in 30 and 1 in 8,
+and again on each new run of that head (a body edit, marking ready); a fork without SonarCloud
+would wait on every ready PR. A brief API outage while waiting keeps waiting; only a read that
+fails at the deadline decides, and it fails closed. The job's
+`timeout-minutes` is 40, above the 30-minute ceiling (`sonarcloud-shipped-mode.test.ts`).
+Behaviour after the wait is unchanged: still analysing blocks with the re-run command, never posted
+only warns.
+
+The retry is re-running this one job: its summary
 prints `gh run rerun <run-id> --job <job-id>`, which re-runs the gate too (`--failed` re-runs it
 only when a job it depends on failed, not because it warned). Main pushes are not gated (`deploy.yml`: SonarCloud must not hold
 back a release).
@@ -128,8 +153,8 @@ back a release).
 | success                                  | none                         | passes                                                         |
 | failure (the newest run with a verdict)  | `SONARCLOUD_GATE_ON_FAILURE` | quality gate failed                                            |
 | newest run cancelled, neutral, timed out | `SONARCLOUD_GATE_ON_FAILURE` | did not pass: its result is not success                        |
-| analysis still running                   | `SONARCLOUD_GATE_ON_FAILURE` | still analysing; re-run this job when it finishes              |
-| no run, under 20 min                     | `SONARCLOUD_GATE_ON_MISSING` | not started yet; re-run when it posts                          |
+| analysis still running after the wait    | `SONARCLOUD_GATE_ON_FAILURE` | still analysing; re-run this job when it finishes              |
+| no run, under 20 min (after the wait)    | `SONARCLOUD_GATE_ON_MISSING` | not started yet; re-run when it posts                          |
 | no run, 20+ min                          | `SONARCLOUD_GATE_ON_MISSING` | SonarCloud skipped this commit; not a finding against the code |
 
 Each switch is `block` or `report`; any other value blocks. A run without a verdict (cancelled,
@@ -183,12 +208,29 @@ Other overrides, all with code defaults: `SONARCLOUD_APP_ID`, `SONARCLOUD_APP_SL
 - SonarCloud's last analysis of `main` is 2026-12-15.
 - Open ready PRs at the time: 6 success, 5 no result, 0 failure.
 
-Both switches ship as `report` (project policy f9ae7f88). Blocking on failure would have stopped
-14 of the last 100 merges, every one an instance of the incident class (a red result merged).
-Whether those findings were real was not measured, so how many such blocks would end in a code
-change rather than a "finding incorrect" exception is unknown. Blocking on a missing result would stop about a quarter of pushes until a "never ran"
-exception. Both are the owner's call (idea 01MB12PSTTZ6ZQ5RFVAN1V8SGY). Before blocking on a missing result, note the job has no repository
-guard: a fork without SonarCloud would see every ready PR as missing.
+`SONARCLOUD_GATE_ON_FAILURE` is `block`; `SONARCLOUD_GATE_ON_MISSING` is `report`
+(`sonarcloud-shipped-mode.test.ts` pins both and drives the gate with them). The gate first
+shipped with both on `report` (project policy f9ae7f88). Blocking on failure would have stopped
+14 of the last 100 merges, every one an instance of the incident class (a red result merged);
+each such PR now needs a fix or an accepted "finding incorrect" exception (a PR comment and a
+re-run of the job; no push). `ON_FAILURE` also fails closed on an analysis still running after the verdict wait, a run
+without a verdict and an unreadable result: each clears by re-running the job once SonarCloud has a
+verdict, because an analysis nobody has seen may still end red. Blocking on a missing
+result would stop about a quarter of pushes until a "never ran" exception, so it stays a warning
+(idea 01MB12PSTTZ6ZQ5RFVAN1V8SGY). Before blocking on a missing result, note the job has no
+repository guard: a fork without SonarCloud would see every ready PR as missing.
+
+**A PR whose CI has no `SonarCloud on PR head` job.** The job runs from the workflow in the PR's
+merge ref (`refs/pull/N/merge`). A run, and any re-run of it, keeps the workflow its merge ref had
+when the run started, and a body edit does not rebuild that ref. So a PR whose last run started
+before the job existed (#3383, 2026-12-29T18:57Z) passes its required check without the gate.
+Such a PR needs the job before merge: update the branch or push, which rebuilds the merge ref and
+runs the job; or, when a push would cost more than it gives, run the job's script from a `main`
+checkout (the PR's own branch may not have it) on the PR's head with the shipped switches, and quote
+its verdict in a PR comment:
+`SONARCLOUD_HEAD_SHA=<head> SONARCLOUD_PR_NUMBER=<n> SONARCLOUD_PR_CREATED_AT=<PR createdAt>
+GITHUB_REPOSITORY=<owner/repo> SONARCLOUD_GATE_ON_FAILURE=block SONARCLOUD_GATE_ON_MISSING=report
+pnpm quality:sonarcloud-head` (a GitHub token in `GITHUB_TOKEN`; #3380 is an example).
 
 Limits. The job runs on `pull_request` with the PR's own code, so a PR can edit this script, its
 switches or the project key; review catches that, as for every CI job. A pass is read once: a later

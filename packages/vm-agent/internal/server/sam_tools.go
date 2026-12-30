@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 
@@ -35,6 +36,21 @@ func samToolsConfig(cfg *config.Config) acp.SamToolsConfig {
 		Inspector:       samtools.DockerInspector(acp.DefaultDockerExecutable),
 		InspectTimeout:  cfg.SamToolsProxyInspectTimeout,
 		HostNamespaceID: hostNamespace,
+		MachineAIRoute:  machineAIRoute(cfg),
+	}
+}
+
+// machineAIRoute asks this slot's machine service for a chat's local AI route, when the service
+// offers it (config.EnvSlotAIRoute): through the broker that answers this agent's node-level calls,
+// presenting the slot's own secret. Nil everywhere else, so those starts are unchanged.
+func machineAIRoute(cfg *config.Config) func(context.Context, samtools.MachineRouteRequest) (samtools.MachineRouteGrant, error) {
+	if !cfg.IsStandaloneMode() || !cfg.SlotAIRoute {
+		return nil
+	}
+	// The broker listens on loopback; no proxy from the environment may stand in between.
+	client := &http.Client{Timeout: cfg.SlotAIRouteTimeout, Transport: &http.Transport{Proxy: nil}}
+	return func(ctx context.Context, req samtools.MachineRouteRequest) (samtools.MachineRouteGrant, error) {
+		return samtools.RequestMachineRoute(ctx, client, cfg.NodeControlPlaneURL, cfg.CallbackToken, req)
 	}
 }
 

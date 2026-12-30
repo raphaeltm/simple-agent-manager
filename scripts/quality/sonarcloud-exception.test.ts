@@ -241,12 +241,16 @@ describe('an exception belongs to one head commit', () => {
 describe('"never ran": SonarCloud had its chance and posted nothing', () => {
   const sam = [comment({ ...SAM, body: neverRan() })];
 
+  // The verdict wait (sonarcloud-verdict-wait.test.ts) would carry these runs past the start
+  // window before the exception is read; switched off here to test the window's own edge.
+  const noVerdictWait = { SONARCLOUD_GATE_VERDICT_WAIT_SECONDS: '0' };
+
   it('is too early inside the start window, and accepted after it', async () => {
     ignoredBecause(
-      await runGate(skipped(sam), {}, T0 + 19 * MINUTE),
+      await runGate(skipped(sam), noVerdictWait, T0 + 19 * MINUTE),
       'too early: SonarCloud has had 19 of the 20 minutes it is given to start'
     );
-    accepted(await runGate(skipped(sam), {}, T0 + 20 * MINUTE));
+    accepted(await runGate(skipped(sam), noVerdictWait, T0 + 20 * MINUTE));
   });
 
   it('with no SonarCloud suite: measured from the workflow run creation, not a re-run', async () => {
@@ -255,8 +259,8 @@ describe('"never ran": SonarCloud had its chance and posted nothing', () => {
       suiteCreatedAt: null,
       workflowRunCreatedAt: '2026-12-29T10:10:00Z',
     });
-    ignoredBecause(await runGate(state, {}, T0 + 29 * MINUTE), 'too early');
-    accepted(await runGate(state, {}, T0 + 30 * MINUTE));
+    ignoredBecause(await runGate(state, noVerdictWait, T0 + 29 * MINUTE), 'too early');
+    accepted(await runGate(state, noVerdictWait, T0 + 30 * MINUTE));
   });
 
   it('a head pushed before its PR was opened is measured from the PR creation', async () => {

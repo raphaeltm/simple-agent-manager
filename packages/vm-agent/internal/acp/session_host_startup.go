@@ -25,6 +25,7 @@ func (h *SessionHost) startAgentForCrashRecovery(ctx context.Context, agentType 
 }
 
 func (h *SessionHost) startAgentWithSessionMode(ctx context.Context, agentType string, cred *agentCredential, settings *agentSettingsPayload, previousAcpSessionID string, requireLoadSession bool) error {
+	h.stateFailure.Store(nil)
 	if h.preservationFenced {
 		return fmt.Errorf("agent startup is fenced for workspace preservation")
 	}
@@ -45,6 +46,9 @@ func (h *SessionHost) startAgentWithSessionMode(ctx context.Context, agentType s
 	if err := h.writeAgentStartupConfig(ctx, agentType, startup.cred, startup); err != nil {
 		return err
 	}
+	if err := h.prepareAgentStateCheck(ctx, agentType, startup); err != nil {
+		return err
+	}
 
 	process, err := h.startAgentProcess(startup)
 	if err != nil {
@@ -52,6 +56,8 @@ func (h *SessionHost) startAgentWithSessionMode(ctx context.Context, agentType s
 	}
 
 	h.process = process
+	h.stateProbeExitedProcess = nil
+	h.stateProbeExitIntentional = false
 	h.secretExecContainerID = startup.containerID
 	h.attachACPConnection(process, agentType)
 	go h.monitorStderr(process)
@@ -263,12 +269,21 @@ func (h *SessionHost) injectAuthFileCredential(
 	return envVars, nil
 }
 
+// codexRefreshEndpoint is SAM's address for renewing a Codex subscription sign-in. SAM keeps one
+// shared sign-in per person and serializes its renewals there.
+func (h *SessionHost) codexRefreshEndpoint() string {
+	return strings.TrimSuffix(h.config.ControlPlaneURL, "/") + "/api/auth/codex-refresh"
+}
+
 func (h *SessionHost) codexRefreshProxyEnv(agentType string, cred *agentCredential) (string, bool) {
 	if agentType != "openai-codex" || cred.credentialKind != "oauth-token" ||
 		h.config.ControlPlaneURL == "" || h.callbackToken() == "" {
 		return "", false
 	}
-	u, err := url.Parse(strings.TrimSuffix(h.config.ControlPlaneURL, "/") + "/api/auth/codex-refresh")
+	if cred.codexRefreshURL != "" {
+		return "CODEX_REFRESH_TOKEN_URL_OVERRIDE=" + cred.codexRefreshURL, true
+	}
+	u, err := url.Parse(h.codexRefreshEndpoint())
 	if err != nil {
 		slog.Warn("Invalid ControlPlaneURL for Codex refresh proxy",
 			"error", err, "workspaceId", h.config.WorkspaceID)
