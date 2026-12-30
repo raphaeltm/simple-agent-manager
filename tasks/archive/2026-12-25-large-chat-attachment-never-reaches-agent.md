@@ -72,11 +72,10 @@ Read the logs before changing code (rule 39): the first step is to find what sto
 ## Acceptance criteria
 
 - [x] The cause is confirmed from logs or a reproduction, not inferred.
-- [ ] A file at the upload limit (50 MB) sent as a follow-up reaches the workspace, verified on
+- [x] A file at the upload limit (50 MB) sent as a follow-up reaches the workspace, verified on
       staging with the agent reporting the file's size.
-- [ ] The same is verified for a task's first message and for an inbox reply.
-- [x] The transfer does not hold the whole file in memory more than once (stream it, or lower the
-      accepted size to what delivery can carry and say so at upload time).
+- [x] The same is verified for a task's first message and for an inbox reply.
+- [x] The transfer streams the file and never holds the whole file in memory; the 50 MiB limit is preserved.
 - [x] A delivery attempt that dies without an outcome is counted as an attempt, so it ends as
       `failed` after `maxAttempts` instead of being claimed again until the message expires.
 - [x] When a message's files cannot be delivered, the chat says so on that message.
@@ -116,24 +115,24 @@ Model source, configs, outputs, assumptions and mutation results are retained in
 [local proof archive](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MB1SB93AVKW87V9FRSGRH8Y9).
 
 Overlap coordination: #3380 upload mkdir option handling is preserved; #3392 readiness
-deferrals remain pending and have a regression control; #3365/#3369 do not change transfer.
+deferrals are preserved and combined wake/handoff regression controls pass; #3365/#3369 do not change transfer.
 
 ## Implementation checklist
 
 - [x] Reuse the existing multipart encoder for lazy source streaming and cancellation; preserve the 50 MiB limit and older-agent protocol.
 - [x] Use bounded anonymous disk staging, serialized lifecycle revalidation and atomic publication in standalone and container receivers.
-- [x] Count every interrupted claim; stop exhausted preparation as failed and possible-send reconciliation as unconfirmed, preserving receipt deduplication.
+- [x] Count every interrupted actual file-preparation claim in its separate budget; stop exhausted definite preparation as failed, while possible-send recovery retains receipt deduplication and truthful unconfirmed feedback.
 - [x] Reuse transcript delivery state and the existing chip for ordinary messages and first-prompt transfer failures; cosmetic feedback cannot poison a completed transfer.
 - [x] Preserve #3392 readiness/busy holds and #3380 path operands; #3380 merged into this branch with combined upload/path race tests passing.
 - [x] Add exact-payload 50 MiB production-entry regression and SQL/alarm/initial/Instant/inbox tests; prove baseline red and each new guard discriminating.
 - [x] Run ten API/UI and nine receiver surgical guard removals; all compile and fail behavioral assertions, then restore.
 - [x] Local visual audit at 375×667 and 1280×800, both themes, eight tests; all four Library screenshots linked in PR #3393 and reviewed without remaining visual defects.
-- [x] Independent delivery and Go reviews approved after fixes; UI/doc review approved. Final live completion validation remains required.
-- [x] Root tests: all39 tasks pass; API20,876 pass/8skip, web6,241 pass. Typecheck36 tasks pass. Focused upload race and integrated path tests pass. Workers runtime5 files/20 tests and retained-history query-budget test pass.
-- [x] Full Go race/coverage suite passes (server81.7%, total79.7%) with external CODEX_HOME removed from the test process and an18-minute full-suite budget; root build18tasks passes. Final candidate completion review passes A–F locally; final CI/review/live gates remain in PR #3393.
-- [ ] Staging2: 50 MiB first task, follow-up, inbox reply and Instant; agent exact byte count and SHA256, measured transfer duration, fresh release heartbeat and cleanup.
-- [ ] Annotated staging MP4, uploaded/downloaded and verified on the final candidate.
-- [x] Archived in this PR as explicitly requested after the pre-ready completion review. This records the completed implementation candidate; the explicitly pending live gates above remain merge-blocking and their final evidence is maintained in PR #3393.
+- [x] Independent delivery and Go reviews approved after fixes; UI/doc review approved. Final completion review passes A–F, including live staging and deadlock-enabled bounded model proof; final CI remains a merge gate.
+- [x] Shipping candidate root tests: all 39 tasks pass; API 21,014 pass/8 skip, web 6,250 pass. Lint 22/typecheck 36/build 18 tasks pass. Targeted Workers: 46 tests across 8 files, including actual 50 MiB and retained-history query budget. Full receiver race tests pass.
+- [x] Full Go race/coverage suite passes (server82.3%, total80.1%) with external CODEX_HOME removed from the test process and an18-minute full-suite budget; root build18tasks passes. Final candidate completion review passes A–F locally; final CI/evidence gates remain in PR #3393. Darwin arm64 build and vet pass at the shipping commit.
+- [x] Staging2: 50 MiB first task, follow-up, inbox reply and Instant; agent exact byte count and SHA256, measured transfer duration, fresh release heartbeat and cleanup.
+- [x] Annotated staging MP4, uploaded/downloaded and verified on the final candidate.
+- [x] Archived in this PR as explicitly requested after the pre-ready completion review. This records the completed implementation candidate; the live gates above passed; final CI and evidence receipt are maintained in PR #3393.
 
 The standalone memory harness uses a newer compatibility date to load the full API graph directly in workerd; this substitution is documented in its proof README. Its timings are local and do not establish staging throughput. New completion telemetry records only file size and duration to check the unchanged 60-second timeout.
 
@@ -156,8 +155,7 @@ expiry definite after submission violates FailureBeforeSend. Static cap and atom
 assumptions remain explicit; real SQL tests cover cap changes and legacy shapes. Source,
 configs and results: [TTL proof supplement](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MB1TMJVG810VWH16JPVTPCCA).
 Independent delivery re-review approved this fix. Targeted Workers query-cost/preparation
-checks pass (11 tests); the full root suite is rerunning for this follow-up. Staging remains
-pending and is temporarily held by the coordinator to preserve live user-owned test nodes.
+checks passed (11 tests); subsequent complete root, Workers, Go and live staging checks passed as recorded below.
 
 ## Review follow-up: preparation overhead and file permissions
 
@@ -165,7 +163,7 @@ Renew the current preparing attempt after R2 validation/opening, immediately bef
 The compare-and-set checks delivery state, phase and attempt identity; failure prevents the
 HTTP mutation and prompt submission. A real runner/adapter test adds25seconds of R2 work
 before a59-second transfer and proves that a concurrent claim cannot steal the live upload.
-The unchanged60-second transfer timeout still requires staging throughput measurement.
+The unchanged 60-second timeout has measured staging headroom as recorded below.
 
 Atomic publication preserves existing ordinary file permissions, including symlink-reference
 permissions consistently across standalone and container receivers. Empty staging files
@@ -177,9 +175,7 @@ no remaining findings. Ten additional guard removals fail assertions and restore
 
 The model abstracts lease eligibility rather than elapsed wall time; controlled-clock SQL
 tests cover renewal. Screenshot tests use the shared artifact helper with unique project
-names; the fresh eight-case mobile/desktop audit passes. Final full root, Workers and Go
-race suites are rerunning after these changes and the main merge. No staging result is
-claimed while the coordinator hold remains in place.
+names; the fresh eight-case mobile/desktop audit passes. Final full root, Workers and Go race suites passed after these changes and the main merge. Live staging results are recorded below.
 
 Staging coordination: Raphaël approved leaving the registered personal Mac in place,
 and its testing agents agreed after finishing their checks. This is an explicit exception
@@ -214,8 +210,7 @@ deferrals, success reset, accepted receipts and TTL: file safety307 distinct sta
 safety107, and crash-only liveness8. Broken shared-budget and lost-count models fail their
 intended safety/liveness assertions. Real runner tests drive readiness writers before file
 failures, suspended attempts, receipt acceptance and provider checkpoint recovery. Workers
-SQLite checks include the real50MiB follow-up route. Final validation and live staging are
-still pending; local proof is not a staging throughput measurement.
+SQLite checks include the real50MiB follow-up route. Final local validation and live staging passed; the separate staging throughput measurements are recorded below.
 
 All18 new guard removals compile and fail behavioral assertions, then restore. The
 sanitized supplement includes the model, configurations, mutation script and outcomes:
@@ -233,3 +228,70 @@ blocked, it keeps them until snapshot expiry capped at8days from applying the ho
 ordinary TTL when snapshot expiry is unknown). The hold is visible separately, and this PR
 preserves those deadlines. The325/400-second one-file estimates begin at actual file work,
 exclude precondition waits/R2 overhead, and are not an end-to-end guarantee for held chats.
+
+## Final staging verification and completion review (2026-12-30)
+
+Exact shipping commit `35a614dafc2dee4b4aeb501c5363918fb2e90575` was deployed to staging2
+at 09:00:21 UTC. A new VM and Instant both reported expected release
+`8bf4c59cb8aa874c6bc95655846601083b50fb38`. Each received synthetic file was independently
+read by its agent: **52,428,800 bytes**, SHA-256
+`54269c53e6e2ade0dca126b9579858ec7c1a956faf40d2e787e0bd423aface61`.
+The expected digest was not supplied in agent prompts.
+
+| Actual entry point                     | Transfer time | Verification                                       |
+| -------------------------------------- | ------------: | -------------------------------------------------- |
+| First task prompt, VM                  |       4.453 s | Exact size and checksum                            |
+| Real Playwright composer follow-up, VM |      13.754 s | Exact size/checksum; acknowledged on first attempt |
+| Inbox reply to agent question, VM      |       7.143 s | Exact size/checksum; acknowledged on first attempt |
+| Instant first prompt                   |       1.114 s | Exact size and checksum                            |
+
+The 60-second timeout requires at least 0.833 MiB/s plus protocol overhead. The slowest
+observed transfer was about 3.64 MiB/s, providing 4.36× deadline headroom in this bounded run.
+This does not promise throughput under arbitrary network conditions.
+
+A controlled directory conflict for one synthetic 64 KiB attachment ended failed after five
+attempts with no next retry and no subsequent agent turn. The same message displayed
+Not delivered at 375 px and 1280 px; both screenshots were reviewed without clipping.
+Standard staging smoke passed 12 tests, with one opt-in case skipped. One unrelated existing
+GitHub-not-connected 403 appeared for the standard account; parent review confirmed it on main.
+No responses were mocked or intercepted.
+
+Rule 27's delete-all-nodes-first step was not performed: the registered Mac was retained
+with Raphaël's permission. Its state and heartbeat were read-only healthy after deployment
+and cleanup; no Mac records or chats were changed. The new VM and Instant both reporting
+the expected release establish that the attachment checks exercised this build.
+
+All synthetic chats, workspaces, project and runtimes were removed, with strict provider
+termination proved by the retained owner-deletion audit or matched termination marker.
+The test session was logged out and local cookie removed. Staging was released at 09:17:07 UTC.
+Unused staged/retry uploads expire under the existing one-day R2 lifecycle because there is
+no supported per-file delete endpoint; no manual bucket deletes were used.
+
+[Reviewed 58-second annotated MP4](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MB34C6X3ERW3C2HR8QYP07QT)
+was uploaded, downloaded and played at normal speed at both normal and phone widths.
+The generated verification block in PR #3393 records the shipping SHA and video digest.
+Recorded-head Secret Scan and PR Evidence passed in
+[CI run 52722232214](https://github.com/raphaeltm/simple-agent-manager/actions/runs/52722232214),
+which saved the unexpired staging-record fingerprint before this documentation-only update.
+[Live exact results and final model proof](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MB34EK53YG7FP8VGADBS444W),
+[desktop failure](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MB34C8K2D1H122P94CDJ3CYB),
+[mobile failure](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MB34CAC3BBY99CVQZSPCBVYA).
+
+Final completion review passes all six checks: research/checklist, checklist/diff,
+criteria/tests, UI/backend, multi-resource selection and vertical slice. The finite TLC
+models additionally pass with CHECK_DEADLOCK TRUE: 307 file-safety states, 107 no-file
+safety states and 8 crash-only liveness states. Bounds remain MaxFiles=2/MaxGeneration=4;
+temporal liveness assumes weak fairness and crash-only behavior. These are bounded models,
+not an unrestricted implementation proof. Shared-budget/lost-count mutants fail.
+
+An isolated clean merge with #3392 at `a98bcb8725b2ee59a06f21290f81e912c5e11c90`
+passes build, 182 targeted unit tests, 99 Workers tests across seven files and 370 selected
+Go race tests. One initial snapshot timeout fixture encountered oversized inherited Codex
+state; removing that inherited override only from the test process makes the full selection
+pass. No live state or test source was modified. The shipping branch was not integrated
+again, preserving the recorded runtime SHA.
+
+The API remains wire-compatible with older VM receivers, which retain their old buffering
+and publication behavior until their nodes are replaced. Instant used the new standalone
+receiver and passed the exact 50 MiB proof. No production deployment was run. After the
+human-approved release, check that no message with files remains delivering without a result.
