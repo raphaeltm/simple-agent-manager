@@ -2216,6 +2216,9 @@ describe('Instant session wake after idle sleep', () => {
       expect(getSession(projectDataSql(), CHAT_SESSION_ID)).toMatchObject({
         status: 'stopped',
       });
+      // The end is stored, and only then the object is unloaded.
+      await vi.waitFor(() => expect(unloads).toBe(1), { timeout: 3_000 });
+      expect(containerStorage.get('lifecycleStatus')).toBe('stopped');
     });
 
     it('archives the conversation without destroying another project member’s compute or backups', async () => {
