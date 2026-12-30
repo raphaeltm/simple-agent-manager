@@ -16,7 +16,7 @@ import type { Env } from '../env';
 import { createModuleLogger } from '../lib/logger';
 import { commitContainerWake } from './container-wake-commit';
 import { rejectInboxReplyPermission } from './inbox/reject-reply-permission';
-import { NodeAgentHttpError, sendPromptToAgentOnNode } from './node-agent';
+import { sendPromptToAgentOnNode } from './node-agent';
 import { SubmitResponseSchema } from './vm-prompt-delivery-adapter-schemas';
 import {
   checkpointVmPromptSubmission,
