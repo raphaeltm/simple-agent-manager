@@ -168,6 +168,15 @@ func callbackTokenRenewalDue(token string, now time.Time, ratio float64) bool {
 	return !now.Before(issuedAt.Add(time.Duration(float64(lifetime) * ratio)))
 }
 
+// callbackTokenRenewalDueAt is when token falls due for renewal, for logs; empty if unreadable.
+func callbackTokenRenewalDueAt(token string, ratio float64) string {
+	issuedAt, expiresAt, ok := callbackTokenLifetime(token)
+	if !ok {
+		return ""
+	}
+	return issuedAt.Add(time.Duration(float64(expiresAt.Sub(issuedAt)) * ratio)).UTC().Format(time.RFC3339)
+}
+
 // callbackTokenClaims are the claims the agent reads from a workspace callback
 // token it holds or is offered.
 type callbackTokenClaims struct {
@@ -229,13 +238,16 @@ func (s *Server) renewWorkspaceCallbackToken(candidate workspaceTokenRenewalCand
 	switch outcome {
 	case renewalSucceeded:
 		if s.replaceRenewedWorkspaceCallbackToken(candidate.workspaceID, candidate.token, renewed) {
-			slog.Info("Workspace callback token renewed", "workspace", candidate.workspaceID)
+			slog.Info("Workspace callback token renewed", "workspace", candidate.workspaceID,
+				"nextRenewalDueAt", callbackTokenRenewalDueAt(renewed, s.config.WorkspaceCallbackTokenRefreshRatio))
 		} else {
 			slog.Info("Discarded renewed workspace callback token; the workspace token changed during renewal",
 				"workspace", candidate.workspaceID)
 		}
 		s.setWorkspaceTokenRenewalState(candidate.workspaceID, workspaceTokenRenewalState{})
 	case renewalNotDue:
+		slog.Info("Workspace callback token renewal not due yet by the control plane's clock; will ask again",
+			"workspace", candidate.workspaceID, "retryIn", s.config.WorkspaceCallbackTokenRenewalRetryMax.String())
 		s.setWorkspaceTokenRenewalState(candidate.workspaceID, workspaceTokenRenewalState{
 			token:       candidate.token,
 			nextAttempt: now.Add(s.config.WorkspaceCallbackTokenRenewalRetryMax),
@@ -468,6 +480,7 @@ func (s *Server) propagateWorkspaceCallbackToken(workspaceID, token string) {
 		}
 	}
 	s.sessionHostMu.Unlock()
+	go s.handOverWorkspaceTokensToMachineOnce()
 }
 
 // reportMessagePersistencePaused surfaces a message reporter that has held chat
