@@ -945,3 +945,61 @@ describe('handleAgentSession', () => {
     expect(completeSessionSnapshotRecoveryMock).toHaveBeenCalledOnce();
   });
 });
+
+describe("handleAgentSession on a person's own machine", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    dbAgentSessionIds.clear();
+    insertedAgentSessions.length = 0;
+    prepareAcpSessionForFreshStartMock.mockResolvedValue({ id: 'agent-session-new' });
+  });
+
+  function sentTaskContext() {
+    const args = startAgentSessionOnNodeMock.mock.calls[0] as unknown as unknown[];
+    return args[9] as { freshWorkspace?: boolean } | undefined;
+  }
+
+  it('records a fresh launch before the request, then sends it', async () => {
+    const state = makeState();
+    state.config.attachments = null;
+    state.stepResults.ownMachine = true;
+    const { rc, storageWrites } = makeContext();
+    startAgentSessionOnNodeMock.mockImplementationOnce(async () => {
+      // The record is durable before the machine can answer the launch.
+      expect(storageWrites.some((w) => w.stepResults.ownMachineFreshLaunch === true)).toBe(true);
+    });
+
+    await handleAgentSession(state, rc);
+
+    expect(sentTaskContext()?.freshWorkspace).toBe(true);
+    expect(state.stepResults.ownMachineFreshLaunch).toBe(true);
+  });
+
+  it.each([
+    ['a rented VM', false, {}],
+    // A run dispatched before the API recorded the machine: it answers as before, and its
+    // workspace is kept.
+    ['a run whose state does not say what machine it is on', undefined, {}],
+    // A wake whose restore fell short starts a fresh agent in the workspace that holds the person's
+    // kept files: the one start failure that must never end it.
+    ['a wake that starts a fresh agent over kept files', true, { resume: true }],
+    ['a first message with attachments', true, { attachments: true }],
+  ])('sends no fresh launch for %s', async (_case, ownMachine, kind) => {
+    const state = makeState();
+    if (ownMachine !== undefined) state.stepResults.ownMachine = ownMachine;
+    if (!('attachments' in kind)) state.config.attachments = null;
+    if ('resume' in kind) {
+      state.config.resumeSnapshotChatSessionId = 'chat-1';
+      restoreAgentSessionOnNodeMock.mockResolvedValueOnce({ status: 'degraded' });
+    }
+    const { rc } = makeContext();
+
+    await handleAgentSession(state, rc);
+
+    // The launch happened, without the flag.
+    expect(startAgentSessionOnNodeMock).toHaveBeenCalledTimes(1);
+    expect(restoreAgentSessionOnNodeMock).toHaveBeenCalledTimes('resume' in kind ? 1 : 0);
+    expect(sentTaskContext()?.freshWorkspace).toBe(false);
+    expect(state.stepResults.ownMachineFreshLaunch ?? false).toBe(false);
+  });
+});

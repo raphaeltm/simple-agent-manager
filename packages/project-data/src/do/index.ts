@@ -3485,6 +3485,11 @@ export class ProjectData extends DurableObject<Env> {
     return sessionState.getSessionState(this.sql, sessionId);
   }
 
+  /** Whether the machine ever reported a prompt for this chat (`chatPromptEverReported`). */
+  chatPromptEverReported(chatSessionId: string): boolean {
+    return sessionState.chatPromptEverReported(this.sql, chatSessionId);
+  }
+
   /** Awake chats whose agent is mid-turn (the Project Overview's Running now). */
   listWorkingChatSessionIds(): string[] {
     return sessionState.listWorkingChatSessionIds(this.sql);

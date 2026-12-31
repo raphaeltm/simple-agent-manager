@@ -131,6 +131,12 @@ export const UpdateTaskSchema = v.object({
 export const UpdateTaskStatusSchema = v.object({
   /** Runtime callback routing identity; public callers cannot grant startup preservation. */
   startupAgentSessionId: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(128))),
+  /**
+   * Beside `agent_start_failed`: whether an agent in the workspace ever accepted a prompt. Any type
+   * is let through so that an odd value cannot refuse the failure report; only an exact `false`
+   * counts (`own-machine-start-failure.ts`), and an older machine program sends nothing.
+   */
+  priorPromptAccepted: v.optional(v.unknown()),
   toStatus: v.optional(TaskStatusSchema),
   executionStep: v.optional(TaskExecutionStepSchema),
   reason: v.optional(v.string()),

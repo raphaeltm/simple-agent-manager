@@ -107,6 +107,19 @@ export async function handleAgentSession(
     const db = drizzle(rc.env.DATABASE, { schema });
     const agentType = state.config.agentType || rc.env.DEFAULT_TASK_AGENT_TYPE || 'opencode';
     const sourceTaskGuard = getRecoverySourceTaskGuard(state);
+    // A first launch on an own machine, with nothing but SAM's clone in the workspace: not a wake,
+    // and no attachments, which are copied into the workspace and nowhere else. Only then may a
+    // failed start end the workspace (`own-machine-start-failure.ts`). On a rented VM the same
+    // failure keeps its present name and handling.
+    const freshWorkspace =
+      state.stepResults.ownMachine === true &&
+      !state.config.resumeSnapshotChatSessionId &&
+      !state.config.attachments?.length;
+    // Recorded before the request, so a callback can never answer a launch the API did not make.
+    if ((state.stepResults.ownMachineFreshLaunch ?? false) !== freshWorkspace) {
+      state.stepResults.ownMachineFreshLaunch = freshWorkspace;
+      await rc.ctx.storage.put('state', state);
+    }
     // failTask owns terminal recovery failure; a retry must retain its claim.
     const result = await startSamAwareAgentSession(db, rc.env, {
       nodeId: state.stepResults.nodeId,
@@ -140,6 +153,7 @@ export async function handleAgentSession(
         taskId: state.taskId,
         taskMode: state.config.taskMode,
         outputBranch: state.config.outputBranch,
+        freshWorkspace,
       },
       overrides: {
         model: state.config.model,

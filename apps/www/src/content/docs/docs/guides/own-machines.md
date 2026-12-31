@@ -359,6 +359,19 @@ not finish stopping it, Stop says so and SAM keeps trying until the chat sleeps.
 still only stops its agent for now: choose **Delete** on it to end its processes and free its place.
 
 If a workspace stops or fails before SAM could save all of it, its files stay until you delete it.
+One exception: when a new task's agent cannot start at all, for example because it has no provider
+connection, SAM deletes the workspace by itself. Its place on the machine is free again within a few
+minutes. Nothing has run in it then: it holds SAM's copy of the repository, and anything you changed
+from its terminal or uploaded to it while the agent was starting. A message you send just before the
+workspace ends is not answered either. The chat says why the agent did not start.
+
+SAM does this only when your machine says that no agent in the workspace ever took on a message. The
+workspace stays until you delete it if an agent had already started working in it before failing to
+start again, if the task's first message had files attached, if the chat was ever saved (a chat woken
+from sleep), or if another agent was opened in it. It also stays when the machine says nothing about
+earlier messages, as machines do that have not updated to SAM's newer machine program. If the
+workspace is still there a few minutes after the chat says the agent did not start, choose **Delete**
+on it to free its place.
 
 SAM never deletes files of a chat you are using, or anything of your own. The machine's page shows how
 many chats sleep there and how much disk they take.

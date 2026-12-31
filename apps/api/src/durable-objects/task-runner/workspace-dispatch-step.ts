@@ -4,6 +4,7 @@
  * dispatch deadline. Split out of `workspace-steps.ts` (rule 18).
  */
 import { log } from '../../lib/logger';
+import { liveMachineSql } from '../../services/capacity-pool-precedence';
 import { SessionRecoveryAuthorityRevokedError } from '../../services/session-recovery-authority';
 import { computeBackoffMs, getRecoverySourceTaskGuard, isTransientError } from './helpers';
 import type { TaskRunnerContext, TaskRunnerState } from './types';
@@ -110,16 +111,23 @@ export async function handleWorkspaceDispatch(
     throw new Error('workspace_dispatch requires nodeId and workspaceId');
   }
 
+  // Whether this is an own machine is read here, with a row every start reads anyway, so that the
+  // agent launch needs no read of its own for it (`handleAgentSession`).
   const workspace = await rc.env.DATABASE.prepare(
-    `SELECT dispatched_at FROM workspaces WHERE id = ?`
+    `SELECT dispatched_at,
+            EXISTS (SELECT 1 FROM nodes n WHERE n.id = workspaces.node_id
+              AND ${liveMachineSql('n')}) AS own_machine
+       FROM workspaces WHERE id = ?`
   )
     .bind(workspaceId)
-    .first<{ dispatched_at: string | null }>();
+    .first<{ dispatched_at: string | null; own_machine: number }>();
   if (!workspace) {
     throw Object.assign(new Error(`Workspace ${workspaceId} not found for dispatch`), {
       permanent: true,
     });
   }
+
+  state.stepResults.ownMachine = workspace.own_machine === 1; // saved with the state below
 
   if (workspace.dispatched_at) {
     state.workspaceDispatchAckedAt ??= Date.now();

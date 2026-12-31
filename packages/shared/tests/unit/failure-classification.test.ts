@@ -30,6 +30,16 @@ describe('classifyFailure', () => {
       'agent-prompt-failed'
     );
   });
+  it('names a start failure, from the exact code only', () => {
+    expect(classifyFailure('agent_start_failed')).toMatchObject({
+      code: 'agent-start-failed',
+      label: 'Agent failed to start',
+      retryable: true,
+      diagnosable: true,
+    });
+    expect(classifyFailure('Tool output: agent_start_failed').code).not.toBe('agent-start-failed');
+    expect(classifyFailure('agent_prompt_failed').code).toBe('agent-prompt-failed');
+  });
   it.each([
     ['cancelled', 'Task was cancelled by the user'],
     ['input-expired', 'Human input request expired after timeout'],

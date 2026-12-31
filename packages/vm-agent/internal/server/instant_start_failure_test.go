@@ -131,6 +131,8 @@ type instantStartupScenario struct {
 	siblingDuringHandshake, stoppedSibling                                   bool
 	holdHandshake                                                            bool
 	handleExtra                                                              func(http.ResponseWriter, *http.Request) bool
+	// beforeRetry503 runs while the first delivery is being refused (retry503).
+	beforeRetry503 func()
 }
 
 type instantStartupFixture struct {
@@ -261,6 +263,9 @@ func (f *instantStartupFixture) receiveCallback(t *testing.T, tc instantStartupS
 	}
 	count := attempts.Add(1)
 	if count == 1 && tc.retry503 {
+		if tc.beforeRetry503 != nil {
+			tc.beforeRetry503()
+		}
 		w.WriteHeader(http.StatusServiceUnavailable)
 		io.WriteString(w, `{"error":"temporary failure"}`)
 		return

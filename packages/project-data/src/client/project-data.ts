@@ -2671,6 +2671,21 @@ export async function getSessionState(env: Env, projectId: string, sessionId: st
   );
 }
 
+/** Whether the machine ever reported a prompt running for this chat (`do/session-state-read.ts`). */
+export async function chatPromptEverReported(
+  env: Env,
+  projectId: string,
+  chatSessionId: string
+): Promise<boolean> {
+  return callProjectDataWithRetry(
+    env,
+    projectId,
+    'chatPromptEverReported',
+    (stub) => stub.chatPromptEverReported(chatSessionId),
+    'idempotent_read'
+  );
+}
+
 /** Awake chats whose agent is mid-turn (`do/session-state-read.ts`). */
 export async function listWorkingChatSessionIds(env: Env, projectId: string): Promise<string[]> {
   return callProjectDataWithRetry(
