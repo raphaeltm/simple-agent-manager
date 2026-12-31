@@ -141,6 +141,7 @@ vi.mock('../../../../src/pages/workspace/types', async (importOriginal) => ({
   GIT_STATUS_RETRY_DELAYS_MS: [2_000, 2_000],
 }));
 
+import { ApiClientError } from '../../../../src/lib/api/client';
 import { Workspace } from '../../../../src/pages/workspace';
 import { QueryTestWrapper } from '../../../test-utils/query-test-utils';
 
@@ -576,6 +577,50 @@ describe('Workspace page: Stop that keeps the chat as sleeping', () => {
     expect(mocks.getWorkspace.mock.calls.length).toBeGreaterThan(goodReads);
     expect(queryErrorBanner()).toHaveTextContent(refusal);
     expect(screen.getByRole('button', { name: 'Stop', exact: true })).toBeInTheDocument();
+  });
+
+  it('a refused Stop’s message gives way once the workspace is gone', async () => {
+    mocks.stopWorkspace.mockRejectedValue(new Error('Delete its workspace instead.'));
+    renderWorkspace();
+    await pressStop();
+    expect(await findErrorBanner()).toHaveTextContent('Delete its workspace instead.');
+    // The person deletes it elsewhere; the next poll reads a 404.
+    mocks.getWorkspace.mockRejectedValue(
+      new ApiClientError('NOT_FOUND', 'Workspace not found', 404)
+    );
+    await waitFor(() => expect(queryErrorBanner()).toHaveTextContent('Workspace not found'));
+  });
+
+  it('a failed read shows its own reason, and a later one replaces it', async () => {
+    renderWorkspace();
+    await screen.findByRole('button', { name: 'Stop', exact: true });
+    mocks.getWorkspace.mockRejectedValue(new Error('First reason'));
+    await waitFor(() => expect(queryErrorBanner()).toHaveTextContent('First reason'));
+    mocks.getWorkspace.mockRejectedValue(new Error('Second reason'));
+    await waitFor(() => expect(queryErrorBanner()).toHaveTextContent('Second reason'));
+  });
+
+  it('keeps a refused Stop’s message when a read fails in the same moment', async () => {
+    const answer = deferred<never>();
+    mocks.stopWorkspace.mockReturnValue(answer.promise);
+    renderWorkspace();
+    await screen.findByRole('button', { name: 'Stop', exact: true });
+    // Hold a poll read open, so it is in flight when Stop is pressed.
+    const held = deferred<never>();
+    const readsBefore = mocks.getWorkspace.mock.calls.length;
+    mocks.getWorkspace.mockReturnValue(held.promise);
+    await waitFor(() => expect(mocks.getWorkspace.mock.calls.length).toBeGreaterThan(readsBefore));
+    await pressStop();
+    await waitFor(() => expect(mocks.stopWorkspace).toHaveBeenCalled());
+    // Both answers land before the page draws again.
+    await act(async () => {
+      answer.reject(new Error('The machine is busy. Try again.'));
+      await answer.promise.catch(() => {});
+      await Promise.resolve();
+      held.reject(new Error('Network hiccup'));
+      await held.promise.catch(() => {});
+    });
+    expect(await findErrorBanner()).toHaveTextContent('The machine is busy. Try again.');
   });
 
   it('a worktrees read that fails after a refused Stop keeps the worktrees shown', async () => {

@@ -32,11 +32,16 @@ lost. PR #3417.
 
 ## Acceptance criteria
 
-- [x] While Stop waits, the page makes no read of the machine, whenever the token arrives:
+- [x] While Stop waits, the page makes no background read of the workspace on its machine (agent
+      sessions, ports, events, git status, worktrees), whenever the token arrives. The node's
+      health figures go on: the machine's agent answers them, and Stop does not end it. A panel
+      the person opens (files, git changes) reads as before:
       `workspace-own-machine-stop-resume.test.tsx`, `own-machine-stop-audit.spec.ts`
-- [x] After a refused Stop those reads run at once: same files
+- [x] After a refused Stop those reads run at once: same files. One exception: when the page was
+      already connected before Stop, the agent sessions come with its next 5 s poll
 - [x] After an accepted Stop the late token causes no read: `workspace-own-machine-stop-resume.test.tsx`
-- [x] A refused Stop's message survives failed and good reads until dismissed:
+- [x] A refused Stop's message survives failed and good reads until dismissed, unless the
+      workspace is gone:
       `workspace-own-machine-stop.test.tsx`, `own-machine-stop-audit.spec.ts`
 - [x] A removed worktree is gone from the list when the list cannot be read again:
       `workspace.test.tsx`, `own-machine-stop-audit.spec.ts`

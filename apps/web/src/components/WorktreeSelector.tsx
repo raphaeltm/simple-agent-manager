@@ -297,6 +297,7 @@ export function WorktreeSelector({
                         }}
                       />
                       <span
+                        title={worktreeLabel(wt)}
                         style={{
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',

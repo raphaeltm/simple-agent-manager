@@ -305,8 +305,9 @@ describe('Workspace page: reads of the machine resume at once after a refused St
     return () =>
       token.resolve({
         token: 'tok_123',
-        // Far ahead, so the token is not refreshed again while the test runs.
-        expiresAt: '2099-01-01T00:00:00.000Z',
+        // A day ahead, so the token is not refreshed again while the test runs. (A timer cannot
+        // wait longer than 24 days; a later date would refresh it without a pause.)
+        expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
         workspaceUrl: 'https://ws-ws-123.example.com',
       });
   }
@@ -396,6 +397,33 @@ describe('Workspace page: reads of the machine resume at once after a refused St
       expect(screen.getByRole('button', { name: 'Stop', exact: true })).toBeInTheDocument();
       answer.reject(new Error('The machine is busy. Try again.'));
       expect(await screen.findByText('The machine is busy. Try again.')).toBeInTheDocument();
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it(
+    'a refreshed token does not load the workspace again',
+    async () => {
+      polls.stateMs = NO_POLL_MS;
+      let issued = 0;
+      mocks.getWorkspaceConnectionToken.mockImplementation(async () => ({
+        token: `tok_${++issued}`,
+        // Already due, so the page asks for the next one after its shortest wait (1 s).
+        expiresAt: new Date(Date.now() - 1_000).toISOString(),
+        workspaceUrl: 'https://ws-ws-123.example.com',
+      }));
+      renderWorkspace();
+      await waitFor(() => expect(mocks.listAgentSessionsLive).toHaveBeenCalled(), RESUME_WITHIN);
+      const readsBefore = mocks.getWorkspace.mock.calls.length;
+      const eventsBefore = mocks.listWorkspaceEvents.mock.calls.length;
+      const issuedBefore = issued;
+      await waitFor(() => expect(issued).toBeGreaterThan(issuedBefore), { timeout: 5_000 });
+      // Liveness: the page took the new token, since the events are read with it.
+      await waitFor(
+        () => expect(mocks.listWorkspaceEvents.mock.calls.length).toBeGreaterThan(eventsBefore),
+        RESUME_WITHIN
+      );
+      expect(mocks.getWorkspace.mock.calls.length).toBe(readsBefore);
     },
     TEST_TIMEOUT_MS
   );
