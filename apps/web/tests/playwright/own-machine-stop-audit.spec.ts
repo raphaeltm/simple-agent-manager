@@ -489,7 +489,8 @@ test.describe('Workspace page: removing a worktree', () => {
     await page.goto(`/workspaces/${WORKSPACE_ID}`);
     await page.getByRole('button', { name: /Switch worktree/ }).click({ timeout: 10_000 });
     const remove = page.getByRole('button', { name: `Remove ${long}`, exact: true });
-    await expect(remove).toBeVisible();
+    // Fully in view: a long branch name must not push the button out of the menu.
+    await expect(remove).toBeInViewport({ ratio: 1 });
     await screenshot(page, 'workspace-worktree-remove-before');
     await remove.click();
     await expect.poll(() => server.worktreeRemoved).toBe('/workspaces/repo-wt-long');

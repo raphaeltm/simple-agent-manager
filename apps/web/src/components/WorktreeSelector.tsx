@@ -247,7 +247,8 @@ export function WorktreeSelector({
             </div>
 
             {/* Worktree list */}
-            <div style={{ display: 'grid', gap: 2 }}>
+            {/* The column and the name may shrink, so a long branch name never pushes "Remove" out. */}
+            <div style={{ display: 'grid', gap: 2, gridTemplateColumns: 'minmax(0, 1fr)' }}>
               {worktrees.map((wt) => {
                 const selected = isActive(wt);
                 return (
@@ -273,6 +274,7 @@ export function WorktreeSelector({
                       aria-label={`${worktreeLabel(wt)}${wt.isPrimary ? ' (primary)' : ''}`}
                       style={{
                         flex: 1,
+                        minWidth: 0,
                         display: 'flex',
                         alignItems: 'center',
                         gap: 8,
