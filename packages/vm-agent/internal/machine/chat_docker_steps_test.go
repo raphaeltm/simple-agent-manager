@@ -208,11 +208,39 @@ func TestSwitchingChatDocker(t *testing.T) {
 	}
 	works := func(context.Context) error { return nil }
 	fails := func(context.Context) error { return errors.New("it does not") }
+	reserve := func() {
+		if err := os.MkdirAll(layout.ChatEngine(false), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	released := func() bool { return !exists(layout.chatEngines()) }
 	if err := switchChatDockerOn(t.Context(), layout, fails, works); err == nil || exists(layout.chatDockerSetting()) || !strings.Contains(called(), "userdel") {
 		t.Errorf("a failed trial: %v, on: %t", err, exists(layout.chatDockerSetting()))
 	}
-	if err := switchChatDockerOn(t.Context(), layout, works, fails); err == nil || exists(layout.chatDockerSetting()) {
-		t.Errorf("a service that does not start again: %v, on: %t", err, exists(layout.chatDockerSetting()))
+	reserve()
+	var readOn []bool // what the service finds each time it starts
+	if err := switchChatDockerOn(t.Context(), layout, works, func(ctx context.Context) error {
+		readOn = append(readOn, exists(layout.chatDockerSetting()))
+		return fails(ctx)
+	}); err == nil || exists(layout.chatDockerSetting()) || !released() || !slices.Equal(readOn, []bool{true, false}) {
+		t.Errorf("a service that does not start again: %v, on: %t, released: %t, read: %v", err, exists(layout.chatDockerSetting()), released(), readOn)
+	}
+	reserve()
+	inTheWay := func(context.Context) error { return os.MkdirAll(filepath.Join(layout.chatDockerSetting(), "x"), 0o700) }
+	if err := switchChatDockerOn(t.Context(), layout, inTheWay, works); err == nil || released() {
+		t.Errorf("a setting that can be neither written nor removed: %v, released: %t", err, released())
+	}
+	if err := os.RemoveAll(layout.chatDockerSetting()); err != nil {
+		t.Fatal(err)
+	}
+	// Another "off" would release the ids that this "on" just reserved.
+	if err := switchChatDockerOn(t.Context(), layout, func(ctx context.Context) error {
+		if err := switchChatDockerOff(ctx, layout, works); err == nil {
+			t.Error("switched off in the middle of switching on")
+		}
+		return errors.New("enough")
+	}, works); err == nil {
+		t.Error("a failed trial is no failure")
 	}
 	if err := switchChatDockerOn(t.Context(), layout, works, works); err != nil || !exists(layout.chatDockerSetting()) {
 		t.Errorf("switching on: %v", err)

@@ -89,20 +89,32 @@ func chatDockerSwitch(ctx context.Context, layout Layout, system string, args []
 
 // switchChatDockerOn makes the choice only once try has shown that the machine can do it.
 func switchChatDockerOn(ctx context.Context, layout Layout, try, restartService func(context.Context) error) error {
+	done, err := layout.oneChatDockerSwitch()
+	if err != nil {
+		return err
+	}
+	defer done()
 	if exists(layout.chatDockerSetting()) {
 		fmt.Println("sam: this is on already.")
 		return nil
 	}
+	undo := func(why error) error {
+		if err := os.Remove(layout.chatDockerSetting()); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return errors.Join(why, err) // still on, so the ids must stay
+		}
+		_, err := layout.releaseUnusedChatIDs(context.WithoutCancel(ctx))
+		return errors.Join(why, err)
+	}
 	if err := try(ctx); err != nil {
-		_, undone := layout.releaseUnusedChatIDs(context.WithoutCancel(ctx))
-		return errors.Join(err, undone)
+		return undo(err)
 	}
 	if err := writePrivate(layout.chatDockerSetting(), nil); err != nil {
-		return err
+		return undo(err)
 	}
 	// The service reads the choice when it starts. Chats that run go on meanwhile.
 	if err := restartService(ctx); err != nil {
-		return errors.Join(err, os.Remove(layout.chatDockerSetting()))
+		// It may have read the choice before that failed, for example if the owner stopped this command.
+		return errors.Join(undo(err), restartService(context.WithoutCancel(ctx)))
 	}
 	_, without, err := layout.chatDockerCount()
 	if err != nil {
@@ -116,6 +128,11 @@ func switchChatDockerOn(ctx context.Context, layout Layout, try, restartService 
 }
 
 func switchChatDockerOff(ctx context.Context, layout Layout, restartService func(context.Context) error) error {
+	done, err := layout.oneChatDockerSwitch()
+	if err != nil {
+		return err
+	}
+	defer done()
 	if err := os.Remove(layout.chatDockerSetting()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -131,6 +148,23 @@ func switchChatDockerOff(ctx context.Context, layout Layout, restartService func
 		fmt.Printf("sam: %d chats keep theirs until they are deleted. Run this again then to delete the %q account too.\n", with, chatAccount)
 	}
 	return err
+}
+
+// oneChatDockerSwitch lets one "on" or "off" run at a time, from its first step to its last: the setting may
+// only be there while ids are reserved. It is not changeLock, which the service would wait for meanwhile.
+func (l Layout) oneChatDockerSwitch() (done func(), err error) {
+	held, err := os.OpenFile(filepath.Join(l.State(), "chat-docker.held"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = held.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, errors.New("this is being switched on or off already: try again when that is done")
+		}
+		return nil, err
+	}
+	return func() { _ = held.Close() }, nil
 }
 
 // releaseUnusedChatIDs undoes what chats need on the machine once no chat has it, and says how many do.

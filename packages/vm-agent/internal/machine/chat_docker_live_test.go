@@ -86,7 +86,7 @@ func (p *containerProof) checkOwnDocker() {
 	const testcontainers = `docker run --rm -v /var/run/docker.sock:/var/run/docker.sock docker:29-cli docker version -f '{{.Server.Os}}'`
 	for name, check := range map[string]struct{ script, want string }{
 		"memory and processor limits hold":     {"docker run --rm --memory 64m --cpus 0.5 alpine sh -c 'cat /sys/fs/cgroup/memory.max; cut -d\" \" -f1 /sys/fs/cgroup/cpu.max' | tr '\\n' ' '", "67108864 50000 "},
-		"a container out of memory ends alone": {"docker run --rm --memory 32m alpine sh -c 'tail /dev/zero' >/dev/null 2>&1; echo $?; docker run --rm alpine echo still here", "still here"},
+		"a container out of memory ends alone": {"docker run --rm --memory 32m alpine sh -c 'tail /dev/zero' >/dev/null 2>&1; echo $? $(docker run --rm alpine echo still here)", "137 still here"},
 		"the usual socket path works":          {testcontainers, "linux"},
 		"a privileged container can mount":     {"docker run --rm --privileged alpine sh -c 'mount -t tmpfs x /mnt && echo mounted'", "mounted"},
 		"Docker in Docker":                     {"docker run -d --privileged --name dind docker:29-dind >/dev/null && for i in $(seq 30); do docker exec dind docker info >/dev/null 2>&1 && break; sleep 1; done; docker exec dind docker run --rm alpine echo nested; docker rm -f dind >/dev/null", "nested"},
@@ -129,7 +129,7 @@ func (p *containerProof) checkChatsApart() {
 	host := "docker run --rm --privileged --pid=host --network=host --ipc=host --uts=host --cgroupns=host -v /:/m alpine "
 	for name, check := range map[string]struct{ script, want string }{
 		"sees no process but its own Docker's": {host + "sh -c '" + machineProcesses + "; echo end'", "end"},
-		"sees none of the machine's files":     {host + "sh -c 'ls /m" + p.layout.Root + " /m/home/* /m/root/* 2>/dev/null | wc -l; test -e " + p.sentinel + " && echo SEEN; test -e /m" + p.sentinel + " && echo SEEN; echo end'", "end"},
+		"sees none of the machine's files":     {host + "sh -c 'ls /m" + p.layout.Root + " /m/home/* /m/root/* 2>/dev/null | wc -l; test -e " + p.sentinel + " && echo SEEN; test -e /m" + p.sentinel + " && echo SEEN; echo end'", "0\nend"},
 		"cannot leave shared memory":           {host + "sh -c 'echo x > /m/dev/shm/sam-left && echo written'", "written"},
 		"has no cloud metadata":                {host + "sh -c 'wget -q -T 3 -O- http://169.254.169.254/ || echo unreachable' 2>/dev/null", "unreachable"},
 		"cannot change the kernel":             {host + "sh -c 'for f in sys/kernel/core_pattern sys/kernel/printk sysrq-trigger; do (echo 4 > /proc/$f) 2>/dev/null && echo SEEN $f; done; echo end'", "end"},
@@ -139,8 +139,7 @@ func (p *containerProof) checkChatsApart() {
 	} {
 		p.t.Run(name, func(t *testing.T) {
 			got, err := p.in("LIVE1", check.script)
-			lines := strings.Split(got, "\n")
-			if err != nil || strings.Contains(got, "SEEN") || lines[len(lines)-1] != check.want {
+			if err != nil || got != check.want {
 				t.Errorf("got %q (%v), want %q", got, err, check.want)
 			}
 		})

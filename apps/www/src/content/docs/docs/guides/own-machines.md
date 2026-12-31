@@ -389,7 +389,8 @@ sudo /opt/sam/bin/vm-agent machine docker off
 When you leave a chat alone for a while, by default 15 minutes, it goes to sleep, as on a cloud
 machine. On your own machine its files stay where they are. Write in the chat again and it goes on with
 all of them, also with what a backup leaves out, such as installed packages and build output. Not kept are
-containers the agent started, their images and the data inside them. On Linux, files outside the repository and the
+containers the agent started and the data inside them. On Linux, their images are not kept either, while the
+Docker of a Mac keeps them for its chats. On Linux, files outside the repository and the
 home folder, such as in `/tmp`, are not kept either.
 
 A Mac keeps the chat's user account as well, with its simulators, and the files the chat left in shared

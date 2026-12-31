@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -69,6 +70,9 @@ func (l Layout) chatDockerSetting() string { return filepath.Join(l.State(), "ch
 
 // chatIDs returns the first id of the block of the chat with that folder, or 0 if the chat has no block.
 func chatIDs(dir string) (int, error) {
+	if runtime.GOOS != "linux" {
+		return 0, nil // no other system has such chats
+	}
 	value := make([]byte, 32)
 	size, err := unix.Lgetxattr(dir, chatIDsAttribute, value)
 	if errors.Is(err, unix.ENODATA) || errors.Is(err, unix.ENOTSUP) {

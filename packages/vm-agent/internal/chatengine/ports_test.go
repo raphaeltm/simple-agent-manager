@@ -259,13 +259,29 @@ func TestMainLeavesOtherCommandsAlone(t *testing.T) {
 	}
 }
 
+// Only a network without IPv6 is no failure, and only for a port that Docker publishes for IPv4 as well.
 func TestPortProxyDoesWithoutIPv6(t *testing.T) {
-	kit, socket := startRootlessKit(t)
-	kit.refuse = func(p port) string { return map[string]string{"tcp6": "no IPv6 here"}[p.Proto] }
-	args := slices.Clone(published)
-	args[3] = "::"
-	if answer, _ := startAsDocker(t, socket, `printf '0\n' >&3; exec sleep 30`, args...); answer != "0\n" {
-		t.Fatalf("Docker got %q", answer)
+	const missing = "listen tcp6 [::]:8080: socket: address family not supported by protocol"
+	for name, check := range map[string]struct {
+		address, refusal string
+		published        bool
+	}{
+		"no IPv6":                    {"::", missing, true},
+		"no IPv6 address":            {"::", "listen tcp6 [::]:8080: bind: cannot assign requested address", true},
+		"taken":                      {"::", "listen tcp6 [::]:8080: bind: address already in use", false},
+		"another failure":            {"::", "it broke", false},
+		"no IPv6, but only that one": {"::1", missing, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kit, socket := startRootlessKit(t)
+			kit.refuse = func(p port) string { return map[string]string{"tcp6": check.refusal}[p.Proto] }
+			args := slices.Clone(published)
+			args[3] = check.address
+			answer, _ := startAsDocker(t, socket, `printf '0\n' >&3; exec sleep 30`, args...)
+			if (answer == "0\n") != check.published || (!check.published && !strings.Contains(answer, check.refusal)) {
+				t.Errorf("Docker got %q", answer)
+			}
+		})
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -158,8 +159,8 @@ func portClient(socket string) portAPI {
 }
 
 // open returns the port's number at RootlessKit, or 0 if there was nothing to open. A port that a killed
-// proxy left open is taken over. Docker publishes every port for IPv6 too, which the chat's network
-// may not have: IPv4 then has to do.
+// proxy left open is taken over. Docker publishes a port on every address for IPv6 too, which the chat's
+// network may not have: IPv4 then has to do.
 func (a portAPI) open(ctx context.Context, wanted port) (int, error) {
 	var opened openPort
 	err := a.call(ctx, http.MethodPost, "/v1/ports", wanted, &opened)
@@ -171,11 +172,16 @@ func (a portAPI) open(ctx context.Context, wanted port) (int, error) {
 			return opened.ID, nil
 		}
 	}
-	if wanted.ChildIP == "::1" {
+	if wanted.ParentIP == netip.IPv6Unspecified().String() && lacksIPv6(err) {
 		slog.Warn("port not published for IPv6", "port", wanted.ParentPort, "error", err)
 		return 0, nil
 	}
 	return 0, fmt.Errorf("publish port %d: %w", wanted.ParentPort, err)
+}
+
+// lacksIPv6 looks for the kernel's words: RootlessKit passes on no more than the text of its error.
+func lacksIPv6(err error) bool {
+	return strings.Contains(err.Error(), syscall.EAFNOSUPPORT.Error()) || strings.Contains(err.Error(), syscall.EADDRNOTAVAIL.Error())
 }
 
 func (a portAPI) find(ctx context.Context, wanted port) int {
