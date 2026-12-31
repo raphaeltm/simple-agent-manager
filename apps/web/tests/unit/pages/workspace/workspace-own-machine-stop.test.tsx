@@ -600,6 +600,33 @@ describe('Workspace page: Stop that keeps the chat as sleeping', () => {
     await waitFor(() => expect(queryErrorBanner()).toHaveTextContent('Second reason'));
   });
 
+  it('shows a failed read’s reason when another read succeeds in the same moment', async () => {
+    renderWorkspace();
+    await screen.findByRole('button', { name: 'Stop', exact: true });
+    mocks.getWorkspace.mockRejectedValue(new Error('First reason'));
+    await waitFor(() => expect(queryErrorBanner()).toHaveTextContent('First reason'));
+    // Two poll reads are in flight together; any later one never answers.
+    const good = deferred<ReturnType<typeof workspace>>();
+    const bad = deferred<never>();
+    const readsBefore = mocks.getWorkspace.mock.calls.length;
+    mocks.getWorkspace
+      .mockReturnValue(new Promise(() => {}))
+      .mockReturnValueOnce(good.promise)
+      .mockReturnValueOnce(bad.promise);
+    await waitFor(() =>
+      expect(mocks.getWorkspace.mock.calls.length).toBeGreaterThanOrEqual(readsBefore + 2)
+    );
+    // Both answers land before the page draws again.
+    await act(async () => {
+      good.resolve(workspace());
+      await good.promise;
+      await Promise.resolve();
+      bad.reject(new Error('Second reason'));
+      await bad.promise.catch(() => {});
+    });
+    expect(queryErrorBanner()).toHaveTextContent('Second reason');
+  });
+
   it('keeps a refused Stop’s message when a read fails in the same moment', async () => {
     const answer = deferred<never>();
     mocks.stopWorkspace.mockReturnValue(answer.promise);

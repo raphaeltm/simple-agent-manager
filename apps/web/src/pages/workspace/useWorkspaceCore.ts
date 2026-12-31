@@ -148,6 +148,8 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
       // before it can be read.
       if (errorFromLoadRef.current) {
         errorFromLoadRef.current = false;
+        // Now, not at the next render: another read can fail before the page has drawn this.
+        errorRef.current = null;
         setError(null);
       }
       setWorkspace(workspaceData);
