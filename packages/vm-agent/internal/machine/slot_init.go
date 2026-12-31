@@ -35,7 +35,7 @@ func runSlotInit(argv []string) int {
 		// Starting anyway keeps the workspace usable; children still get no credential from the
 		// agent, but this process's environment stays readable to them.
 		slog.Error("Slot init could not mark itself non-dumpable", "error", err)
-		if os.Getuid() >= firstChatID { // a chat with ids of its own never has less protection than it was given
+		if RunsWithChatIDs() {
 			return 1
 		}
 	}

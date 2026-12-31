@@ -107,6 +107,13 @@ func (l Layout) beginTrial(ctx context.Context, period time.Duration, undo func(
 func (l Layout) undoUpdate(why string) error {
 	hardening.Lock()
 	defer hardening.Unlock()
+	if exists(l.previousBinary()) {
+		// No ids are reserved meanwhile: that is refused as long as this version is there (staysWithChatDocker).
+		if err := keepsChatDocker(context.Background(), l.previousBinary()); err != nil {
+			slog.Error("machine: the version before this one cannot come back, this one goes on", "error", err)
+			return err
+		}
+	}
 	if err := nativeExecutableLabel(context.Background(), l.previousBinary(), l.Binary()); err != nil {
 		// Keep the pre-repair rollback behavior if policy tools or a legacy
 		// path cannot be repaired. The repair itself still refuses unsafe writes.

@@ -7,6 +7,13 @@ import (
 
 	"github.com/workspace/vm-agent/internal/childenv"
 	"github.com/workspace/vm-agent/internal/config"
+	"github.com/workspace/vm-agent/internal/machine"
+)
+
+// Tests replace these to reach a kernel that refuses, and a chat with user ids of its own.
+var (
+	hardenProcess   = childenv.HardenProcess
+	runsWithChatIDs = machine.RunsWithChatIDs
 )
 
 // loadAgentConfig is the only way main gets its configuration: it loads and validates it, then
@@ -38,6 +45,7 @@ func loadAgentConfig() (*config.Config, error) {
 // start-up continues: children still inherit no credential, but the agent's own
 // /proc/<pid>/environ then stays readable to processes of its user. Refusing to
 // start would take every Instant chat down on a kernel that rejects the call.
+// A chat with user ids of its own on a person's Linux machine does refuse.
 //
 // On a person's own Mac the chat's process limit is set first (limitChatProcesses).
 //
@@ -53,8 +61,8 @@ func protectControlPlaneCredentials(cfg *config.Config) error {
 	if err := limitChatProcesses(cfg.ChatProcessLimit); err != nil {
 		return err
 	}
-	if err := childenv.HardenProcess(); err != nil {
-		if childenv.HardeningRequired {
+	if err := hardenProcess(); err != nil {
+		if childenv.HardeningRequired || runsWithChatIDs() {
 			return fmt.Errorf("refusing to start: %w", err)
 		}
 		slog.Error("Failed to mark the agent process non-dumpable", "error", err)

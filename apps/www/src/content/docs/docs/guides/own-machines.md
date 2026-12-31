@@ -209,9 +209,9 @@ sudo /opt/sam/bin/vm-agent machine chat-docker on
 ```
 
 SAM first checks what the machine has, then starts such a Docker once and removes it again. If something is
-missing or the trial fails, the command says what, and changes nothing. The machine needs `systemd` 255 or
+missing or the trial fails, the command says what, removes the trial and leaves this off. The machine needs `systemd` 255 or
 later, only version 2 of control groups, and accounts in its own files: SAM refuses a machine that gets accounts from
-a directory service such as LDAP. Ubuntu 24.04 and Fedora 44 have what is needed, and are what SAM was tested with.
+elsewhere, such as from a directory service (LDAP) or an image-based system (Fedora Silverblue or CoreOS). Ubuntu 24.04 and Fedora 44 have what is needed, and are what SAM was tested with.
 A chat that is just starting when you switch this on or off may fail to start.
 
 - **Chats that are there already stay as they are**, also when they sleep and wake, for as long as their files are on
@@ -232,9 +232,10 @@ A chat that is just starting when you switch this on or off may fail to start.
   chat's Docker runs in the type `spc_t`, which SELinux does not confine, because it has to create users and mounts of its own.
   The user ids and the closed-off view of the machine hold it there. The agent's own container stays confined by SELinux.
 - **Going back to a SAM release from before this feature:** as long as the ids are reserved, the machine refuses such a release,
-  because it would run these chats with less protection than they were given. It keeps the newer one and gets no new chats
+  also when an update fails, because it would run these chats with less protection than they were given. It keeps the newer one and gets no new chats
   until your SAM has caught up, or until you delete these chats and switch this off. Do not install an older release over it by hand.
-- **If the computer joins a directory service later,** chats with a Docker of their own do not start any more.
+- **If the computer joins a directory service later,** chats with a Docker of their own do not start or wake any more. SAM checks
+  this at each start of a chat, so one that is awake goes on until it stops.
 
 Switch it off for new chats with:
 

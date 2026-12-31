@@ -339,6 +339,10 @@ func chatUsers() ([]int, error) {
 	return found, nil
 }
 
+// RunsWithChatIDs says whether this process is in the container of a chat with ids of its own. Such a
+// chat does not start with less protection than it was given.
+func RunsWithChatIDs() bool { return os.Getuid() >= firstChatID }
+
 // checkChatIDs refuses a block that is not reserved any more: others may have it too.
 func checkChatIDs(first int) error {
 	if first == 0 {

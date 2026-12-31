@@ -227,7 +227,7 @@ func directoryServices(file string) []string {
 		}
 		for _, service := range strings.Fields(nameServiceAction.ReplaceAllString(services, " ")) {
 			switch service {
-			case "files", "systemd", "altfiles": // altfiles are more of the system's own, below 1000
+			case "files", "systemd":
 				continue
 			case "sss":
 				if !slices.ContainsFunc(sssdSettings, func(pattern string) bool {

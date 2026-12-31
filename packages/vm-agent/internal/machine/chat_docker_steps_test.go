@@ -254,12 +254,18 @@ func TestOnlyReleasesThatKnowChatDockerTakeOver(t *testing.T) {
 	}
 	// The release from before an update can come back for a while.
 	put(r.layout.previousBinary(), program("before", "exit 1"))
+	if err := r.layout.undoUpdate("a test"); err == nil || errors.Is(err, errUpdated) {
+		t.Errorf("a release from before this came back: %v", err)
+	}
 	if err := r.layout.staysWithChatDocker(t.Context()); err == nil {
 		t.Error("switched on while the release before may come back")
 	}
 	put(r.layout.previousBinary(), program("last", "echo 1"))
-	if err := r.layout.staysWithChatDocker(t.Context()); err != nil {
+	if err := errors.Join(r.layout.staysWithChatDocker(t.Context()), os.MkdirAll(filepath.Dir(r.layout.trialFile()), 0o700)); err != nil {
 		t.Error(err)
+	}
+	if err := r.layout.undoUpdate("a test"); !errors.Is(err, errUpdated) {
+		t.Errorf("a release that knows these chats does not come back: %v", err)
 	}
 	testAccounts(t, "", "", "")
 	if updated, err := offer("other", "exit 1"); !updated || err != nil {

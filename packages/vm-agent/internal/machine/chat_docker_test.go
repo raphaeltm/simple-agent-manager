@@ -204,7 +204,7 @@ func TestDirectoryServices(t *testing.T) {
 	check("# passwd: ldap\npasswd:   files systemd # ldap\nnetgroup: nis\n")
 	check(fedora)
 	check("passwd: files ldap\ngroup: files winbind ldap\n", "ldap", "winbind")
-	check("passwd: compat\ngroup: files [NOTFOUND=return UNAVAIL=continue] altfiles\nsubid: something-new\n", "compat", "something-new")
+	check("passwd: compat\ngroup: files [NOTFOUND=return UNAVAIL=continue] altfiles\nsubid: something-new\n", "compat", "altfiles", "something-new")
 	if err := os.WriteFile(sssdSettings[0], nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
