@@ -10,6 +10,10 @@ Test packages `internal/server` and `internal/bootstrap` also write executable f
 (`os.WriteFile(..., 0o700|0o755)`) and contain `t.Parallel()` tests. No failure has been observed
 there yet.
 
+Test packages `internal/deploy`, `machine`, `publish`, `rootlessdocker`, `cache`, `dockersetup`,
+`resourcemon`, `samtools` and `sysinfo` also write executable fixtures but have no `t.Parallel()`
+tests today; they are exposed only if another test in the same binary forks from a goroutine.
+
 ## Acceptance criteria
 
 - [ ] For each package, check whether a test that writes and then runs an executable fixture can
