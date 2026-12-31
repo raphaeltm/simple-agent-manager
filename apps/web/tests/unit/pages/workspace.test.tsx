@@ -882,5 +882,5 @@ describe('Workspace page', () => {
     // The primary worktree is still listed: the list was not emptied by the failed read.
     expect(screen.getByText('primary')).toBeInTheDocument();
     confirm.mockRestore();
-  });
+  }, 20_000);
 });

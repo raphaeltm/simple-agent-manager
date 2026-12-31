@@ -27,6 +27,12 @@ const mocks = vi.hoisted(() => ({
   stopWorkspace: vi.fn(),
 }));
 
+// The page's own poll, in ms. A test that must tell the reload on first token from a poll read
+// sets it to a minute.
+const FAST_POLL_MS = 20;
+const NO_POLL_MS = 60_000;
+const polls = vi.hoisted(() => ({ stateMs: 20 }));
+
 vi.mock('../../../../src/components/AuthProvider', () => ({
   useAuth: () => ({ user: { id: 'user-1', email: 'user@example.com', name: 'Test User' } }),
 }));
@@ -123,11 +129,13 @@ vi.mock('../../../../src/config/features', () => ({
   }),
 }));
 
-// The page itself polls every 20 ms, but the reads that go to the machine wait a minute between
+// The page itself polls every 20 ms unless a test says otherwise, but the reads that go to the machine wait a minute between
 // ticks. A read soon after a refused Stop can therefore only come from the resume, not a tick.
 vi.mock('../../../../src/lib/poll-intervals', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../src/lib/poll-intervals')>()),
-  WORKSPACE_STATE_POLL_MS: 20,
+  get WORKSPACE_STATE_POLL_MS() {
+    return polls.stateMs;
+  },
   WORKSPACE_EVENTS_POLL_MS: 60_000,
   WORKSPACE_PORTS_POLL_MS: 60_000,
 }));
@@ -227,6 +235,7 @@ async function pressStop() {
 describe('Workspace page: reads of the machine resume at once after a refused Stop', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    polls.stateMs = FAST_POLL_MS;
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
       value: vi.fn().mockImplementation((query: string) => ({
@@ -312,6 +321,8 @@ describe('Workspace page: reads of the machine resume at once after a refused St
   it(
     'a token that arrives while Stop waits is used only after Stop is refused',
     async () => {
+      // No poll falls due here, so every read after the token is the reload it causes.
+      polls.stateMs = NO_POLL_MS;
       const giveToken = holdToken();
       renderWorkspace();
       await waitFor(() => expect(mocks.getWorkspaceConnectionToken).toHaveBeenCalled());
@@ -319,14 +330,15 @@ describe('Workspace page: reads of the machine resume at once after a refused St
       mocks.stopWorkspace.mockReturnValue(answer.promise);
       await pressStop();
       await waitFor(() => expect(mocks.stopWorkspace).toHaveBeenCalled());
+      const readsBefore = mocks.getWorkspace.mock.calls.length;
       giveToken();
       await wait(300);
       expect(machineReads()).toBe(0);
+      expect(mocks.getWorkspace.mock.calls.length).toBe(readsBefore);
       // The page is still up and waiting on Stop, so the zero above is not an unmounted page.
       expect(screen.getByRole('button', { name: 'Stop', exact: true })).toBeInTheDocument();
       answer.reject(new Error('The machine is busy. Try again.'));
       expect(await screen.findByText('The machine is busy. Try again.')).toBeInTheDocument();
-      // The page's own 20 ms poll reads too once Stop is refused, so only "read again" is asserted.
       await waitFor(() => expect(mocks.listAgentSessionsLive).toHaveBeenCalled(), RESUME_WITHIN);
     },
     TEST_TIMEOUT_MS
@@ -335,6 +347,7 @@ describe('Workspace page: reads of the machine resume at once after a refused St
   it(
     'a token that arrives while Stop waits is not used once Stop has stopped the workspace',
     async () => {
+      polls.stateMs = NO_POLL_MS;
       const giveToken = holdToken();
       renderWorkspace();
       await waitFor(() => expect(mocks.getWorkspaceConnectionToken).toHaveBeenCalled());
@@ -344,11 +357,12 @@ describe('Workspace page: reads of the machine resume at once after a refused St
       await waitFor(() => expect(mocks.stopWorkspace).toHaveBeenCalled());
       giveToken();
       await wait(100);
-      // From here the server reports the workspace stopping, as it does once Stop is accepted.
-      mocks.getWorkspace.mockResolvedValue(workspace({ status: 'stopping' }));
+      const readsBefore = mocks.getWorkspace.mock.calls.length;
       answer.resolve({ status: 'stopping' });
       expect((await screen.findAllByText(/stopping/i)).length).toBeGreaterThan(0);
       await wait(500);
+      // A read here could still see the row as running and go on to the machine.
+      expect(mocks.getWorkspace.mock.calls.length).toBe(readsBefore);
       expect(machineReads()).toBe(0);
     },
     TEST_TIMEOUT_MS
