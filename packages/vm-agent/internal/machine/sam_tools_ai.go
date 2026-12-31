@@ -60,11 +60,11 @@ var (
 	errWrongRenewalPath = errors.New("the renewal call names another chat")
 )
 
-// offersAIRoute: this machine's slots get the route. On a Mac the coding agent's account cannot read
-// the record; an own Linux machine's container keeps its agent from the record already, and gets the
-// route in a later slice.
+// offersAIRoute: this machine's slots get the route when its launcher carries it (CarriesAIRoute), on
+// a Mac and in an own Linux machine's slot containers alike. Who may reach the listener is a separate
+// question (SamToolsNeedsStandIn), and does not decide this.
 func (m *slotManager) offersAIRoute() bool {
-	return m.launcher.SamToolsNeedsStandIn()
+	return m.launcher.CarriesAIRoute()
 }
 
 // aiRouteFlag is the value of config.EnvSlotAIRoute for the slots' agents.

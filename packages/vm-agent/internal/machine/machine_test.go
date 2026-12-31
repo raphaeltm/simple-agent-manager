@@ -160,9 +160,11 @@ type stubLauncher struct {
 	walkWaits map[string]bool
 	// shields is what ShieldsSecret answers.
 	shields bool
-	hits    []seen
-	uses    map[string][]usedPart
-	hangs   string // the workspace that gives no answer when it is measured
+	// noAIRoute models a launcher whose machine service does not carry a chat's AI calls.
+	noAIRoute bool
+	hits      []seen
+	uses      map[string][]usedPart
+	hangs     string // the workspace that gives no answer when it is measured
 	// namespaces is each running slot's network namespace identity; a start gives it a new one.
 	// Listeners open on the test's own loopback (Path is empty).
 	namespaces map[string]string
@@ -346,6 +348,9 @@ func (l *stubLauncher) RemoveAll(context.Context) error { return nil }
 func (l *stubLauncher) SamToolsPorts(string) ([]int, error) { return nil, nil }
 func (l *stubLauncher) SamToolsProbes() []int               { return nil }
 func (l *stubLauncher) SamToolsNeedsStandIn() bool          { return false }
+
+// CarriesAIRoute answers as a slot container does, unless a test models a launcher that does not.
+func (l *stubLauncher) CarriesAIRoute() bool { return !l.noAIRoute }
 
 func (l *stubLauncher) GuardSamTools(ctx context.Context, probe int) error {
 	l.mu.Lock()
@@ -1058,6 +1063,7 @@ func (l *processLauncher) SamToolsPorts(string) ([]int, error)         { return 
 func (l *processLauncher) GuardSamTools(context.Context, int) error    { return nil }
 func (l *processLauncher) SamToolsProbes() []int                       { return nil }
 func (l *processLauncher) SamToolsNeedsStandIn() bool                  { return false }
+func (l *processLauncher) CarriesAIRoute() bool                        { return false }
 func (l *processLauncher) Remove(ctx context.Context, id string) error { return l.Stop(ctx, id) }
 func (l *processLauncher) Stop(_ context.Context, id string) error {
 	l.mu.Lock()

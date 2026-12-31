@@ -456,17 +456,17 @@ func (h *SessionHost) withSamToolsURLEnv(envVars []string) []string {
 
 // withLocalRoutesUnproxied keeps the agent's calls to its SAM addresses away from an HTTP proxy the
 // repository or a person configured (HTTP_PROXY), which cannot reach them: loopback, when a rented VM's
-// devcontainer agent has a local address to call (SAM tools or the AI route) or the start runs on an own
-// Mac whose machine service offers the AI route, and the internal SAM tools name in an Instant chat,
-// which only the container's own outbound interception answers. The exemptions the agent would have had
-// are kept: this start's variables and, where it sets none, the container's (or, with no container, this
-// process's, whose environment the agent inherits).
+// devcontainer agent has a local address to call (SAM tools or the AI route) or the start runs in a slot
+// of an own Mac or Linux machine whose machine service offers the AI route, and the internal SAM tools
+// name in an Instant chat, which only the container's own outbound interception answers. The exemptions
+// the agent would have had are kept: this start's variables and, where it sets none, the container's (or,
+// with no container, this process's, whose environment the agent inherits).
 //
 // The condition is "this start calls a loopback address SAM serves for it". On a rented VM the signal is
-// the container (only that start has one). On an own Mac it is the machine service offering the AI route
-// (MachineAIRoute, set only on Mac slots): they diverge when a Mac chat is not granted a route (a plain own
-// key), which then gets loopback exempted too; that is harmless, as no proxy can reach the Mac's loopback.
-// Own Linux machines have neither signal and keep their earlier environment until their own change.
+// the container (only that start has one). On an own machine it is the machine service offering the AI
+// route (MachineAIRoute, set on the slots of a machine whose launcher carries it): they diverge when a chat
+// is not granted a route (a plain own key), which then gets loopback exempted too; that is harmless, as a
+// proxy cannot reach the slot's loopback (a Mac account's, or an own Linux slot container's namespace).
 func (h *SessionHost) withLocalRoutesUnproxied(ctx context.Context, containerID string, envVars []string) []string {
 	var hosts []string
 	url := h.samTools.agentURL.Load()

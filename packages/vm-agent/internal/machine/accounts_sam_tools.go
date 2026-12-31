@@ -379,6 +379,10 @@ func bindProbe(address net.IP, port int) (int, error) {
 // SamToolsNeedsStandIn: the listeners share the Mac's loopback with every account.
 func (accountLauncher) SamToolsNeedsStandIn() bool { return true }
 
+// CarriesAIRoute: the coding agent's account cannot read the slot record, so the machine service
+// carries the chat's AI calls on the listener.
+func (accountLauncher) CarriesAIRoute() bool { return true }
+
 // SamToolsProbes are the ports root holds for GuardSamTools.
 func (accountLauncher) SamToolsProbes() []int {
 	ports := make([]int, samToolsProbeCount)
