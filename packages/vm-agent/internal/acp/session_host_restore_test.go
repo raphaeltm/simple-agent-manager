@@ -16,6 +16,7 @@ import (
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
+	"github.com/workspace/vm-agent/internal/callbackretry"
 )
 
 // fakeACPServer serves a configurable ACP handshake for RestoreAgent tests. It
@@ -23,6 +24,8 @@ import (
 // LoadSession so tests can assert restore routes through LoadSession with the
 // captured identity and never silently falls back to NewSession.
 type fakeACPServer struct {
+	prompt                func() error
+	promptCalls           atomic.Int32
 	loadSessionCapability bool
 	loadSessionErr        bool
 	loadSessionCalls      atomic.Int32
@@ -60,6 +63,14 @@ func (f *fakeACPServer) serve(reader *io.PipeReader, writer *io.PipeWriter) {
 			var result map[string]any
 			var errObj map[string]any
 			switch req.Method {
+			case acpsdk.AgentMethodSessionPrompt:
+				f.promptCalls.Add(1)
+				result = map[string]any{"stopReason": "end_turn"}
+				if f.prompt != nil {
+					if err := f.prompt(); err != nil {
+						errObj = map[string]any{"code": -32603, "message": err.Error()}
+					}
+				}
 			case acpsdk.AgentMethodInitialize:
 				result = map[string]any{
 					"protocolVersion":   acpsdk.ProtocolVersionNumber,
@@ -115,16 +126,16 @@ func (f *fakeACPServer) serve(reader *io.PipeReader, writer *io.PipeWriter) {
 func installFakeAgentBinary(t *testing.T, command string) {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, command), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+	if err := writeExecFixture(filepath.Join(dir, command), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if command == "claude-agent-acp" {
 		adapterScript := "#!/bin/sh\nprintf '%s\\n' '" + strings.TrimPrefix(claudeACPInstallPackage, claudeACPAdapterName+"@") + "'\n"
-		if err := os.WriteFile(filepath.Join(dir, command), []byte(adapterScript), 0o755); err != nil {
+		if err := writeExecFixture(filepath.Join(dir, command), []byte(adapterScript), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		versionScript := "#!/bin/sh\nprintf '%s\\n' '" + claudeCodeMinVersion + " (Claude Code)'\n"
-		if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(versionScript), 0o755); err != nil {
+		if err := writeExecFixture(filepath.Join(dir, "claude"), []byte(versionScript), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -288,6 +299,7 @@ func TestSessionHost_RestoreAgent_RetainsRestoreIdentityAfterTransientFailure(t 
 	keySrv := newAgentKeyServer(t, 1) // first agent-key call fails, second succeeds
 	acp := newFakeACPServer(true, false)
 	host := newRestoreTestHost(t, keySrv.URL, acp, nil)
+	host.config.AgentCredentialRetry = callbackretry.Config{MaxAttempts: 1}
 	defer host.Stop()
 
 	if err := host.RestoreAgent(context.Background(), "claude-code"); err == nil {

@@ -148,77 +148,16 @@ func (s *Server) handleFileUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Read file content with size limit
-		limitedReader := io.LimitReader(part, s.config.FileUploadMaxBytes+1)
-		fileData, readErr := io.ReadAll(limitedReader)
-		part.Close()
-		if readErr != nil {
-			slog.Error("Error reading file part", "workspace", workspaceID, "file", fileName, "error", readErr)
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("failed to read file: %s", fileName))
-			return
-		}
-
-		fileSize := int64(len(fileData))
-		if fileSize > s.config.FileUploadMaxBytes {
-			writeError(w, http.StatusRequestEntityTooLarge,
-				fmt.Sprintf("file %q exceeds maximum size of %d bytes", fileName, s.config.FileUploadMaxBytes))
-			return
-		}
-
-		totalBytes += fileSize
-		if totalBytes > s.config.FileUploadBatchMaxBytes {
-			writeError(w, http.StatusRequestEntityTooLarge,
-				fmt.Sprintf("total upload exceeds maximum batch size of %d bytes", s.config.FileUploadBatchMaxBytes))
-			return
-		}
-
-		// Build the destination path
+		// Receive into bounded disk staging, then atomically replace the final workspace file.
 		destPath := filepath.Join(destination, fileName)
-		destDir := filepath.Dir(destPath)
-
-		// Step 1: Create destination directory (no shell interpolation of user paths)
-		mkdirCmd, cmdErr := s.workspaceExecCommand(ctx, containerID, user, workDir, "mkdir", "-p", "--", destDir)
-		if cmdErr != nil {
-			writeError(w, http.StatusInternalServerError, "failed to create destination command")
+		fileSize, failure := s.storeUploadedPart(ctx, workspaceID, containerID, user, workDir, destPath, part, s.config.FileUploadBatchMaxBytes-totalBytes)
+		part.Close()
+		if failure != nil {
+			slog.Warn("Workspace upload failed", "workspace", workspaceID, "file", fileName, "error", failure.Unwrap())
+			writeError(w, failure.status, failure.message)
 			return
 		}
-		var mkdirStderr bytes.Buffer
-		mkdirCmd.Stderr = &mkdirStderr
-		if err := mkdirCmd.Run(); err != nil {
-			slog.Error("Failed to create destination directory",
-				"workspace", workspaceID,
-				"destDir", destDir,
-				"error", err,
-				"stderr", strings.TrimSpace(mkdirStderr.String()),
-			)
-			writeError(w, http.StatusInternalServerError, "failed to create destination directory")
-			return
-		}
-
-		// Step 2: Write file via workspace exec with stdin (no shell interpolation)
-		writeCmd, cmdErr := s.workspaceExecCommand(ctx, containerID, user, workDir, "tee", "--", destPath)
-		if cmdErr != nil {
-			writeError(w, http.StatusInternalServerError, "failed to create write command")
-			return
-		}
-		writeCmd.Stdin = bytes.NewReader(fileData)
-		// Discard tee's stdout (it copies stdin to both file and stdout)
-		writeCmd.Stdout = io.Discard
-		var stderrBuf bytes.Buffer
-		writeCmd.Stderr = &stderrBuf
-
-		if err := writeCmd.Run(); err != nil {
-			stderrStr := strings.TrimSpace(stderrBuf.String())
-			slog.Error("Failed to write file to container",
-				"workspace", workspaceID,
-				"file", fileName,
-				"destPath", destPath,
-				"error", err,
-				"stderr", stderrStr,
-			)
-			writeError(w, http.StatusInternalServerError, "failed to write file")
-			return
-		}
+		totalBytes += fileSize
 
 		uploaded = append(uploaded, UploadedFile{
 			Name: fileName,

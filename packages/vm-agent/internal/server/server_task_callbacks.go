@@ -31,10 +31,17 @@ func (s *Server) makeTaskCompletionCallbackForSession(
 			ordinary(stopReason, promptErr)
 			return
 		}
+		reason := "Agent failed to start"
+		if diagnosis := acp.ClassifyPromptError(promptErr); diagnosis != "" {
+			reason += ": " + diagnosis
+		}
 		s.postTaskCallback(callbackURL, taskID, s.callbackTokenForWorkspace(workspaceID), map[string]interface{}{
-			"toStatus": "failed", "reason": "Agent failed to start",
+			"toStatus": "failed", "reason": reason,
 			"errorMessage":          agentStartupFailedStopReason,
 			"startupAgentSessionId": agentSessionID,
+			"priorPromptAccepted": priorPromptEvidence(func() bool {
+				return s.priorPromptAccepted(workspaceID, agentSessionID)
+			}),
 		})
 	}
 }
@@ -80,12 +87,12 @@ func (s *Server) makeTaskCompletionCallback(
 			return
 		}
 
-		if stopReason == "recovered" || stopReason == "checkpoint_preempted" {
+		if body := runtimeContinuationCallbackBody(stopReason, promptErr, completion); body != nil {
 			s.postTaskCallback(
 				callbackURL,
 				taskID,
 				s.callbackTokenForWorkspace(workspaceID),
-				awaitingFollowupCallbackBody(nil),
+				body,
 			)
 			return
 		}
@@ -145,6 +152,20 @@ func (s *Server) makeTaskCompletionCallback(
 		}
 		s.postTaskCallback(callbackURL, taskID, s.callbackTokenForWorkspace(workspaceID), body)
 	}
+}
+
+func runtimeContinuationCallbackBody(stopReason string, promptErr error, completion []acp.PromptCompletionContext) map[string]interface{} {
+	if stopReason == acp.PromptNotSentStopReason && errors.Is(promptErr, acp.ErrPromptNotSent) {
+		// A local refusal is not a failed task or a successful turn. The runtime
+		// owner still reports any actual startup/restart failure independently.
+		body := awaitingFollowupCallbackBody(nil)
+		body["errorMessage"] = acp.PromptNotSentErrorCode
+		return withPromptCompletionIdentity(body, completion)
+	}
+	if stopReason == "recovered" || stopReason == "checkpoint_preempted" {
+		return awaitingFollowupCallbackBody(nil)
+	}
+	return nil
 }
 
 // Fence ordinary terminal failures to the same immutable prompt source too.

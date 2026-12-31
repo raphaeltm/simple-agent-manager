@@ -161,21 +161,23 @@ type SessionHost struct {
 	config SessionHostConfig
 
 	// Agent state (guarded by mu)
-	mu                       sync.RWMutex
-	process                  agentProcess
-	secretExecContainerID    string
-	secretWorkMu             sync.Mutex
-	secretWork               map[string]secretExecutionWork
-	secretWorkObserved       bool
-	secretWorkProgressAt     time.Time
-	secretWorkReporterCancel context.CancelFunc
-	acpConn                  *acpsdk.ClientSideConnection
-	agentType                string
-	codexC2SelectionMu       sync.Mutex // independent: startup can hold mu
-	codexC2Selector          string     // explicit profile selector, guarded by codexC2SelectionMu
-	codexC2EffectiveSelector string     // executable selection latched for this host
-	codexC2SelectionLatched  bool
-	sessionID                acpsdk.SessionId
+	mu                        sync.RWMutex
+	process                   agentProcess
+	stateProbeExitedProcess   agentProcess // mu: genuine Wait proof, scoped to this process
+	stateProbeExitIntentional bool         // mu: factual cause of that same observed exit
+	secretExecContainerID     string
+	secretWorkMu              sync.Mutex
+	secretWork                map[string]secretExecutionWork
+	secretWorkObserved        bool
+	secretWorkProgressAt      time.Time
+	secretWorkReporterCancel  context.CancelFunc
+	acpConn                   *acpsdk.ClientSideConnection
+	agentType                 string
+	codexC2SelectionMu        sync.Mutex // independent: startup can hold mu
+	codexC2Selector           string     // explicit profile selector, guarded by codexC2SelectionMu
+	codexC2EffectiveSelector  string     // executable selection latched for this host
+	codexC2SelectionLatched   bool
+	sessionID                 acpsdk.SessionId
 
 	// Lock-free mirrors of sessionID/status, read ONLY by code reachable from
 	// the ACP SDK's single notification-processing goroutine
@@ -211,12 +213,20 @@ type SessionHost struct {
 	steering  steeringSupport
 	status    SessionHostStatus
 	statusErr string
-	// selectionInProgress is set for the duration of a selectAgent call (from
-	// beginAgentSelection until selectAgent returns). It guards the fresh-host
-	// window where h.process is still nil during the multi-second
-	// credential-fetch/install phase, so two concurrent selections for the same
-	// agent cannot double-spawn a process for one session.
+	// selectionInProgress is set while any selectAgent call runs (from
+	// beginAgentSelection until selectAgent returns).
 	selectionInProgress bool
+	// selectionsRunning counts selections between beginAgentSelection and finishAgentSelection (one of
+	// another agent type can overlap one in progress). selectionDone is closed when the count falls
+	// to zero, so a caller whose own selection was skipped can wait for every one under way.
+	selectionsRunning int
+	selectionDone     chan struct{}
+	// selectionsByType counts the running selections of each agent type. With h.agentType it
+	// guards the fresh-host window where h.process is still nil during the multi-second
+	// credential-fetch/install phase: a second selection of the agent type currently selected is
+	// skipped as a duplicate, while a retry of another type's failed selection is not. It does not
+	// stop a superseded selection from launching (tasks/backlog/2026-12-30-superseded-selection-still-launches.md).
+	selectionsByType map[string]int
 	// Identifies only the explicit resume that actually selected this host.
 	resumeAttemptID    string
 	preservationFenced bool
@@ -240,6 +250,8 @@ type SessionHost struct {
 	// Always nil in production.
 	processExitObservedHook func(agentProcess)
 	checkpointRollover      *checkpointRolloverEpisode
+	stateCheck              *agentStateCheck                // h.mu; immutable per-process probe configuration
+	stateFailure            atomic.Pointer[agentStateError] // safe startup diagnostic, also read by the server
 
 	// replaySuppressed is set while an ACP LoadSession is in flight. LoadSession
 	// makes the agent replay the entire transcript as session/update
@@ -394,6 +406,7 @@ type SessionHost struct {
 	crashSessionID          string
 	crashPromptReqID        json.RawMessage
 	crashPromptViewerID     string
+	crashPromptUnsent       bool
 
 	// Stderr collection
 	stderrMu  sync.Mutex
@@ -729,6 +742,8 @@ func (h *SessionHost) stopCurrentAgentLocked() {
 		_ = h.process.Stop()
 		h.process = nil
 	}
+	h.stateProbeExitedProcess = nil
+	h.stateProbeExitIntentional = false
 	h.acpConn = nil
 	h.setSessionIDLocked("")
 	h.agentSupportsLoadSession = false

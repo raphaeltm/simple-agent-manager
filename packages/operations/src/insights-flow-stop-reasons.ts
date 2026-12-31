@@ -73,6 +73,9 @@ const TIME_LIMIT_PATTERNS = ['%ceiling%', '%timed out%'] as const;
 const AGENT_STOPPED_PATTERNS = [
   'task runtime is%',
   'agent_prompt_failed%',
+  // The machine's name for an agent that never started. Own-machine task launches report it since
+  // 2026-12-30; before that the same failure arrived as `agent_prompt_failed`, counted here.
+  'agent_start_failed',
   '%no longer live%',
   '%went quiet%',
 ] as const;

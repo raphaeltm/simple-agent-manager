@@ -48,7 +48,7 @@ func TestMainBringsBackChatsBeforeServing(t *testing.T) {
 	if !okBarrier || !okResume || !okServe {
 		t.Fatalf("runWorkspaceMode calls: barrier %v, resume %v, serve %v", okBarrier, okResume, okServe)
 	}
-	if !(barrier < resume && resume < serve) {
+	if barrier >= resume || resume >= serve {
 		t.Errorf("runWorkspaceMode order: barrier at %d, resume at %d, serving at %d", barrier, resume, serve)
 	}
 	if _, ok := order("runStandaloneMode")["ResumeRememberedSessions"]; !ok {

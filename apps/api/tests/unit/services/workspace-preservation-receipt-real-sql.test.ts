@@ -27,6 +27,7 @@ import {
 } from '../../../src/services/session-snapshot-persistence';
 import { prepareSessionSnapshot } from '../../../src/services/session-snapshot-prepare';
 import { finalizeSessionSnapshotSleeping } from '../../../src/services/session-snapshot-sleep-lifecycle';
+import { sessionSnapshotWakeCommitStatement } from '../../../src/services/session-snapshot-wake-commit';
 import {
   completeSessionSnapshotRecovery,
   completeSessionSnapshotRecoveryGeneration,
@@ -250,8 +251,8 @@ describe('evicted source cleanup through real writers and real SQL', () => {
     sqlite.exec(`
       INSERT INTO workspaces (id, user_id, project_id, node_id, chat_session_id, status, eviction_generation)
         VALUES ('${target}', 'user', 'project', 'target-node', NULL, 'running', 'target-generation');
-      INSERT OR IGNORE INTO tasks (id, project_id, user_id, status, started_at)
-        VALUES ('wake-task', 'project', 'user', 'delegated', '2026-01-01T00:00:00Z');
+      INSERT OR IGNORE INTO tasks (id, project_id, user_id, chat_session_id, workspace_id, status, started_at)
+        VALUES ('wake-task', 'project', 'user', 'chat', '${target}', 'delegated', '2026-01-01T00:00:00Z');
       UPDATE session_snapshots SET recovery_status = 'waking', recovery_task_id = 'wake-task';
       UPDATE workspaces SET chat_session_id = NULL WHERE id = 'workspace';
       UPDATE workspaces SET chat_session_id = 'chat' WHERE id = '${target}';
@@ -276,19 +277,43 @@ describe('evicted source cleanup through real writers and real SQL', () => {
    * The TaskRunner's commit (`transitionToInProgress`): the wake task starts and, in the same
    * batch, the source receipt records the restore of `generation`.
    */
-  async function commitWake(target: string, generation: string | null | undefined) {
+  async function commitWake(
+    target: string,
+    generation: string | null | undefined,
+    options: { taskId?: string; stampReceipt?: boolean } = {}
+  ) {
     const startedAt = new Date(Date.now() + 1).toISOString();
+    const taskId = options.taskId ?? 'wake-task';
+    const snapshot = await db().select().from(schema.sessionSnapshots).get();
     await env.DATABASE.batch([
       env.DATABASE.prepare(
-        "UPDATE tasks SET status = 'in_progress', started_at = ? WHERE id = 'wake-task' AND status = 'delegated'"
-      ).bind(startedAt),
-      restoredSourceReceiptStampStatement(
-        env.DATABASE,
-        { chatSessionId: 'chat', restoredWorkspaceId: target, snapshotGeneration: generation },
+        "UPDATE tasks SET status = 'in_progress', started_at = ? WHERE id = ? AND status = 'delegated'"
+      ).bind(startedAt, taskId),
+      sessionSnapshotWakeCommitStatement(env.DATABASE, {
+        taskId,
+        projectId: 'project',
+        chatSessionId: 'chat',
+        workspaceId: target,
+        recoveryAttemptId: snapshot?.recoveryAttemptId ?? null,
         startedAt,
-        { taskId: 'wake-task', startedAt }
-      ),
+      }),
+      ...(options.stampReceipt === false
+        ? []
+        : [
+            restoredSourceReceiptStampStatement(
+              env.DATABASE,
+              { chatSessionId: 'chat', restoredWorkspaceId: target, snapshotGeneration: generation },
+              startedAt,
+              { taskId, startedAt }
+            ),
+          ]),
     ]);
+    return startedAt;
+  }
+
+  /** Control for an older committed wake whose task handoff did not yet stamp receipts. */
+  function commitLegacyWakeWithoutReceipt(target: string) {
+    return commitWake(target, undefined, { stampReceipt: false });
   }
 
   const receipt = () =>
@@ -358,7 +383,7 @@ describe('evicted source cleanup through real writers and real SQL', () => {
   it('the source stays deletable after the successor rewrites the snapshot row (restored receipt)', async () => {
     await capture('workspace', 'node', true);
     await evict();
-    await wakeOnto('target');
+    await commitWake('target', await wakeOnto('target'));
     expect(
       await releaseRestoredSourceWorkspaces(env, {
         chatSessionId: 'chat',
@@ -388,7 +413,8 @@ describe('evicted source cleanup through real writers and real SQL', () => {
     await capture('workspace', 'node', true);
     await evict();
     await wakeOnto('target');
-    // No releaseRestoredSourceWorkspaces: the pre-fix state of every evicted source.
+    await commitLegacyWakeWithoutReceipt('target');
+    // Neither commit receipt stamping nor releaseRestoredSourceWorkspaces: the old incident.
     await capture('target', 'target-node', false);
     expect(await sourcePreservation()).toBeNull();
   });
@@ -470,18 +496,29 @@ describe('evicted source cleanup through real writers and real SQL', () => {
     expect(await sweep()).toEqual(['workspace']);
   });
 
-  it('the commit stamps the restored generation even after the successor moved the row', async () => {
+  it('a legacy committed wake stamps its retained restored generation after the successor moved the row', async () => {
     sqlite.exec("UPDATE nodes SET node_class = 'managed'");
     await capture('workspace', 'node', true);
     await evict();
     const generation = await wakeOnto('target');
-    // The successor captures before the commit and replaces the row's live generation.
+    // A current VM wake cannot capture before handoff. Model an older committed
+    // handoff without receipt stamping, followed by its successor's first capture.
+    const startedAt = await commitLegacyWakeWithoutReceipt('target');
     await capture('target', 'target-node', false);
-    // Control: matched against the live row, the commit would stamp nothing.
-    await commitWake('target', undefined);
+    // Control: repairing the receipt from the live row would stamp nothing.
+    await restoredSourceReceiptStampStatement(
+      env.DATABASE,
+      { chatSessionId: 'chat', restoredWorkspaceId: 'target', snapshotGeneration: undefined },
+      startedAt,
+      { taskId: 'wake-task', startedAt }
+    ).run();
     expect(receipt()?.restoredAt ?? null).toBeNull();
-    sqlite.exec("UPDATE tasks SET status = 'delegated' WHERE id = 'wake-task'");
-    await commitWake('target', generation);
+    await restoredSourceReceiptStampStatement(
+      env.DATABASE,
+      { chatSessionId: 'chat', restoredWorkspaceId: 'target', snapshotGeneration: generation },
+      startedAt,
+      { taskId: 'wake-task', startedAt }
+    ).run();
     expect(receipt()).toMatchObject({ restoredWorkspaceId: 'target' });
     expect(receipt()?.restoredAt).toBeTruthy();
     // The release after the commit is lost; the receipt alone lets the sweep release it.
@@ -631,7 +668,7 @@ describe('evicted source cleanup through real writers and real SQL', () => {
     await capture('workspace', 'node', true);
     const queued = await loadWorkspaceDeletionIdentity(env.DATABASE, 'workspace'); // chat still bound
     await evict();
-    await wakeOnto('target');
+    await commitWake('target', await wakeOnto('target'));
     await releaseRestoredSourceWorkspaces(env, {
       chatSessionId: 'chat',
       restoredWorkspaceId: 'target',
@@ -770,10 +807,13 @@ describe('evicted source cleanup through real writers and real SQL', () => {
 
     // The TaskRunner places the replacement and binds the chat (outside this slice).
     sqlite.exec(`INSERT INTO workspaces (id, user_id, project_id, node_id, chat_session_id, status, eviction_generation)
-      VALUES ('target', 'user', 'project', 'target-node', 'chat', 'running', 'target-generation')`);
+      VALUES ('target', 'user', 'project', 'target-node', 'chat', 'running', 'target-generation');
+      UPDATE tasks SET status = 'delegated', workspace_id = 'target' WHERE id = 'conversation'`);
     expect(await completeSessionSnapshotRecovery(db(), 'chat', 'conversation', 'target')).toBe(
       true
     );
+    const restored = await db().select().from(schema.sessionSnapshots).get();
+    await commitWake('target', restored?.snapshotGeneration, { taskId: 'conversation' });
     expect(
       await releaseRestoredSourceWorkspaces(env, {
         chatSessionId: 'chat',
@@ -894,7 +934,7 @@ describe('evicted source cleanup through real writers and real SQL', () => {
     expect(receipt()).toMatchObject({ reason: 'sleep', snapshotGeneration: prepared.generation });
 
     // The backfilled receipt then survives a wake and the successor's first capture.
-    await wakeOnto('target');
+    await commitWake('target', await wakeOnto('target'));
     expect(
       await releaseRestoredSourceWorkspaces(env, {
         chatSessionId: 'chat',

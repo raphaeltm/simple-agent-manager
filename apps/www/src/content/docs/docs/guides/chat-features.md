@@ -38,6 +38,14 @@ The agent receives the files only when you send the message, together with each 
 its workspace. You can attach files to a sleeping chat without waking it; sending the message wakes
 it, and the files are delivered once it's up.
 
+If the files cannot reach the workspace, **Not delivered** appears on that message. For an
+existing chat or an inbox reply, SAM retries temporary transfer failures a bounded number of
+times before showing this state. A new chat's first message shows the same label if its file
+transfer fails during startup. The agent is not started with a prompt whose files failed to
+transfer. A file card in the chat is a retained copy, not a
+delivery confirmation. **Delivery unconfirmed** means SAM cannot determine whether the prompt
+reached the agent and will not automatically send it again.
+
 After you send, the files stay under your message as thumbnails and cards, pictures first
 (`SentAttachments`, `apps/web/src/components/sent-attachments/SentAttachments.tsx`). A sent card
 shows less than the one above the message input: no line count or paste preview, no audio length,

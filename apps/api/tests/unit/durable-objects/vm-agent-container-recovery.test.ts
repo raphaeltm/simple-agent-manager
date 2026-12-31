@@ -7,6 +7,7 @@ const recoveryMocks = vi.hoisted(() => ({
   transcriptStart: vi.fn(),
   recoveryPointStart: vi.fn(),
   failedRestoreStart: vi.fn(),
+  startWithQueuedPrompt: vi.fn(),
   persistRecovering: vi.fn(),
   persistRecovered: vi.fn(),
   persistFailed: vi.fn(),
@@ -49,6 +50,7 @@ vi.mock('../../../src/services/instant-transcript-fallback', () => ({
   instantTranscriptFallbackStart: recoveryMocks.transcriptStart,
   instantRecoveryPointStart: recoveryMocks.recoveryPointStart,
   instantFailedRestoreStart: recoveryMocks.failedRestoreStart,
+  instantStartWithQueuedPrompt: recoveryMocks.startWithQueuedPrompt,
 }));
 
 vi.mock('../../../src/services/container-wake-commit', () => ({
@@ -282,6 +284,7 @@ function callProxyHttp(fake: unknown, request: Request): Promise<Response> {
 beforeEach(() => {
   vi.clearAllMocks();
   recoveryMocks.transcriptStart.mockResolvedValue(null);
+  recoveryMocks.startWithQueuedPrompt.mockImplementation(async (_env, _input, start) => start);
   recoveryMocks.recoveryPointStart.mockResolvedValue(null);
   recoveryMocks.loadContext.mockResolvedValue(runtimeContext);
   recoveryMocks.loadLiveAuthority.mockResolvedValue({
@@ -868,6 +871,31 @@ describe('VmAgentContainer snapshot recovery state machine', () => {
     expect(values.get('lifecycleStatus')).toBe('running');
   });
 
+  it("sends the person's queued message as the fresh start, checked against this container", async () => {
+    const { fake } = makeRecoveryFake();
+    const fresh = { protocolVersion: 1, initialPrompt: 'Rebuild', deliveryId: 'sleep-fallback-1' };
+    const carried = {
+      ...fresh,
+      initialPrompt: 'Did CI pass?',
+      queuedPrompt: true,
+      deliveryId: 'q-1',
+    };
+    recoveryMocks.transcriptStart.mockResolvedValue(fresh);
+    recoveryMocks.startWithQueuedPrompt.mockResolvedValue(carried);
+    await expect(callEnsureAwake(fake)).resolves.toEqual({ ok: true, status: 'running' });
+    const requests = fake.containerFetch.mock.calls.map(([request]) => request as Request);
+    const started = requests.find((request) => new URL(request.url).pathname.endsWith('/start'));
+    await expect(started!.json()).resolves.toEqual(carried);
+    // It decides from the capabilities this live container advertised, not from a deploy.
+    const [, input, start, capabilities] = recoveryMocks.startWithQueuedPrompt.mock.calls[0]!;
+    expect(input).toMatchObject({
+      chatSessionId: expect.any(String),
+      projectId: expect.any(String),
+    });
+    expect(start).toEqual(fresh);
+    expect(capabilities).toMatchObject({ sessionRuntimeContract: { supported: true } });
+  });
+
   it.each(['stopping', 'stopped'])(
     'does not fresh-start after lifecycle becomes %s',
     async (status) => {
@@ -1018,9 +1046,11 @@ describe('VmAgentContainer snapshot recovery state machine', () => {
     expect(timeout).toHaveBeenCalledWith(90001);
 
     expect(result).toEqual({ ok: true, status: 'running' });
-    expect(fake.startRuntime).toHaveBeenCalledWith(launchConfig, {
-      nodeCallbackToken: 'fresh-node-token',
-    });
+    expect(fake.startRuntime).toHaveBeenCalledWith(
+      launchConfig,
+      { nodeCallbackToken: 'fresh-node-token' },
+      expect.any(AbortSignal)
+    );
     const capabilityRequest = fake.containerFetch.mock.calls[0]?.[0] as Request;
     expect(capabilityRequest.method).toBe('GET');
     expect(new URL(capabilityRequest.url).pathname).toBe(
@@ -1717,7 +1747,8 @@ describe('VmAgentContainer replacement classification', () => {
   it('keeps an explicit stop terminal and does not create recovery state', async () => {
     const { fake, values } = makeRecoveryFake({ lifecycle: 'stopping' });
     const markRuntimeEnded = vi.fn().mockResolvedValue(undefined);
-    Object.assign(fake, { markRuntimeEnded });
+    const { storeRequestedEnd } = VmAgentContainer.prototype as unknown as Record<string, unknown>;
+    Object.assign(fake, { markRuntimeEnded, storeRequestedEnd });
     const onStop = (
       VmAgentContainer.prototype as unknown as {
         onStop: (this: unknown, input: { exitCode: number; reason: 'exit' }) => Promise<void>;

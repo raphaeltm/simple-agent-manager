@@ -12,6 +12,7 @@ import {
   withholdsFailedTaskTeardown,
 } from './failed-task-preservation';
 import { queueInstantStartupFailureSleep } from './instant-startup-preservation';
+import { endOwnMachineStartFailure, ownMachineStartFailureEnds } from './own-machine-start-failure';
 import * as projectDataService from './project-data';
 import { queueWorkspaceSessionSleep } from './session-sleep';
 import { retireTaskCancellationPrompts } from './task-cancellation-prompts';
@@ -30,9 +31,15 @@ export interface TerminalTaskCleanupOptions {
   logContext?: Record<string, unknown>;
   /** Archive/delete intent: discard the restore state. */
   destructiveSessionEnd?: boolean;
-  /** Trusted runtime callback only; persisted/user-supplied error text cannot grant fresh-harness preservation. */
-  freshInstantStartupFailure?: boolean;
+  /**
+   * Set only by the signed runtime callback naming `agent_start_failed` (`routes/tasks/callback.ts`),
+   * for any runtime. Persisted or user-supplied error text grants neither the Instant startup
+   * preservation nor the end of an own machine's workspace (`own-machine-start-failure.ts`).
+   */
+  signedStartupFailure?: boolean;
   startupAgentSessionId?: string;
+  /** The machine's own word, as received: an own machine's workspace ends only on an exact `false`. */
+  priorPromptAccepted?: unknown;
   /** Callback paths revalidate the exact workspace immediately before each side effect. */
   beforeSideEffect?: () => Promise<unknown>;
 }
@@ -166,7 +173,7 @@ export async function cleanupTerminalTaskResources(
   if (
     options.status === 'failed' &&
     !options.destructiveSessionEnd &&
-    options.freshInstantStartupFailure === true &&
+    options.signedStartupFailure === true &&
     task.errorMessage === AGENT_START_FAILED &&
     workspace
   ) {
@@ -179,11 +186,31 @@ export async function cleanupTerminalTaskResources(
       return;
   }
 
+  // An own machine's start failure is decided before the save below: that save waits for the
+  // machine's separate activity report, which races this callback (`own-machine-start-failure.ts`).
+  // Another owner's workspace was already refused above for the only calls this can end.
+  let endsStartFailure = false;
   if (options.status === 'failed' && !options.destructiveSessionEnd) {
     if (options.requireStopAcknowledgement) {
       throw new Error('Work preservation cannot acknowledge a SAM stop');
     }
     await options.beforeSideEffect?.();
+    endsStartFailure =
+      !!workspace &&
+      (await ownMachineStartFailureEnds(env, {
+        task: {
+          id: task.id,
+          projectId: task.projectId,
+          errorMessage: task.errorMessage,
+          chatSessionId: task.chatSessionId ?? null,
+        },
+        workspace,
+        startupAgentSessionId: options.startupAgentSessionId,
+        priorPromptAccepted: options.priorPromptAccepted,
+        signedStartupFailure: options.signedStartupFailure === true,
+      }));
+  }
+  if (options.status === 'failed' && !options.destructiveSessionEnd && !endsStartFailure) {
     const source =
       typeof options.logContext?.source === 'string' ? options.logContext.source : null;
     const preservation = await preserveFailedTaskWork(env, {
@@ -265,6 +292,18 @@ export async function cleanupTerminalTaskResources(
     }
   }
 
+  if (
+    endsStartFailure &&
+    workspace &&
+    (await endOwnMachineStartFailure(env, {
+      task: { id: task.id },
+      workspace,
+      beforeSideEffect: options.beforeSideEffect,
+      logContext: options.logContext,
+    }))
+  ) {
+    return;
+  }
   await options.beforeSideEffect?.();
   if (options.requireStopAcknowledgement) {
     await cleanupTaskRun(taskId, env, undefined, options.requiredUserId, {

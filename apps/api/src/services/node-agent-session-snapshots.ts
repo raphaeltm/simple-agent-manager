@@ -1,8 +1,10 @@
 import type { Env } from '../env';
 import { parsePositiveInt } from '../lib/route-helpers';
+import { maybeJsonRecord } from '../lib/runtime-validation';
 import {
   getNodeAgentBackgroundRequestTimeoutMs,
   type GuardedNodeAgentMutationOptions,
+  NodeAgentHttpError,
   nodeAgentRequest,
 } from './node-agent';
 import {
@@ -138,5 +140,32 @@ export async function restoreAgentSessionOnNode(
     userId,
     input,
     options
-  );
+  ).catch((error: unknown) => {
+    if (error instanceof NodeAgentHttpError && error.statusCode === 503) {
+      let response: Record<string, unknown> | null = null;
+      try {
+        response = maybeJsonRecord(JSON.parse(error.responseBody));
+      } catch {
+        /* not this contract */
+      }
+      if (
+        response?.status === 'temporary_failure' &&
+        response.reason === 'agent_credential_unavailable'
+      ) {
+        // The agent already exhausted its bounded retries and caches this result.
+        // Retrying this same VM cannot improve it. End this wake attempt so failTask
+        // re-sleeps its saved conversation; a later wake gets a fresh replacement.
+        throw Object.assign(
+          new Error(
+            'Agent credential lookup is temporarily unavailable; wake retry budget exhausted'
+          ),
+          {
+            name: 'SnapshotRestoreAttemptExhaustedError',
+            permanent: true,
+          }
+        );
+      }
+    }
+    throw error;
+  });
 }

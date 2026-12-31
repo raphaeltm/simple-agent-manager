@@ -19,7 +19,7 @@ func TestEveryMacChatCompilesWithACacheOfItsOwn(t *testing.T) {
 	for _, id := range []string{"WS1", "WS2"} {
 		r.create(t, id)
 		r.runs(t, id)
-		at, err := accounts.Prepare(r.layout.SlotDir(id))
+		at, err := accounts.Prepare(t.Context(), r.layout.SlotDir(id))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -261,7 +261,7 @@ func TestSettingsThatTheChatCannotReadAreNotPutInPlace(t *testing.T) {
 	r := newMacRig(t)
 	r.create(t, "WS1")
 	r.runs(t, "WS1")
-	at, err := accountLauncher{r.layout}.Prepare(r.layout.SlotDir("WS1"))
+	at, err := accountLauncher{r.layout}.Prepare(t.Context(), r.layout.SlotDir("WS1"))
 	if err != nil {
 		t.Fatal(err)
 	}

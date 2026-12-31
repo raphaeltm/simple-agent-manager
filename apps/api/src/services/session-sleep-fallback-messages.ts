@@ -239,3 +239,18 @@ export function sessionRecoveryInitialPrompt(
       : 'Then wait for and answer the latest queued follow-up message.',
   ].join('\n');
 }
+
+const ANSWER_QUEUED_FOLLOW_UP = /(?:wait for and )?answer the latest queued follow-up message/gi;
+
+/**
+ * The wake prompt above, rewritten as instructions for a fresh start whose own prompt is the
+ * queued message (`services/fresh-start-queued-prompt.ts`). Every variant above names that
+ * message the same way; only that clause changes, so the recovery guidance stays as written.
+ */
+export function sessionRecoveryInstructionsForQueuedMessage(recoveryPrompt: string): string {
+  return recoveryPrompt.replace(
+    ANSWER_QUEUED_FOLLOW_UP,
+    (clause) =>
+      `${clause.startsWith('A') ? 'A' : 'a'}nswer the latest queued follow-up message, which is this turn's prompt from the person`
+  );
+}

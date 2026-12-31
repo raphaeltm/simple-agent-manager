@@ -582,6 +582,8 @@ export const ATTACHMENT_DEFAULTS = {
   UPLOAD_BATCH_MAX_BYTES: 200 * 1024 * 1024,
   /** Maximum number of files per task (default: 20). Env: ATTACHMENT_MAX_FILES */
   MAX_FILES: 20,
+  /** Per-file workspace transfer deadline. Env: ATTACHMENT_TRANSFER_TIMEOUT_MS */
+  TRANSFER_TIMEOUT_MS: 60_000,
   /** Presigned URL expiry in seconds (default: 900 = 15min). Env: ATTACHMENT_PRESIGN_EXPIRY_SECONDS */
   PRESIGN_EXPIRY_SECONDS: 900,
 } as const;

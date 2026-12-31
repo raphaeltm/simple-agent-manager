@@ -200,6 +200,8 @@ Activity coalescing and binding caches are per Worker isolate. Delayed flushes c
 - `SESSION_SNAPSHOT_PURGE_ENABLED` — Kill switch for expired snapshot cleanup in D1 and R2 (default: enabled)
 - `SESSION_SNAPSHOT_PURGE_BATCH_SIZE` — Maximum expired snapshot rows deleted per run (default: `250`)
 
+Admin → Settings controls object-cleanup retries through `sessionSnapshots.objectCleanupMaxRetryDelayMs` (default `86400000` milliseconds; range `600000`–`604800000`). `purgeSnapshotObjectIntents` uses `max(sleep claim lease, min(intent age, cap))`, or the cap for unreadable age, always respecting the lease floor. Keys stay queued for automatic retry.
+
 ### Deployment Storage Retention
 
 - `DEPLOYMENT_RELEASE_RETENTION_ENABLED` — Kill switch for superseded terminal release pruning (default: enabled)
@@ -905,6 +907,24 @@ Generated deployments validate and pass these values through cloud-init to newly
 - `MSG_BATCH_MAX_BYTES` — Max serialized request body per batch (default: 262144, matches the API's `MAX_MESSAGES_PAYLOAD_BYTES`). Every message is shaped at enqueue to fit one request on its own: tool metadata that cannot fit is replaced by an identity summary flagged `contentTruncated`/`transportTruncated` with `originalSizeBytes`. Keep both values at or below the API's limits.
 
 ### ACP (Agent Communication Protocol)
+
+Credential lookup uses the shared `callbackretry` helper, with an outer deadline
+that also cancels an in-flight request. These are VM-agent service bootstrap
+settings (read once by `config.Load`, not API Worker vars); existing nodes keep
+their boot configuration until replacement. Both devcontainer and standalone
+hosts receive them through `server_constructor.go`.
+
+- `AGENT_CREDENTIAL_RETRY_TIMEOUT` — Whole credential lookup deadline (default: `30s`)
+- `AGENT_CREDENTIAL_REQUEST_TIMEOUT` — Timeout per credential request (default: `5s`)
+- `AGENT_CREDENTIAL_RETRY_INITIAL_DELAY` — First backoff (default: `1s`)
+- `AGENT_CREDENTIAL_RETRY_MAX_DELAY` — Exponential backoff cap before jitter (default: `5s`)
+- `AGENT_CREDENTIAL_RETRY_MAX_ATTEMPTS` — Total attempts, including the first (default: `6`)
+
+The helper adds 0–50% jitter. Default delays before attempts 2–6 are 1–1.5,
+2–3, 4–6, 5–7.5 and 5–7.5 seconds, clipped by the 30-second total deadline.
+Only transport/timeouts, no response and HTTP 5xx retry. Missing credentials,
+401/403/404/410, other non-200 responses and a well-formed incomplete credential
+response stop immediately. Exhaustion retains the saved agent session.
 
 - `CODEX_RUNTIME_INSTALL_KILL_GRACE` — Additional grace after the container install deadline before forced termination (default: 5s; nonpositive values use the default).
 - `CODEX_RUNTIME_INSTALL_TIMEOUT` — VM-agent host setting bounding opted-in pinned Codex download/install (default: 5m; nonpositive values use the default). Enforced inside the devcontainer as well as on the host. Instant uses a preinstalled image and never installs as the runtime user.

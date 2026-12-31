@@ -44,6 +44,7 @@ type rentedVM struct {
 	reports      []string             // each settling report received, refused or not, in order
 	refusalBody  string               // what SAM says with each refusal
 	announced    int                  // restart-path reports that a chat is coming back
+	failedTries  []int                // the attempts those reports said had failed, in order
 	plainEnds    int                  // restart-path reports with no agentRestart: a return that ended
 	endAnswers   []int                // statuses SAM answers those with, in order; then 200
 	arrived      chan struct{}        // closed when the next settling report arrives, if set
@@ -61,6 +62,17 @@ func (vm *rentedVM) returnAnnounced() bool {
 	vm.mu.Lock()
 	defer vm.mu.Unlock()
 	return vm.announced > 0
+}
+
+// heardFailed says whether the restart path told SAM that the given attempt failed. Counting
+// "recovering" in what SAM was told cannot say so: every agent start reports it, also the earlier
+// agent's, and so does the report that a chat is coming back.
+func (vm *rentedVM) heardFailed(attempt int) func() bool {
+	return func() bool {
+		vm.mu.Lock()
+		defer vm.mu.Unlock()
+		return slices.Contains(vm.failedTries, attempt)
+	}
 }
 
 // told returns what SAM was told since the last call.
@@ -100,6 +112,9 @@ func newRentedVM(t *testing.T) *rentedVM {
 					}
 				case report.Activity == "recovering":
 					vm.announced++
+					if report.AgentRestart.Attempt > 0 {
+						vm.failedTries = append(vm.failedTries, report.AgentRestart.Attempt)
+					}
 				}
 			}
 			// As SAM decides (`handleAgentRestartReport`): a report that says the chat is back, or
@@ -766,29 +781,43 @@ func TestARetryLeavesAnAgentThatCameUpAlone(t *testing.T) {
 
 	after := vm.startAgent("hang")
 	var tries atomic.Int32
+	// The first attempt is held while it starts the chat's agent, so the test sees the host it made
+	// before that attempt fails.
+	starting, failFirst := make(chan *acp.SessionHost, 1), make(chan struct{})
+	releaseFirst := sync.OnceFunc(func() { close(failFirst) })
+	t.Cleanup(releaseFirst)
 	restoreResumedSessionAgent = func(ctx context.Context, host *acp.SessionHost, agentType, conversation, attempt string) error {
 		if tries.Add(1) == 1 {
+			starting <- host
+			<-failFirst
 			return errors.New("network not up yet")
 		}
 		return restore(ctx, host, agentType, conversation, attempt)
 	}
 	after.ResumeRememberedSessions()
-	heard := ""
-	waitUntil(t, func() bool { // SAM hears of the chat, then of its first attempt failing
-		heard += vm.told()
-		return strings.Count(heard, "recovering") >= 2
-	}, "the first attempt to fail")
-	after.sessionHostMu.Lock()
-	host := after.sessionHosts["ws:session"]
-	after.sessionHostMu.Unlock()
-	if host == nil {
-		t.Fatal("the first attempt left no agent host")
+	var host *acp.SessionHost
+	select {
+	case host = <-starting:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first attempt never started the chat's agent")
 	}
+	after.sessionHostMu.Lock()
+	registered := after.sessionHosts["ws:session"]
+	after.sessionHostMu.Unlock()
+	if host == nil || registered != host {
+		t.Fatal("the first attempt starts an agent that is not the chat's")
+	}
+	releaseFirst()
+	waitUntil(t, vm.heardFailed(1), "SAM to hear that the first attempt failed")
 	host.SelectAgent(t.Context(), "claude-code") // the browser
 	if code := vm.prompt(after, "session", "live"); code != http.StatusAccepted {
 		t.Fatalf("prompt: %d", code)
 	}
-	waitUntil(t, func() bool { return host.PublishedStatus() == acp.HostPrompting }, "the live turn")
+	// Observe the actual saved marker as well as prompting before comparing
+	// this turn with the restart retry's later view.
+	waitUntil(t, func() bool {
+		return host.PublishedStatus() == acp.HostPrompting && vm.record(after, "session").TurnStartedAt != 0
+	}, "the persisted live turn")
 	live := vm.record(after, "session").TurnStartedAt
 
 	waitForResumes(t, after)
@@ -1625,6 +1654,11 @@ func TestAStartKeepsItsInteractionSettingsForLaterHosts(t *testing.T) {
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("start: %d %s", w.Code, w.Body)
 	}
+	// The accepted start runs asynchronously. Keep its registry writes inside the
+	// fixture's lifetime before cleanup stops the host and removes its state.
+	waitUntil(t, func() bool {
+		return vm.listed(s, "session") == "prompting" && vm.record(s, "session").TurnStartedAt != 0
+	}, "the persisted started turn")
 	s.sessionHostMu.Lock()
 	kept := s.sessionManualInteractionConfig["ws:session"]
 	s.sessionHostMu.Unlock()
@@ -1693,11 +1727,8 @@ func TestAChatThatCameBackInAnotherCheckoutDoesNotContinueItsTurn(t *testing.T) 
 
 	after := vm.startAgent("success")
 	after.ResumeRememberedSessions()
-	heard := ""
-	waitUntil(t, func() bool { // the worktree cannot be resolved here, so the first attempt fails
-		heard += vm.told()
-		return strings.Count(heard, "recovering") >= 2
-	}, "the first attempt to fail")
+	// The worktree cannot be resolved here, so the first attempt fails.
+	waitUntil(t, vm.heardFailed(1), "the first attempt to fail")
 	if record := vm.record(after, "session"); record.UnreportedCutOff == 0 {
 		t.Fatalf("the restart cut off no turn: %+v", record)
 	}

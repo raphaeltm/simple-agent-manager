@@ -24,6 +24,7 @@ export type FailureCode =
   | 'model-unavailable'
   | 'sam-ai-usage-limit'
   | 'provider-overload'
+  | 'agent-start-failed'
   | 'agent-prompt-failed'
   | 'prompt-timeout'
   | 'agent-crash'
@@ -191,6 +192,18 @@ const FAILURE_RULES: FailureRule[] = [
     retryable: true,
     diagnosable: true,
     patterns: [/^model_provider_credential_missing$/],
+  },
+  {
+    // Sent by the VM agent when the agent of a fresh launch fails to start
+    // (`reportInitialAgentStartFailure`): Instant launches, and first launches on a
+    // person's own machine. The chat says why.
+    code: 'agent-start-failed',
+    label: 'Agent failed to start',
+    explanation: 'The agent could not start.',
+    guidance: 'Read why in the chat, for example a missing agent connection, then retry.',
+    retryable: true,
+    diagnosable: true,
+    patterns: [/^agent_start_failed$/],
   },
   {
     code: 'agent-prompt-failed',
@@ -395,6 +408,7 @@ const STRUCTURAL_FAILURE_CODES = new Set<FailureCode>([
   'mcp-auth-required',
   'model-credential-missing',
   'model-credential-rejected',
+  'agent-start-failed',
   'agent-prompt-failed',
   'sam-ai-usage-limit',
 ]);

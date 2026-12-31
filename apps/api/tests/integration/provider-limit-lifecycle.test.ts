@@ -625,7 +625,7 @@ describe('provider-limit callback reaches the durable scheduled VM wake', () => 
             ).run();
           acceptedReceipt = {
             deliveryId: opts.deliveryId,
-            state: ambiguousReceipt ? 'ambiguous' : 'accepted',
+            state: ambiguousReceipt ? 'ambiguous' : 'in_flight',
             runtimeIdentity: 'fixture-runtime',
             acceptedAt: ambiguousReceipt ? null : Date.now() - 1_000,
             completedAt: null,

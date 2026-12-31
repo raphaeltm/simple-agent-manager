@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"syscall"
@@ -132,6 +133,25 @@ func (h *SessionHost) startCancelGraceTimer(d time.Duration) (<-chan time.Time, 
 func (h *SessionHost) finishPromptCancelled(attempt *promptAttempt, reqID json.RawMessage, info promptStartInfo) {
 	h.evictionDecisionMu.Lock()
 	defer h.evictionDecisionMu.Unlock()
+	h.finishPromptCancelledLocked(attempt, reqID, info)
+}
+
+// Called only after Run observes cancellation before its first ACP invocation.
+func (p *AcceptedPrompt) finishCancelledBeforeInvocation() {
+	if errors.Is(p.ctx.Err(), context.Canceled) && p.attempt.checkpointRequested.Load() && !p.host.isPromptCancelRequested(p.attempt.id) {
+		// Checkpoint cancellation releases rpcDone; its existing terminal
+		// owner completes only after strict same-session resume.
+		return
+	}
+	if errors.Is(p.ctx.Err(), context.DeadlineExceeded) {
+		p.host.finishPromptTimeout(p.attempt, p.viewerID, p.reqID, fmt.Sprintf("Prompt timed out after %s", p.timeout))
+	} else {
+		p.host.finishPromptCancelled(p.attempt, p.reqID, promptStartInfo{startedAt: p.attempt.startedAt})
+	}
+}
+
+// Caller owns evictionDecisionMu.
+func (h *SessionHost) finishPromptCancelledLocked(attempt *promptAttempt, reqID json.RawMessage, info promptStartInfo) {
 	if h.parkPromptCrashForEviction("prompt_cancelled", func() { h.finishPromptCancelled(attempt, reqID, info) }, attempt) {
 		return
 	}

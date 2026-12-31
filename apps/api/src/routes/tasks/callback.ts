@@ -2,6 +2,7 @@ import { isTaskExecutionStep } from '@simple-agent-manager/shared';
 import { and, desc, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import { Hono } from 'hono';
+import type { InferOutput } from 'valibot';
 
 import * as schema from '../../db/schema';
 import type { Env } from '../../env';
@@ -28,6 +29,7 @@ import {
 } from '../../services/task-status';
 import {
   cleanupTerminalTaskResourcesOrThrow,
+  type TerminalTaskCleanupOptions,
   type TerminalTaskCleanupStatus,
 } from '../../services/task-terminal-cleanup';
 import {
@@ -56,6 +58,18 @@ const taskCallbackRoute = new Hono<{ Bindings: Env }>();
 
 function asTerminalTaskCleanupStatus(status: string): TerminalTaskCleanupStatus | null {
   return status === 'completed' || status === 'failed' || status === 'cancelled' ? status : null;
+}
+
+/** What a signed callback says about a failed start. Both cleanup calls below pass the same fields. */
+function signedStartupFailureFields(
+  body: InferOutput<typeof UpdateTaskStatusSchema>
+): Partial<TerminalTaskCleanupOptions> {
+  if (body.toStatus !== 'failed' || body.errorMessage !== AGENT_START_FAILED) return {};
+  return {
+    signedStartupFailure: true,
+    startupAgentSessionId: body.startupAgentSessionId,
+    priorPromptAccepted: body.priorPromptAccepted,
+  };
 }
 
 taskCallbackRoute.post(
@@ -305,9 +319,7 @@ taskCallbackRoute.post(
       await revalidateWorkspace();
       await cleanupTerminalTaskResourcesOrThrow(c.env, taskId, {
         status: callbackTerminalStatus,
-        ...(body.toStatus === 'failed' && body.errorMessage === AGENT_START_FAILED
-          ? { freshInstantStartupFailure: true, startupAgentSessionId: body.startupAgentSessionId }
-          : {}),
+        ...signedStartupFailureFields(body),
         errorMessage: task.errorMessage,
         projectId,
         failureLogEvent: 'task.callback_terminal_cleanup_failed',
@@ -503,9 +515,7 @@ taskCallbackRoute.post(
 
       await cleanupTerminalTaskResourcesOrThrow(c.env, taskId, {
         status: body.toStatus,
-        ...(body.toStatus === 'failed' && body.errorMessage === AGENT_START_FAILED
-          ? { freshInstantStartupFailure: true, startupAgentSessionId: body.startupAgentSessionId }
-          : {}),
+        ...signedStartupFailureFields(body),
         errorMessage: updatedTask.errorMessage,
         projectId,
         failureLogEvent: 'task.callback_terminal_cleanup_failed',

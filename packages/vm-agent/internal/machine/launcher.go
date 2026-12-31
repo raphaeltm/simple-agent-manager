@@ -44,8 +44,9 @@ type launcher interface {
 	Tools(ctx context.Context) error
 	// Warm installs the shared coding agents. That runs their authors' scripts, so it is confined.
 	Warm(ctx context.Context, controlPlaneURL string) error
-	// Prepare makes a slot's directory if it is not there yet, and says how the slot will see it.
-	Prepare(dir string) (place, error)
+	// Prepare makes a slot's directory if it is not there yet, and says how the slot will see it. It
+	// stops when ctx ends, such as when the workspace is deleted while it starts.
+	Prepare(ctx context.Context, dir string) (place, error)
 	// Start runs the slot's agent so that it outlives the supervisor, replacing what is left of an
 	// earlier run, and returns the address on this machine where it answers.
 	Start(ctx context.Context, spec launchSpec) (address string, err error)

@@ -1,0 +1,16 @@
+Package                      Arch   Version        Repository      Size
+Upgrading:
+ containerd                  x86_64 2.2.10-1.fc43  updates     92.8 MiB
+   replacing containerd      x86_64 2.1.4-4.fc43   fedora      89.3 MiB
+ docker-cli                  x86_64 29.9.3-1.fc43  updates     29.5 MiB
+   replacing docker-cli      x86_64 28.4.0-1.fc43  fedora      28.9 MiB
+ moby-engine                 x86_64 29.9.3-1.fc43  updates    111.5 MiB
+   replacing moby-engine     x86_64 28.4.0-1.fc43  fedora      87.7 MiB
+ moby-filesystem             noarch 29.9.3-1.fc43  updates      0.0   B
+   replacing moby-filesystem noarch 28.4.0-1.fc43  fedora       0.0   B
+ runc                        x86_64 2:1.5.3-1.fc43 updates      9.2 MiB
+   replacing runc            x86_64 2:1.3.1-1.fc43 fedora      12.6 MiB
+
+Transaction Summary:
+ Upgrading:          5 packages
+ Replacing:          5 packages
