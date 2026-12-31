@@ -606,13 +606,14 @@ waits for an agent that does not respond. The default is 5; admins can set a who
 60, and 0 never asks. The machine keeps running while SAM waits, and an agent that responds uses a
 turn.
 
-`sessionSnapshots.objectCleanupMaxRetryDelayMs` caps the wait between attempts to delete a
+`sessionSnapshots.objectCleanupMaxRetryDelayMs` caps the age-based backoff for retries to delete a
 finished chat's expired save objects. The default is `86400000` milliseconds (one day); admins
 can set a whole number from `600000` to `604800000` (ten minutes to seven days).
 `purgeSnapshotObjectIntents()` (`apps/api/src/scheduled/session-snapshot-purge-objects.ts`)
 uses `max(sleep claim lease, min(intent age, cap))`: new intents retry after the default
 ten-minute lease, and persistent failures back off roughly doubling until they reach the cap.
-Missing or unreadable age uses the cap, while the lease always remains the floor. Keys stay
+Missing or unreadable age uses the cap. The sleep claim lease remains the retry floor even
+when it exceeds the cap; cron scheduling and queued work can add further delay. Keys stay
 durably queued for automatic retry; permanent D1/R2 failures have no finite completion guarantee.
 
 ## Ended Instant chats
