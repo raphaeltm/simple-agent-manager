@@ -13,7 +13,6 @@ import (
 
 // Small local changes must not repack deleted remote history, in either runtime.
 func TestWIPBundleUsesLiveRemoteHistory(t *testing.T) {
-	withoutGitMaintenance(t)
 	for _, runtime := range []string{"standalone", "container"} {
 		for _, scenario := range []string{"absent-default", "stale-default", "restarted-default", "restarted-default-ahead-archive", "advanced-default", "shallow", "uncommitted-only"} {
 			t.Run(runtime+"/"+scenario, func(t *testing.T) {
