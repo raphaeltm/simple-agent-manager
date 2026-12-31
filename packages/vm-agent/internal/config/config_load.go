@@ -56,6 +56,7 @@ func Load() (*Config, error) {
 		// Default values
 		Port:           getEnvInt("VM_AGENT_PORT", 8080),
 		Host:           getEnv("VM_AGENT_HOST", "0.0.0.0"),
+		Socket:         getEnv("VM_AGENT_SOCKET", ""),
 		AllowedOrigins: getEnvStringSlice("ALLOWED_ORIGINS", nil), // Parsed from comma-separated list
 
 		ControlPlaneURL: controlPlaneURL,

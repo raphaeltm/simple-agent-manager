@@ -159,6 +159,8 @@ func (a accountLauncher) placeFor(ctx context.Context, slotDir string) (place, e
 		// locale.
 		Env: []string{"USER=" + name, "LOGNAME=" + name, "LANG=en_US.UTF-8", "TMPDIR=" + filepath.Join(dir, "run"),
 			"VM_AGENT_TUNNEL_SOCKET=" + a.socket(number),
+			// The agent's own listener, for the chat's git helper, instead of a port another chat could take.
+			"VM_AGENT_SOCKET=" + filepath.Join(filepath.Dir(a.socket(number)), "local.sock"),
 			// The Mac's own Git settings ask the keychain for a password before they ask SAM.
 			"GIT_CONFIG_NOSYSTEM=1", "XCODE_XCCONFIG_FILE=" + xcodeSettingsFile(dir)},
 	}

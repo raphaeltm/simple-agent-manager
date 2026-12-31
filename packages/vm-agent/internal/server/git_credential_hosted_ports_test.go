@@ -128,7 +128,7 @@ func fillHostedStandaloneCredential(t *testing.T, agent *Server, host, protocol 
 	}))
 	defer local.Close()
 	helper := filepath.Join(t.TempDir(), "helper")
-	if err := writeStandaloneGitCredentialHelper(helper, time.Second, testStandaloneGitCredentialExchangeToken); err != nil {
+	if err := writeStandaloneGitCredentialHelper(helper, time.Second, testStandaloneGitCredentialExchangeToken, testHelperEndpoint); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("git", "-c", "credential.helper="+helper, "-c", "credential.useHttpPath=true", "credential", "fill")
