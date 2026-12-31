@@ -217,13 +217,22 @@ func TestSwitchingChatDocker(t *testing.T) {
 	if err := switchChatDockerOn(t.Context(), layout, fails, works); err == nil || exists(layout.chatDockerSetting()) || !strings.Contains(called(), "userdel") {
 		t.Errorf("a failed trial: %v, on: %t", err, exists(layout.chatDockerSetting()))
 	}
-	reserve()
-	var readOn []bool // what the service finds each time it starts
-	if err := switchChatDockerOn(t.Context(), layout, works, func(ctx context.Context) error {
-		readOn = append(readOn, exists(layout.chatDockerSetting()))
-		return fails(ctx)
-	}); err == nil || exists(layout.chatDockerSetting()) || !released() || !slices.Equal(readOn, []bool{true, false}) {
-		t.Errorf("a service that does not start again: %v, on: %t, released: %t, read: %v", err, exists(layout.chatDockerSetting()), released(), readOn)
+	for _, second := range []error{nil, errors.New("nor now")} {
+		reserve()
+		var readOn []bool // what the service finds each time it starts
+		err := switchChatDockerOn(t.Context(), layout, works, func(context.Context) error {
+			readOn = append(readOn, exists(layout.chatDockerSetting()))
+			if released() {
+				t.Error("the ids were gone while the service could still give them out")
+			}
+			if len(readOn) == 1 {
+				return errors.New("it does not start")
+			}
+			return second
+		})
+		if err == nil || exists(layout.chatDockerSetting()) || released() != (second == nil) || !slices.Equal(readOn, []bool{true, false}) {
+			t.Errorf("a service that does not start again, then %v: %v, on: %t, released: %t, read: %v", second, err, exists(layout.chatDockerSetting()), released(), readOn)
+		}
 	}
 	reserve()
 	inTheWay := func(context.Context) error { return os.MkdirAll(filepath.Join(layout.chatDockerSetting(), "x"), 0o700) }
@@ -244,6 +253,15 @@ func TestSwitchingChatDocker(t *testing.T) {
 	}
 	if err := switchChatDockerOn(t.Context(), layout, works, works); err != nil || !exists(layout.chatDockerSetting()) {
 		t.Errorf("switching on: %v", err)
+	}
+	// Again, it repairs. If it cannot, it stays on: chats may have a Docker of their own.
+	repaired := false
+	if err := switchChatDockerOn(t.Context(), layout, func(context.Context) error { repaired = true; return nil }, works); err != nil || !repaired {
+		t.Errorf("switching on again: %v, repaired: %t", err, repaired)
+	}
+	reserve()
+	if err := switchChatDockerOn(t.Context(), layout, fails, works); err == nil || !exists(layout.chatDockerSetting()) || released() {
+		t.Errorf("a repair that fails: %v, on: %t, released: %t", err, exists(layout.chatDockerSetting()), released())
 	}
 	// What a trial left that was cut off is no chat that would keep the ids.
 	if err := os.MkdirAll(layout.SlotDir(chatDockerTrial), 0o700); err != nil {

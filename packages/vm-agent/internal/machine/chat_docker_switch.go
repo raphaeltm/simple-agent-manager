@@ -68,7 +68,7 @@ func chatDockerSwitch(ctx context.Context, layout Layout, system string, args []
 				return err
 			}
 			if err := l.(containerLauncher).tryChatDocker(ctx); err != nil {
-				return fmt.Errorf("a chat's own Docker does not work on this machine, so nothing was changed: %w", err)
+				return fmt.Errorf("a chat's own Docker does not work on this machine: %w", err)
 			}
 			return nil
 		}, hostService().Start)
@@ -87,34 +87,40 @@ func chatDockerSwitch(ctx context.Context, layout Layout, system string, args []
 	return nil
 }
 
-// switchChatDockerOn makes the choice only once try has shown that the machine can do it.
+// switchChatDockerOn makes the choice only once try has shown that the machine can do it. Where it is on
+// already, the same steps repair what is missing for it.
 func switchChatDockerOn(ctx context.Context, layout Layout, try, restartService func(context.Context) error) error {
 	done, err := layout.oneChatDockerSwitch()
 	if err != nil {
 		return err
 	}
 	defer done()
-	if exists(layout.chatDockerSetting()) {
-		fmt.Println("sam: this is on already.")
-		return nil
-	}
-	undo := func(why error) error {
+	wasOn := exists(layout.chatDockerSetting())
+	undo := func(why error, tellService func(context.Context) error) error {
+		if wasOn {
+			return why
+		}
 		if err := os.Remove(layout.chatDockerSetting()); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return errors.Join(why, err) // still on, so the ids must stay
 		}
-		_, err := layout.releaseUnusedChatIDs(context.WithoutCancel(ctx))
+		rest := context.WithoutCancel(ctx)
+		if err := tellService(rest); err != nil {
+			return errors.Join(why, err) // it may give ids to a new chat, so they must stay
+		}
+		_, err := layout.releaseUnusedChatIDs(rest)
 		return errors.Join(why, err)
 	}
+	unaware := func(context.Context) error { return nil }
 	if err := try(ctx); err != nil {
-		return undo(err)
+		return undo(err, unaware)
 	}
 	if err := writePrivate(layout.chatDockerSetting(), nil); err != nil {
-		return undo(err)
+		return undo(err, unaware)
 	}
 	// The service reads the choice when it starts. Chats that run go on meanwhile.
 	if err := restartService(ctx); err != nil {
 		// It may have read the choice before that failed, for example if the owner stopped this command.
-		return errors.Join(undo(err), restartService(context.WithoutCancel(ctx)))
+		return undo(err, restartService)
 	}
 	_, without, err := layout.chatDockerCount()
 	if err != nil {
