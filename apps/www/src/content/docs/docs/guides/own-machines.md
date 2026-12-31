@@ -369,7 +369,9 @@ SAM does this only when your machine says that no agent in the workspace ever to
 workspace stays until you delete it if an agent had already started working in it before failing to
 start again, if the task's first message had files attached, if the chat was ever saved (a chat woken
 from sleep), or if another agent was opened in it. It also stays when the machine says nothing about
-earlier messages, as machines do that have not updated to SAM's newer machine program.
+earlier messages, as machines do that have not updated to SAM's newer machine program. If the
+workspace is still there a few minutes after the chat says the agent did not start, choose **Delete**
+on it to free its place.
 
 SAM never deletes files of a chat you are using, or anything of your own. The machine's page shows how
 many chats sleep there and how much disk they take.
