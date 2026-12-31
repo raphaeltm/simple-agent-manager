@@ -41,8 +41,9 @@ Idea `01MAXD4169MS3D4SQS0QE2QSY1`.
 - [x] Decide `withoutGitMaintenance`: removed. With it switched off, its three tests passed twice under
       Git 2.56 and the trace showed no product-started maintenance and no repack (6,907 processes); it also
       hid capture-side maintenance, which the coordinator wants visible
-- [x] Proof: trace before (71 product-started maintenances, 6 repacks) and after (0 and 0, 29,493
-      processes) for both runtimes
+- [x] Proof: trace before (71 product-started maintenances, 6 repacks) and after (0 and 0, 29,729
+      processes) for both runtimes; then the whole package with no `-run` selection on the final code
+      (31,406 processes: 0 repacks, 0 `unlinkat`, no product-started maintenance in a restore test)
 - [x] Try to force the cleanup failure itself; not reproduced (see PR)
 - [x] `go test ./internal/server/`, `go vet`, `pnpm quality:go-optional-fields`
 
@@ -55,9 +56,15 @@ Idea `01MAXD4169MS3D4SQS0QE2QSY1`.
 
 ## Notes
 
-- Test-side git (fixture clones, commits, pushes into `remote.git`) still starts detached maintenance in
-  fixture repositories. None of it repacked in either trace, and it is outside the restore the flake came
-  from; not changed.
+- Test-side git (fixture clones, commits, pushes into `remote.git`, one fetch in the `restarted-default*`
+  basis cases) still starts detached maintenance in fixture repositories. It starts early in each test, long
+  before cleanup, and none of it repacked in any trace; not changed (go-specialist MEDIUM, answered in the PR).
+- `TestStartupFinalCaptureDrainsAndFencesRealMutationSurfaces` (`startup_preservation_test.go`) restores
+  through `restoreStartupSnapshotServer`, so the helper covers it; it was outside the first traced selection
+  and is in the whole-package trace.
+- The 61 detached maintenance runs the product still starts in the whole-package trace come from file-read
+  and confined-Git tests (`TestConfinedGit*`, `TestFile*`, `TestGitDiff*`, ...). None restores a snapshot
+  and none repacked; out of scope.
 - `eviction_snapshot_helper_integration_test.go` (integration tag, real Docker) restores inside a container,
   not into a `t.TempDir()` repository; not changed.
 - Local full-package run: all pass except `TestSnapshotCaptureSkipsRegenerableHomeCaches`, which fails the
