@@ -97,8 +97,13 @@ kept running and the machine's slot stayed taken. Seen on staging2 at 16:50Z on 
 - [x] Go: an accepted prompt written through the real handlers still counts after a restart, and
       another session's tab does not stand in for this one's (go and test reviews)
 - [x] Docs: `guides/own-machines.md`
-- [ ] Staging2 + Mac: a first-launch task with the default agent fails at start → 0 processes, slot
-      free, Mac log; control: a normal chat starts and stops as before
+- [x] Staging2 + Mac, recorded on fa671bee6 (31 Dec, 00:39Z): a first-launch task whose agent could not
+      start → 0 processes after 64 s, slot free after 98 s, workspace gone after 192 s; the control chat
+      kept running and was then deleted normally. The first queued deletion was unconfirmed when SAM's
+      5 s wait ended and the retry confirmed it, on the control chat too (idea
+      `01MB2FBP688G5YRQA6NNPN8M88`)
+- [x] Test: the callback is answered only once the workspace is marked `stopping`, with the real
+      NodeLifecycle claim held open; passed first time, red when the claim runs after the answer
 
 ## Review questions, answered from the code
 
