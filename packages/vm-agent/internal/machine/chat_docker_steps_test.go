@@ -235,6 +235,12 @@ func TestSwitchingChatDocker(t *testing.T) {
 		}
 	}
 	reserve()
+	// The setting cannot be written, but what is in its place can be removed.
+	if err := switchChatDockerOn(t.Context(), layout, func(context.Context) error { return os.Mkdir(layout.chatDockerSetting(), 0o700) }, works); err == nil ||
+		exists(layout.chatDockerSetting()) || !released() {
+		t.Errorf("a setting that cannot be written: %v, on: %t, released: %t", err, exists(layout.chatDockerSetting()), released())
+	}
+	reserve()
 	inTheWay := func(context.Context) error { return os.MkdirAll(filepath.Join(layout.chatDockerSetting(), "x"), 0o700) }
 	if err := switchChatDockerOn(t.Context(), layout, inTheWay, works); err == nil || released() {
 		t.Errorf("a setting that can be neither written nor removed: %v, released: %t", err, released())

@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/workspace/vm-agent/internal/chatengine"
 )
 
 // testAccounts gives a test files of its own in place of the machine's lists of accounts.
@@ -90,7 +92,7 @@ func TestClaimChatIDsSkipsWhatIsTaken(t *testing.T) {
 	layout := Layout{Root: t.TempDir()}
 	asleep, begins := layout.SlotDir("ASLEEP"), layout.SlotDir("NEW")
 	// An older SAM release gave the sleeping chat's folder to user 1000. It keeps its block all the same.
-	if err := errors.Join(os.MkdirAll(asleep, 0o700), os.MkdirAll(begins, 0o700), os.Chown(asleep, slotUserID, slotUserID),
+	if err := errors.Join(os.MkdirAll(layout.State(), 0o700), os.MkdirAll(asleep, 0o700), os.MkdirAll(begins, 0o700), os.Chown(asleep, slotUserID, slotUserID),
 		unix.Lsetxattr(asleep, chatIDsAttribute, []byte(strconv.Itoa(block(1))), 0)); err != nil {
 		t.Fatal(err)
 	}
@@ -98,6 +100,10 @@ func TestClaimChatIDsSkipsWhatIsTaken(t *testing.T) {
 		t.Errorf("a chat lost its ids to an older release: %d %v", at.UserID, err)
 	}
 	numbering.Lock()
+	otherDone, err := layout.waitFor("chat-ids.lock") // as another process does
+	if err != nil {
+		t.Fatal(err)
+	}
 	claimed := make(chan int, 1)
 	go func() {
 		first, err := layout.claimChatIDs(begins)
@@ -106,13 +112,14 @@ func TestClaimChatIDsSkipsWhatIsTaken(t *testing.T) {
 		}
 		claimed <- first
 	}()
-	select {
-	case first := <-claimed:
-		numbering.Unlock()
-		t.Fatalf("block %d was chosen while files could move", first)
-	case <-time.After(50 * time.Millisecond):
+	for why, next := range []func(){numbering.Unlock, otherDone} {
+		select {
+		case first := <-claimed:
+			t.Fatalf("block %d was chosen while files could move or another process chose (%d)", first, why)
+		case <-time.After(50 * time.Millisecond):
+		}
+		next()
 	}
-	numbering.Unlock()
 	if first := <-claimed; first != block(2) {
 		t.Errorf("got %d, want %d", first, block(2))
 	}
@@ -227,6 +234,29 @@ func fakePrograms(t *testing.T, scripts map[string]string) {
 		}
 	}
 	t.Setenv("PATH", dir)
+}
+
+// The service names these paths. Without them no chat's Docker starts.
+func TestArrangeChatEngine(t *testing.T) {
+	image := t.TempDir()
+	programs := filepath.Join(image, "usr/local/bin")
+	if err := errors.Join(os.MkdirAll(programs, 0o755), os.WriteFile(filepath.Join(programs, "rootlesskit"), []byte("it"), 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	if err := arrangeChatEngine(image); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(image, chatRootlessKit)); err != nil || string(raw) != "it" {
+		t.Errorf("RootlessKit: %q %v", raw, err)
+	}
+	for _, path := range []string{chatengine.Inside, filepath.Join(filepath.Dir(chatengine.Inside), chatengine.PortProxy), "/engine", slotInside} {
+		if !exists(filepath.Join(image, path)) {
+			t.Errorf("%s is not there", path)
+		}
+	}
+	if err := arrangeChatEngine(t.TempDir()); err == nil {
+		t.Error("an image without RootlessKit was taken")
+	}
 }
 
 func TestReserveChatIDsLeavesNothingAfterAFailure(t *testing.T) {

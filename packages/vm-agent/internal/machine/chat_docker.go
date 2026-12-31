@@ -114,6 +114,12 @@ func ownerOf(path string) (int, error) {
 func (l Layout) claimChatIDs(dir string) (int, error) {
 	numbering.Lock()
 	defer numbering.Unlock()
+	// The owner's command may be looking for a block too, for its trial.
+	done, err := l.waitFor("chat-ids.lock")
+	if err != nil {
+		return 0, err
+	}
+	defer done()
 	owner, err := ownerOf(dir)
 	if err != nil {
 		return 0, err

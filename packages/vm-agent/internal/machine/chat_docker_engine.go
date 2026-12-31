@@ -75,6 +75,19 @@ func (l Layout) ChatDocker(workspaceID string) string {
 	return filepath.Join(l.chatDockers(), workspaceID)
 }
 
+// waitFor lets one process at a time go on, the service or a command of the owner, until done.
+func (l Layout) waitFor(name string) (done func(), err error) {
+	held, err := os.OpenFile(filepath.Join(l.State(), name), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil {
+		_ = held.Close()
+		return nil, err
+	}
+	return func() { _ = held.Close() }, nil
+}
+
 // prepareChatEngine takes the programs out of the image. It is quick when they are there. Chats that start
 // together and the owner's command wait for each other here.
 func (l Layout) prepareChatEngine(ctx context.Context, labels bool) error {
@@ -82,14 +95,11 @@ func (l Layout) prepareChatEngine(ctx context.Context, labels bool) error {
 	if exists(to) {
 		return nil
 	}
-	lock, err := os.OpenFile(filepath.Join(l.State(), "chat-engine.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	done, err := l.waitFor("chat-engine.lock")
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return err
-	}
+	defer done()
 	if exists(to) {
 		return nil
 	}
@@ -122,12 +132,7 @@ func (l Layout) prepareChatEngine(ctx context.Context, labels bool) error {
 	if err := os.Chmod(fresh, 0o755); err != nil {
 		return err
 	}
-	sam := filepath.Join(fresh, filepath.Dir(chatengine.Inside))
-	if err := errors.Join(os.MkdirAll(sam, 0o755), os.MkdirAll(filepath.Join(fresh, "engine"), 0o755), os.MkdirAll(filepath.Join(fresh, slotInside), 0o755),
-		os.WriteFile(filepath.Join(fresh, chatengine.Inside), nil, 0o755), // something to mount SAM's program on
-		os.Rename(filepath.Join(fresh, "usr/local/bin/rootlesskit"), filepath.Join(fresh, chatRootlessKit)),
-		os.Chmod(sam, 0o755), os.Chmod(filepath.Join(fresh, "engine"), 0o755), os.Chmod(filepath.Join(fresh, slotInside), 0o755),
-		os.Symlink(filepath.Base(chatengine.Inside), filepath.Join(sam, chatengine.PortProxy))); err != nil {
+	if err := arrangeChatEngine(fresh); err != nil {
 		return err
 	}
 	if err := closeToChats(fresh); err != nil {
@@ -139,6 +144,16 @@ func (l Layout) prepareChatEngine(ctx context.Context, labels bool) error {
 		}
 	}
 	return os.Rename(fresh, to)
+}
+
+// arrangeChatEngine puts what the service names (chatEngineArgs) in its place in the image.
+func arrangeChatEngine(fresh string) error {
+	sam := filepath.Join(fresh, filepath.Dir(chatengine.Inside))
+	return errors.Join(os.MkdirAll(sam, 0o755), os.MkdirAll(filepath.Join(fresh, "engine"), 0o755), os.MkdirAll(filepath.Join(fresh, slotInside), 0o755),
+		os.WriteFile(filepath.Join(fresh, chatengine.Inside), nil, 0o755), // something to mount SAM's program on
+		os.Rename(filepath.Join(fresh, "usr/local/bin/rootlesskit"), filepath.Join(fresh, chatRootlessKit)),
+		os.Chmod(sam, 0o755), os.Chmod(filepath.Join(fresh, "engine"), 0o755), os.Chmod(filepath.Join(fresh, slotInside), 0o755),
+		os.Symlink(filepath.Base(chatengine.Inside), filepath.Join(sam, chatengine.PortProxy)))
 }
 
 // closeToChats takes the right to write from everyone but root. All chats see the same programs, and the
