@@ -47,6 +47,7 @@ func (l macLauncher) SamToolsPorts(id string) ([]int, error)  { return l.account
 func (l macLauncher) ReloadSamToolsRules(ctx context.Context) { l.accounts.ReloadSamToolsRules(ctx) }
 func (l macLauncher) SamToolsProbes() []int                   { return l.accounts.SamToolsProbes() }
 func (l macLauncher) SamToolsNeedsStandIn() bool              { return l.accounts.SamToolsNeedsStandIn() }
+func (l macLauncher) CarriesAIRoute() bool                    { return l.accounts.CarriesAIRoute() }
 
 // SamToolsPortHolder answers what the test set, as lsof would on a Mac.
 func (l macLauncher) SamToolsPortHolder(context.Context, int) (int, error) {
