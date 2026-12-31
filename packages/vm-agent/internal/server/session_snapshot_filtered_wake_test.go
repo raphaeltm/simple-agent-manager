@@ -97,6 +97,7 @@ func TestGitHostFailureDuringWakeLeavesTheSaveRecoverable(t *testing.T) {
 				workspace := t.TempDir()
 				checkout := filepath.Join(workspace, "repo")
 				clone(checkout)
+				withoutAutoMaintenance(t, checkout)
 				// Work that is in the checkout before the restore, also in the file main gained meanwhile.
 				ownWork := func() string {
 					return gitOutput(t, checkout, "status", "--porcelain=v1", "--untracked-files=all") + "\n" +
@@ -222,6 +223,7 @@ func TestReplaceSnapshotCheckoutChangesNothingWithoutTheFiles(t *testing.T) {
 				url, _ := serveGitHost(t, remote)
 				checkout := filepath.Join(t.TempDir(), "repo")
 				runGit(t, filepath.Dir(checkout), "clone", "--filter="+config.DefaultStandaloneCloneFilter, "--branch", "main", url, checkout)
+				withoutAutoMaintenance(t, checkout)
 				answer := make(chan struct{})
 				if !hangs {
 					close(answer)

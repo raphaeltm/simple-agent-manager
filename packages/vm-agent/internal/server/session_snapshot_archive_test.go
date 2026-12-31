@@ -336,6 +336,7 @@ func TestWIPCaptureFiltersProjectLocalCodexCredentialsWithoutMutatingRepository(
 			}))
 			defer server.Close()
 			s := &Server{config: &config.Config{ControlPlaneURL: server.URL}}
+			withoutAutoMaintenance(t, repo)
 			if err := s.downloadAndRestoreWIP(context.Background(), server.URL, "token", time.Second, repo, base); err != nil {
 				t.Fatal(err)
 			}
@@ -473,6 +474,7 @@ func TestCreateWIPBundleFiltersOversizedStagedIndex(t *testing.T) {
 	defer server.Close()
 
 	s := &Server{config: &config.Config{ControlPlaneURL: server.URL}}
+	withoutAutoMaintenance(t, repo)
 	if err := s.downloadAndRestoreWIP(context.Background(), server.URL, "token", time.Second, repo, base); err != nil {
 		t.Fatal(err)
 	}
@@ -525,6 +527,7 @@ func TestDownloadAndRestoreWIPRestoresLegacySingleRefBundle(t *testing.T) {
 	defer server.Close()
 
 	s := &Server{config: &config.Config{ControlPlaneURL: server.URL}}
+	withoutAutoMaintenance(t, repo)
 	if err := s.downloadAndRestoreWIP(context.Background(), server.URL, "token", time.Second, repo, base); err != nil {
 		t.Fatalf("legacy single-ref bundle restore failed: %v", err)
 	}
@@ -582,6 +585,7 @@ func TestDownloadAndRestoreWIPPreservesStagedRenameAndDeletions(t *testing.T) {
 	defer server.Close()
 
 	s := &Server{config: &config.Config{ControlPlaneURL: server.URL}}
+	withoutAutoMaintenance(t, repo)
 	if err := s.downloadAndRestoreWIP(context.Background(), server.URL, "token", time.Second, repo, base); err != nil {
 		t.Fatal(err)
 	}
