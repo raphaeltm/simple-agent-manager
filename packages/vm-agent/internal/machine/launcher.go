@@ -76,7 +76,7 @@ type launcher interface {
 	SamToolsNeedsStandIn() bool
 	// CarriesAIRoute says whether the machine service carries a chat's AI calls and Codex sign-in
 	// renewal on the chat's SAM tools listener, adding the workspace credential it keeps for the
-	// slot, so the slot's agent never holds that credential as its AI key. It is a separate answer
+	// slot, so the coding agent never holds that credential as its AI key. It is a separate answer
 	// from SamToolsNeedsStandIn, which decides who may reach a listener, not what it carries.
 	CarriesAIRoute() bool
 	// SamToolsProbes are the ports root holds for GuardSamTools's test connections, or nil where a

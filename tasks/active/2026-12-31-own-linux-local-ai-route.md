@@ -31,7 +31,7 @@ were told `SAM_SLOT_AI_ROUTE=0`.
 
 - [x] `Launcher.CarriesAIRoute()`, separate from `SamToolsNeedsStandIn`; true for the Mac account
       launcher and the Linux container launcher; `offersAIRoute` reads it
-- [x] Every AI-route machine test runs on the Mac and own Linux rigs; per-launcher expectation for
+- [x] Most AI-route machine tests run on the Mac and own Linux rigs (the restart and rollout tests are Linux only, `TestMacAIRouteRefusesOnTheRecord` Mac only, over shared code); per-launcher expectation for
       the AI key on `/mcp` (Mac 401; Linux admitted and forwarded with the chat's SAM tools token, never the AI key)
 - [x] Restart tests through the broker grant: slot start (new namespace) and machine-service
       restart keep the route (`sam_tools_ai_restart_test.go`)
@@ -41,7 +41,7 @@ were told `SAM_SLOT_AI_ROUTE=0`.
       reddens only the rollout test
 - [x] Docs: security architecture, VM agent reference, CLAUDE.md
 - [x] The own Linux test launcher takes `SamToolsNeedsStandIn`/`CarriesAIRoute` from the real `containerLauncher`;
-      flipping `containerLauncher.CarriesAIRoute()` reddens all 11 AI-route tests (go-specialist HIGH)
+      flipping `containerLauncher.CarriesAIRoute()` reddens 13 AI-route tests (go-specialist HIGH)
 - [x] Rollout test runs the updated service's real `adopt` + `keep` before asserting the old slot was left alone
 - [x] Sleep/wake: the sleeping chat's route reaches nothing; the woken workspace gets a new route with its own
       credential (`TestAIRouteEndsWithSleepAndComesBackAfterTheWake`, both rigs). The sleep half has three
@@ -50,9 +50,9 @@ were told `SAM_SLOT_AI_ROUTE=0`.
       (`TestAIRouteIsRefusedForARecordedChatWithoutAListener`, both rigs)
 - [x] Race runs machine and acp pass; vet linux+darwin clean; `pnpm quality:go-optional-fields` 0 findings
 - [ ] Race run server (rerun with a longer timeout; the default 10 min cut it off)
-- [x] security-auditor: PASS, doc wording fixed (`/mcp` token, Mac-only refusal, stale line, unshielded older workspaces)
+- [x] security-auditor: PASS, doc wording fixed (`/mcp` token, Mac-only refusal, stale line); one further point moved to an idea
 - [x] go-specialist: HIGH (real launcher untested) and MEDIUM (rollout without re-adopt) fixed
-- [ ] task-completion-validator: FAIL at 83792cc29 (HIGH real launcher, HIGH sleep/wake, MEDIUM no-listener refusal, docs); fixes in the next commit, rerun pending
+- [x] task-completion-validator: FAIL at 83792cc29, all fixed; PASS at bd42df941 (three LOW wording notes, applied)
 - [ ] Live check on an existing own Linux machine on staging (plan agreed with the coordinator first)
 
 ## Acceptance Criteria
@@ -62,4 +62,4 @@ were told `SAM_SLOT_AI_ROUTE=0`.
       with the workspace credential
 - [ ] Instant unchanged (`runtime_not_covered`); own Macs unchanged
 - [ ] A slot agent started before the change keeps its direct key until its next start
-- [ ] Plain own-key chats unchanged
+- [ ] Plain own-key chats unchanged in their sign-in configuration (their environment on own Linux also gets loopback `NO_PROXY` entries, `acp/session_host_sam_tools.go`)
