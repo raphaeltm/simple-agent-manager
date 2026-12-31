@@ -23,6 +23,7 @@ import {
   stopWorkspace,
   updateWorkspace,
 } from '../../lib/api';
+import { ApiClientError } from '../../lib/api/client';
 import { endedWorkspaceNavigationState } from '../../lib/ended-workspace-navigation';
 import { WORKSPACE_EVENTS_POLL_MS, WORKSPACE_STATE_POLL_MS } from '../../lib/poll-intervals';
 import { isWorkspaceOperational } from '../../lib/workspace-status-utils';
@@ -45,10 +46,11 @@ export interface UseWorkspaceCoreResult {
   workspaceEvents: Event[];
   isRunning: boolean;
   /**
-   * True while Stop waits for its answer. The page makes no reads of the machine itself then
-   * (ports, events, git status, worktrees), keeps what it shows, and reads again at once if Stop
-   * is refused. On a person's own machine Stop ends the chat's processes before it answers, so a
-   * read in that window would fail.
+   * True while Stop waits for its answer. The page makes no background reads of the workspace on
+   * its machine then (ports, events, git status, worktrees), keeps what it shows, and reads again
+   * at once if Stop is refused. On a person's own machine Stop ends the chat's processes before it
+   * answers, so a read in that window would fail. The node's health figures go on: they come from
+   * the machine's agent, which Stop does not end.
    */
   machineReadsPaused: boolean;
   streamedBootLogs: import('@simple-agent-manager/shared').BootLogEntry[];
@@ -84,11 +86,17 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
   const [stopInFlight, setStopInFlight] = useState(false);
   // True when `error` came from a failed read, which the next successful read may clear.
   const errorFromLoadRef = useRef(false);
+  // The message on screen, for reads that must not replace an action's message (a refused Stop).
+  const errorRef = useRef(error);
+  errorRef.current = error;
   const navigate = useNavigate();
 
   const showActionError = useCallback((err: unknown, fallback: string) => {
+    const message = err instanceof Error ? err.message : fallback;
     errorFromLoadRef.current = false;
-    setError(err instanceof Error ? err.message : fallback);
+    // Now, not at the next render: a read can fail before the page has drawn the message.
+    errorRef.current = message;
+    setError(message);
   }, []);
   // An action that starts again clears the message its last attempt left.
   const clearActionError = useCallback(() => {
@@ -140,6 +148,8 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
       // before it can be read.
       if (errorFromLoadRef.current) {
         errorFromLoadRef.current = false;
+        // Now, not at the next render: another read can fail before the page has drawn this.
+        errorRef.current = null;
         setError(null);
       }
       setWorkspace(workspaceData);
@@ -149,7 +159,9 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
       const currentToken = connectionTokenRef.current;
       const wsRunning = isWorkspaceOperational(workspaceData.status);
       let sessionsData: AgentSession[] = [];
-      if (wsRunning && workspaceData.url && currentToken) {
+      // A read that was already waiting when Stop was pressed must not go on to the machine:
+      // while Stop waits, only SAM's own record of the sessions is read.
+      if (wsRunning && workspaceData.url && currentToken && !stopInFlightRef.current) {
         try {
           const [liveSessions, cpSessions] = await Promise.all([
             listAgentSessionsLive(workspaceData.url, id, currentToken),
@@ -171,6 +183,11 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
       // A read that lands while Stop is ending the workspace can see it already deleted; Stop's
       // own answer decides what the page shows next.
       if (stopInFlightRef.current) return;
+      // A failed read does not replace an action's message (a refused Stop says what to do
+      // instead); the next read tries again, and the person dismisses the message themselves.
+      // A workspace that is gone does replace it: the message no longer applies.
+      const gone = err instanceof ApiClientError && err.status === 404;
+      if (errorRef.current !== null && !errorFromLoadRef.current && !gone) return;
       errorFromLoadRef.current = true;
       setError(err instanceof Error ? err.message : 'Failed to load workspace');
     } finally {
@@ -189,16 +206,18 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
   // The initial load (from the polling effect) may run before the token is ready,
   // causing it to fall back to CP-only sessions. This ensures live sessions are
   // fetched once the token arrives, without re-triggering on every token refresh.
+  // A token that arrives while Stop waits is used once Stop is answered, and only if the
+  // workspace is still running (a refused Stop): that read goes to the machine itself.
   const hasLoadedWithTokenRef = useRef(false);
   useEffect(() => {
-    if (connectionToken && !hasLoadedWithTokenRef.current) {
-      hasLoadedWithTokenRef.current = true;
-      void loadWorkspaceStateRef.current();
-    }
     if (!connectionToken) {
       hasLoadedWithTokenRef.current = false;
+      return;
     }
-  }, [connectionToken]);
+    if (hasLoadedWithTokenRef.current || stopInFlight || !isRunning) return;
+    hasLoadedWithTokenRef.current = true;
+    void loadWorkspaceStateRef.current();
+  }, [connectionToken, stopInFlight, isRunning]);
 
   // Load/reload workspace — depends ONLY on `id`.
   // The polling interval reads workspace status and loadWorkspaceState from refs,

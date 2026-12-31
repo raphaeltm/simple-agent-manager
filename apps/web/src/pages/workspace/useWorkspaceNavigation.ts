@@ -355,6 +355,8 @@ export function useWorkspaceNavigation(
     return async (path: string, force: boolean) => {
       if (!id || !workspaceUrl || !connectionToken) return;
       await removeWorktree(workspaceUrl, id, connectionToken, path, force);
+      // The machine removed it, so it leaves the list now; a refresh that fails keeps the rest.
+      setWorktrees((current) => current.filter((worktree) => worktree.path !== path));
       if (activeWorktree === path) {
         handleSelectWorktree(null);
       }

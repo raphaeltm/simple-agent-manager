@@ -27,6 +27,12 @@ const mocks = vi.hoisted(() => ({
   stopWorkspace: vi.fn(),
 }));
 
+// The page's own poll, in ms. A test that must tell the reload on first token from a poll read
+// sets it to a minute.
+const FAST_POLL_MS = 20;
+const NO_POLL_MS = 60_000;
+const polls = vi.hoisted(() => ({ stateMs: 20 }));
+
 vi.mock('../../../../src/components/AuthProvider', () => ({
   useAuth: () => ({ user: { id: 'user-1', email: 'user@example.com', name: 'Test User' } }),
 }));
@@ -123,11 +129,14 @@ vi.mock('../../../../src/config/features', () => ({
   }),
 }));
 
-// The page itself polls every 20 ms, but the reads that go to the machine wait a minute between
-// ticks. A read soon after a refused Stop can therefore only come from the resume, not a tick.
+// The page itself polls every 20 ms unless a test says otherwise, but the reads that go to the
+// machine wait a minute between ticks. A read soon after a refused Stop can therefore only come
+// from the resume, not a tick.
 vi.mock('../../../../src/lib/poll-intervals', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../src/lib/poll-intervals')>()),
-  WORKSPACE_STATE_POLL_MS: 20,
+  get WORKSPACE_STATE_POLL_MS() {
+    return polls.stateMs;
+  },
   WORKSPACE_EVENTS_POLL_MS: 60_000,
   WORKSPACE_PORTS_POLL_MS: 60_000,
 }));
@@ -227,6 +236,7 @@ async function pressStop() {
 describe('Workspace page: reads of the machine resume at once after a refused Stop', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    polls.stateMs = FAST_POLL_MS;
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
       value: vi.fn().mockImplementation((query: string) => ({
@@ -288,6 +298,170 @@ describe('Workspace page: reads of the machine resume at once after a refused St
     expect(await screen.findByText('The machine is busy. Try again.')).toBeInTheDocument();
     return before;
   }
+
+  /** The connection token answers only when the test says so. */
+  function holdToken() {
+    const token = deferred<{ token: string; expiresAt: string; workspaceUrl: string }>();
+    mocks.getWorkspaceConnectionToken.mockReturnValue(token.promise);
+    return () =>
+      token.resolve({
+        token: 'tok_123',
+        // A day ahead, so the token is not refreshed again while the test runs. (A timer cannot
+        // wait longer than 24 days; a later date would refresh it without a pause.)
+        expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+        workspaceUrl: 'https://ws-ws-123.example.com',
+      });
+  }
+
+  const machineReads = () =>
+    mocks.listAgentSessionsLive.mock.calls.length +
+    mocks.listWorkspacePorts.mock.calls.length +
+    mocks.listWorkspaceEvents.mock.calls.length +
+    mocks.getGitStatus.mock.calls.length +
+    mocks.getWorktrees.mock.calls.length;
+
+  it(
+    'a token that arrives while Stop waits is used only after Stop is refused',
+    async () => {
+      // No poll falls due here, so every read after the token is the reload it causes.
+      polls.stateMs = NO_POLL_MS;
+      const giveToken = holdToken();
+      renderWorkspace();
+      await waitFor(() => expect(mocks.getWorkspaceConnectionToken).toHaveBeenCalled());
+      const answer = deferred<never>();
+      mocks.stopWorkspace.mockReturnValue(answer.promise);
+      await pressStop();
+      await waitFor(() => expect(mocks.stopWorkspace).toHaveBeenCalled());
+      const readsBefore = mocks.getWorkspace.mock.calls.length;
+      giveToken();
+      await wait(300);
+      expect(machineReads()).toBe(0);
+      expect(mocks.getWorkspace.mock.calls.length).toBe(readsBefore);
+      // The page is still up and waiting on Stop, so the zero above is not an unmounted page.
+      expect(screen.getByRole('button', { name: 'Stop', exact: true })).toBeInTheDocument();
+      answer.reject(new Error('The machine is busy. Try again.'));
+      expect(await screen.findByText('The machine is busy. Try again.')).toBeInTheDocument();
+      await waitFor(() => expect(mocks.listAgentSessionsLive).toHaveBeenCalled(), RESUME_WITHIN);
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it(
+    'a token that arrives while Stop waits is not used once Stop has stopped the workspace',
+    async () => {
+      polls.stateMs = NO_POLL_MS;
+      const giveToken = holdToken();
+      renderWorkspace();
+      await waitFor(() => expect(mocks.getWorkspaceConnectionToken).toHaveBeenCalled());
+      const answer = deferred<{ status: string }>();
+      mocks.stopWorkspace.mockReturnValue(answer.promise);
+      await pressStop();
+      await waitFor(() => expect(mocks.stopWorkspace).toHaveBeenCalled());
+      giveToken();
+      await wait(100);
+      const readsBefore = mocks.getWorkspace.mock.calls.length;
+      answer.resolve({ status: 'stopping' });
+      expect((await screen.findAllByText(/stopping/i)).length).toBeGreaterThan(0);
+      await wait(500);
+      // A read here could still see the row as running and go on to the machine.
+      expect(mocks.getWorkspace.mock.calls.length).toBe(readsBefore);
+      expect(machineReads()).toBe(0);
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it(
+    'a workspace read already waiting when Stop is pressed does not go on to the machine',
+    async () => {
+      renderWorkspace();
+      await waitFor(() => expect(mocks.listAgentSessionsLive).toHaveBeenCalled());
+      // The next workspace read waits until the test answers it.
+      const pending = deferred<ReturnType<typeof workspace>>();
+      mocks.getWorkspace.mockReturnValue(pending.promise);
+      const callsBefore = mocks.getWorkspace.mock.calls.length;
+      await waitFor(() =>
+        expect(mocks.getWorkspace.mock.calls.length).toBeGreaterThan(callsBefore)
+      );
+      const answer = deferred<never>();
+      mocks.stopWorkspace.mockReturnValue(answer.promise);
+      const liveBefore = mocks.listAgentSessionsLive.mock.calls.length;
+      await pressStop();
+      await waitFor(() => expect(mocks.stopWorkspace).toHaveBeenCalled());
+      const cpBefore = mocks.listAgentSessions.mock.calls.length;
+      pending.resolve(workspace());
+      // The read finished with SAM's own record of the sessions, not the machine's.
+      await waitFor(() =>
+        expect(mocks.listAgentSessions.mock.calls.length).toBeGreaterThan(cpBefore)
+      );
+      await wait(200);
+      expect(mocks.listAgentSessionsLive.mock.calls.length).toBe(liveBefore);
+      expect(screen.getByRole('button', { name: 'Stop', exact: true })).toBeInTheDocument();
+      answer.reject(new Error('The machine is busy. Try again.'));
+      expect(await screen.findByText('The machine is busy. Try again.')).toBeInTheDocument();
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it(
+    'a workspace that runs again is read with the token it gets then',
+    async () => {
+      renderWorkspace();
+      await waitFor(() => expect(mocks.listAgentSessionsLive).toHaveBeenCalled(), RESUME_WITHIN);
+      // It stops, so the page gives its token up.
+      mocks.getWorkspace.mockResolvedValue(workspace({ status: 'stopping' }));
+      expect((await screen.findAllByText(/stopping/i)).length).toBeGreaterThan(0);
+      // It runs again, and the new token is held back.
+      const giveToken = holdToken();
+      const tokensBefore = mocks.getWorkspaceConnectionToken.mock.calls.length;
+      mocks.getWorkspace.mockResolvedValue(workspace());
+      await waitFor(
+        () =>
+          expect(mocks.getWorkspaceConnectionToken.mock.calls.length).toBeGreaterThan(tokensBefore),
+        RESUME_WITHIN
+      );
+      // Turn the poll off for good; the edit draws the page again, so it takes the new interval.
+      polls.stateMs = NO_POLL_MS;
+      fireEvent.change(await screen.findByDisplayValue('Workspace A'), { target: { value: 'B' } });
+      await wait(200);
+      const readsBefore = mocks.getWorkspace.mock.calls.length;
+      const liveBefore = mocks.listAgentSessionsLive.mock.calls.length;
+      await wait(200);
+      expect(mocks.getWorkspace.mock.calls.length).toBe(readsBefore);
+      giveToken();
+      await waitFor(
+        () => expect(mocks.listAgentSessionsLive.mock.calls.length).toBeGreaterThan(liveBefore),
+        RESUME_WITHIN
+      );
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it(
+    'a refreshed token does not load the workspace again',
+    async () => {
+      polls.stateMs = NO_POLL_MS;
+      let issued = 0;
+      mocks.getWorkspaceConnectionToken.mockImplementation(async () => ({
+        token: `tok_${++issued}`,
+        // Already due, so the page asks for the next one after its shortest wait (1 s).
+        expiresAt: new Date(Date.now() - 1_000).toISOString(),
+        workspaceUrl: 'https://ws-ws-123.example.com',
+      }));
+      renderWorkspace();
+      await waitFor(() => expect(mocks.listAgentSessionsLive).toHaveBeenCalled(), RESUME_WITHIN);
+      const readsBefore = mocks.getWorkspace.mock.calls.length;
+      const eventsBefore = mocks.listWorkspaceEvents.mock.calls.length;
+      const issuedBefore = issued;
+      await waitFor(() => expect(issued).toBeGreaterThan(issuedBefore), { timeout: 5_000 });
+      // Liveness: the page took the new token, since the events are read with it.
+      await waitFor(
+        () => expect(mocks.listWorkspaceEvents.mock.calls.length).toBeGreaterThan(eventsBefore),
+        RESUME_WITHIN
+      );
+      expect(mocks.getWorkspace.mock.calls.length).toBe(readsBefore);
+    },
+    TEST_TIMEOUT_MS
+  );
 
   it(
     'ports are read again at once, not at the next tick',

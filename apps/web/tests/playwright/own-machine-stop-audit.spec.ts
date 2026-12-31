@@ -78,6 +78,16 @@ interface Server {
   hostReads: { path: string; at: number }[];
   /** When Stop answered, or 0. */
   stopAnsweredAt: number;
+  /** While true, every read of the workspace answers 500. */
+  workspaceReadsFail: boolean;
+  /** Reads of the workspace answered with that 500. */
+  failedWorkspaceReads: number;
+  /** While set, the connection token waits for it. */
+  tokenGate: Promise<void> | null;
+  /** The worktrees the machine lists. */
+  worktrees: Record<string, unknown>[];
+  /** Set once a worktree is removed; every list read after it answers 500. */
+  worktreeRemoved: string | null;
 }
 
 /** The reads that go to the machine itself rather than to SAM's API. */
@@ -106,6 +116,11 @@ async function setupWorkspacePage(
     hostReadsWhileStopPending: [],
     hostReads: [],
     stopAnsweredAt: 0,
+    workspaceReadsFail: false,
+    failedWorkspaceReads: 0,
+    tokenGate: null,
+    worktrees: [],
+    worktreeRemoved: null,
   };
   await page.addInitScript(() => {
     window.localStorage.setItem('sam-onboarding-wizard-dismissed-user-1', 'true');
@@ -184,19 +199,24 @@ async function setupWorkspacePage(
         server.workspaceReadsAfterStop += 1;
         return fulfill(route, { error: 'NOT_FOUND', message: 'Workspace not found' }, 404);
       }
+      if (server.workspaceReadsFail) {
+        server.failedWorkspaceReads += 1;
+        return fulfill(route, { error: 'INTERNAL_ERROR', message: 'Workspace read failed' }, 500);
+      }
       // As the API does: once an ordinary Stop is accepted, the workspace reads back stopping.
       return fulfill(route, workspace(server.stopping ? { status: 'stopping' } : {}));
     }
     if (path === `/api/workspaces/${WORKSPACE_ID}/agent-sessions`) return fulfill(route, []);
     return fulfill(route, {});
   });
-  await page.route('**/api/workspace-connection/token', (route) =>
-    fulfill(route, {
+  await page.route('**/api/workspace-connection/token', async (route) => {
+    if (server.tokenGate) await server.tokenGate;
+    return fulfill(route, {
       token: 'workspace-token',
       expiresAt: new Date(Date.now() + 86400000).toISOString(),
       workspaceUrl: workspace().url,
-    })
-  );
+    });
+  });
   // Node detail is not under audit here; its unavailable state renders before the press.
   await page.route('**/api/nodes/**', (route) => fulfill(route, { error: 'NOT_FOUND' }, 404));
   await page.route(`**/workspaces/${WORKSPACE_ID}/**`, async (route) => {
@@ -210,7 +230,14 @@ async function setupWorkspacePage(
     if (path.endsWith('/events')) return fulfill(route, { events: [], nextCursor: null });
     // A valid answer, so the ports query holds data and only the resume can read it again.
     if (path.endsWith('/ports')) return fulfill(route, { state: 'ready', ports: [] });
-    if (path.endsWith('/worktrees')) return fulfill(route, { worktrees: [] });
+    if (path.endsWith('/worktrees')) {
+      if (route.request().method() === 'DELETE') {
+        server.worktreeRemoved = new URL(route.request().url()).searchParams.get('path');
+        return fulfill(route, { removed: server.worktreeRemoved });
+      }
+      if (server.worktreeRemoved) return fulfill(route, { error: 'UNAVAILABLE' }, 500);
+      return fulfill(route, { worktrees: server.worktrees });
+    }
     if (path.endsWith('/git/status'))
       return fulfill(route, { staged: [], unstaged: [], untracked: [] });
     return fulfill(route, {});
@@ -347,6 +374,64 @@ test.describe('Own-machine Stop: refused', () => {
     await expect(alert).toHaveCount(0);
   });
 
+  test('the reason stays through failed reads and the good read after them', async ({ page }) => {
+    // Waits for several 5 s workspace polls; CI's default test limit is 15 s.
+    test.setTimeout(60_000);
+    const server = await setupWorkspacePage(page, 'refused');
+    await page.goto(`/workspaces/${WORKSPACE_ID}`);
+    await expect(page.getByText('Running').first()).toBeVisible({ timeout: 10_000 });
+    await pressWorkspaceStop(page);
+    const alert = page.getByRole('alert').filter({ hasText: 'delete its workspace' });
+    await expect(alert).toBeVisible({ timeout: 10_000 });
+    server.workspaceReadsFail = true;
+    // Two failed reads, so the first one's effect on the page is settled.
+    await expect.poll(() => server.failedWorkspaceReads, { timeout: 20_000 }).toBeGreaterThan(1);
+    await expect(alert).toContainText(REFUSAL.message);
+    await expect(page.getByText('Workspace read failed')).toHaveCount(0);
+    await assertNoOverflow(page);
+    await screenshot(page, 'own-machine-stop-refused-reads-fail');
+    server.workspaceReadsFail = false;
+    await page.waitForResponse(
+      (r) => new URL(r.url()).pathname === `/api/workspaces/${WORKSPACE_ID}` && r.ok(),
+      { timeout: 15_000 }
+    );
+    await page.waitForTimeout(500);
+    await expect(alert).toContainText(REFUSAL.message);
+  });
+
+  test('Stop pressed before the page is connected: no machine read until Stop is answered', async ({
+    page,
+  }) => {
+    test.setTimeout(45_000);
+    const server = await setupWorkspacePage(page, 'refused', 5_000);
+    let connect = () => {};
+    server.tokenGate = new Promise((resolve) => {
+      connect = resolve;
+    });
+    await page.goto(`/workspaces/${WORKSPACE_ID}`);
+    await expect(page.getByText('Running').first()).toBeVisible({ timeout: 10_000 });
+    await pressWorkspaceStop(page);
+    await expect.poll(() => server.stopPending, { timeout: 5_000 }).toBe(true);
+    const tokenAnswer = page.waitForResponse('**/api/workspace-connection/token');
+    connect();
+    await tokenAnswer;
+    await page.waitForTimeout(1_000);
+    expect(server.stopPending).toBe(true);
+    await screenshot(page, 'own-machine-stop-early-waiting');
+    await expect(page.getByRole('alert').filter({ hasText: 'delete its workspace' })).toBeVisible({
+      timeout: 15_000,
+    });
+    expect(server.hostReadsWhileStopPending).toEqual([]);
+    // Liveness: the token is used once Stop is refused, for every read of the machine.
+    await expect
+      .poll(() => HOST_READS.filter((k) => !server.hostReads.some((r) => r.path.endsWith(k))), {
+        timeout: 4_000,
+      })
+      .toEqual([]);
+    await assertNoOverflow(page);
+    await screenshot(page, 'own-machine-stop-early-refused');
+  });
+
   test('after a refusal that took a while, every machine read resumes at once', async ({
     page,
   }) => {
@@ -382,6 +467,38 @@ test.describe('Own-machine Stop: refused', () => {
         { timeout: 4_000 }
       )
       .toEqual([]);
+  });
+});
+
+test.describe('Workspace page: removing a worktree', () => {
+  test('it leaves the list even when the list cannot be read again', async ({ page }) => {
+    test.setTimeout(45_000);
+    const server = await setupWorkspacePage(page, 'refused');
+    const long = `feature/${'a-very-long-branch-name-'.repeat(9)}end`;
+    server.worktrees = [
+      { path: '/workspaces/repo', branch: 'main', headCommit: 'abc1234', isPrimary: true },
+      { path: '/workspaces/repo-wt-long', branch: long, headCommit: 'abc1235', isPrimary: false },
+      ...Array.from({ length: 30 }, (_, i) => ({
+        path: `/workspaces/repo-wt-${i}`,
+        branch: `feature/worktree-${i}`,
+        headCommit: 'abc1236',
+        isPrimary: false,
+      })),
+    ].map((w) => ({ ...w, isDirty: false, dirtyFileCount: 0 }));
+    page.on('dialog', (dialog) => void dialog.accept());
+    await page.goto(`/workspaces/${WORKSPACE_ID}`);
+    await page.getByRole('button', { name: /Switch worktree/ }).click({ timeout: 10_000 });
+    const remove = page.getByRole('button', { name: `Remove ${long}`, exact: true });
+    // Fully in view: a long branch name must not push the button out of the menu.
+    await expect(remove).toBeInViewport({ ratio: 1 });
+    await screenshot(page, 'workspace-worktree-remove-before');
+    await remove.click();
+    await expect.poll(() => server.worktreeRemoved).toBe('/workspaces/repo-wt-long');
+    await expect(remove).toHaveCount(0);
+    // Liveness: the rest of the list is still there after the failed read.
+    await expect(page.getByRole('button', { name: /^Remove feature\/worktree-/ })).toHaveCount(30);
+    await assertNoOverflow(page);
+    await screenshot(page, 'workspace-worktree-remove-after');
   });
 });
 
