@@ -406,7 +406,7 @@ func TestCodexInstalledCheckRequiresExactAdapterAndCLI(t *testing.T) {
 		t.Helper()
 		path := filepath.Join(tmpDir, name)
 		script := "#!/bin/sh\nprintf '%s\\n' '" + output + "'\n"
-		if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+		if err := writeExecFixture(path, []byte(script), 0o700); err != nil {
 			t.Fatalf("write fake %s: %v", name, err)
 		}
 	}
@@ -1865,7 +1865,7 @@ case " $* " in
   *) exit 0 ;;
 esac
 `
-	if err := os.WriteFile(fakeDocker, []byte(script), 0o700); err != nil {
+	if err := writeExecFixture(fakeDocker, []byte(script), 0o700); err != nil {
 		t.Fatalf("write fake docker: %v", err)
 	}
 	t.Setenv("PATH", tmpDir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -1967,7 +1967,7 @@ case " $* " in
   *) exit 0 ;;
 esac
 `
-				if err := os.WriteFile(fakeDocker, []byte(script), 0o700); err != nil {
+				if err := writeExecFixture(fakeDocker, []byte(script), 0o700); err != nil {
 					t.Fatalf("write fake docker: %v", err)
 				}
 				t.Setenv("PATH", tmpDir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -2045,7 +2045,7 @@ case " $* " in
   *) exit 0 ;;
 esac
 `
-				if err := os.WriteFile(fakeDocker, []byte(script), 0o700); err != nil {
+				if err := writeExecFixture(fakeDocker, []byte(script), 0o700); err != nil {
 					t.Fatalf("write fake docker: %v", err)
 				}
 				t.Setenv("PATH", tmpDir+string(os.PathListSeparator)+os.Getenv("PATH"))

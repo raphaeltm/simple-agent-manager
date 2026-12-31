@@ -18,7 +18,7 @@ func TestCodexRuntimeRejectsWritableDockerShadowBeforeExecution(t *testing.T) {
 			dir := t.TempDir()
 			marker := filepath.Join(dir, "executed")
 			binary := filepath.Join(dir, "docker")
-			if err := os.WriteFile(binary, []byte("#!/bin/sh\ntouch '"+marker+"'\n"), 0755); err != nil {
+			if err := writeExecFixture(binary, []byte("#!/bin/sh\ntouch '"+marker+"'\n"), 0755); err != nil {
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
@@ -71,7 +71,7 @@ func TestCodexRuntimeDownloadFailureAndDeadline(t *testing.T) {
 			if hangs {
 				fake = "#!/usr/bin/env bash\nprintf '%s\\n' \"$@\" > \"$CAPTURE_FILE\"\ntrap '' TERM\nsleep 30\n"
 			}
-			if err := os.WriteFile(filepath.Join(dir, "curl"), []byte(fake), 0755); err != nil {
+			if err := writeExecFixture(filepath.Join(dir, "curl"), []byte(fake), 0755); err != nil {
 				t.Fatal(err)
 			}
 			script, err := codexRuntimeInstallScript("https://api.example.com", 500*time.Millisecond, 100*time.Millisecond)
@@ -127,7 +127,7 @@ else
  [[ -f "$INSTALL_STATE" ]]
 fi
 `
-	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(fake), 0755); err != nil {
+	if err := writeExecFixture(filepath.Join(dir, "docker"), []byte(fake), 0755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
@@ -182,7 +182,7 @@ func TestCodexRuntimeInstantRequiresBakedRelease(t *testing.T) {
 
 func TestAgentInstallQueueHonorsContextDeadline(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
+	if err := writeExecFixture(filepath.Join(dir, "docker"), []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
@@ -230,7 +230,7 @@ if [[ "$2" == -u ]]; then
 fi
 exit 1
 `
-	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(fake), 0755); err != nil {
+	if err := writeExecFixture(filepath.Join(dir, "docker"), []byte(fake), 0755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
@@ -288,7 +288,7 @@ func TestCodexRuntimeInstallerRequiresZstdCapableNode(t *testing.T) {
 				t.Fatal(err)
 			}
 			wrapper := "#!/bin/sh\nexec " + strconv.Quote(node) + " --require " + strconv.Quote(shim) + " \"$@\"\n"
-			if err := os.WriteFile(filepath.Join(dir, "node"), []byte(wrapper), 0700); err != nil {
+			if err := writeExecFixture(filepath.Join(dir, "node"), []byte(wrapper), 0700); err != nil {
 				t.Fatal(err)
 			}
 			cmd := exec.Command("bash", "-c", codexRuntimeInstaller, "installer", archive, filepath.Join(dir, "install"))

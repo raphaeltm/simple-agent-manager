@@ -54,7 +54,7 @@ func TestOpenCodeReleaseInstaller(t *testing.T) {
 
 func writeOpenCodeFixtureFile(t *testing.T, path string, data []byte, mode os.FileMode) {
 	t.Helper()
-	if err := os.WriteFile(path, data, mode); err != nil {
+	if err := writeExecFixture(path, data, mode); err != nil {
 		t.Fatal(err)
 	}
 }

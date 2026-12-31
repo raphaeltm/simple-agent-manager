@@ -40,7 +40,7 @@ func TestClaudeInstalledCheckRejectsStaleRuntime(t *testing.T) {
 					if output == "" {
 						continue
 					}
-					if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nprintf '%s\\n' '"+output+"'\n"), 0700); err != nil {
+					if err := writeExecFixture(filepath.Join(dir, name), []byte("#!/bin/sh\nprintf '%s\\n' '"+output+"'\n"), 0700); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -81,7 +81,7 @@ func TestAgentInstallBootstrapsSupportedNode(t *testing.T) {
 				"n":       "echo node-upgrade >> '" + log + "'",
 			}
 			for name, body := range scripts {
-				if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0700); err != nil {
+				if err := writeExecFixture(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0700); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -127,10 +127,10 @@ func TestOtherHarnessInstalledChecksRejectStaleVersions(t *testing.T) {
 				}
 			}
 			for _, output := range []string{tt.current, tt.stale, "", tt.current + "0"} {
-				if err := os.WriteFile(filepath.Join(dir, info.command), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+				if err := writeExecFixture(filepath.Join(dir, info.command), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(dir, tt.bin), []byte("#!/bin/sh\nprintf '%s\\n' '"+output+"'\n"), 0700); err != nil {
+				if err := writeExecFixture(filepath.Join(dir, tt.bin), []byte("#!/bin/sh\nprintf '%s\\n' '"+output+"'\n"), 0700); err != nil {
 					t.Fatal(err)
 				}
 				cmd := exec.Command(localShellPath, "-c", agentInstalledCheckScript(info))
