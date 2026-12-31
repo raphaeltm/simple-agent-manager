@@ -185,6 +185,14 @@ func (b *Build) CacheFrom() string {
 	return b.cacheFrom
 }
 
+// Dir is the folder holding the unpacked archive the cache source reads, or "".
+func (b *Build) Dir() string {
+	if b == nil {
+		return ""
+	}
+	return b.dir
+}
+
 // Release deletes the unpacked archive. Docker has imported what it needs once the build ends.
 func (b *Build) Release() {
 	if b == nil || b.dir == "" {

@@ -447,6 +447,21 @@ workspaces on. It is off by default. [What it changes, and what it does not yet 
   (`nodeDockerModeRefusal()`). A machine that cannot block its Docker
   user from the cloud metadata service, or whose Docker daemon misses three checks in a row (`SAM_ROOTLESS_DAEMON_CHECK_FAILURES`), reports that and
   takes no new workspaces.
+- **Repository setup runs as the Docker user, no longer as root.** On these machines the
+  devcontainer CLI, and with it a repository's `initializeCommand`, runs on the machine as the
+  Docker user (`devcontainerCLI` in `packages/vm-agent/internal/bootstrap/devcontainer_user.go`).
+  This is a behaviour change for repositories whose `initializeCommand` needs root, for example to
+  install packages on the machine or write to root-owned paths: it fails there, and so does anything
+  that relied on a root `initializeCommand` to set up the machine. The CLI also gets only the
+  environment the agent builds for it (`devcontainerUserEnv`), so `${localEnv:...}` sees the Docker
+  user's variables, not the agent's. The repository clone stays root's, so an `initializeCommand`
+  that writes in the repository fails too. When a repository has an `initializeCommand`, the boot
+  log says it runs as the Docker user, and a failed build's error starts with the same sentence. A
+  committed Features lockfile that no longer matches its configuration also fails the build there
+  instead of being rewritten, and a build or Compose file that names a file on the machine only
+  root can read (an `env_file` or a build secret, for example) fails too. Repositories without an
+  `initializeCommand`, `${localEnv:...}` references, root-only files on the machine or a stale
+  committed lockfile build as before.
 - **Existing machines are not converted.** Remove them, or let them retire, to move a pool over.
 - **Not yet checked across a machine reboot.** Whether a switch-on machine comes back from a reboot
   with its Docker user's daemon, its metadata block and its workspaces has not been shown. Passing

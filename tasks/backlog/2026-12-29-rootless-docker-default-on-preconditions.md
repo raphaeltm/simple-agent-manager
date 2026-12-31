@@ -60,8 +60,14 @@ uncommitted file.
 - [ ] Network helper chosen from a measured comparison (`slirp4netns` was chosen from the GCP MTU
       finding, not from measurements)
 - [ ] The node reboot check above passes
+- [ ] One live run on a switch-on node with a build that contains a31755cfc (runtime files written
+      as the container user): the project's runtime files land in HOME owned by the agent's user,
+      including when finding the container user through `devcontainer read-configuration` fails
+      and the agent falls back to the image's metadata. Merging #3409 showed this in code only
 - [ ] Before any in-place agent update on a switch-on node: the daemon restart above shown live
 - [ ] Slice 2 merged: the devcontainer CLI and its host-side hooks run as the Docker user
+- [ ] An `initializeCommand` can write in the repository on a switch-on node (option B, idea
+      `01MB0BV7W8SAPRQ62Z26CJPD12`)
 - [ ] The workspace-to-workspace crossing on one node written up (measured in #3338's staging2
       run: the second workspace reaches the first's port from the workspace and from a nested
       container, in both modes)
@@ -73,7 +79,43 @@ uncommitted file.
       port its preview URL targeted)
 - [ ] SAM tools answer in a chat after sleep and wake, and after suspend and resume, on a
       switch-on node
-- [ ] A running chat resumes after a VM agent restart on a switch-on node, unless #3351 has
-      checked it (#3338 showed only that the daemon and workspace keep running)
+- [x] A running chat resumes after a VM agent restart on a switch-on node. #3351 was replaced by
+      #3391; slice 2's staging run (#3409, 2026-12-30) restarted the agent on a switch-on node and
+      the chat continued in the same devcontainer
 - [ ] Container logs through the journald `CONTAINER_NAME` path on a switch-on node (#3338 read
       them through `docker logs`)
+
+## Review Findings Left Open By Slice 2 (#3409)
+
+The final reviews of #3409 (go-specialist, security-auditor, and the coordinator's own read, all
+at e8aafbd39) found nothing CRITICAL or HIGH. The switch stays off, so these are conditions for
+turning it on rather than blockers for that merge. Security details are on idea
+`01M4ER0YBMJ03NN592BYBY6VSR`, not here.
+
+- [ ] MEDIUM: the boot log reports a restored devcontainer image before the read grants run, and a
+      failed grant drops the cache with only a warning in the agent log (`restoreDevcontainerCache`
+      logs, `runRepoDevcontainerUp` grants, both in `devcontainer_cache.go`). Reason: a user sees
+      "Using the stored devcontainer image" for a build that ran without it
+- [ ] MEDIUM: the buildx lock fix (`grantLockFileToDevcontainerUser`) is covered by a fake buildx
+      only. Reason: buildx skips a cache it cannot lock and still exits 0, so only a live build
+      shows whether the restored image is imported (see "Not tested" in #3409)
+- [ ] LOW: the lock file is created 0660; check whether 0640 is enough for buildx. Reason: the
+      smallest write grant that works
+- [ ] LOW: the test that leaves out the cache asserts no grant, but not that a restore that should
+      happen does. Reason: a passing test could mean the restore never ran
+- [ ] LOW: no test shows the Docker user can read SAM's default devcontainer configuration
+      (`bootstrap.go`, default config path). Reason: a repository without a configuration depends
+      on it
+- [ ] LOW: `devcontainerLockfileArgs` reads `cfg.Docker` without the nil check
+      `devcontainerUserFor` has. Reason: the same configuration must not panic in one helper and
+      not the other
+- [ ] LOW (two items): hardening of the Docker user's group checks and of the permissions set on
+      the cache's parent folder (security-auditor, details on the idea). Reason: defence in depth
+      before the switch is on by default
+- [x] LOW: `architecture/security.md` says the files the CLI reads are made "readable, not
+      writable" by the Docker user's group, but the restored image's empty `index.json.lock` is
+      group-writable (`grantLockFileToDevcontainerUser`). Reason: the docs must say what the code
+      does. Corrected in #3409 itself: `security.md` now names that one group-writable file
+- [ ] LOW: `guides/admin-settings.md` says the other repositories "build as before"; that was not
+      shown for a repository that sets `updateRemoteUserUID` on a switch-on node. Reason: an
+      unverified claim in user docs
