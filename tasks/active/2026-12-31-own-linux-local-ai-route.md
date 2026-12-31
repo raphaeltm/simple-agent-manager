@@ -32,7 +32,7 @@ were told `SAM_SLOT_AI_ROUTE=0`.
 - [x] `Launcher.CarriesAIRoute()`, separate from `SamToolsNeedsStandIn`; true for the Mac account
       launcher and the Linux container launcher; `offersAIRoute` reads it
 - [x] Every AI-route machine test runs on the Mac and own Linux rigs; per-launcher expectation for
-      the AI key on `/mcp` (Mac 401; Linux admitted, SAM still gets only the workspace credential)
+      the AI key on `/mcp` (Mac 401; Linux admitted and forwarded with the chat's SAM tools token, never the AI key)
 - [x] Restart tests through the broker grant: slot start (new namespace) and machine-service
       restart keep the route (`sam_tools_ai_restart_test.go`)
 - [x] Rollout test: a slot started without the route keeps the direct key until its next start
@@ -40,8 +40,19 @@ were told `SAM_SLOT_AI_ROUTE=0`.
 - [x] Discrimination: reopen path without the AI route reddens all three; slot env written only once
       reddens only the rollout test
 - [x] Docs: security architecture, VM agent reference, CLAUDE.md
-- [ ] Full race runs (machine, acp, server), vet linux+darwin, `pnpm quality:go-optional-fields`
-- [ ] Reviewers (go-specialist, security-auditor, task-completion-validator)
+- [x] The own Linux test launcher takes `SamToolsNeedsStandIn`/`CarriesAIRoute` from the real `containerLauncher`;
+      flipping `containerLauncher.CarriesAIRoute()` reddens all 11 AI-route tests (go-specialist HIGH)
+- [x] Rollout test runs the updated service's real `adopt` + `keep` before asserting the old slot was left alone
+- [x] Sleep/wake: the sleeping chat's route reaches nothing; the woken workspace gets a new route with its own
+      credential (`TestAIRouteEndsWithSleepAndComesBackAfterTheWake`, both rigs). The sleep half has three
+      layers (record cleared, listeners closed, per-call lookup of the live slot); removing the first two still passes
+- [x] A recorded chat with no listener is refused `chat_tools_not_open`
+      (`TestAIRouteIsRefusedForARecordedChatWithoutAListener`, both rigs)
+- [x] Race runs machine and acp pass; vet linux+darwin clean; `pnpm quality:go-optional-fields` 0 findings
+- [ ] Race run server (rerun with a longer timeout; the default 10 min cut it off)
+- [x] security-auditor: PASS, doc wording fixed (`/mcp` token, Mac-only refusal, stale line, unshielded older workspaces)
+- [x] go-specialist: HIGH (real launcher untested) and MEDIUM (rollout without re-adopt) fixed
+- [ ] task-completion-validator: FAIL at 83792cc29 (HIGH real launcher, HIGH sleep/wake, MEDIUM no-listener refusal, docs); fixes in the next commit, rerun pending
 - [ ] Live check on an existing own Linux machine on staging (plan agreed with the coordinator first)
 
 ## Acceptance Criteria

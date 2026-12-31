@@ -132,8 +132,8 @@ func TestAIRouteKeepsCredentialsApart(t *testing.T) {
 		}
 		// The AI key on SAM tools: where the listener admits by stand-in (a Mac's shared loopback) it is
 		// refused. In an own Linux slot container only the slot can reach the listener, which takes
-		// every caller as the chat (SamToolsNeedsStandIn), so the key gains nothing there: SAM still
-		// gets the workspace credential, never the AI key.
+		// every caller as the chat (SamToolsNeedsStandIn), so the key gains nothing there: SAM gets
+		// the chat's SAM tools token, never the AI key.
 		before := r.upstream.count()
 		code := callWith(t, r.entry["url"].(string), map[string]string{"Authorization": "Bearer " + grant.Key})
 		if r.slots.launcher.SamToolsNeedsStandIn() {

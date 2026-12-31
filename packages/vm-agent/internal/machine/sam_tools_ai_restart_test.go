@@ -2,10 +2,13 @@ package machine
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/workspace/vm-agent/internal/samtools"
 )
 
 // In an own Linux slot the chat's listener lives in the container's network, so a container start
@@ -81,4 +84,60 @@ func callStatus(url, key string) int {
 	}
 	res.Body.Close()
 	return res.StatusCode
+}
+
+// Sleep and wake: a sleeping chat's slot record and listeners go with its workspace, so its route
+// stops reaching SAM. The woken chat's next workspace is delivered again and gets a route of its own,
+// which carries the new workspace's credential.
+func TestAIRouteEndsWithSleepAndComesBackAfterTheWake(t *testing.T) {
+	forEachAIRig(t, func(t *testing.T, r *aiRig) {
+		old := r.modelRoute(t, "S1")
+		r.sleep(t, "WS1")
+		before := r.upstream.count()
+		if callStatus(old.URL+"/responses", old.Key) == http.StatusOK || r.upstream.count() != before {
+			t.Fatal("the sleeping chat's route still reached SAM")
+		}
+
+		r.wake(t, "WS2", "WS1", "proj-WS1")
+		r.runs(t, "WS2")
+		_, got := r.deliverTo(t, "WS2", sessionBody(r.upstream.URL+"/mcp"))
+		if samEntry(t, got) == nil {
+			t.Fatal("the woken chat got no SAM tools entry")
+		}
+		grant, err := samtools.RequestMachineRoute(context.Background(), &http.Client{Timeout: 5 * time.Second},
+			r.brokers.URL+"/slots/WS2", r.slots.get("WS2").Secret,
+			samtools.MachineRouteRequest{SessionID: "S1", Use: samtools.MachineRouteModels, Base: r.upstream.URL + "/ai/v1"})
+		if err != nil {
+			t.Fatalf("route after the wake: %v", err)
+		}
+		if grant.Key == old.Key {
+			t.Fatal("the woken chat kept the sleeping workspace's key")
+		}
+		if code := callWith(t, grant.URL+"/responses", map[string]string{"Authorization": "Bearer " + grant.Key}); code != http.StatusOK {
+			t.Fatalf("model call after the wake: %d", code)
+		}
+		// The wake's workspace credential (rig.wake sends "cb"), never the sleeping one's.
+		if r.upstream.last() != "Bearer cb" || r.upstream.lastPath() != "/ai/v1/responses" {
+			t.Fatalf("model call after the wake reached SAM as %q at %q", r.upstream.last(), r.upstream.lastPath())
+		}
+	})
+}
+
+// A chat whose listener could not reopen (its port held by something else after a container start)
+// is still recorded but has no listener: the route is refused with a reason the slot's agent turns
+// into a readable sentence (machine_route_unavailable in acp), and the old grant reaches nothing.
+func TestAIRouteIsRefusedForARecordedChatWithoutAListener(t *testing.T) {
+	forEachAIRig(t, func(t *testing.T, r *aiRig) {
+		old := r.modelRoute(t, "S1") // control: the open chat gets its route
+		r.slots.closeSamTools("WS1")
+		before := r.upstream.count()
+		_, err := r.ask(t, "S1", samtools.MachineRouteModels, r.upstream.URL+"/ai/v1")
+		var refused *samtools.MachineRouteRefusal
+		if !errors.As(err, &refused) || refused.Reason != samtools.MachineRouteChatNotOpen {
+			t.Fatalf("route for a chat without a listener: %v", err)
+		}
+		if callStatus(old.URL+"/responses", old.Key) == http.StatusOK || r.upstream.count() != before {
+			t.Fatal("a call reached SAM with no listener open")
+		}
+	})
 }

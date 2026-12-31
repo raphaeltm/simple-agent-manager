@@ -347,10 +347,14 @@ func (l *stubLauncher) RemoveAll(context.Context) error { return nil }
 
 func (l *stubLauncher) SamToolsPorts(string) ([]int, error) { return nil, nil }
 func (l *stubLauncher) SamToolsProbes() []int               { return nil }
-func (l *stubLauncher) SamToolsNeedsStandIn() bool          { return false }
 
-// CarriesAIRoute answers as a slot container does, unless a test models a launcher that does not.
-func (l *stubLauncher) CarriesAIRoute() bool { return !l.noAIRoute }
+// SamToolsNeedsStandIn and CarriesAIRoute answer what the real slot container launcher answers, so
+// the own Linux rig tests what an own Linux machine does: changing either answer there turns these
+// tests red. A test can model a launcher without the route (noAIRoute).
+func (l *stubLauncher) SamToolsNeedsStandIn() bool { return containerLauncher{}.SamToolsNeedsStandIn() }
+func (l *stubLauncher) CarriesAIRoute() bool {
+	return !l.noAIRoute && containerLauncher{}.CarriesAIRoute()
+}
 
 func (l *stubLauncher) GuardSamTools(ctx context.Context, probe int) error {
 	l.mu.Lock()
