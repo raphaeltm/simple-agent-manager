@@ -847,9 +847,14 @@ describe('Workspace page', () => {
   it('drops a removed worktree from the list even when the refresh after it fails', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     renderWorkspace('/workspaces/ws-123');
-    fireEvent.click(
-      await screen.findByRole('button', { name: /Switch worktree/ }, { timeout: 5_000 })
+    // The button names the loaded primary branch, and is disabled while a list read runs.
+    const menu = await screen.findByRole(
+      'button',
+      { name: 'Switch worktree (main)' },
+      { timeout: 5_000 }
     );
+    await waitFor(() => expect(menu).toBeEnabled(), { timeout: 5_000 });
+    fireEvent.click(menu);
     const remove = await screen.findByRole(
       'button',
       { name: 'Remove feature/auth' },
