@@ -15,6 +15,10 @@ import (
 
 const testStandaloneGitCredentialExchangeToken = "test-standalone-git-credential-exchange-token"
 
+// testHelperEndpoint is the agent address written into helpers under test. Nothing listens there:
+// tests that reach a real exchange point the helper at it with SAM_GIT_CREDENTIAL_ENDPOINT.
+var testHelperEndpoint = agentEndpoint{port: 1}
+
 // runStandaloneCredScript writes the helper script to a temp file and runs it
 // with the given argv[1] and stdin, returning trimmed stdout.
 func runStandaloneCredScript(t *testing.T, arg, stdin, ghToken string) string {
@@ -24,7 +28,7 @@ func runStandaloneCredScript(t *testing.T, arg, stdin, ghToken string) string {
 
 func runStandaloneCredScriptWithEnv(t *testing.T, arg, stdin string, env map[string]string) string {
 	t.Helper()
-	script, err := renderStandaloneGitCredentialHelperScript(5*time.Second, testStandaloneGitCredentialExchangeToken)
+	script, err := renderStandaloneGitCredentialHelperScript(5*time.Second, testStandaloneGitCredentialExchangeToken, testHelperEndpoint)
 	if err != nil {
 		t.Fatalf("render script: %v", err)
 	}
@@ -50,7 +54,7 @@ func runStandaloneCredScriptWithEnv(t *testing.T, arg, stdin string, env map[str
 func TestRenderStandaloneGitCredentialHelperScriptUsesConfiguredTimeout(t *testing.T) {
 	t.Parallel()
 
-	script, err := renderStandaloneGitCredentialHelperScript(1750*time.Millisecond, testStandaloneGitCredentialExchangeToken)
+	script, err := renderStandaloneGitCredentialHelperScript(1750*time.Millisecond, testStandaloneGitCredentialExchangeToken, testHelperEndpoint)
 	if err != nil {
 		t.Fatalf("render script: %v", err)
 	}
@@ -135,7 +139,7 @@ func TestWriteStandaloneGitCredentialHelperRestoresOwnerOnlyExecutableMode(t *te
 		t.Fatalf("seed helper: %v", err)
 	}
 
-	if err := writeStandaloneGitCredentialHelper(path, 5*time.Second, testStandaloneGitCredentialExchangeToken); err != nil {
+	if err := writeStandaloneGitCredentialHelper(path, 5*time.Second, testStandaloneGitCredentialExchangeToken, testHelperEndpoint); err != nil {
 		t.Fatalf("write helper: %v", err)
 	}
 
@@ -275,7 +279,7 @@ func TestInstallStandaloneGitCredentialExchange(t *testing.T) {
 		t.Cleanup(func() { _ = bootstrap.RemoveCredentialHelperFromHost(workspaceID) })
 		path := filepath.Join(t.TempDir(), "git-credential-sam")
 
-		if err := installStandaloneGitCredentialExchange(path, workspaceID, 5*time.Second); err != nil {
+		if err := installStandaloneGitCredentialExchange(path, workspaceID, 5*time.Second, testHelperEndpoint); err != nil {
 			t.Fatal(err)
 		}
 		first, err := os.ReadFile(path)
@@ -286,7 +290,7 @@ func TestInstallStandaloneGitCredentialExchange(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := installStandaloneGitCredentialExchange(path, workspaceID, 5*time.Second); err != nil {
+		if err := installStandaloneGitCredentialExchange(path, workspaceID, 5*time.Second, testHelperEndpoint); err != nil {
 			t.Fatal(err)
 		}
 		secondInfo, err := os.Stat(path)
@@ -314,7 +318,7 @@ func TestInstallStandaloneGitCredentialExchange(t *testing.T) {
 
 	t.Run("empty workspace id installs nothing", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "git-credential-sam")
-		if err := installStandaloneGitCredentialExchange(path, "  ", 5*time.Second); err == nil {
+		if err := installStandaloneGitCredentialExchange(path, "  ", 5*time.Second, testHelperEndpoint); err == nil {
 			t.Fatal("expected an error for an empty workspace id")
 		}
 		if _, err := os.Stat(path); !os.IsNotExist(err) {

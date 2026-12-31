@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -273,6 +274,9 @@ func (c *Config) Validate() error {
 	}
 	if err := c.Tunnel.validate(c.Port); err != nil {
 		errs = append(errs, err)
+	}
+	if c.Socket != "" && !filepath.IsAbs(c.Socket) {
+		errs = append(errs, fmt.Errorf("VM_AGENT_SOCKET must be an absolute path, got %q", c.Socket))
 	}
 
 	// Control plane URL is required and must be valid

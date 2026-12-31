@@ -129,7 +129,7 @@ func TestGitCredentialHelperScriptRetriesSlowResponse(t *testing.T) {
 	exchangeToken := installTestGitCredentialExchange(t, s)
 	local := httptest.NewServer(http.HandlerFunc(s.handleGitCredential))
 	defer local.Close()
-	script, err := renderStandaloneGitCredentialHelperScript(config.DefaultGitCredentialTimeout, exchangeToken)
+	script, err := renderStandaloneGitCredentialHelperScript(config.DefaultGitCredentialTimeout, exchangeToken, testHelperEndpoint)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func TestGitTokenTransportRetryAndLogRedaction(t *testing.T) {
 	}
 }
 func TestStandaloneHelperDefaultBudget(t *testing.T) {
-	script, err := renderStandaloneGitCredentialHelperScript(config.DefaultGitCredentialTimeout, testStandaloneGitCredentialExchangeToken)
+	script, err := renderStandaloneGitCredentialHelperScript(config.DefaultGitCredentialTimeout, testStandaloneGitCredentialExchangeToken, testHelperEndpoint)
 	if err != nil || !strings.Contains(script, "--max-time 30") || config.DefaultGitCredentialTimeout <= config.DefaultGitTokenTimeout {
 		t.Fatalf("helper budget: %v", err)
 	}
@@ -311,7 +311,7 @@ func runHelperFailureCase(t *testing.T, tc helperFailureCase) {
 	if tc.cancel {
 		helperTimeout = 50 * time.Millisecond
 	}
-	script, err := renderStandaloneGitCredentialHelperScript(helperTimeout, exchangeToken)
+	script, err := renderStandaloneGitCredentialHelperScript(helperTimeout, exchangeToken, testHelperEndpoint)
 	if err != nil {
 		t.Fatal(err)
 	}
