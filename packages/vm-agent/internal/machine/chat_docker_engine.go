@@ -25,8 +25,9 @@ import (
 // image's files, the chat's and its own, but none of the machine's.
 //
 // It shares the network of the container with the chat's agent, so both reach the same ports. It is
-// not a container of the owner's Docker because those have no user ids of their own, and it does not run
-// in the agent's container because it needs what that is denied.
+// not a container of the owner's Docker, although one can have another user: without --privileged it gets
+// no control group to divide, so that memory limits in it silently do nothing, and --privileged
+// containers in it fail. It does not run in the agent's container because it needs what that is denied.
 
 const (
 	chatUnitPrefix = "sam-chat-"

@@ -35,11 +35,11 @@ func TestChatDockerOnRealMachine(t *testing.T) {
 	p.checkSecretAndBroker()
 	p.checkRestart()
 	p.checkMachineRemoval()
+	p.checkOwnDockerComesBack()
 	if got, err := p.in("LIVE2", "(node -e 'require(\"http\").createServer((q,s)=>s.end(\"two\")).listen(3000)' >/dev/null 2>&1 &) ; sleep 1; curl -sf http://localhost:3000"); err != nil || got != "two" {
 		t.Fatal("the recreated peer dev server did not answer")
 	}
 	p.checkChatKeepsIDs()
-	p.checkOwnDockerComesBack()
 	p.checkSleepWake()
 	p.checkNothingLeft()
 }

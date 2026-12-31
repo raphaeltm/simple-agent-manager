@@ -23,7 +23,9 @@ Test details are in the project Library (`/experiments/per-chat-rootless/`), not
 ## Design
 
 - **Ids.** `machine chat-docker on` reserves 1024 blocks of 65,536 ids once, under the account `sam-chats`. A chat
-  gets a free block; the owner of its folder says which. No other record exists that could disagree with it.
+  gets a free block; an attribute of its folder that only root can read or change (`trusted.sam.chat-ids`) says which. No
+  other record exists that could disagree with it. The folder's owner was the record until review: an older release
+  gives every folder to user 1000, and the chat would have come back with less than it began with.
   Id n in the chat's containers is first+n on the machine; the agent runs as first+1000.
 - **The chat's Docker** is a transient systemd service that runs as the first id. Its root directory is the pinned
   Docker image's files, with the chat's folder at the same path as in the workspace, in the network of the workspace.
@@ -31,11 +33,23 @@ Test details are in the project Library (`/experiments/per-chat-rootless/`), not
   chat's own Docker. The agent's process in it holds the workspace's secret and its callback token, and whoever
   controls a Docker controls every container in it. So the agent stays where the chat's Docker cannot
   reach it, and shares ids, files, network and socket with it. Rented machines keep their agent outside too.
+- **One program folder for all chats**, which only root can write to. The image has folders open to everyone; a chat could
+  have left files there for another (found in review, `closeToChats`, checked by `checkChatsApart`).
+- **Not with `docker run --user <first id>` on the machine's Docker:** see "Measured" below.
 - **Existing chats** keep what they began with, in both directions.
 - **Fail closed.** Switching on checks the machine, names all that is missing, and makes a real trial. A chat with ids
   of its own never starts without its own Docker.
 - **SELinux.** The service enters `spc_t`, because the policy has no narrower type that may set up users and mounts.
   The ids and the view of the machine hold it there. Stated in the owner guide and for the reviewers.
+
+## Measured
+
+- The chat's Docker as a container of the machine's Docker with `--user <first id>`, which would need no service: on
+  Fedora 44 it starts, but `docker run --memory 64m` is silently without a limit (the container gets no control group of
+  its own to divide) and `--privileged` containers fail. On Ubuntu 24.04 it needs the AppArmor profile as well. Both
+  systems, 31 December 2026.
+- A chat's Docker can list the names in `/sys/fs/cgroup`, so also those of the machine's services and containers and of
+  other chats. It needs that tree to give limits. The owner guide says so.
 
 ## Checklist
 
@@ -58,9 +72,14 @@ Test details are in the project Library (`/experiments/per-chat-rootless/`), not
 - [x] A chat cannot reach another chat's files, sockets, containers or processes, or its agent's secret (`checkChatsApart`)
 - [x] The metadata service is unreachable from a chat and from every container of it
 - [x] Deleting a chat ends its processes, also detached ones, and removes files, account and service (`checkNothingLeft`)
-- [x] Missing requirements are named, all at once, and nothing is changed
+- [x] Missing requirements are named, all at once, and nothing is changed (`TestChatDockerMissingNamesEverythingAtOnce`,
+      `TestReserveChatIDsLeavesNothingAfterAFailure`)
+- [x] A chat that sleeps or is stopped has no process and no service left (`checkOwnDockerEnded`)
+- [x] A chat whose Docker ended or failed gets it back (`checkOwnDockerComesBack`)
+- [x] Two chats never get the same ids, also when one wakes at that moment (`TestClaimChatIDsSkipsWhatIsTaken`)
 - [x] `--privileged`, Docker in Docker, Compose, Testcontainers' socket path, memory and processor limits work
-- [x] A dev container started by the agent works, also one that needs `--privileged`
+- [x] A dev container started by the agent works, also one that needs `--privileged` (run by hand on both systems, log in
+      the Library)
 - [ ] The above on a registered machine with a real chat
 
 ## What this does not do
