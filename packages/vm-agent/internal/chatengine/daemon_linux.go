@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"runtime"
 	"syscall"
+
+	"github.com/workspace/vm-agent/internal/childenv"
 )
 
 // usualSocket is where programs expect Docker, and the path they name when they hand Docker to a
@@ -25,7 +27,7 @@ func Enter(args []string) error {
 	if err := os.WriteFile("/proc/thread-self/attr/exec", []byte(args[0]), 0); err != nil {
 		return fmt.Errorf("SELinux refused the context %s: %w", args[0], err)
 	}
-	return fmt.Errorf("start %s: %w", args[1], syscall.Exec(args[1], args[1:], os.Environ()))
+	return fmt.Errorf("start %s: %w", args[1], syscall.Exec(args[1], args[1:], childenv.Environ()))
 }
 
 // Daemon runs as the first program in the chat's namespaces, whose root it is, and becomes the chat's
@@ -57,7 +59,7 @@ func Daemon(socket string, args []string) error {
 	if err != nil {
 		return err
 	}
-	return fmt.Errorf("start %s: %w", program, syscall.Exec(program, args, os.Environ()))
+	return fmt.Errorf("start %s: %w", program, syscall.Exec(program, args, childenv.Environ()))
 }
 
 // endsWithParent keeps Docker's proxy from holding a port that its container no longer has.
