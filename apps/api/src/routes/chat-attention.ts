@@ -337,17 +337,45 @@ export async function answerAttention(
     throw cause instanceof Error ? markRejectedBeforeEffects(cause) : cause;
   }
 
-  // Every transport/response error after this boundary is outcome-unknown: the
-  // VM agent dispatches asynchronously before responding. Preserve the claim so
-  // an approval is never replayed. The marker ID is also propagated as the
-  // stable downstream message ID for persistence-level deduplication.
-  await sendPreparedPromptToLiveAgent(env, preparedPrompt, markerId);
+  // Every transport/response error after this boundary is outcome-unknown, except the VM agent's
+  // own refusals: a 409 (busy, not ready, or its turn could not be saved) and the 404 "no active
+  // agent session found" both come before it dispatches anything (`handleSendPrompt`), so the
+  // answer did not run and its claim is released for the person to send it again. SAM does not
+  // resend an attention answer itself. Otherwise preserve the claim so an approval is never
+  // replayed.
+  // The marker ID is also propagated as the stable downstream message ID for persistence-level
+  // deduplication.
+  try {
+    await sendPreparedPromptToLiveAgent(env, preparedPrompt, markerId);
+  } catch (cause) {
+    if (isAgentRefusalBeforeDispatch(cause)) {
+      await projectDataService.releaseAttentionAnswer(env, projectId, sessionId, markerId, answer);
+      throw markRejectedBeforeEffects(cause);
+    }
+    throw cause;
+  }
   await projectDataService.completeAttentionAnswer(env, projectId, sessionId, markerId, answer);
   // The answer goes straight to the live agent, not through the prompt-delivery queue, so
   // there is no delivery row to carry `metadata.wake`. A teammate's answer records it on the
   // shared-answer audit event instead; an owner's answer is the owner acting for themself.
   await recordSharedSessionAnswer(env, writer, { markerId, wake: agentWakeRecord(wake) });
   return { resolved: true, alreadyResolved: false, answer };
+}
+
+/**
+ * The VM agent refused the prompt before dispatching it (a `NodeAgentHttpError`): its 409, or its
+ * 404 for a chat with no session host yet (after a restart, before the host reopens). Any other
+ * 404 (a proxy or tunnel miss) is not recognised and keeps the claim.
+ */
+function isAgentRefusalBeforeDispatch(cause: unknown): cause is Error {
+  if (!(cause instanceof Error) || cause.name !== 'NodeAgentHttpError') return false;
+  const { statusCode, responseBody } = cause as { statusCode?: unknown; responseBody?: unknown };
+  if (statusCode === 409) return true;
+  return (
+    statusCode === 404 &&
+    typeof responseBody === 'string' &&
+    responseBody.toLowerCase().includes('no active agent session found')
+  );
 }
 
 /**

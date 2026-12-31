@@ -3,7 +3,7 @@ import {
   PlacementResolutionError,
 } from '@simple-agent-manager/scheduler-core';
 import { TASK_TERMINAL_STATUSES } from '@simple-agent-manager/shared';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
@@ -314,7 +314,19 @@ export async function ensureSessionRecovery(
     return recordSessionRecoveryRefusal(db, env, chatSessionId, reason, detail);
   };
   const context = await loadRecoveryContext(db, projectId, chatSessionId);
-  if (!context) return refuse('sleeping_snapshot_missing');
+  if (!context) {
+    const snapshot = await db
+      .select({ sleepingAt: schema.sessionSnapshots.sleepingAt })
+      .from(schema.sessionSnapshots)
+      .where(
+        and(
+          eq(schema.sessionSnapshots.projectId, projectId),
+          eq(schema.sessionSnapshots.chatSessionId, chatSessionId)
+        )
+      )
+      .get();
+    return refuse(snapshot?.sleepingAt ? 'sleeping_snapshot_missing' : 'never_slept');
+  }
   if (options.evictionFence && !(await evictionRecoveryFenceMatches(env, options.evictionFence))) {
     return { status: 'unavailable', reason: 'stale_eviction_generation' };
   }

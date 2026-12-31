@@ -3,10 +3,11 @@ export interface MobileErrorBannerProps {
   onClear: () => void;
 }
 
-/** Mobile-only dismissible error strip shown below the header when a workspace-level error is set. */
+/** Dismissible error strip shown below the header, on every viewport, when a workspace-level error is set. */
 export function MobileErrorBanner({ error, onClear }: MobileErrorBannerProps) {
   return (
     <div
+      role="alert"
       style={{
         padding: '6px 12px',
         backgroundColor: 'var(--sam-color-danger-tint)',
@@ -19,11 +20,11 @@ export function MobileErrorBanner({ error, onClear }: MobileErrorBannerProps) {
         flexShrink: 0,
       }}
     >
-      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-        {error}
-      </span>
+      {/* Wraps: a refused Stop explains what to do instead, at the end of a long sentence. */}
+      <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{error}</span>
       <button
         onClick={onClear}
+        aria-label="Dismiss error"
         style={{
           background: 'none',
           border: 'none',

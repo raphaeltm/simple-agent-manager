@@ -71,6 +71,8 @@ vi.mock('../../../src/services/node-agent', () => ({
 
 vi.mock('../../../src/services/project-data', () => ({
   createAcpSession: createAcpSessionMock,
+  // Nothing queued: the wake keeps its recovery prompt (fresh-start-queued-prompt.ts).
+  getFreshStartQueuedPrompt: vi.fn(async () => null),
   getAcpSession: getAcpSessionMock,
   persistMessage: vi.fn(async () => undefined),
   prepareAcpSessionForFreshStart: prepareAcpSessionForFreshStartMock,

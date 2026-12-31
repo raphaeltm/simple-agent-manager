@@ -7047,7 +7047,7 @@ describe('MCP Routes', () => {
       expect(body.error.message).toContain('description is required');
     });
 
-    it('report_environment_issue: succeeds with all valid severities', async () => {
+    it('report_environment_issue: fails truthfully without observability storage for all severities', async () => {
       for (const severity of ['low', 'medium', 'high', 'critical']) {
         const res = await mcpRequest(
           app,
@@ -7065,8 +7065,8 @@ describe('MCP Routes', () => {
         const body = await res.json();
         expect(body.error).toBeUndefined();
         const data = JSON.parse(body.result.content[0].text);
-        expect(data.status).toBe('reported');
-        expect(data.severity).toBe(severity);
+        expect(data.status).toBe('report_failed');
+        expect(data.note).toBe('Issue storage could not be confirmed. Retry later.');
       }
     });
 

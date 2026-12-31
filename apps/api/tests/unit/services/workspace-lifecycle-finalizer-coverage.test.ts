@@ -69,6 +69,8 @@ const ALLOWLIST: Record<string, string> = {
     'Cancelled allocation compensation claims only this runner’s newly allocated empty managed host, excluding active reservations, other task ownership and live placement claims. Strict teardown closes no active workspace; the destroying-node handoff sweep owns final D1 node closure. This exception permits only the strict external-delete primitive, not terminal row writes.',
   'durable-objects/task-runner/node-provisioning-rejected-node.ts':
     'Deletes a freshly-created D1 node row only after the provider rejected its create (capacity or account quota) and only while provider_instance_id IS NULL, before any workspace or agent_session exists.',
+  'durable-objects/node-lifecycle-tunnel-failure.ts':
+    'Deletes only the exact managed VM placeholder after positive proof that no attempt requested provider creation. Its atomic predicate excludes provider identity, active/stopping workspace reservations, deployment references and live placement claims. Direct workspace failure reporting already ends metering; no VM or agent_session ever existed to finalize. Only node-row deletion is permitted.',
   'scheduled/session-snapshot-purge.ts':
     'Destroys expired cf-container snapshot runtime state after the ProjectData session is stopped; it does not mark workspace/node rows deleted, and the container DO routes D1 runtime termination through persistRuntimeEnded().',
   'services/deployment-provisioning.ts':
@@ -101,6 +103,7 @@ const PROVISIONING_COMPENSATION_KINDS: Record<string, ReadonlySet<string>> = {
     'workspace_or_node_sql_delete',
   ]),
   'services/node-provisioning-publish.ts': new Set(['strict_node_delete_helper']),
+  'durable-objects/node-lifecycle-tunnel-failure.ts': new Set(['workspace_or_node_sql_delete']),
   'services/node-provisioning-failure.ts': new Set(['workspace_or_node_drizzle_delete']),
   'services/node-provisioning-race-cleanup.ts': new Set(['strict_node_delete_helper']),
 };
@@ -189,7 +192,7 @@ describe('workspace/node terminal writers route through shared lifecycle finaliz
       expect.arrayContaining([
         'durable-objects/vm-agent-container-runtime.ts',
         'routes/nodes.ts',
-        'services/instant-session.ts',
+        'services/instant-session-launch.ts',
         'services/node-provisioning-publish.ts',
         'services/node-resource-deletion.ts',
         'services/node-resource-lifecycle.ts',

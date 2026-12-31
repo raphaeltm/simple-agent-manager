@@ -41,6 +41,11 @@ export interface ProjectMessageViewProps {
   targetMessageId?: string | null;
   /** Timestamp used to load older history before resolving a route-level target. */
   targetMessageTimestamp?: number | null;
+  /**
+   * A workspace that ended as the page opened (Stop kept the chat sleeping and SAM is removing
+   * the workspace). The view does not load it, because every read would answer 404.
+   */
+  endedWorkspaceId?: string | null;
   /** Called once a route-level target has been consumed so refreshes do not re-jump. */
   onTargetMessageConsumed?: () => void;
   /** Changes whenever project realtime attention state changes for this session. */

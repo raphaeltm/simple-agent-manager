@@ -44,6 +44,7 @@ import { parseSessionSleepFallbackRecord } from '../../src/services/session-slee
 import { sessionRecoveryInitialPrompt } from '../../src/services/session-sleep-fallback-messages';
 import { askInstantAgentBeforeSleep } from '../../src/services/session-sleep-question';
 import { findRestorableOrInFlightSleepSnapshot } from '../../src/services/session-snapshot-sleep-predicate';
+import { sessionSnapshotWakeCommitStatement } from '../../src/services/session-snapshot-wake-commit';
 import {
   cancelScheduledSessionSleep,
   claimSessionSnapshotRecovery,
@@ -266,6 +267,40 @@ describe('bounded sleep-failure episode: transcript-and-Git fallback', () => {
     return parseSessionSleepFallbackRecord(row(id).sleep_fallback_json);
   }
 
+  /** File restore precedes the task handoff that ends the previous sleep episode. */
+  async function commitRecoveredWake(taskId: string, workspaceId: string): Promise<boolean> {
+    const startedAt = new Date().toISOString();
+    sqlite
+      .prepare("UPDATE tasks SET chat_session_id = NULL WHERE chat_session_id = 'chat-a'")
+      .run();
+    sqlite
+      .prepare(
+        `INSERT INTO tasks (id, project_id, user_id, title, workspace_id, chat_session_id, status)
+         VALUES (?, 'project-1', 'user-1', 'Restored conversation', ?, 'chat-a', 'delegated')`
+      )
+      .run(taskId, workspaceId);
+    const db = drizzle(env.DATABASE, { schema });
+    const restored = await completeSessionSnapshotRecovery(db, 'chat-a', taskId, workspaceId);
+    if (!restored) return false;
+    const snapshot = await db.select().from(schema.sessionSnapshots).get();
+    const committed = await env.DATABASE.batch([
+      env.DATABASE.prepare(
+        `UPDATE tasks SET status = 'in_progress', started_at = ?, execution_step = 'running'
+         WHERE id = ? AND status = 'delegated'`
+      ).bind(startedAt, taskId),
+      sessionSnapshotWakeCommitStatement(env.DATABASE, {
+        taskId,
+        projectId: 'project-1',
+        chatSessionId: 'chat-a',
+        workspaceId,
+        recoveryAttemptId: snapshot?.recoveryAttemptId ?? null,
+        startedAt,
+      }),
+    ]);
+    expect(committed.map((result) => result.meta.changes)).toEqual([1, 1]);
+    return true;
+  }
+
   /**
    * The wake's restore request, as the vm-agent on the replacement workspace sends it,
    * through the real route and the real snapshot row.
@@ -369,6 +404,11 @@ describe('bounded sleep-failure episode: transcript-and-Git fallback', () => {
     vi.resetAllMocks();
     sqlite = new Database(':memory:');
     createAllSchemaTables(sqlite, schema);
+    // The purge's private cleanup outbox is installed by the shipped API migration.
+    applySqliteMigration(
+      sqlite,
+      new URL('../../src/db/migrations/0289_session_snapshot_purge_objects.sql', import.meta.url)
+    );
     sqlite.exec(
       'CREATE UNIQUE INDEX idx_session_snapshots_chat_session_id ON session_snapshots(chat_session_id)'
     );
@@ -1051,9 +1091,7 @@ describe('bounded sleep-failure episode: transcript-and-Git fallback', () => {
         })
       ).resolves.toMatchObject({ status: 'claimed' });
       expect((await restoreResponse()).manifest).not.toHaveProperty('acpSessionId');
-      await expect(
-        completeSessionSnapshotRecovery(db, 'chat-a', 'wake-task', 'ws-wake-a')
-      ).resolves.toBe(true);
+      await expect(commitRecoveredWake('wake-task', 'ws-wake-a')).resolves.toBe(true);
       expect(row()).toMatchObject({
         sleeping_at: null,
         sleep_fallback_json: null,
@@ -2390,9 +2428,7 @@ describe('bounded sleep-failure episode: transcript-and-Git fallback', () => {
           now: tick(4),
         })
       ).resolves.toMatchObject({ status: 'claimed' });
-      await expect(
-        completeSessionSnapshotRecovery(db, 'chat-a', 'wake-task', 'ws-a')
-      ).resolves.toBe(true);
+      await expect(commitRecoveredWake('wake-task', 'ws-a')).resolves.toBe(true);
       sqlite.prepare("UPDATE workspaces SET status = 'running' WHERE id = 'ws-a'").run();
       sqlite.prepare("UPDATE agent_sessions SET status = 'running' WHERE id = 'agent-a'").run();
       projectData.get('chat-a')!.status = 'active';
@@ -2468,11 +2504,11 @@ describe('bounded sleep-failure episode: transcript-and-Git fallback', () => {
       const purgeEnv = { ...env, SESSION_SNAPSHOT_PURGE_ENABLED: 'true' } as Env;
 
       const early = await runSessionSnapshotPurge(purgeEnv, new Date(sleepingAt + 7 * DAY_MS - 1));
-      expect(early.deletedSnapshots).toBe(0);
+      expect(early).toMatchObject({ deletedSnapshots: 0, errors: 0 });
       expect(row()).toMatchObject({ sleep_status: 'sleeping' });
 
       const due = await runSessionSnapshotPurge(purgeEnv, new Date(sleepingAt + 7 * DAY_MS + 1));
-      expect(due.deletedSnapshots).toBe(1);
+      expect(due).toMatchObject({ deletedSnapshots: 1, errors: 0 });
       expect(row()).toBeUndefined();
       expect(projectData.get('chat-a')?.status).toBe('stopped');
       expect(r2Objects.has('session-snapshots/chat-a/gen-chat-a-3/wip.bundle')).toBe(false);

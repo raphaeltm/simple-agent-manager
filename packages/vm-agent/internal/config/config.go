@@ -1,10 +1,15 @@
 package config
 
-import "time"
+import (
+	"github.com/workspace/vm-agent/internal/callbackretry"
+	"time"
+)
 
 // Config holds all configuration values for the VM Agent.
 type Config struct {
-	RuntimeAssetsRetry RuntimeAssetsRetryConfig // RUNTIME_ASSETS_* bounded read retries
+	RuntimeAssetsRetry            RuntimeAssetsRetryConfig // RUNTIME_ASSETS_* bounded read retries
+	AgentCredentialRetry          callbackretry.Config
+	AgentCredentialRequestTimeout time.Duration
 
 	// Node role: "workspace" (default), "deployment", or "standalone"
 	Role string
@@ -289,6 +294,7 @@ type Config struct {
 	McpTokenRenewalSettlingWindow time.Duration
 	// Local SAM tools proxy (sam_tools_proxy.go).
 	SamToolsProxyEnabled               bool
+	SamAIProxyLocalEnabled             bool
 	SamToolsProxyResponseHeaderTimeout time.Duration
 	SamToolsProxyReadHeaderTimeout     time.Duration
 	SamToolsProxyMaxIdleConnsPerHost   int

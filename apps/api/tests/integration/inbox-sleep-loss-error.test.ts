@@ -24,6 +24,7 @@ import * as schema from '../../src/db/schema';
 import type { Env } from '../../src/env';
 import { createOperationPorts } from '../../src/operation-ports';
 import { runSessionSleepSweep } from '../../src/scheduled/session-sleep';
+import { sessionSnapshotWakeCommitStatement } from '../../src/services/session-snapshot-wake-commit';
 import {
   claimSessionSnapshotRecovery,
   completeSessionSnapshotRecovery,
@@ -644,9 +645,35 @@ describe('sleep-loss inbox item through the real bounded sleep fallback', () => 
           now: tick(4),
         })
       ).resolves.toMatchObject({ status: 'claimed' });
+      sqlite
+        .prepare("UPDATE tasks SET chat_session_id = NULL WHERE chat_session_id = 'chat-a'")
+        .run();
+      sqlite
+        .prepare(
+          `INSERT INTO tasks (id, project_id, user_id, title, workspace_id, chat_session_id, status)
+           VALUES ('wake-task', ?, ?, 'Restored conversation', 'ws-a', 'chat-a', 'delegated')`
+        )
+        .run(PROJECT, WORKSPACE_USER);
       await expect(
         completeSessionSnapshotRecovery(db, 'chat-a', 'wake-task', 'ws-a')
       ).resolves.toBe(true);
+      const restored = await db.select().from(schema.sessionSnapshots).get();
+      const startedAt = new Date().toISOString();
+      const committed = await env.DATABASE.batch([
+        env.DATABASE.prepare(
+          `UPDATE tasks SET status = 'in_progress', started_at = ?, execution_step = 'running'
+           WHERE id = 'wake-task' AND status = 'delegated'`
+        ).bind(startedAt),
+        sessionSnapshotWakeCommitStatement(env.DATABASE, {
+          taskId: 'wake-task',
+          projectId: PROJECT,
+          chatSessionId: 'chat-a',
+          workspaceId: 'ws-a',
+          recoveryAttemptId: restored?.recoveryAttemptId ?? null,
+          startedAt,
+        }),
+      ]);
+      expect(committed.map((result) => result.meta.changes)).toEqual([1, 1]);
       sqlite.prepare(`UPDATE workspaces SET status = 'running' WHERE id = 'ws-a'`).run();
       sqlite.prepare(`UPDATE nodes SET status = 'running' WHERE id = 'node-a'`).run();
       sqlite.prepare(`UPDATE agent_sessions SET status = 'running' WHERE id = 'agent-a'`).run();

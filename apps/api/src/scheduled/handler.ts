@@ -449,6 +449,9 @@ export async function scheduled(
     sessionSnapshotPurgeSkipped: sessionSnapshotPurge?.skipped,
     sessionSnapshotPurgeSkipReason: sessionSnapshotPurge?.skipReason,
     sessionSnapshotPurgeDeleted: sessionSnapshotPurge?.deletedSnapshots,
+    sessionSnapshotFinishedPurgeDeleted: sessionSnapshotPurge?.deletedFinishedSnapshots,
+    sessionSnapshotPurgeHeldCaptures: sessionSnapshotPurge?.heldCaptureSnapshots,
+    sessionSnapshotPurgeHeldState: sessionSnapshotPurge?.heldStateSnapshots,
     sessionSnapshotObjectsDeleted: sessionSnapshotPurge?.deletedObjects,
     sessionSnapshotPurgeErrors: sessionSnapshotPurge?.errors,
     workspaceResourceHistoryExpiredChunksSelected:

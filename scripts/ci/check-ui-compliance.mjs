@@ -13,7 +13,8 @@ const REQUIRED_CHECKLIST_ITEMS = [
 function getChangedFiles() {
   const baseRef = process.env.GITHUB_BASE_REF;
   // Actions checks out the synthetic merge commit. Its tree compared with the
-  // event's exact base tree is the PR diff, even in a depth-one checkout.
+  // tree of its first parent (fetched by the workflow) is the PR diff, even in a
+  // depth-one checkout.
   const refs = baseRef ? [`refs/remotes/origin/${baseRef}`, 'HEAD'] : ['HEAD~1', 'HEAD'];
   try {
     return execFileSync('/usr/bin/git', ['diff', '--name-only', '-z', ...refs, '--'], {

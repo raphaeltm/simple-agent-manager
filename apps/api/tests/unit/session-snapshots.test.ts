@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import * as schema from '../../src/db/schema';
 import type { Env } from '../../src/env';
+import { sessionSnapshotWakeCommitStatement } from '../../src/services/session-snapshot-wake-commit';
 import {
   buildSessionSnapshotR2Key,
   claimSessionSnapshotRecovery,
@@ -937,7 +938,7 @@ describe('session snapshot recovery lifecycle', () => {
     }
   });
 
-  it('clears the sleeping claim when snapshot recovery completes', async () => {
+  it('retains the sleeping claim when only the snapshot files were restored', async () => {
     const sqlite = new Database(':memory:');
     try {
       createSchemaTables(sqlite, [
@@ -984,9 +985,9 @@ describe('session snapshot recovery lifecycle', () => {
         recovery_task_id: 'wake-task-1',
         recovery_workspace_id: 'workspace-new',
         recovery_error: null,
-        sleep_status: null,
+        sleep_status: 'sleeping',
         sleep_error: null,
-        sleeping_at: null,
+        sleeping_at: '2026-08-15T00:00:00.000Z',
         restored_at: expect.any(String),
       });
     } finally {
@@ -1126,6 +1127,7 @@ describe('session snapshot recovery lifecycle', () => {
     try {
       createSchemaTables(sqlite, [
         schema.sessionSnapshots,
+        schema.tasks,
         schema.agentSessions,
         schema.projectDataSessionLocations,
 
@@ -1172,6 +1174,31 @@ describe('session snapshot recovery lifecycle', () => {
           `wake-${cycle}`,
           `workspace-new-${cycle}`
         );
+
+        expect(sqlite.prepare('SELECT recovery_attempts FROM session_snapshots').get()).toEqual({
+          recovery_attempts: 1,
+        });
+        const startedAt = new Date().toISOString();
+        sqlite
+          .prepare(
+            `INSERT INTO tasks (id, project_id, user_id, chat_session_id, workspace_id, status)
+          VALUES (?, 'project-1', 'user-1', 'chat-cycle', ?, 'delegated')`
+          )
+          .run(`wake-${cycle}`, `workspace-new-${cycle}`);
+        const snapshot = await db.select().from(schema.sessionSnapshots).get();
+        await testEnv.DATABASE.batch([
+          testEnv.DATABASE.prepare(
+            "UPDATE tasks SET status = 'in_progress', started_at = ? WHERE id = ? AND status = 'delegated'"
+          ).bind(startedAt, `wake-${cycle}`),
+          sessionSnapshotWakeCommitStatement(testEnv.DATABASE, {
+            taskId: `wake-${cycle}`,
+            projectId: 'project-1',
+            chatSessionId: 'chat-cycle',
+            workspaceId: `workspace-new-${cycle}`,
+            recoveryAttemptId: snapshot?.recoveryAttemptId ?? null,
+            startedAt,
+          }),
+        ]);
 
         const afterComplete = sqlite
           .prepare(

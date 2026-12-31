@@ -9,14 +9,17 @@ import (
 	"strings"
 )
 
+// dsclPath is macOS's tool for its users and groups.
+const dsclPath = "/usr/bin/dscl"
+
 // dscl changes the users and groups of this Mac; tests replace it.
 var dscl = func(ctx context.Context, args ...string) error {
-	return command(ctx, "/usr/bin/dscl", append([]string{"."}, args...)...)
+	return command(ctx, dsclPath, append([]string{"."}, args...)...)
 }
 
 // record reads what macOS knows of a user or group. One that does not exist has no values.
 func record(ctx context.Context, path string, keys ...string) map[string]string {
-	out, _ := output(ctx, "/usr/bin/dscl", append([]string{".", "-read", path}, keys...)...)
+	out, _ := output(ctx, dsclPath, append([]string{".", "-read", path}, keys...)...)
 	values := map[string]string{}
 	for line := range strings.Lines(out) {
 		if key, value, ok := strings.Cut(strings.TrimPrefix(line, "dsAttrTypeNative:"), ": "); ok {
@@ -69,7 +72,7 @@ func (a accountLauncher) createAccount(ctx context.Context, number int, home str
 func (accountLauncher) deleteAccount(ctx context.Context, number int) error {
 	var failed error
 	for _, kind := range []string{"/Users", "/Groups"} {
-		names, err := output(ctx, "/usr/bin/dscl", ".", "-list", kind)
+		names, err := output(ctx, dsclPath, ".", "-list", kind)
 		if err != nil {
 			failed = errors.Join(failed, err)
 		} else if slices.Contains(strings.Fields(names), accountName(number)) {

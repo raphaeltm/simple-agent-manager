@@ -1,8 +1,9 @@
 import type { NodeResponse, WorkspaceResponse } from '@simple-agent-manager/shared';
-import { renderHook, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { useSessionInfrastructure } from '../../src/components/project-message-view/useSessionInfrastructure';
+import { ApiClientError } from '../../src/lib/api/client';
 const api = vi.hoisted(() => ({ getWorkspace: vi.fn(), getNode: vi.fn() }));
 vi.mock('../../src/lib/api', () => api);
 
@@ -21,5 +22,37 @@ describe('session infrastructure identity', () => {
     rerender({ id: 'ws-second' });
     expect(result.current.workspace).toBeNull();
     expect(result.current.node).toBeNull();
+  });
+
+  describe('a workspace that is gone', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+      api.getWorkspace.mockReset();
+    });
+
+    // An own-machine Stop keeps the chat sleeping and SAM removes the workspace, so the chat
+    // page's read answers 404. Asking again cannot succeed and only adds console 404s.
+    it('asks once and does not retry a 404', async () => {
+      vi.useFakeTimers();
+      api.getWorkspace.mockRejectedValue(
+        new ApiClientError('NOT_FOUND', 'Workspace not found', 404)
+      );
+      const { result } = renderHook(() => useSessionInfrastructure('ws-removed'));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(api.getWorkspace).toHaveBeenCalledTimes(1);
+      expect(result.current.workspace).toBeNull();
+    });
+
+    it('control: still retries a failure that can pass', async () => {
+      vi.useFakeTimers();
+      api.getWorkspace.mockRejectedValue(new ApiClientError('INTERNAL_ERROR', 'boom', 500));
+      renderHook(() => useSessionInfrastructure('ws-flaky'));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(api.getWorkspace.mock.calls.length).toBeGreaterThan(1);
+    });
   });
 });

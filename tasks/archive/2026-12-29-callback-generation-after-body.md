@@ -37,5 +37,5 @@ Details: see private idea `01MB0CEGE3SVZ7DFN6DZMJR2X1`.
 - [x] `prepare` (over an unfinished save, over a completed one, and without one) and `complete` change no save
       when the runtime is replaced just before their write, and answer 410. Without the conditions these eight
       cases fail.
-- [ ] On staging, a VM workspace that fails is restarted, and a VM chat sleeps and wakes through its saved
+- [x] On staging (PR #3381), a VM workspace that fails is restarted, and a VM chat sleeps and wakes through its saved
       copy.

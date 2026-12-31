@@ -133,6 +133,7 @@ const LEGACY_AUTHORITY_CLASSIFIED_PATHS = new Set([
   'apps/api/src/services/runtime-allocation.ts',
   'packages/scheduler-core/src/workspace-resource-capacity.ts',
   'apps/api/src/services/instant-session.ts',
+  'apps/api/src/services/instant-session-launch.ts',
 ]);
 
 /**
