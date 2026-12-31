@@ -14,7 +14,7 @@ func fakeDockerRunningLocally(t *testing.T, dir string) {
 	t.Helper()
 	bin := t.TempDir()
 	script := "#!/bin/sh\nshift 3\ncd \"$FAKE_DOCKER_DIR\" || exit 1\nexec \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o755); err != nil {
+	if err := writeExecFixture(filepath.Join(bin, "docker"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))

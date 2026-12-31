@@ -126,16 +126,16 @@ func (f *fakeACPServer) serve(reader *io.PipeReader, writer *io.PipeWriter) {
 func installFakeAgentBinary(t *testing.T, command string) {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, command), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+	if err := writeExecFixture(filepath.Join(dir, command), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if command == "claude-agent-acp" {
 		adapterScript := "#!/bin/sh\nprintf '%s\\n' '" + strings.TrimPrefix(claudeACPInstallPackage, claudeACPAdapterName+"@") + "'\n"
-		if err := os.WriteFile(filepath.Join(dir, command), []byte(adapterScript), 0o755); err != nil {
+		if err := writeExecFixture(filepath.Join(dir, command), []byte(adapterScript), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		versionScript := "#!/bin/sh\nprintf '%s\\n' '" + claudeCodeMinVersion + " (Claude Code)'\n"
-		if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(versionScript), 0o755); err != nil {
+		if err := writeExecFixture(filepath.Join(dir, "claude"), []byte(versionScript), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}

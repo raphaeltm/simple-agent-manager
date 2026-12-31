@@ -144,7 +144,7 @@ func installSwitchOpenCode(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
 	script := "#!/bin/sh\nprintf '%s\\n' 'opencode v" + opencodeVersion + "'\n"
-	if err := os.WriteFile(filepath.Join(dir, "opencode"), []byte(script), 0755); err != nil {
+	if err := writeExecFixture(filepath.Join(dir, "opencode"), []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))

@@ -50,7 +50,7 @@ if args[0]=='setsid' and env.get('SAM_TEST_DOCKER_MODE'):
  os.execvpe('sleep',['sleep','60'],env)
 os.execvpe(args[0],args,env)
 `
-	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0755); err != nil {
+	if err := writeExecFixture(filepath.Join(dir, "docker"), []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
@@ -93,7 +93,7 @@ func installLimitedContainerTools(t *testing.T, mode string) {
 		tools["tr"] = "#!/bin/sh\nexit 127\n"
 	}
 	for name, script := range tools {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0755); err != nil {
+		if err := writeExecFixture(filepath.Join(dir, name), []byte(script), 0755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -241,7 +241,7 @@ func TestContainerCleanupRejectsUnprovenSessionContinuity(t *testing.T) {
 	} {
 		t.Run(snapshot, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\nprintf '%s' '"+snapshot+"'\n"), 0755); err != nil {
+			if err := writeExecFixture(filepath.Join(dir, "docker"), []byte("#!/bin/sh\nprintf '%s' '"+snapshot+"'\n"), 0755); err != nil {
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
@@ -437,7 +437,7 @@ func installReplacementIdentityFixture(t *testing.T) (string, string) {
 	// marker query, after its proof was obtained but before signaling.
 	toolDir := t.TempDir()
 	grep := "#!/bin/sh\ncp '" + replacement + "' '" + filepath.Join(proc, "stat") + "'\nprintf '%s\\n' '" + filepath.Join(proc, "environ") + "'\n"
-	if err := os.WriteFile(filepath.Join(toolDir, "grep"), []byte(grep), 0755); err != nil {
+	if err := writeExecFixture(filepath.Join(toolDir, "grep"), []byte(grep), 0755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", toolDir+":"+os.Getenv("PATH"))

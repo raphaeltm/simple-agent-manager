@@ -2,7 +2,6 @@ package acp
 
 import (
 	"context"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -19,7 +18,7 @@ case "$4" in
  /etc/sam/project-env) printf '%s\n' 'export REMOVED_SETTING="bootstrap-value"' 'export CURRENT_SETTING="old-value"' ;;
 esac
 `
-	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(docker), 0o755); err != nil {
+	if err := writeExecFixture(filepath.Join(dir, "docker"), []byte(docker), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	dockerPath := filepath.Join(dir, "docker")

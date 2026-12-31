@@ -352,7 +352,7 @@ func TestStartLocalProcessResolvesCommandFromRuntimePath(t *testing.T) {
 		t.Fatalf("create fixture bin: %v", err)
 	}
 	const command = "sam-acp-path-fixture"
-	if err := os.WriteFile(
+	if err := writeExecFixture(
 		filepath.Join(binDir, command),
 		[]byte("#!/bin/sh\nprintf '%s' \"$SAM_TEST_VALUE\"\n"),
 		0o755,
@@ -388,7 +388,7 @@ func TestStartLocalProcessDoesNotResolveCommandFromRelativeRuntimePath(t *testin
 
 	workDir := t.TempDir()
 	command := "sam-acp-relative-path-fixture"
-	if err := os.WriteFile(filepath.Join(workDir, command), []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := writeExecFixture(filepath.Join(workDir, command), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatalf("write fixture command: %v", err)
 	}
 
