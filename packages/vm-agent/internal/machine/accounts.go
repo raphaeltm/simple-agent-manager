@@ -121,7 +121,17 @@ func (accountLauncher) number(slotDir string) (int, error) {
 	return number, nil
 }
 
+// Prepare is where a chat's agent runs and what it is told, with the chat's process limit, once for
+// each start of the agent (slotManager.start).
 func (a accountLauncher) Prepare(ctx context.Context, slotDir string) (place, error) {
+	at, err := a.placeFor(ctx, slotDir)
+	if err == nil {
+		at.Env = append(at.Env, a.processLimitEntry(filepath.Base(slotDir), at.UserID-firstUserID))
+	}
+	return at, err
+}
+
+func (a accountLauncher) placeFor(ctx context.Context, slotDir string) (place, error) {
 	number, err := a.number(slotDir)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -337,7 +347,7 @@ func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, er
 	}
 	ctx, cancel := context.WithTimeout(ctx, containerStartTimeout)
 	defer cancel()
-	at, err := a.Prepare(ctx, a.layout.SlotDir(spec.WorkspaceID))
+	at, err := a.placeFor(ctx, a.layout.SlotDir(spec.WorkspaceID)) // what the agent is told is in spec.EnvFile
 	if err != nil {
 		return "", err
 	}
