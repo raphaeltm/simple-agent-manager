@@ -836,6 +836,23 @@ func tarNames(t *testing.T, path string) []string {
 	}
 }
 
+// withoutAutoMaintenance turns off Git's automatic housekeeping in a repository a
+// snapshot restore is about to write into, and returns the repository.
+//
+// The restore fetches the saved bundle with /usr/bin/git, and git ends a fetch with
+// `git maintenance run --auto`. Newer Git (the CI runner's /usr/bin/git is 2.56)
+// detaches that and repacks .git/objects/pack after the fetch has returned, so the
+// repack can still be writing when the test ends and t.TempDir cannot remove the
+// folder ("directory not empty"). Repository config reaches every git that opens the
+// repository, the product's included, without changing the product or other repositories
+// (idea 01MAXD4169MS3D4SQS0QE2QSY1).
+func withoutAutoMaintenance(t *testing.T, repo string) string {
+	t.Helper()
+	runGit(t, repo, "config", "--local", "maintenance.auto", "false")
+	runGit(t, repo, "config", "--local", "gc.auto", "0")
+	return repo
+}
+
 func runGit(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	cmd := exec.Command("git", args...)

@@ -224,6 +224,7 @@ func keptSaveUnpackRealCapture(t *testing.T, name string, capture func(*testing.
 	workspace := t.TempDir()
 	checkout := filepath.Join(workspace, "repo")
 	runGit(t, workspace, "clone", "--branch", "main", remote, checkout)
+	withoutAutoMaintenance(t, checkout)
 	mustWriteSnapshotFile(t, checkout, "README.md", "newer work")
 	parts := filepath.Join(workspace, ".private")
 	prefix := filepath.Join(parts, "sam-kept-"+keptSaveFixtureID+"-")
@@ -296,6 +297,7 @@ func degradedRestoreReportsParts(t *testing.T, tc struct {
 	t.Cleanup(func() { _ = os.Remove(bundle) })
 	checkout := filepath.Join(t.TempDir(), "repo")
 	runGit(t, filepath.Dir(checkout), "clone", "--branch", "main", remote, checkout)
+	withoutAutoMaintenance(t, checkout)
 
 	var s *Server
 	s, restoreRequest := newStandaloneRestoreHandlerServer(t, func(w http.ResponseWriter, r *http.Request) {

@@ -206,6 +206,7 @@ func restoreStartupSnapshot(t *testing.T, source *instantStartupFixture, destina
 
 func restoreStartupSnapshotServer(t *testing.T, source *instantStartupFixture, destination string) (map[string]any, *Server) {
 	t.Helper()
+	withoutAutoMaintenance(t, destination)
 	s := newEvictionTestServer()
 	s.config.PersistenceDBPath = initializeEvictionTestStore(t, s)
 	s.messageReporters = make(map[string]*messagereport.Reporter)
