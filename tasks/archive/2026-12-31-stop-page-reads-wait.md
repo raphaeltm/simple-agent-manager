@@ -27,8 +27,11 @@ lost. PR #3417.
 - [x] A removed worktree leaves the list at once
 - [x] A long branch name is cut short in the worktree menu; "Remove" stays in view
 - [x] Each guard removed once, its test seen red
+- [x] A workspace that runs again is read with its new token (test added in review)
 - [x] Browser audit at 375x667 and 1280x800
-- [ ] Staging: a rented VM, Stop pressed early, the page shows the right state (evidence in the PR)
+- [x] Staging: a rented VM, Stop pressed before the page was connected and held for 7 s. This page
+      read the workspace on its machine 0 times; `main`'s page in the same run read it once.
+      Repeated on the final commit; the recording is in the PR
 
 ## Acceptance criteria
 
