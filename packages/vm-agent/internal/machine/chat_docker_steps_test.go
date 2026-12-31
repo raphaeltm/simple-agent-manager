@@ -224,6 +224,66 @@ func TestSwitchingChatDocker(t *testing.T) {
 	}
 }
 
+// A release from before chats could have their own Docker never takes over while there are some.
+func TestOnlyReleasesThatKnowChatDockerTakeOver(t *testing.T) {
+	testAccounts(t, reservedLine(firstChatID), reservedLine(firstChatID), "")
+	r := newRig(t, &stubLauncher{})
+	put := func(path, content string) {
+		if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	program := func(version, knows string) string {
+		return "#!/bin/sh\ncase $2 in version) echo " + version + ";; chat-docker-check) " + knows + ";; *) exit 1;; esac\n"
+	}
+	put(r.layout.Binary(), "old")
+	offer := func(version, knows string) (bool, error) {
+		r.sam.files = map[string]string{"/api/agent/download": program(version, knows)}
+		return update(t.Context(), r.layout, r.slots.cp, wanted{AgentRelease: version})
+	}
+	for version, knows := range map[string]string{"before": "exit 1", "odd": "echo 0"} {
+		if updated, err := offer(version, knows); updated || err == nil || !strings.Contains(err.Error(), "a Docker of their own") || !r.layout.failedLately(version) {
+			t.Errorf("%s: updated=%v err=%v", version, updated, err)
+		}
+	}
+	if raw, _ := os.ReadFile(r.layout.Binary()); string(raw) != "old" {
+		t.Errorf("the agent is %q now", raw)
+	}
+	if updated, err := offer("next", "echo 1"); !updated || err != nil {
+		t.Errorf("a newer release: updated=%v err=%v", updated, err)
+	}
+	// The release from before an update can come back for a while.
+	put(r.layout.previousBinary(), program("before", "exit 1"))
+	if err := r.layout.staysWithChatDocker(t.Context()); err == nil {
+		t.Error("switched on while the release before may come back")
+	}
+	put(r.layout.previousBinary(), program("last", "echo 1"))
+	if err := r.layout.staysWithChatDocker(t.Context()); err != nil {
+		t.Error(err)
+	}
+	testAccounts(t, "", "", "")
+	if updated, err := offer("other", "exit 1"); !updated || err != nil {
+		t.Errorf("a machine that never had such chats cannot change its release: updated=%v err=%v", updated, err)
+	}
+}
+
+// Accounts that came to the machine later could have the same ids.
+func TestAChatDoesNotStartOnceAccountsComeFromElsewhere(t *testing.T) {
+	testAccounts(t, reservedLine(firstChatID), reservedLine(firstChatID), "")
+	if err := checkChatIDs(firstChatID); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nameServices, []byte("passwd: files ldap\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkChatIDs(firstChatID); err == nil {
+		t.Error("a chat with ids of its own may start")
+	}
+	if err := checkChatIDs(0); err != nil {
+		t.Errorf("another chat may not: %v", err)
+	}
+}
+
 func TestListenForChats(t *testing.T) {
 	layout := Layout{Root: filepath.Join("/tmp", "sam-listen-"+strconv.Itoa(os.Getpid()))} // a socket's path must be short
 	t.Cleanup(func() { _ = os.RemoveAll(layout.Root) })

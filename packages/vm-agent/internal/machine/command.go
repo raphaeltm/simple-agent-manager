@@ -57,6 +57,8 @@ func Main(args []string) int {
 		err = updateTool(ending, layout, newHostTools(), flags.Arg(0))
 	case "version":
 		fmt.Println(sysinfo.Version)
+	case chatDockerCheckCommand:
+		fmt.Println(chatDockerVersion)
 	case lockCheckCommand:
 		fmt.Println(lockVersion)
 	case lockCommand:

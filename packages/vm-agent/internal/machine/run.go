@@ -360,7 +360,7 @@ func update(ctx context.Context, layout Layout, cp *controlPlane, want wanted) (
 	}
 	// Nobody can add a lock between the two steps.
 	if err := layout.changeLock(func() error {
-		if err := layout.keepsLock(ctx, next); err != nil {
+		if err := errors.Join(layout.keepsLock(ctx, next), keepsChatDocker(ctx, next)); err != nil {
 			// Counts as tried, so that it is not downloaded again every few minutes.
 			_ = writeJSONFile(layout.trialFile(), trial{Version: want.AgentRelease, FailedAt: time.Now().UTC()})
 			return fmt.Errorf("agent %s: %w", want.AgentRelease, err)

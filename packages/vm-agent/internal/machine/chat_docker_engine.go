@@ -203,14 +203,9 @@ func (c containerLauncher) startChatDocker(ctx context.Context, spec launchSpec,
 			return err
 		}
 	}
-	// This path is the container's own and is gone when the container is, so a restart of the service
-	// can never end up in another network. A process number could.
-	network, err := output(ctx, "docker", "inspect", "--type", "container", "--format", "{{.NetworkSettings.SandboxKey}}", container)
+	network, err := networkOf(ctx, container)
 	if err != nil {
 		return err
-	}
-	if !filepath.IsAbs(network) {
-		return errors.New("Docker did not say where the workspace's network is")
 	}
 	if err := command(ctx, "systemd-run", c.chatEngineArgs(spec, network)...); err != nil {
 		// The reason may be that the time to start is over, so asking for it has a time of its own.

@@ -52,7 +52,7 @@ func TestExistingExecutablePathsFollowDockerSELinuxMode(t *testing.T) {
 				docker := `#!/bin/sh
 case "$1" in
 info) printf '%s\n' "$SAM_TEST_DOCKER_INFO" ;;
-inspect) printf '42\n' ;;
+inspect) case "$*" in *SandboxKey*) echo /run/docker/netns/abc ;; *) echo 42 ;; esac ;;
 port) printf '127.0.0.1:12345\n' ;;
 run) printf '%s\n' "$@" >> "$SAM_TEST_RUNS" ;;
 rm|network) ;;

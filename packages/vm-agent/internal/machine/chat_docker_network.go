@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"path/filepath"
 )
 
 // Metadata services outside metadataNetwork: Alibaba Cloud and the older one of Oracle Cloud.
@@ -43,9 +44,23 @@ func prepareNetwork(ctx context.Context, spec launchSpec) error {
 	return nil
 }
 
-// blockMetadata makes the clouds' metadata services unreachable in the network of the process pid. The
+// networkOf is where the network of a container is. This path is the container's own and is gone when
+// the container is, so nothing that uses it later can end up in another network. A process number could.
+func networkOf(ctx context.Context, container string) (string, error) {
+	network, err := output(ctx, "docker", "inspect", "--type", "container", "--format", "{{.NetworkSettings.SandboxKey}}", container)
+	if err == nil && !filepath.IsAbs(network) {
+		err = errors.New("Docker did not say where the workspace's network is")
+	}
+	return network, err
+}
+
+// blockMetadata makes the clouds' metadata services unreachable in the network of a container. The
 // chat's agent waits for metadataNetwork, so that one comes last.
-func blockMetadata(ctx context.Context, spec launchSpec, pid string) error {
+func blockMetadata(ctx context.Context, spec launchSpec, container string) error {
+	network, err := networkOf(ctx, container)
+	if err != nil {
+		return err
+	}
 	var rules [][]string
 	if spec.FirstID != 0 {
 		for _, address := range otherMetadata {
@@ -54,7 +69,7 @@ func blockMetadata(ctx context.Context, spec launchSpec, pid string) error {
 		rules = append(rules, []string{"rule", "add", "to", azureWireServer, "ipproto", "tcp", "unreachable"})
 	}
 	for _, rule := range append(rules, []string{"route", "add", "unreachable", metadataNetwork}) {
-		if err := command(ctx, "nsenter", append([]string{"--target", pid, "--net", "ip"}, rule...)...); err != nil {
+		if err := command(ctx, "nsenter", append([]string{"--net=" + network, "ip"}, rule...)...); err != nil {
 			return err
 		}
 	}

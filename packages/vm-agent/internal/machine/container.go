@@ -194,12 +194,11 @@ func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (address 
 	if err != nil {
 		return "", err
 	}
-	// The workspace's agent waits for this route before it runs anything (awaitMetadataBlock).
-	pid, err := output(ctx, "docker", "inspect", "--format", "{{.State.Pid}}", name)
-	if err != nil {
-		return "", err
-	}
 	if spec.Network != nil {
+		pid, pidErr := output(ctx, "docker", "inspect", "--format", "{{.State.Pid}}", name)
+		if pidErr != nil {
+			return "", pidErr
+		}
 		ns, nsErr := startedNamespace(ctx, name, strings.TrimSpace(pid))
 		if nsErr != nil {
 			return "", nsErr
@@ -217,7 +216,8 @@ func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (address 
 			return "", fmt.Errorf("the workspace container changed while its SAM tools listeners opened: %w", err)
 		}
 	}
-	if err := blockMetadata(ctx, spec, pid); err != nil {
+	// The workspace's agent waits for the last of these before it runs anything (awaitMetadataBlock).
+	if err := blockMetadata(ctx, spec, name); err != nil {
 		return "", err
 	}
 	if spec.FirstID != 0 {

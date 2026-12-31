@@ -351,7 +351,8 @@ func checkChatIDs(first int) error {
 	if reserved == 0 || first < reserved || first >= reserved+chatBlocks*chatIDCount {
 		return fmt.Errorf("the user ids of this chat are not reserved on this machine any more: the entries of %q in /etc/subuid and /etc/subgid were changed", chatAccount)
 	}
-	return nil
+	// Somebody may have given the machine another source of accounts since.
+	return onlyLocalAccounts()
 }
 
 // addChatUser makes the account that a chat's Docker runs as, unless it is there.

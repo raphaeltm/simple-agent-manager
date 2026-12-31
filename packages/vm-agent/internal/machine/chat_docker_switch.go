@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +20,9 @@ import (
 
 const (
 	chatDockerCommand = "chat-docker"
+	// Another version of this program answers chatDockerCheckCommand with the chatDockerVersion it knows.
+	chatDockerCheckCommand = "chat-docker-check"
+	chatDockerVersion      = 1
 	// The first version this was tested with. Ubuntu 24.04 has it.
 	chatDockerSystemd = 255
 	chatDockerTrial   = "sam-chat-docker-trial"
@@ -51,7 +55,16 @@ func chatDockerSwitch(ctx context.Context, layout Layout, system string, args []
 			if err != nil {
 				return err
 			}
-			if err := errors.Join(layout.prepareDocker(ctx), reserveChatIDs(ctx)); err != nil {
+			if err := layout.prepareDocker(ctx); err != nil {
+				return err
+			}
+			// An update looks at what is reserved while it holds this too (keepsChatDocker).
+			if err := layout.changeLock(func() error {
+				if err := layout.staysWithChatDocker(ctx); err != nil {
+					return err
+				}
+				return reserveChatIDs(ctx)
+			}); err != nil {
 				return err
 			}
 			if err := l.(containerLauncher).tryChatDocker(ctx); err != nil {
@@ -173,8 +186,8 @@ func chatDockerMissing(ctx context.Context) error {
 			missing = append(missing, fmt.Errorf("%s, for %s (a kernel module)", device, purpose))
 		}
 	}
-	if services := directoryServices(nameServices); len(services) > 0 {
-		missing = append(missing, fmt.Errorf("accounts in its own files only: it also has them from %s, where SAM cannot see which user ids are taken", strings.Join(services, ", ")))
+	if err := onlyLocalAccounts(); err != nil {
+		missing = append(missing, err)
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("this machine lacks what a chat's own Docker needs, so nothing was changed:\n%w", errors.Join(missing...))
@@ -185,21 +198,37 @@ func chatDockerMissing(ctx context.Context) error {
 // nameServices says where a machine's accounts come from. Fedora names SSSD there also when nobody set it up.
 var nameServices, sssdSettings = "/etc/nsswitch.conf", []string{"/etc/sssd/sssd.conf", "/etc/sssd/conf.d/*.conf"}
 
-// directoryServices lists the services that give this machine accounts of an organization.
+func onlyLocalAccounts() error {
+	services := directoryServices(nameServices)
+	if len(services) == 0 {
+		return nil
+	}
+	return fmt.Errorf("accounts in its own files only: it also has them from %s, where SAM cannot see which user ids are taken", strings.Join(services, ", "))
+}
+
+// nameServiceAction is what a machine does after a service answered, such as "[SUCCESS=merge]".
+var nameServiceAction = regexp.MustCompile(`\[[^\]]*\]`)
+
+// directoryServices lists the services besides this machine's own files that give it accounts.
 func directoryServices(file string) []string {
 	raw, err := os.ReadFile(file)
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		return nil // then there are only the files
+	}
+	if err != nil {
+		return []string{file + ", which cannot be read"}
 	}
 	var found []string
 	for line := range strings.Lines(string(raw)) {
 		line, _, _ = strings.Cut(line, "#")
 		database, services, _ := strings.Cut(line, ":")
-		if database = strings.TrimSpace(database); database != "passwd" && database != "group" {
+		if database = strings.TrimSpace(database); database != "passwd" && database != "group" && database != "subid" {
 			continue
 		}
-		for _, service := range strings.Fields(services) {
+		for _, service := range strings.Fields(nameServiceAction.ReplaceAllString(services, " ")) {
 			switch service {
+			case "files", "systemd", "altfiles": // altfiles are more of the system's own, below 1000
+				continue
 			case "sss":
 				if !slices.ContainsFunc(sssdSettings, func(pattern string) bool {
 					files, _ := filepath.Glob(pattern)
@@ -207,9 +236,6 @@ func directoryServices(file string) []string {
 				}) {
 					continue
 				}
-			case "ldap", "winbind", "nis", "nisplus", "hesiod":
-			default:
-				continue
 			}
 			if !slices.Contains(found, service) {
 				found = append(found, service)
@@ -275,11 +301,7 @@ func (c containerLauncher) tryChatDocker(ctx context.Context) (err error) {
 		"--entrypoint", "/bin/sleep", slotImage, "infinity"); err != nil {
 		return err
 	}
-	pid, err := output(ctx, "docker", "inspect", "--format", "{{.State.Pid}}", name)
-	if err != nil {
-		return err
-	}
-	if err := errors.Join(blockMetadata(ctx, spec, pid), c.layout.writeChatAccounts(id, first)); err != nil {
+	if err := errors.Join(blockMetadata(ctx, spec, name), c.layout.writeChatAccounts(id, first)); err != nil {
 		return err
 	}
 	if err := c.startChatDocker(ctx, spec, name); err != nil {
@@ -288,4 +310,30 @@ func (c containerLauncher) tryChatDocker(ctx context.Context) (err error) {
 	ctx, cancel := context.WithTimeout(ctx, chatDockerAnswer)
 	defer cancel()
 	return command(ctx, "docker", "--host", "unix://"+filepath.Join(run, "docker.sock"), "version")
+}
+
+// keepsChatDocker refuses a version of this program that does not know chats with a Docker of their own
+// while this machine has reserved ids for them: it would go on with them as with other chats, and not end
+// what runs of them.
+func keepsChatDocker(ctx context.Context, next string) error {
+	if reserved, err := reservedChatIDs(); err != nil || (reserved != 0 && !knowsChatDocker(ctx, next)) {
+		return errors.Join(err, errors.New("it does not know the chats here that have a Docker of their own"))
+	}
+	return nil
+}
+
+func knowsChatDocker(ctx context.Context, program string) bool {
+	answer, err := output(ctx, program, "machine", chatDockerCheckCommand)
+	version, _ := strconv.Atoi(answer)
+	return err == nil && version >= chatDockerVersion
+}
+
+// staysWithChatDocker is staysLocked for this setting.
+func (l Layout) staysWithChatDocker(ctx context.Context) error {
+	for _, program := range []string{l.Binary(), l.previousBinary()} {
+		if exists(program) && !knowsChatDocker(ctx, program) {
+			return errors.New("SAM's program on this machine is being updated: try again in 10 minutes")
+		}
+	}
+	return nil
 }

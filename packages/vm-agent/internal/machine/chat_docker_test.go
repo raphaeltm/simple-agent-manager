@@ -27,10 +27,11 @@ func testAccounts(t *testing.T, subuid, subgid, passwd string) {
 		}
 		return path
 	}
-	sub, accounts := subordinateIDs, accountIDs
-	t.Cleanup(func() { subordinateIDs, accountIDs = sub, accounts })
+	sub, accounts, services := subordinateIDs, accountIDs, nameServices
+	t.Cleanup(func() { subordinateIDs, accountIDs, nameServices = sub, accounts, services })
 	subordinateIDs = []string{write("subuid", subuid), write("subgid", subgid)}
 	accountIDs = []string{write("passwd", passwd), write("group", "root:x:0:\n")}
+	nameServices = filepath.Join(dir, "nsswitch.conf")
 }
 
 func reservedLine(first int) string {
@@ -203,12 +204,16 @@ func TestDirectoryServices(t *testing.T) {
 	check("# passwd: ldap\npasswd:   files systemd # ldap\nnetgroup: nis\n")
 	check(fedora)
 	check("passwd: files ldap\ngroup: files winbind ldap\n", "ldap", "winbind")
+	check("passwd: compat\ngroup: files [NOTFOUND=return UNAVAIL=continue] altfiles\nsubid: something-new\n", "compat", "something-new")
 	if err := os.WriteFile(sssdSettings[0], nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	check(fedora, "sss")
 	if got := directoryServices(filepath.Join(dir, "none")); got != nil {
 		t.Errorf("without the file: %v", got)
+	}
+	if got := directoryServices(dir); len(got) != 1 {
+		t.Errorf("a file that cannot be read: %v", got)
 	}
 }
 
