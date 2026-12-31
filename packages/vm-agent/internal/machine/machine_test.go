@@ -1089,7 +1089,7 @@ func TestSlotRunsTheRealAgent(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", r.layout.Binary(), "../..").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	listener, err := listenForSlots(t.Context(), r.layout)
+	listener, err := listenForSlotsWith(t.Context(), r.layout, net.Listen)
 	if err != nil {
 		t.Fatal(err)
 	}

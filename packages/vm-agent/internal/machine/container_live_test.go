@@ -31,6 +31,8 @@ type containerProof struct {
 	outside       string
 	sentinel      string
 	outsideLabels map[string]string
+	// ownDocker proves chats that have a Docker of their own (chat_docker_live_test.go).
+	ownDocker bool
 }
 
 func TestContainersOnRealDocker(t *testing.T) {
@@ -91,7 +93,9 @@ func assertLauncherSELinuxMode(t *testing.T, l launcher) {
 	}
 }
 
-func newContainerProof(t *testing.T) *containerProof {
+func newContainerProof(t *testing.T) *containerProof { return newContainerProofWith(t, false) }
+
+func newContainerProofWith(t *testing.T, ownDocker bool) *containerProof {
 	t.Helper()
 	if os.Geteuid() != 0 {
 		t.Fatal("run this as root")
@@ -144,6 +148,15 @@ func newContainerProof(t *testing.T) *containerProof {
 		t.Fatal(err)
 	}
 	assertLauncherSELinuxMode(t, l)
+	if ownDocker {
+		c := l.(containerLauncher)
+		c.ownDocker = true
+		if err := writePrivate(layout.chatDockerSetting(), nil); err != nil {
+			t.Fatal(err)
+		}
+		l = c
+		reserveLiveChatIDs(t, ctx)
+	}
 	t.Logf("actual Docker SELinux mode retained by launcher: %t", l.(containerLauncher).selinux)
 
 	r := newRigAt(t, l, layout)
@@ -157,7 +170,7 @@ func newContainerProof(t *testing.T) *containerProof {
 		assertLiveDockerClean(t, cleanup)
 	})
 
-	return &containerProof{t: t, ctx: ctx, layout: layout, l: l, r: r, brokered: brokered}
+	return &containerProof{t: t, ctx: ctx, layout: layout, l: l, r: r, brokered: brokered, ownDocker: ownDocker}
 }
 
 func (p *containerProof) makeSentinel() {
@@ -221,7 +234,7 @@ func (p *containerProof) startSlot(id string) {
 }
 
 func (p *containerProof) checkPair(id string, seen map[string]bool) {
-	if !p.l.(containerLauncher).selinux {
+	if !p.l.(containerLauncher).selinux || p.ownDocker {
 		return
 	}
 	level := liveSELinuxPair(p.t, p.ctx, id)
@@ -275,7 +288,7 @@ func (p *containerProof) checkIsolation() {
 	for name, check := range map[string]struct{ script, want string }{
 		"has the shared agent at once":   {"claude --version >/dev/null && dirname $(command -v claude)", filepath.Join(layout.Agents(), "bin")},
 		"cannot change the shared agent": {"touch " + filepath.Join(layout.Agents(), "x") + " 2>/dev/null || echo refused", "refused"},
-		"is an ordinary user":            {"id -u", "1000"},
+		"is an ordinary user":            {"id -un", slotUserName},
 		"cannot become root":             {"sudo -n id -u 2>/dev/null || echo refused", "refused"},
 		"cannot forge network packets":   {"python3 -c 'import socket; socket.socket(socket.AF_PACKET, socket.SOCK_RAW)' 2>/dev/null || echo refused", "refused"},
 		"writes files":                   {"echo hi > a && cat a", "hi"},
@@ -359,7 +372,11 @@ func (p *containerProof) checkRestart() {
 	}
 
 	// A reboot, or Docker's own update, ends the containers. Files and inner images stay.
-	if err := command(ctx, "docker", "kill", slotContainer("LIVE1"), innerDocker("LIVE1")); err != nil {
+	ended := []string{"kill", slotContainer("LIVE1"), innerDocker("LIVE1")}
+	if p.ownDocker {
+		ended = ended[:2]
+	}
+	if err := command(ctx, "docker", ended...); err != nil {
 		t.Fatal(err)
 	}
 	r.slots.settle(ctx)
@@ -381,6 +398,7 @@ func (p *containerProof) checkSleepWake() {
 	if left, err := output(ctx, "docker", "ps", "--all", "--quiet", "--filter", "name="+slotContainer("LIVE1")); err != nil || left != "" {
 		t.Errorf("a sleeping workspace still has containers: %q %v", left, err)
 	}
+	p.checkOwnDockerEnded("LIVE1")
 	r.slots.tidy(ctx, keptRules{Days: 7, DiskPercent: 100})
 	if kept := r.slots.kept(); len(kept) != 1 || kept[0].Bytes < 4096 {
 		t.Errorf("kept: %+v", kept)
@@ -437,6 +455,7 @@ func (p *containerProof) checkMachineRemoval() {
 	if err != nil || running != "" {
 		t.Errorf("still running on a removed machine: %q %v", running, err)
 	}
+	p.checkOwnDockerEnded("LIVE2")
 	r.slots.removed.Store(false)
 	r.slots.settle(ctx)
 	eventually(t, "the workspace is back once more", func() bool { got, err := in("LIVE2", "cat kept"); return err == nil && got == "hi" })
@@ -448,7 +467,7 @@ func (p *containerProof) checkMachineRemoval() {
 	if err != nil || afterContainer == beforeContainer {
 		t.Fatal("control did not recreate the workspace")
 	}
-	if l.(containerLauncher).selinux {
+	if l.(containerLauncher).selinux && !p.ownDocker {
 		_ = liveSELinuxPair(t, ctx, "LIVE2")
 		assertOutsideLabels(t, outsideLabels)
 	}
@@ -500,6 +519,12 @@ func assertLiveDockerClean(t *testing.T, ctx context.Context) {
 func liveProofBroker(t *testing.T, ctx context.Context, l launcher, layout Layout, r *rig) chan string {
 	t.Helper()
 	listener, err := listenForLauncher(ctx, l, layout)
+	if l.(containerLauncher).ownDocker && err == nil {
+		err = listener.Close() // these chats have their own socket
+		if err == nil {
+			listener, err = listenForChats(l, layout)
+		}
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -93,15 +93,21 @@ func validatedSlotLevel(answer string) (string, error) {
 // paired-container policy for this socket alone, at the shared level; slot processes retain their random
 // categories. The existing per-slot secret still authorizes every broker call.
 func listenForLauncher(ctx context.Context, l launcher, layout Layout) (net.Listener, error) {
+	return listenLabelled(l, func(listen listenFunc) (net.Listener, error) { return listenForSlotsWith(ctx, layout, listen) })
+}
+
+type listenFunc func(network, address string) (net.Listener, error)
+
+func listenLabelled(l launcher, open func(listenFunc) (net.Listener, error)) (net.Listener, error) {
 	c, ok := l.(containerLauncher)
 	if !ok || !c.selinux {
-		return listenForSlots(ctx, layout)
+		return open(net.Listen)
 	}
 	process, err := brokerSELinuxContext(label.InitLabels)
 	if err != nil {
 		return nil, err
 	}
-	return listenForSlotsWith(ctx, layout, func(network, address string) (net.Listener, error) {
+	return open(func(network, address string) (net.Listener, error) {
 		return listenWithSocketLabel(process, network, address, socketLabelOps{selinux.SocketLabel, selinux.SetSocketLabel, net.Listen})
 	})
 }

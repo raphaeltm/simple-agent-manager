@@ -24,6 +24,7 @@ case "$*" in
   *SecurityOptions*) printf '%s\n' "${SAM_TEST_DOCKER_INFO:-[\"name=seccomp,profile=builtin\"]}" ;;
   *State.Pid*)
     if [ -f ` + count + ` ]; then echo ` + strconv.Itoa(then) + `; else touch ` + count + `; echo ` + strconv.Itoa(first) + `; fi ;;
+  *SandboxKey*) echo /run/docker/netns/abc ;;
   *ProcessLabel*)
     [ "$SAM_TEST_LABEL_READ_FAIL" != 1 ] || exit 1
     printf '%s\n' "$SAM_TEST_SLOT_LABEL" ;;

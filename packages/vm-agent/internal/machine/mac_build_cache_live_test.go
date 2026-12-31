@@ -5,6 +5,7 @@ package machine
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -46,7 +47,7 @@ func TestBuildsOnARealMac(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := newRigAt(t, l, layout)
-	listener, err := listenForSlots(ctx, layout)
+	listener, err := listenForSlotsWith(ctx, layout, net.Listen)
 	if err != nil {
 		t.Fatal(err)
 	}

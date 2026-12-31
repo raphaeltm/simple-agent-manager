@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"runtime"
@@ -86,5 +87,25 @@ func TestProtectControlPlaneCredentials(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Everywhere on Linux a refused protection is only logged, but a chat with user ids of its own was
+// given more and must not run with less.
+func TestAChatWithItsOwnIDsNeedsItsSecretProtected(t *testing.T) {
+	if childenv.HardeningRequired {
+		t.Skip("every chat needs it here")
+	}
+	harden, own := hardenProcess, runsWithChatIDs
+	t.Cleanup(func() { hardenProcess, runsWithChatIDs = harden, own })
+	refused := errors.New("refused by the kernel")
+	for _, ids := range []bool{false, true} {
+		for _, result := range []error{nil, refused} {
+			hardenProcess, runsWithChatIDs = func() error { return result }, func() bool { return ids }
+			err := protectControlPlaneCredentials(&config.Config{Role: config.RoleStandalone})
+			if stops := ids && result != nil; stops != errors.Is(err, refused) {
+				t.Errorf("own ids %v, protection %v: %v", ids, result, err)
+			}
+		}
 	}
 }

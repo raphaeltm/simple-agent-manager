@@ -31,6 +31,7 @@ const (
 	metadataNetwork        = "169.254.0.0/16"
 	appArmorProfile        = "sam-inner-docker"
 	appArmorProfilePath    = "/etc/apparmor.d/" + appArmorProfile
+	appArmorProfileText    = "abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile " + appArmorProfile + " " + chatRootlessKit + " flags=(unconfined) {\n  userns,\n}\n"
 	warmContainer          = "sam-agents"
 	dockerSecurityOption   = "--security-opt"
 	dockerDropCapabilities = "--cap-drop"
@@ -54,17 +55,21 @@ const (
 //   - the workspace, as an ordinary container. The agent, Node and the coding agents come from the
 //     machine, read-only, so nothing is built.
 //   - Docker for the workspace's own containers, running without root rights on this machine. It
-//     needs a looser system call filter, which is why the workspace does not run it itself.
+//     needs a looser system call filter, which is why the workspace does not run it itself. The
+//     owner can choose a service with user ids of its own instead (chat_docker_engine.go).
 //
 // Neither gets this machine's Docker socket, its files, or a privileged container. The workspace
 // has no way to become root: root in a container is this machine's root behind a few walls, and
 // together with a second container that has looser ones it could step around them.
 type containerLauncher struct {
 	layout Layout
-	// innerProfile is the AppArmor profile of the second container; empty without AppArmor.
+	// innerProfile is the AppArmor profile of the chat's Docker, in a second container or in a service of its own; empty without AppArmor.
 	innerProfile string
 	// selinux follows the Docker daemon, not the distribution or the host alone.
 	selinux bool
+	// ownDocker is whether a chat that begins now gets a Docker and user ids of its own
+	// (chat_docker.go). Which kind an earlier chat has, its folder says.
+	ownDocker bool
 }
 
 func newContainerLauncher(ctx context.Context, layout Layout) (launcher, error) {
@@ -91,12 +96,14 @@ func newContainerLauncher(ctx context.Context, layout Layout) (launcher, error) 
 	if err != nil {
 		return nil, err
 	}
-	return containerLauncher{layout: layout, innerProfile: profile, selinux: labels}, nil
+	return containerLauncher{layout: layout, innerProfile: profile, selinux: labels, ownDocker: exists(layout.chatDockerSetting())}, nil
 }
 
 // loadInnerProfile returns the AppArmor profile for the inner Docker. Some systems (Ubuntu 23.10 and
 // later) refuse user namespaces to every program without a profile that asks for them, so there
-// SAM adds one that asks for that and restricts nothing else.
+// SAM adds one that asks for that and restricts nothing else. The helper container is given it by name.
+// A chat's own Docker gets it from the path of its program: since Ubuntu 26.04, a service that is not
+// root and asks for a profile by name keeps the restriction.
 func loadInnerProfile(ctx context.Context) (string, error) {
 	if enabled, _ := os.ReadFile("/sys/module/apparmor/parameters/enabled"); strings.TrimSpace(string(enabled)) != "Y" {
 		return "", nil
@@ -104,8 +111,7 @@ func loadInnerProfile(ctx context.Context) (string, error) {
 	if restricted, _ := os.ReadFile("/proc/sys/kernel/apparmor_restrict_unprivileged_userns"); strings.TrimSpace(string(restricted)) != "1" {
 		return "unconfined", nil
 	}
-	profile := "abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile " + appArmorProfile + " flags=(unconfined) {\n  userns,\n}\n"
-	if err := os.WriteFile(appArmorProfilePath, []byte(profile), 0o644); err != nil {
+	if err := os.WriteFile(appArmorProfilePath, []byte(appArmorProfileText), 0o644); err != nil {
 		return "", err
 	}
 	return appArmorProfile, command(ctx, "apparmor_parser", "--replace", appArmorProfilePath)
@@ -115,14 +121,28 @@ func slotContainer(workspaceID string) string { return "sam-ws-" + strings.ToLow
 func innerDocker(workspaceID string) string   { return slotContainer(workspaceID) + "-docker" }
 
 func (c containerLauncher) Prepare(_ context.Context, dir string) (place, error) {
-	return place{Dir: slotInside, UserID: slotUserID, Ports: containerPorts,
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return place{}, err
+	}
+	first, err := chatIDs(dir)
+	// The owner may have switched it off since this service started. Then it is off.
+	if err == nil && first == 0 && c.ownDocker && exists(c.layout.chatDockerSetting()) {
+		first, err = c.layout.claimChatIDs(dir)
+	}
+	return place{Dir: slotInside, UserID: first + slotUserID, Ports: containerPorts,
 		Path: []string{filepath.Join(c.layout.Docker(), "bin")},
 		Env:  []string{"DOCKER_HOST=" + innerDockerHost(slotInside), "LANG=C.UTF-8", ownNetworkEnv + "=true", "USER=" + slotUserName},
-	}, os.MkdirAll(dir, 0o700)
+	}, err
 }
 
 func (c containerLauncher) Tools(ctx context.Context) error {
-	return errors.Join(c.layout.installNode(ctx), c.layout.prepareDocker(ctx))
+	if err := errors.Join(c.layout.installNode(ctx), c.layout.prepareDocker(ctx)); err != nil {
+		return err
+	}
+	if reserved, err := reservedChatIDs(); err != nil || reserved == 0 {
+		return err
+	}
+	return errors.Join(c.layout.removeLostChatDockers(ctx), c.layout.prepareChatEngine(ctx, c.selinux))
 }
 
 func (c containerLauncher) Warm(ctx context.Context, controlPlaneURL string) error {
@@ -145,14 +165,23 @@ func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (address 
 	if labels != c.selinux {
 		return "", errors.New("Docker's SELinux mode changed; restart the SAM machine service")
 	}
+	if spec.FirstID, err = c.layout.slotChatIDs(spec.WorkspaceID); err != nil {
+		return "", err
+	}
+	if err := checkChatIDs(spec.FirstID); err != nil {
+		return "", err
+	}
 	name := slotContainer(spec.WorkspaceID)
 	if err := removeContainers(ctx, spec.WorkspaceID); err != nil {
 		return "", err
 	}
-	if err := command(ctx, "docker", "network", "inspect", name); err != nil {
-		if err := command(ctx, "docker", "network", "create", "--label", machineLabel, name); err != nil {
+	if spec.FirstID != 0 {
+		if err := errors.Join(stopChatDocker(ctx, spec.WorkspaceID), c.layout.writeChatAccounts(spec.WorkspaceID, spec.FirstID)); err != nil {
 			return "", err
 		}
+	}
+	if err := prepareNetwork(ctx, spec); err != nil {
+		return "", err
 	}
 	start := func() error {
 		return command(ctx, "docker", c.slotArgs(spec)...)
@@ -167,12 +196,11 @@ func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (address 
 	if err != nil {
 		return "", err
 	}
-	// The workspace's agent waits for this route before it runs anything (awaitMetadataBlock).
-	pid, err := output(ctx, "docker", "inspect", "--format", "{{.State.Pid}}", name)
-	if err != nil {
-		return "", err
-	}
 	if spec.Network != nil {
+		pid, pidErr := output(ctx, "docker", "inspect", "--format", "{{.State.Pid}}", name)
+		if pidErr != nil {
+			return "", pidErr
+		}
 		ns, nsErr := startedNamespace(ctx, name, strings.TrimSpace(pid))
 		if nsErr != nil {
 			return "", nsErr
@@ -190,17 +218,16 @@ func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (address 
 			return "", fmt.Errorf("the workspace container changed while its SAM tools listeners opened: %w", err)
 		}
 	}
-	if err := command(ctx, "nsenter", "--target", pid, "--net", "ip", "route", "add", "unreachable", metadataNetwork); err != nil {
+	// The workspace's agent waits for the last of these before it runs anything (awaitMetadataBlock).
+	if err := blockMetadata(ctx, spec, name); err != nil {
 		return "", err
 	}
-	level := ""
-	if c.selinux {
-		level, err = slotSELinuxLevel(ctx, name)
-		if err != nil {
-			return "", err
-		}
+	if spec.FirstID != 0 {
+		err = c.startOwnDocker(ctx, spec, name)
+	} else {
+		err = c.startInnerDocker(ctx, spec, name)
 	}
-	if err := command(ctx, "docker", c.innerArgs(spec, level)...); err != nil {
+	if err != nil {
 		return "", err
 	}
 	address, err = c.Address(ctx, spec.WorkspaceID)
@@ -210,24 +237,38 @@ func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (address 
 	return address, err
 }
 
+func (c containerLauncher) startInnerDocker(ctx context.Context, spec launchSpec, name string) (err error) {
+	level := ""
+	if c.selinux {
+		if level, err = slotSELinuxLevel(ctx, name); err != nil {
+			return err
+		}
+	}
+	return command(ctx, "docker", c.innerArgs(spec, level)...)
+}
+
 // slotArgs never names a path inside the slot's directory as a mount source: the slot can replace
 // what is there with a link to anywhere on this machine.
 func (c containerLauncher) slotArgs(spec launchSpec) []string {
+	user, broker := spec.FirstID+slotUserID, c.layout.Run()
+	if spec.FirstID != 0 {
+		broker = c.layout.chatRun()
+	}
 	args := []string{"run", "--detach", "--name", slotContainer(spec.WorkspaceID), "--label", machineLabel,
 		// Process 1 is the agent binary's own init (SlotInitCommand), not Docker's --init: it shares the
 		// workspace's user and holds the slot's environment, so it must keep that environment unreadable.
-		"--user", fmt.Sprintf("%d:%d", slotUserID, slotUserID),
+		"--user", fmt.Sprintf("%d:%d", user, user),
 		dockerDropCapabilities, "ALL", dockerSecurityOption, "no-new-privileges", dockerProcessLimit, slotProcessLimit,
 		// The supervisor starts it again: Docker would do so without the metadata block.
 		"--restart", "no",
-		"--network", slotContainer(spec.WorkspaceID),
+		"--network", spec.network(),
 		"--publish", "127.0.0.1::" + strconv.Itoa(slotIngressPort),
 		// When memory runs out, workspaces go before the owner's own programs.
 		"--oom-score-adj", "500",
 		"--log-driver", "local",
 		"--env-file", spec.EnvFile,
 		"--volume", spec.Dir + ":" + slotInside,
-		"--volume", c.layout.Run() + ":" + c.layout.Run() + ":ro",
+		"--volume", broker + ":" + c.layout.Run() + ":ro",
 		"--volume", filepath.Join(c.layout.Docker(), "cli-plugins") + ":" + dockerPlugins + ":ro",
 		"--workdir", slotInside}
 	binary := spec.Binary
@@ -237,6 +278,11 @@ func (c containerLauncher) slotArgs(spec launchSpec) []string {
 	args = append(args, "--volume", binary+":"+spec.Binary+":ro")
 	for _, shared := range []string{c.layout.Node(), c.layout.Agents(), c.layout.Docker(), acp.SharedCodexRuntimeRoot} {
 		args = append(args, "--volume", shared+":"+shared+":ro")
+	}
+	if spec.FirstID != 0 { // the image knows only its own users
+		for _, file := range []string{"passwd", "group"} {
+			args = append(args, "--volume", filepath.Join(c.layout.ChatDocker(spec.WorkspaceID), "agent-"+file)+":/etc/"+file+":ro")
+		}
 	}
 	if c.selinux {
 		// Both ends of the private Docker socket need the same confined type. Unlike the helper,
@@ -292,9 +338,14 @@ func (containerLauncher) Dial(ctx context.Context, address string) (net.Conn, er
 	return (&net.Dialer{}).DialContext(ctx, "tcp", address)
 }
 
-func (containerLauncher) Address(ctx context.Context, workspaceID string) (string, error) {
+// Address is empty for a chat whose own Docker is not there, so that the chat starts again with it. One
+// that only restarts is there.
+func (c containerLauncher) Address(ctx context.Context, workspaceID string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, containerQueryTimeout)
 	defer cancel()
+	if lost, err := c.lostOwnDocker(ctx, workspaceID); err != nil || lost {
+		return "", err
+	}
 	out, err := output(ctx, "docker", "port", slotContainer(workspaceID), strconv.Itoa(slotIngressPort)+"/tcp")
 	if err != nil {
 		if isMissing(err) || strings.Contains(strings.ToLower(err.Error()), "no public port") {
@@ -314,24 +365,29 @@ func removeContainers(ctx context.Context, workspaceID string) error {
 	return failed
 }
 
-func (containerLauncher) Stop(ctx context.Context, workspaceID string) error {
+func (c containerLauncher) Stop(ctx context.Context, workspaceID string) error {
 	ctx, cancel := context.WithTimeout(ctx, containerRemoveTimeout)
 	defer cancel()
 	// The workspace first: it may still be using its containers.
 	return errors.Join(
 		unlessMissing(command(ctx, "docker", "stop", slotContainer(workspaceID))),
-		unlessMissing(command(ctx, "docker", "stop", innerDocker(workspaceID))))
+		unlessMissing(command(ctx, "docker", "stop", innerDocker(workspaceID))),
+		c.stopOwnDocker(ctx, workspaceID))
 }
 
-func (containerLauncher) Remove(ctx context.Context, workspaceID string) error {
+func (c containerLauncher) Remove(ctx context.Context, workspaceID string) error {
 	ctx, cancel := context.WithTimeout(ctx, containerRemoveTimeout)
 	defer cancel()
 	if err := removeContainers(ctx, workspaceID); err != nil {
 		return err
 	}
+	if err := c.layout.removeChatDocker(ctx, workspaceID); err != nil {
+		return err
+	}
 	return errors.Join(
 		unlessMissing(command(ctx, "docker", "volume", "rm", innerDocker(workspaceID))),
-		unlessMissing(command(ctx, "docker", "network", "rm", slotContainer(workspaceID))))
+		unlessMissing(command(ctx, "docker", "network", "rm", slotContainer(workspaceID))),
+		unlessMissing(command(ctx, "docker", "network", "rm", ownNetwork(workspaceID))))
 }
 
 func (containerLauncher) RemoveAll(ctx context.Context) error {

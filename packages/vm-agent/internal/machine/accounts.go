@@ -250,6 +250,11 @@ func (a accountLauncher) taken() (map[int]bool, error) {
 func (l Layout) moveSlotDir(from, to string) error {
 	numbering.Lock()
 	defer numbering.Unlock()
+	done, err := l.waitFor(chatIDsLock)
+	if err != nil {
+		return err
+	}
+	defer done()
 	return os.Rename(l.SlotDir(from), l.SlotDir(to))
 }
 

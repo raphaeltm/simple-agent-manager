@@ -57,8 +57,9 @@ If an older SAM release already left its service unable to execute, follow
 [Recover a service that cannot start](#recover-a-service-that-cannot-start). A service that
 cannot start cannot repair itself.
 Keep Docker's built-in seccomp profile. SAM refuses to start a chat with SELinux if that profile
-is missing or replaced. Each chat and its Docker helper keep their own private SELinux categories;
-SAM does not install a broader policy or disable label checks.
+is missing or replaced. Each chat and its Docker helper keep their own private SELinux categories. A chat
+with [a Docker of its own](#a-docker-of-its-own-for-each-linux-chat) has no helper, and SELinux does not confine
+that Docker. SAM does not install a broader policy or disable label checks.
 
 ### Recover a service that cannot start
 
@@ -181,9 +182,69 @@ Each chat gets its own container with SAM's default image. Agents can:
 
 Tools that need installing with `apt` can run in a container instead.
 
-Containers that need `--privileged` do not start inside a Linux chat. This affects tools that require
+Containers that need `--privileged` do not start inside a Linux chat, unless you give
+[each chat a Docker of its own](#a-docker-of-its-own-for-each-linux-chat). This affects tools that require
 that mode, such as some local Kubernetes setups. Ordinary containers, image builds and
 `docker compose` can run.
+
+### A Docker of its own for each Linux chat
+
+This is off until you switch it on, and needs a release after `v2026.12.30`. With it, every new chat on the
+machine gets a block of 65,536 user ids that nothing else on the machine has, and a Docker that runs as the
+first of them. A program that gets out of a container is then still an ordinary user without administrator
+rights on your computer, also when it was root in a `--privileged` container. Agents can use:
+
+- `--privileged` containers and Docker in Docker;
+- memory and processor limits for containers;
+- the repository's dev container, which an agent can start itself with the
+  [Dev Container CLI](https://github.com/devcontainers/cli):
+  `devcontainer up --update-remote-user-uid-default never --workspace-folder .` Without that option the CLI
+  tries to give the container's user a number that does not exist in it, and stops. The chat itself goes on
+  running in SAM's image.
+
+Switch it on with this command on the machine:
+
+```bash
+sudo /opt/sam/bin/vm-agent machine chat-docker on
+```
+
+SAM first checks what the machine has, then starts such a Docker once and removes it again. If something is
+missing or the trial fails, the command says what, removes the trial and leaves this off. The machine needs `systemd` 255 or
+later, only version 2 of control groups, and accounts in its own files: SAM refuses a machine that gets accounts from
+elsewhere, such as from a directory service (LDAP) or an image-based system (Fedora Silverblue or CoreOS). Ubuntu 24.04 and 26.04 and Fedora 44 have what is needed, and are what SAM was tested with.
+If something that SAM itself added for this goes missing later, run the command again: it adds that again. What the
+computer lacks, such as version 2 of control groups, you have to set up yourself first.
+A chat that is just starting when you switch this on or off may fail to start.
+
+- **Chats that are there already stay as they are**, also when they sleep and wake, for as long as their files are on
+  the machine. A chat that goes on from its backup gets what is switched on at that moment. The same holds for chats
+  with a Docker of their own after you switch this off. `sudo /opt/sam/bin/vm-agent machine chat-docker status` says
+  how many there are of each.
+- **What SAM adds to your computer:** an account `sam-chats` without a login, which reserves the ids in `/etc/subuid`
+  and `/etc/subgid`, and while a chat runs, an account `sam-chat-…` and a service `sam-chat-….service`.
+  Each account has a group with the same name. Deleting a chat ends everything that runs as its ids and deletes its files
+  and images. `sam-chats` goes when you switch this off and no chat with a Docker of its own is left, or when you remove SAM.
+  If such chats are left when you switch it off, run `off` again once the last one is deleted.
+- **Your own Docker** still starts the container that the agent is in, as before. Your containers, images and volumes
+  are not touched, and what the chat starts is not in your `docker ps`.
+- **What a chat can still see and reach:** hardware and kernel information in `/sys` and parts of `/proc`, the names of your computer's
+  services and containers and of the other chats' (not what they do or contain), the internet, your network,
+  and services on your computer that listen on all addresses. It cannot reach a service that listens only on
+  `127.0.0.1`, your files, your other programs, other chats, or the metadata service of a cloud.
+- **It is not a virtual machine.** All chats use your computer's kernel, and a flaw in it could let one out. With SELinux, the
+  chat's Docker runs in the type `spc_t`, which SELinux does not confine, because it has to create users and mounts of its own.
+  The user ids and the closed-off view of the machine hold it there. The agent's own container stays confined by SELinux.
+- **Going back to a SAM release from before this feature:** as long as the ids are reserved, the machine refuses such a release,
+  also when an update fails, because it would run these chats with less protection than they were given. It keeps the newer one and gets no new chats
+  until your SAM has caught up, or until you delete these chats and switch this off. Do not install an older release over it by hand.
+- **If the computer joins a directory service later,** chats with a Docker of their own do not start or wake any more. SAM checks
+  this at each start of a chat, so one that is awake goes on until it stops.
+
+Switch it off for new chats with:
+
+```bash
+sudo /opt/sam/bin/vm-agent machine chat-docker off
+```
 
 ### On a Mac
 
@@ -252,7 +313,7 @@ The limit guards against a chat that runs away; it is not a hard boundary. It is
 them together: a few chats at their limits can still fill the table (`sysctl kern.maxproc`, 4000 unless
 changed). Processes that macOS starts for the chat, such as a simulator's, count towards it but are not held to
 it. A chat that was running when the Mac updated to a version with the limit has none until SAM next starts its
-program. On Linux each of a chat's two containers (its own and its Docker one) keeps its limit of 8192
+program. On Linux a chat's container and its Docker each keep a limit of 8192
 processes and threads.
 
 ### Ports and ids that SAM keeps for itself on a Mac
@@ -331,7 +392,8 @@ sudo /opt/sam/bin/vm-agent machine docker off
 When you leave a chat alone for a while, by default 15 minutes, it goes to sleep, as on a cloud
 machine. On your own machine its files stay where they are. Write in the chat again and it goes on with
 all of them, also with what a backup leaves out, such as installed packages and build output. Not kept are
-containers the agent started and the data inside them. On Linux, files outside the repository and the
+containers the agent started and the data inside them. On Linux, their images are not kept either, while the
+Docker of a Mac keeps them for its chats. On Linux, files outside the repository and the
 home folder, such as in `/tmp`, are not kept either.
 
 A Mac keeps the chat's user account as well, with its simulators, and the files the chat left in shared

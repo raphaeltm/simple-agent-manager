@@ -35,6 +35,9 @@ func runSlotInit(argv []string) int {
 		// Starting anyway keeps the workspace usable; children still get no credential from the
 		// agent, but this process's environment stays readable to them.
 		slog.Error("Slot init could not mark itself non-dumpable", "error", err)
+		if RunsWithChatIDs() {
+			return 1
+		}
 	}
 	signals := make(chan os.Signal, 8)
 	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP, syscall.SIGQUIT,
