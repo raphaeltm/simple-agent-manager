@@ -175,6 +175,11 @@ func (l Layout) oneChatDockerSwitch() (done func(), err error) {
 
 // releaseUnusedChatIDs undoes what chats need on the machine once no chat has it, and says how many do.
 func (l Layout) releaseUnusedChatIDs(ctx context.Context) (with int, err error) {
+	done, err := l.waitFor(chatIDsLock)
+	if err != nil {
+		return 0, err
+	}
+	defer done()
 	if with, _, err = l.chatDockerCount(); err != nil || with > 0 {
 		return with, err
 	}

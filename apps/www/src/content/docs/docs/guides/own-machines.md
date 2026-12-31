@@ -212,7 +212,8 @@ SAM first checks what the machine has, then starts such a Docker once and remove
 missing or the trial fails, the command says what, removes the trial and leaves this off. The machine needs `systemd` 255 or
 later, only version 2 of control groups, and accounts in its own files: SAM refuses a machine that gets accounts from
 elsewhere, such as from a directory service (LDAP) or an image-based system (Fedora Silverblue or CoreOS). Ubuntu 24.04 and 26.04 and Fedora 44 have what is needed, and are what SAM was tested with.
-Run the command again if SAM ever says that something for this is missing: it repairs that.
+If something that SAM itself added for this goes missing later, run the command again: it adds that again. What the
+computer lacks, such as version 2 of control groups, you have to set up yourself first.
 A chat that is just starting when you switch this on or off may fail to start.
 
 - **Chats that are there already stay as they are**, also when they sleep and wake, for as long as their files are on
@@ -223,6 +224,7 @@ A chat that is just starting when you switch this on or off may fail to start.
   and `/etc/subgid`, and while a chat runs, an account `sam-chat-…` and a service `sam-chat-….service`.
   Each account has a group with the same name. Deleting a chat ends everything that runs as its ids and deletes its files
   and images. `sam-chats` goes when you switch this off and no chat with a Docker of its own is left, or when you remove SAM.
+  If such chats are left when you switch it off, run `off` again once the last one is deleted.
 - **Your own Docker** still starts the container that the agent is in, as before. Your containers, images and volumes
   are not touched, and what the chat starts is not in your `docker ps`.
 - **What a chat can still see and reach:** hardware and kernel information in `/sys` and parts of `/proc`, the names of your computer's

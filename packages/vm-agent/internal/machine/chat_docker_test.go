@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -86,8 +87,8 @@ func TestClaimChatIDsSkipsWhatIsTaken(t *testing.T) {
 	if users, err := chatUsers(); err != nil || !slices.Equal(users, []int{block(0)}) {
 		t.Errorf("accounts of chats: %v %v", users, err)
 	}
-	if os.Geteuid() != 0 {
-		t.Skip("only root can give a folder to another user")
+	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
+		t.Skip("only on Linux, and only root can give a folder to another user")
 	}
 	layout := Layout{Root: t.TempDir()}
 	asleep, begins := layout.SlotDir("ASLEEP"), layout.SlotDir("NEW")
@@ -100,7 +101,7 @@ func TestClaimChatIDsSkipsWhatIsTaken(t *testing.T) {
 		t.Errorf("a chat lost its ids to an older release: %d %v", at.UserID, err)
 	}
 	numbering.Lock()
-	otherDone, err := layout.waitFor("chat-ids.lock") // as another process does
+	otherDone, err := layout.waitFor(chatIDsLock) // as another process does
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -62,6 +62,10 @@ var (
 	accountIDs       = []string{"/etc/passwd", "/etc/group"}
 )
 
+// chatIDsLock is for whoever gives out blocks, moves the files of a chat that may have one, or looks whether
+// any is left: the service and the owner's command (chat_docker_switch.go) are different processes.
+const chatIDsLock = "chat-ids.lock"
+
 // claiming keeps two chats from changing the machine's accounts at the same time.
 var claiming sync.Mutex
 
@@ -114,8 +118,7 @@ func ownerOf(path string) (int, error) {
 func (l Layout) claimChatIDs(dir string) (int, error) {
 	numbering.Lock()
 	defer numbering.Unlock()
-	// The owner's command may be looking for a block too, for its trial.
-	done, err := l.waitFor("chat-ids.lock")
+	done, err := l.waitFor(chatIDsLock)
 	if err != nil {
 		return 0, err
 	}

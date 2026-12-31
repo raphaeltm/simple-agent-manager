@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +20,9 @@ import (
 // down how they were called. answers are lines of a shell's "case" on the whole call.
 func chatWithIDs(t *testing.T, answers string) (c containerLauncher, called func() string) {
 	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("only on Linux can a chat have ids of its own")
+	}
 	before := chatIDsAttribute
 	t.Cleanup(func() { chatIDsAttribute = before })
 	chatIDsAttribute = "user.sam.chat-ids" // the real one is for root only
@@ -275,6 +279,36 @@ func TestSwitchingChatDocker(t *testing.T) {
 	}
 	if err := switchChatDockerOff(t.Context(), layout, works); err != nil || exists(layout.chatDockerSetting()) || exists(layout.SlotDir(chatDockerTrial)) || exists(layout.chatEngines()) {
 		t.Errorf("switching off: %v", err)
+	}
+}
+
+// A chat whose files move while "off" counts would be missed, and lose its reservation.
+func TestChatsDoNotMoveWhileTheirIDsAreCounted(t *testing.T) {
+	c, called := chatWithIDs(t, "")
+	done, err := c.layout.waitFor(chatIDsLock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	moved, released := make(chan error, 1), make(chan error, 1)
+	go func() { moved <- c.layout.moveSlotDir("W1", "W2") }()
+	go func() {
+		with, err := c.layout.releaseUnusedChatIDs(t.Context())
+		if err == nil && with != 1 {
+			err = fmt.Errorf("%d chats counted", with)
+		}
+		released <- err
+	}()
+	select {
+	case err := <-moved:
+		t.Fatalf("a chat moved meanwhile: %v", err)
+	case err := <-released:
+		t.Fatalf("the ids were counted meanwhile: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	done()
+	if err := errors.Join(<-moved, <-released); err != nil || !exists(c.layout.SlotDir("W2")) || strings.Contains(called(), "userdel") {
+		t.Errorf("after that: %v", err)
 	}
 }
 
