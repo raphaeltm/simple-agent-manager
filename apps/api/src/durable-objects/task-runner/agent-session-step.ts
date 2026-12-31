@@ -71,19 +71,7 @@ export async function handleAgentSession(
   state: TaskRunnerState,
   rc: TaskRunnerContext
 ): Promise<void> {
-  const { ownMachineFreshLaunch } = await import('../../services/own-machine-start-failure');
-  // The lookup never throws, and waits beside the step write so that a start waits for no extra read
-  // (`task-runner-start-round-trips.test.ts`).
-  const [freshWorkspace] = await Promise.all([
-    state.stepResults.nodeId && !state.stepResults.agentStarted
-      ? ownMachineFreshLaunch(rc.env, {
-          nodeId: state.stepResults.nodeId,
-          resumeSnapshotChatSessionId: state.config.resumeSnapshotChatSessionId,
-          attachmentCount: state.config.attachments?.length ?? 0,
-        })
-      : false,
-    rc.updateD1ExecutionStep(state.taskId, 'agent_session'),
-  ]);
+  await rc.updateD1ExecutionStep(state.taskId, 'agent_session');
 
   if (!state.stepResults.nodeId || !state.stepResults.workspaceId) {
     throw new Error('Missing nodeId or workspaceId for agent session creation');
@@ -119,6 +107,14 @@ export async function handleAgentSession(
     const db = drizzle(rc.env.DATABASE, { schema });
     const agentType = state.config.agentType || rc.env.DEFAULT_TASK_AGENT_TYPE || 'opencode';
     const sourceTaskGuard = getRecoverySourceTaskGuard(state);
+    // A first launch on an own machine, with nothing but SAM's clone in the workspace: not a wake,
+    // and no attachments, which are copied into the workspace and nowhere else. Only then may a
+    // failed start end the workspace (`own-machine-start-failure.ts`). On a rented VM the same
+    // failure keeps its present name and handling.
+    const freshWorkspace =
+      state.stepResults.ownMachine === true &&
+      !state.config.resumeSnapshotChatSessionId &&
+      !state.config.attachments?.length;
     // Recorded before the request, so a callback can never answer a launch the API did not make.
     if ((state.stepResults.ownMachineFreshLaunch ?? false) !== freshWorkspace) {
       state.stepResults.ownMachineFreshLaunch = freshWorkspace;

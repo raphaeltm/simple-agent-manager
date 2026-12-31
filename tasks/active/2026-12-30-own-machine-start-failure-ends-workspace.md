@@ -48,7 +48,7 @@ kept running and the machine's slot stayed taken. Seen on staging2 at 16:50Z on 
 
 - [x] TaskRunner records `stepResults.ownMachineFreshLaunch` before the launch and sends
       `freshWorkspace` only for a live own machine, not a wake, no attachments
-      (`ownMachineFreshLaunch`, `agent-session-step.ts`)
+      (`handleAgentSession`, `agent-session-step.ts`)
 - [x] Failed cleanup ends the workspace with the explicit deletion when: signed start-failure
       callback, stored name `agent_start_failed`, live own machine (node row), the TaskRunner's
       record matches the agent session, workspace and node, and the chat holds no agent output
@@ -63,12 +63,23 @@ kept running and the machine's slot stayed taken. Seen on staging2 at 16:50Z on 
 - [x] `classifyFailure` rule "Agent failed to start" (`packages/shared`), Insights stop reason
 - [x] Tests for every guard, the callback race, a woken chat with kept files, end state (task,
       chat, notice, row, slot), an unconfirmed deletion and a failed read
-- [x] Each guard deleted once (16); each turned its intended test red
+- [x] Each guard deleted once (16); each turned its intended test red. A caller-scope condition beside
+      them could never decide anything (the startup preservation refuses another owner first), so it
+      was removed
 - [x] A repeated start of a session that already ran a turn keeps its workspace: the machine's
       prompt report (`chatPromptEverReported`, ProjectData `session_state`), with its test through
       the real activity callback and an idle-only control (test review and completion check, HIGH)
 - [x] Tests pin each half of the save check, every agent output role, the fresh-launch read
-      against real D1, the last check before deletion, a fenced deletion and the caller scope
+      against real D1, the last check before deletion, a fenced deletion, and the refusal of another
+      owner's workspace
+- [x] The callback answers before the machine is asked for the deletion. The first run on a Mac showed
+      why: the deletion ends the program that waits for the answer, so neither side recorded the end.
+      Order: `setTaskStatus` → `ownMachineStartFailureEnds` (decision on record) → `failSession` →
+      `queueExplicitWorkspaceDeletion` (durable claim in NodeLifecycle, workspace `stopping`) → answer.
+      The queue's alarm then asks the machine, after `WORKSPACE_DELETION_RETRY_BASE_MS`
+- [x] A request cut off before the queue is finished by the machine's repeated callback; after it, by the
+      queue alone. A repeat queues no second deletion. A test for each
+- [x] `own_machine_start_failure.kept` and `.ending` carry the reason and the machine's answer as received
 - [x] The machine sends a boolean `priorPromptAccepted` on every `agent_start_failed` callback,
       read again for each delivery attempt; anything it cannot read counts as accepted
       (`Server.priorPromptAccepted`, vm-agent `agent_start_failure_evidence.go`)
@@ -77,12 +88,40 @@ kept running and the machine's slot stayed taken. Seen on staging2 at 16:50Z on 
       prompt-report and output checks stay as backstops
 - [x] Tests: through the real callback route (missing, null, wrong type, true, false); in Go through
       the real create and start handlers (first start fails, repeated start fails after a prompt)
-- [x] The own-machine lookup waits beside the step write, so a start waits for no extra D1 read
-      (`task-runner-start-legs`, `task-runner-start-round-trips`: budgets unchanged)
-- [x] Each new guard deleted once (8 in Go, 3 in the API); each turned its intended test red
+- [x] A start makes no extra read: the own machine is read with the workspace row at dispatch and
+      kept in the runner's state (`handleWorkspaceDispatch`, `stepResults.ownMachine`). A run whose
+      state has no value is not a fresh own-machine launch, so its workspace is kept. Budgets in
+      `task-runner-start-legs` and `task-runner-start-round-trips` unchanged (a review showed that
+      a lookup beside the step write could fail them on a busy runner)
+- [x] Each new guard deleted once (10 in Go, 8 in the API); each turned its intended test red
+- [x] Go: an accepted prompt written through the real handlers still counts after a restart, and
+      another session's tab does not stand in for this one's (go and test reviews)
 - [x] Docs: `guides/own-machines.md`
 - [ ] Staging2 + Mac: a first-launch task with the default agent fails at start → 0 processes, slot
       free, Mac log; control: a normal chat starts and stops as before
+
+## Review questions, answered from the code
+
+- **Can a repeated start report a failure over a healthy agent?** Not by itself. A failure is
+  reported only when the agent is neither ready nor prompting (`selectAgentForInitialPrompt`); a
+  repeat waits for a start in progress and leaves a ready agent alone. The prompt's text is recorded
+  before the agent counts as prompting (`AcceptPromptRecorded`).
+- **Is the machine's record there on an own machine?** Yes. The program does not start without its
+  store (`openServerPersistence`), and the session's tab is written before the create request is
+  answered (`handleCreateAgentSession`). If that write failed, the answer is `true`: kept.
+
+## Known limits
+
+- Files added from a terminal or by upload while the agent starts go with the workspace.
+- If a different agent is selected while a start is still running, the first start counts as failed.
+  The app does not do this for a task's chat.
+- A message sent just before the workspace ends is lost with it. Hardening for both: idea
+  `01MB4HS8QPJXTWYS7NT323DJH9`.
+
+- Until the machine confirms the deletion (about three minutes), archiving or deleting the failed chat
+  answers that its cleanup is pending, as for any deletion under way.
+- If every repeat of the callback fails before the deletion is queued, the workspace stays until a person
+  deletes it. The queue relies on its alarm, as for a person's Delete; no sweep repeats a lost one.
 
 ## Acceptance criteria
 

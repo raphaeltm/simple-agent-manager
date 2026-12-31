@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/workspace/vm-agent/internal/acp"
+	"github.com/workspace/vm-agent/internal/agentsessions"
 	"github.com/workspace/vm-agent/internal/config"
 	"github.com/workspace/vm-agent/internal/persistence"
 )
@@ -121,6 +122,24 @@ func TestRepeatedStartFailureReportsThePriorPrompt(t *testing.T) {
 	assertPriorPromptAccepted(t, f.nextCallback(t, "a start failure", isStartFailure), true)
 }
 
+// A restart of the VM agent forgets its sessions. The tab, written when the prompt was accepted, still
+// knows.
+func TestPriorPromptSurvivesARestartOnTheTab(t *testing.T) {
+	f := newInstantStartupFixture(t, instantStartupScenario{})
+	f.server.acpConfig.ProcessLauncher = &switchableLauncher{}
+	f.createThroughEndpoint(t)
+	if f.server.priorPromptAccepted("workspace-1", "agent-1") {
+		t.Fatal("a prompt counts as accepted before the start")
+	}
+	f.startThroughEndpoint(t)
+	f.nextCallback(t, "a finished prompt", func(body map[string]any) bool { return body["promptSucceeded"] == true })
+
+	f.server.agentSessions = agentsessions.NewManager()
+	if !f.server.priorPromptAccepted("workspace-1", "agent-1") {
+		t.Fatal("the tab did not keep the accepted prompt")
+	}
+}
+
 // The first delivery is refused, and a prompt is accepted before the second: the second says so.
 func TestRepeatedDeliveryReportsAPromptAcceptedMeanwhile(t *testing.T) {
 	var f *instantStartupFixture
@@ -163,6 +182,12 @@ func TestPriorPromptEvidence(t *testing.T) {
 			if err := s.store.DeleteWorkspaceTabs("workspace-1"); err != nil {
 				t.Fatal(err)
 			}
+		}, want: true},
+		{name: "only another session has a tab", prepare: func(t *testing.T, s *Server) {
+			if err := s.store.DeleteWorkspaceTabs("workspace-1"); err != nil {
+				t.Fatal(err)
+			}
+			insertTab(t, s, "workspace-1", "other", "")
 		}, want: true},
 		{name: "the tabs cannot be read", prepare: func(t *testing.T, s *Server) {
 			if err := s.store.Close(); err != nil {

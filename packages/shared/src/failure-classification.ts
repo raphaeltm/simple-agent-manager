@@ -194,12 +194,12 @@ const FAILURE_RULES: FailureRule[] = [
     patterns: [/^model_provider_credential_missing$/],
   },
   {
-    // Sent by the VM agent when the first agent selection of a fresh launch fails before any
-    // prompt (`reportInitialAgentStartFailure`): Instant launches, and first launches on a
+    // Sent by the VM agent when the agent of a fresh launch fails to start
+    // (`reportInitialAgentStartFailure`): Instant launches, and first launches on a
     // person's own machine. The chat says why.
     code: 'agent-start-failed',
     label: 'Agent failed to start',
-    explanation: 'The agent could not start, so it did nothing in this session.',
+    explanation: 'The agent could not start.',
     guidance: 'Read why in the chat, for example a missing agent connection, then retry.',
     retryable: true,
     diagnosable: true,

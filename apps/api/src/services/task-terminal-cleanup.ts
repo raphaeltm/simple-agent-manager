@@ -188,6 +188,7 @@ export async function cleanupTerminalTaskResources(
 
   // An own machine's start failure is decided before the save below: that save waits for the
   // machine's separate activity report, which races this callback (`own-machine-start-failure.ts`).
+  // Another owner's workspace was already refused above for the only calls this can end.
   let endsStartFailure = false;
   if (options.status === 'failed' && !options.destructiveSessionEnd) {
     if (options.requireStopAcknowledgement) {
@@ -196,7 +197,6 @@ export async function cleanupTerminalTaskResources(
     await options.beforeSideEffect?.();
     endsStartFailure =
       !!workspace &&
-      (!options.requiredUserId || options.requiredUserId === workspace.userId) &&
       (await ownMachineStartFailureEnds(env, {
         task: {
           id: task.id,
@@ -295,7 +295,7 @@ export async function cleanupTerminalTaskResources(
   if (
     endsStartFailure &&
     workspace &&
-    (await endOwnMachineStartFailure(env, db, {
+    (await endOwnMachineStartFailure(env, {
       task: { id: task.id },
       workspace,
       beforeSideEffect: options.beforeSideEffect,

@@ -18,16 +18,19 @@ import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import * as schema from '../../src/db/schema';
+import {
+  WORKSPACE_DELETION_DUE_INDEX_PREFIX,
+  workspaceDeletionDueIndexKey,
+} from '../../src/durable-objects/node-lifecycle-workspace-deletion-index';
+import type { PendingWorkspaceDeletion } from '../../src/durable-objects/node-lifecycle-workspace-deletion-support';
+import type { TaskRunnerState } from '../../src/durable-objects/task-runner';
 import type { Env } from '../../src/env';
 import { ulid } from '../../src/lib/ulid';
 import { handleAppError } from '../../src/middleware/app-error-handler';
 import { agentActivityCallbackRoute } from '../../src/routes/projects/agent-activity-callback';
 import { taskCallbackRoute } from '../../src/routes/tasks/callback';
 import { signCallbackToken } from '../../src/services/jwt';
-import {
-  endOwnMachineStartFailure,
-  ownMachineFreshLaunch,
-} from '../../src/services/own-machine-start-failure';
+import { endOwnMachineStartFailure } from '../../src/services/own-machine-start-failure';
 import * as projectData from '../../src/services/project-data';
 import { cleanupTerminalTaskResources } from '../../src/services/task-terminal-cleanup';
 import {
@@ -39,6 +42,7 @@ import {
   seedUser,
   seedWorkspace,
 } from './helpers/seed-d1';
+import { interceptBeforeStatement, runWarmStart, warmFreshStart } from './helpers/warm-start';
 
 const testEnv = { ...env, TASK_RUN_CLEANUP_DELAY_MS: '0' } as unknown as Env;
 
@@ -89,6 +93,8 @@ interface FixtureOptions {
   launchReadFails?: boolean;
   /** How the machine answers the deletion request. */
   deletionAnswer?: 'confirmed' | 'error';
+  /** The deletion queue cannot be reached this many times: the request ends there. */
+  queueUnreachable?: number;
 }
 
 async function fixture(options: FixtureOptions = {}) {
@@ -231,6 +237,22 @@ async function fixture(options: FixtureOptions = {}) {
     })
   );
 
+  let unreachable = options.queueUnreachable ?? 0;
+  const queueEnv: Env = options.queueUnreachable
+    ? ({
+        ...testEnv,
+        NODE_LIFECYCLE: {
+          idFromName: (name: string) => testEnv.NODE_LIFECYCLE.idFromName(name),
+          get: (id: DurableObjectId) => {
+            if (unreachable > 0) {
+              unreachable -= 1;
+              throw new Error('request cut off');
+            }
+            return testEnv.NODE_LIFECYCLE.get(id);
+          },
+        },
+      } as unknown as Env)
+    : testEnv;
   const routeEnv: Env = options.launchReadFails
     ? ({
         ...testEnv,
@@ -243,7 +265,7 @@ async function fixture(options: FixtureOptions = {}) {
           }),
         },
       } as unknown as Env)
-    : testEnv;
+    : queueEnv;
   const token = await signCallbackToken(workspace, testEnv, { callbackGeneration: null });
   const app = new Hono<{ Bindings: Env }>();
   app.onError((error, c) => handleAppError(error, c));
@@ -348,6 +370,41 @@ async function fixture(options: FixtureOptions = {}) {
       .first<{ status: string; error_message: string | null }>();
   }
 
+  const queue = testEnv.NODE_LIFECYCLE.get(testEnv.NODE_LIFECYCLE.idFromName(node));
+  const queuedDeletion = () =>
+    runInDurableObject(queue, (_instance, state) =>
+      state.storage.get<Record<string, unknown>>(`ws-delete:${workspace}`)
+    );
+
+  const queueAlarm = () =>
+    runInDurableObject(queue, (_instance, state) => state.storage.getAlarm());
+
+  /** The queue's alarm at the time the deletion is due, with everything it starts. */
+  async function runQueuedDeletion() {
+    await runInDurableObject(queue, async (instance, state) => {
+      const key = `ws-delete:${workspace}`;
+      const entry = await state.storage.get<{ deleteAt: number }>(key);
+      const index = [
+        ...(await state.storage.list({ prefix: WORKSPACE_DELETION_DUE_INDEX_PREFIX })),
+      ];
+      for (const [indexKey, entryKey] of index) {
+        if (entryKey === key) await state.storage.delete(indexKey);
+      }
+      if (entry) {
+        const due = { ...entry, deleteAt: Date.now() - 1 } as unknown as PendingWorkspaceDeletion;
+        await state.storage.put(key, due);
+        await state.storage.put(workspaceDeletionDueIndexKey(due), key);
+      }
+      const started: Promise<unknown>[] = [];
+      const waitUntil = vi
+        .spyOn(instance.ctx, 'waitUntil')
+        .mockImplementation((promise) => void started.push(promise));
+      await instance.alarm();
+      await Promise.all(started);
+      waitUntil.mockRestore();
+    });
+  }
+
   /** Workspace rows left on the machine. */
   async function machineWorkspaces() {
     const row = await env.DATABASE.prepare(
@@ -367,6 +424,9 @@ async function fixture(options: FixtureOptions = {}) {
     workspace,
     failedCallback,
     workspaceRow,
+    queuedDeletion,
+    queueAlarm,
+    runQueuedDeletion,
     taskRow,
     machineWorkspaces,
     deletions,
@@ -381,20 +441,44 @@ async function expectTodaysPath(f: Awaited<ReturnType<typeof fixture>>) {
   expect(await f.workspaceRow()).toMatchObject({ status: 'stopped', runtime_deletion_proof: null });
 }
 
+/** Ended: the callback only queued the deletion; the queue then has the machine do it. */
+async function expectEnded(f: Awaited<ReturnType<typeof fixture>>) {
+  expect(f.deletions()).toHaveLength(0);
+  expect(await f.queuedDeletion()).toMatchObject({ mode: 'explicit' });
+  expect(await f.workspaceRow()).toMatchObject({ status: 'stopping' });
+
+  await f.runQueuedDeletion();
+
+  expect(f.deletions()).toHaveLength(1);
+  expect(f.stops()).toHaveLength(0);
+  expect(await f.workspaceRow()).toMatchObject({
+    status: 'deleted',
+    runtime_deletion_proof: 'vm_agent_confirmed',
+  });
+  expect(await f.queuedDeletion()).toBeUndefined();
+  // The slot is free: no workspace is left on the machine.
+  expect(await f.machineWorkspaces()).toBe(0);
+}
+
 /** Kept: no deletion was asked of the machine, so its files stay, and the row stays. */
 async function expectKept(f: Awaited<ReturnType<typeof fixture>>) {
   expect(f.deletions()).toHaveLength(0);
   expect(await f.workspaceRow()).not.toBeNull();
+  expect(await f.queuedDeletion()).toBeUndefined();
 }
 
-/** Why SAM kept a workspace after a start failure (`own_machine_start_failure.kept`). */
-function recordKeptReasons(): () => string[] {
+/** What SAM put on record about its decision: which event, why, and the machine's answer. */
+function recordDecisions(): () => string[] {
   const written = vi.spyOn(console, 'log');
   return () =>
     written.mock.calls
       .map(([line]) => String(line))
-      .filter((line) => line.includes('own_machine_start_failure.kept'))
-      .map((line) => (JSON.parse(line) as { reason: string }).reason);
+      .filter((line) => /own_machine_start_failure\.(kept|ending)"/.test(line))
+      .map((line) => {
+        const said = JSON.parse(line) as Record<string, string>;
+        const event = line.includes('.kept"') ? 'kept' : 'ending';
+        return `${event} ${said.reason} ${said.priorPromptAccepted}`;
+      });
 }
 
 describe('failed callback for an own-machine task whose agent never started', () => {
@@ -404,15 +488,9 @@ describe('failed callback for an own-machine task whose agent never started', ()
     const response = await f.failedCallback();
 
     expect(response.status, response.text).toBe(200);
-    const deletions = f.deletions();
-    expect(deletions).toHaveLength(1);
+    await expectEnded(f);
     // Explicit: the machine keeps no files (`server.go`, kept only for an automatic deletion).
-    expect(JSON.parse(deletions[0]!.body)).toMatchObject({ deletionMode: 'explicit' });
-    expect(f.stops()).toHaveLength(0);
-    // Confirmed: the row goes, as after a person's Delete (`cleanupWorkspaceForDeletion`).
-    expect(await f.workspaceRow()).toBeNull();
-    // The slot is free: no workspace row is left on the machine.
-    expect(await f.machineWorkspaces()).toBe(0);
+    expect(JSON.parse(f.deletions()[0]!.body)).toMatchObject({ deletionMode: 'explicit' });
     // The task is failed, with the machine's reason.
     expect(await f.taskRow()).toMatchObject({
       status: 'failed',
@@ -428,6 +506,51 @@ describe('failed callback for an own-machine task whose agent never started', ()
     expect(texts.some((t: string) => t.includes('could not preserve'))).toBe(false);
   });
 
+  // The deletion ends the program that waits for this answer. The answer comes first, with all that
+  // must last already stored: the task, the chat, the decision with its reason, the queued deletion.
+  it('answers the callback with everything stored before the machine is asked for the deletion', async () => {
+    const f = await fixture();
+    const decisions = recordDecisions();
+
+    expect((await f.failedCallback()).status).toBe(200);
+
+    expect(f.deletions()).toHaveLength(0);
+    expect(decisions()).toEqual(['ending agent_never_started false']);
+    expect(await f.taskRow()).toMatchObject({ status: 'failed' });
+    expect((await projectData.getSession(testEnv, f.project, f.chat))?.status).toBe('failed');
+    const queued = await f.queuedDeletion();
+    expect(queued).toMatchObject({ mode: 'explicit', deadLetteredAt: null });
+    expect(queued!.deleteAt).toBeGreaterThan(Date.now());
+    // Nothing else asks the machine: the queue's alarm is set, for no later than the deletion is due.
+    expect(await f.queueAlarm()).not.toBeNull();
+    expect(await f.queueAlarm()).toBeLessThanOrEqual(queued!.deleteAt as number);
+  });
+
+  // Cut off after the decision and before the deletion is queued: the workspace is untouched and the
+  // machine, which got no answer, repeats its callback. That one ends the workspace.
+  it('finishes on the repeated callback when the first request is cut off before the queue', async () => {
+    const f = await fixture({ queueUnreachable: 1 });
+
+    expect((await f.failedCallback()).status).toBe(500);
+    expect(await f.taskRow()).toMatchObject({ status: 'failed' });
+    expect(await f.workspaceRow()).toMatchObject({ status: 'running' });
+    expect(await f.queuedDeletion()).toBeUndefined();
+
+    expect((await f.failedCallback()).status).toBe(200);
+    await expectEnded(f);
+  });
+
+  // Cut off after it is queued: the repeat finds the workspace ending, and the deletion is not
+  // requested twice.
+  it('queues one deletion when the machine repeats a callback that was already handled', async () => {
+    const f = await fixture();
+
+    expect((await f.failedCallback()).status).toBe(200);
+    // The workspace is ending, so its callbacks are refused, which also ends the machine's repeats.
+    expect((await f.failedCallback()).status).toBe(410);
+    await expectEnded(f);
+  });
+
   // The machine reports the session's error separately and concurrently (`applyErrorFailureFanout`).
   // When this callback lands first the agent session is still `running`, which makes the failed-task
   // save wait; the decision is taken before that save, so the order does not matter.
@@ -435,28 +558,27 @@ describe('failed callback for an own-machine task whose agent never started', ()
     const f = await fixture({ agentStatus: 'running' });
 
     expect((await f.failedCallback()).status).toBe(200);
-    expect(f.deletions()).toHaveLength(1);
-    expect(await f.workspaceRow()).toBeNull();
+    await expectEnded(f);
   });
 
   // Only an exact `false` ends a workspace. A machine program from before the field sends none (rule
   // 54), and the report is still accepted: the task fails with its reason either way.
   it.each([
-    ['is missing', {}, 'prompt_state_not_reported'],
-    ['is null', { priorPromptAccepted: null }, 'prompt_state_not_reported'],
-    ['is the text "false"', { priorPromptAccepted: 'false' }, 'prompt_state_not_reported'],
-    ['is 0', { priorPromptAccepted: 0 }, 'prompt_state_not_reported'],
-    ['is true', { priorPromptAccepted: true }, 'prompt_accepted'],
+    ['is missing', {}, 'prompt_state_not_reported missing'],
+    ['is null', { priorPromptAccepted: null }, 'prompt_state_not_reported null'],
+    ['is the text "false"', { priorPromptAccepted: 'false' }, 'prompt_state_not_reported "false"'],
+    ['is 0', { priorPromptAccepted: 0 }, 'prompt_state_not_reported 0'],
+    ['is true', { priorPromptAccepted: true }, 'prompt_accepted true'],
   ])(
     'keeps the workspace when the machine’s word on earlier prompts %s',
     async (_name, priorPrompt, reason) => {
       const f = await fixture();
-      const keptReasons = recordKeptReasons();
+      const decisions = recordDecisions();
 
       const response = await f.failedCallback('agent_start_failed', f.agent, priorPrompt);
 
       expect(response.status, response.text).toBe(200);
-      expect(keptReasons()).toEqual([reason]);
+      expect(decisions()).toEqual([`kept ${reason}`]);
       await expectTodaysPath(f);
       expect(await f.taskRow()).toMatchObject({
         status: 'failed',
@@ -473,8 +595,7 @@ describe('failed callback for an own-machine task whose agent never started', ()
       .run();
 
     expect((await f.failedCallback()).status).toBe(200);
-    expect(f.deletions()).toHaveLength(1);
-    expect(await f.workspaceRow()).toBeNull();
+    await expectEnded(f);
   });
 
   // The one outcome this change must make impossible: an explicit, files-not-kept deletion of a
@@ -552,8 +673,11 @@ describe('failed callback for an own-machine task whose agent never started', ()
     const f = await fixture({ deletionAnswer: 'error' });
 
     expect((await f.failedCallback()).status).toBe(200);
+    await f.runQueuedDeletion();
     expect(f.deletions().length).toBeGreaterThanOrEqual(1);
     expect(f.stops()).toHaveLength(0);
+    expect(await f.queuedDeletion()).toMatchObject({ mode: 'explicit' });
+    expect(await f.workspaceRow()).toMatchObject({ status: 'stopping' });
   });
 
   it('keeps today’s path on a rented VM with the same callback and launch record', async () => {
@@ -621,8 +745,7 @@ describe('failed callback for an own-machine task whose agent never started', ()
     const f = await fixture({ activityReported: 'idle' });
 
     expect((await f.failedCallback()).status).toBe(200);
-    expect(f.deletions()).toHaveLength(1);
-    expect(await f.workspaceRow()).toBeNull();
+    await expectEnded(f);
   });
 
   // Divergence (rule 74): no agent output has reached the chat yet, but the machine says a prompt
@@ -665,35 +788,41 @@ describe('failed callback for an own-machine task whose agent never started', ()
 });
 
 describe('own-machine start failure pieces against real D1', () => {
-  // The positive launch decision reads D1 itself; every other test hand-seeds its result.
+  // The launch decision, driven through the real runner on real D1: the machine is read with the
+  // workspace row at dispatch, and the start request says what the runner recorded.
   it.each([
     ['a live own machine', 'user-owned', 'running', true],
     ['a rented VM', 'managed', 'running', false],
     ['an own machine being removed', 'user-owned', 'destroying', false],
   ] as const)('launches %s fresh: %s', async (_name, nodeClass, status, expected) => {
-    const suffix = crypto.randomUUID();
-    await seedUser(`user-${suffix}`);
-    await seedNode(`node-${suffix}`, `user-${suffix}`, { status, nodeClass });
-
-    expect(
-      await ownMachineFreshLaunch(testEnv, { nodeId: `node-${suffix}`, attachmentCount: 0 })
-    ).toBe(expected);
-  });
-
-  // A failed read sends no fresh flag (today's path), never a flag the read did not establish.
-  it('does not launch fresh when the machine read fails', async () => {
-    const brokenEnv = {
-      ...testEnv,
-      DATABASE: {
-        prepare: () => {
-          throw new Error('D1 unavailable');
-        },
-      },
-    } as unknown as Env;
-
-    expect(await ownMachineFreshLaunch(brokenEnv, { nodeId: 'any-node', attachmentCount: 0 })).toBe(
-      false
+    const f = await warmFreshStart();
+    // Placement stays that of the shared rented fixture; only the dispatch read sees the machine.
+    const setNode = (row: { nodeClass: string; status: string }) =>
+      env.DATABASE.prepare('UPDATE nodes SET node_class = ?, status = ? WHERE id = ?')
+        .bind(row.nodeClass, row.status, f.nodeId)
+        .run();
+    const dispatchRead = await interceptBeforeStatement(f, /^SELECT dispatched_at,/, () =>
+      setNode({ nodeClass, status })
     );
+    const restored = await interceptBeforeStatement(f, /SET dispatched_at = /, () =>
+      setNode({ nodeClass: 'managed', status: 'running' })
+    );
+
+    await runWarmStart(f);
+
+    expect(dispatchRead.fired()).toBe(true);
+    expect(restored.fired()).toBe(true);
+    const starts = vi
+      .mocked(globalThis.fetch)
+      .mock.calls.filter(([url]) => /\/agent-sessions\/[^/]+\/start$/.test(String(url)));
+    expect(starts).toHaveLength(1);
+    const body = JSON.parse(String(starts[0]?.[1]?.body)) as { freshWorkspace?: boolean };
+    expect(body.freshWorkspace ?? false).toBe(expected);
+    const state = await runInDurableObject(f.stub, (instance) =>
+      instance.ctx.storage.get<TaskRunnerState>('state')
+    );
+    expect(state?.stepResults).toMatchObject({ ownMachine: expected });
+    expect(state?.stepResults.ownMachineFreshLaunch ?? false).toBe(expected);
   });
 
   // Cleanup a project member asks for is scoped to that member: someone else's workspace is never
@@ -704,7 +833,7 @@ describe('own-machine start failure pieces against real D1', () => {
       .bind('agent_start_failed', f.task)
       .run();
 
-    // Refused (the existing owner check of the failed-task save), and nothing is deleted.
+    // Refused by the owner check of the startup preservation, which runs before this decision.
     await expect(
       cleanupTerminalTaskResources(testEnv, f.task, {
         status: 'failed',
@@ -735,8 +864,7 @@ describe('own-machine start failure pieces against real D1', () => {
       priorPromptAccepted: false,
       requiredUserId: owner!.user_id,
     });
-    expect(f.deletions()).toHaveLength(1);
-    expect(await f.workspaceRow()).toBeNull();
+    await expectEnded(f);
   });
 
   // The caller's last ownership check runs before anything is asked of the machine.
@@ -748,7 +876,7 @@ describe('own-machine start failure pieces against real D1', () => {
     });
 
     await expect(
-      endOwnMachineStartFailure(testEnv, db, {
+      endOwnMachineStartFailure(testEnv, {
         task: { id: f.task },
         workspace: workspace!,
         beforeSideEffect: async () => {
@@ -758,6 +886,33 @@ describe('own-machine start failure pieces against real D1', () => {
     ).rejects.toThrow('callback identity no longer current');
     expect(f.deletions()).toHaveLength(0);
     expect(await f.workspaceRow()).not.toBeNull();
+  });
+
+  // The queue refuses the claim (here an earlier deletion of this workspace waits for an operator):
+  // nothing new is queued, and the caller is told so, so it stops the run the way it does today.
+  it('reports a deletion the queue refuses as not ended', async () => {
+    const f = await fixture();
+    const db = drizzle(testEnv.DATABASE, { schema });
+    const workspace = await db.query.workspaces.findFirst({
+      where: eq(schema.workspaces.id, f.workspace),
+    });
+    const queue = testEnv.NODE_LIFECYCLE.get(testEnv.NODE_LIFECYCLE.idFromName(f.node));
+    await runInDurableObject(queue, (_instance, state) =>
+      state.storage.put(`ws-delete:${f.workspace}`, {
+        workspaceId: f.workspace,
+        userId: workspace!.userId,
+        mode: 'explicit',
+        deleteAt: Date.now(),
+        attemptCount: 3,
+        deadLetteredAt: Date.now(),
+      })
+    );
+
+    expect(
+      await endOwnMachineStartFailure(testEnv, { task: { id: f.task }, workspace: workspace! })
+    ).toBe(false);
+    expect(await f.workspaceRow()).toMatchObject({ status: 'running' });
+    expect(f.deletions()).toHaveLength(0);
   });
 
   // The workspace changed hands between the decision and the deletion: nothing is deleted, and the
@@ -773,7 +928,7 @@ describe('own-machine start failure pieces against real D1', () => {
       .run();
 
     expect(
-      await endOwnMachineStartFailure(testEnv, db, { task: { id: f.task }, workspace: workspace! })
+      await endOwnMachineStartFailure(testEnv, { task: { id: f.task }, workspace: workspace! })
     ).toBe(false);
     expect(f.deletions()).toHaveLength(0);
     expect(await f.workspaceRow()).not.toBeNull();

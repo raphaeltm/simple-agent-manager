@@ -63,7 +63,7 @@ export interface SamAwareAgentStartInput {
   taskContext?: {
     /**
      * True only for the initial launch into a new Instant workspace, or into a person's own
-     * machine with nothing but SAM's clone (`ownMachineFreshLaunch`); never a restore.
+     * machine with nothing but SAM's clone (`handleAgentSession`); never a restore.
      */
     freshWorkspace?: boolean;
     taskId: string;

@@ -206,8 +206,6 @@ function makeContext(
   opts: {
     existingAgentSessionIds?: Set<string>;
     transitionChanges?: number;
-    /** The node row is a live own machine (`ownMachineFreshLaunch`'s query). */
-    liveOwnMachine?: boolean;
   } = {}
 ) {
   const existingAgentSessionIds = opts.existingAgentSessionIds ?? new Set<string>();
@@ -227,9 +225,6 @@ function makeContext(
           if (sql.includes('SELECT id FROM agent_sessions')) {
             const sessionId = String(params[0]);
             return existingAgentSessionIds.has(sessionId) ? { id: sessionId } : null;
-          }
-          if (sql.includes("node_class = 'user-owned'")) {
-            return opts.liveOwnMachine && params[0] === 'node-1' ? { live: 1 } : null;
           }
           return null;
         },
@@ -967,7 +962,8 @@ describe("handleAgentSession on a person's own machine", () => {
   it('records a fresh launch before the request, then sends it', async () => {
     const state = makeState();
     state.config.attachments = null;
-    const { rc, storageWrites } = makeContext({ liveOwnMachine: true });
+    state.stepResults.ownMachine = true;
+    const { rc, storageWrites } = makeContext();
     startAgentSessionOnNodeMock.mockImplementationOnce(async () => {
       // The record is durable before the machine can answer the launch.
       expect(storageWrites.some((w) => w.stepResults.ownMachineFreshLaunch === true)).toBe(true);
@@ -980,23 +976,23 @@ describe("handleAgentSession on a person's own machine", () => {
   });
 
   it.each([
-    ['a rented VM', { liveOwnMachine: false }, {}],
+    ['a rented VM', false, {}],
+    // A run dispatched before the API recorded the machine: it answers as before, and its
+    // workspace is kept.
+    ['a run whose state does not say what machine it is on', undefined, {}],
     // A wake whose restore fell short starts a fresh agent in the workspace that holds the person's
     // kept files: the one start failure that must never end it.
-    [
-      'a wake that starts a fresh agent over kept files',
-      { liveOwnMachine: true },
-      { resume: true },
-    ],
-    ['a first message with attachments', { liveOwnMachine: true }, { attachments: true }],
-  ])('sends no fresh launch for %s', async (_case, context, kind) => {
+    ['a wake that starts a fresh agent over kept files', true, { resume: true }],
+    ['a first message with attachments', true, { attachments: true }],
+  ])('sends no fresh launch for %s', async (_case, ownMachine, kind) => {
     const state = makeState();
+    if (ownMachine !== undefined) state.stepResults.ownMachine = ownMachine;
     if (!('attachments' in kind)) state.config.attachments = null;
     if ('resume' in kind) {
       state.config.resumeSnapshotChatSessionId = 'chat-1';
       restoreAgentSessionOnNodeMock.mockResolvedValueOnce({ status: 'degraded' });
     }
-    const { rc } = makeContext(context);
+    const { rc } = makeContext();
 
     await handleAgentSession(state, rc);
 

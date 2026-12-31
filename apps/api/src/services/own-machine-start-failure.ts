@@ -3,8 +3,8 @@
  *
  * Condition: the agent never ran a turn in a workspace that holds only SAM's own clone.
  * Signals, all server-side:
- * - the API itself launched the agent as fresh (`ownMachineFreshLaunch`, recorded in the
- *   TaskRunner's state before the launch): an own machine, not a wake from a snapshot, and no
+ * - the API itself launched the agent as fresh (`handleAgentSession`, recorded in the TaskRunner's
+ *   state as `ownMachineFreshLaunch` before the launch): an own machine, not a wake from a snapshot, and no
  *   attachments with the first message (these are copied into the workspace and nowhere else);
  * - the machine answered that launch with `agent_start_failed`, which it sends only when an agent
  *   selection for a session launched as fresh failed before any prompt (vm-agent
@@ -27,8 +27,6 @@
  * before the failure lands are not seen by any of these checks. Any read that fails or answers
  * something unexpected keeps the workspace (today's path).
  */
-import type { drizzle } from 'drizzle-orm/d1';
-
 import type * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
@@ -36,44 +34,10 @@ import { AGENT_START_FAILED } from './agent-startup-failure';
 import { liveMachineSql } from './capacity-pool-precedence';
 import * as projectDataService from './project-data';
 import { getTaskRunnerStatus } from './task-runner-do';
-import { cleanupWorkspaceForDeletion } from './workspace-cleanup';
+import { queueExplicitWorkspaceDeletion } from './workspace-cleanup';
 
 /** Messages only a running agent writes. User and system messages exist before it starts. */
 export const AGENT_OUTPUT_ROLES = ['assistant', 'tool', 'thinking', 'plan'];
-
-async function isLiveOwnMachine(env: Env, nodeId: string): Promise<boolean> {
-  const row = await env.DATABASE.prepare(
-    `SELECT 1 AS live FROM nodes n WHERE n.id = ? AND ${liveMachineSql('n')}`
-  )
-    .bind(nodeId)
-    .first<{ live: number }>();
-  return row !== null;
-}
-
-/**
- * Whether the TaskRunner launches this agent as fresh. Only own machines: on a rented VM the same
- * failure keeps its present name and handling. A failed read sends no flag, which keeps today's path.
- */
-export async function ownMachineFreshLaunch(
-  env: Env,
-  input: {
-    nodeId: string;
-    resumeSnapshotChatSessionId?: string | null;
-    attachmentCount: number;
-  }
-): Promise<boolean> {
-  if (input.resumeSnapshotChatSessionId || input.attachmentCount > 0) return false;
-  try {
-    return await isLiveOwnMachine(env, input.nodeId);
-  } catch (err) {
-    log.warn('own_machine_start_failure.fresh_launch_lookup_failed', {
-      nodeId: input.nodeId,
-      error: err instanceof Error ? err.message : String(err),
-      action: 'launched_without_fresh_flag',
-    });
-    return false;
-  }
-}
 
 /** What the TaskRunner recorded when it launched the agent, read back without trusting its shape. */
 function recordedFreshLaunch(
@@ -133,6 +97,11 @@ async function workspaceFacts(
     saved: row.saved !== 0,
     otherAgents: row.otherAgents !== 0,
   };
+}
+
+/** The machine's answer as it arrived, for the record: unchecked, so written as short JSON. */
+function asReceived(value: unknown): string {
+  return value === undefined ? 'missing' : JSON.stringify(value).slice(0, 40);
 }
 
 /** Every condition, in order; the first that does not hold keeps the workspace. */
@@ -229,28 +198,34 @@ export async function ownMachineStartFailureEnds(
     });
     keep = 'lookup_failed';
   }
-  if (!keep) return true;
   // Rented VMs and ordinary failures land here too; only own-machine start failures are logged.
   if (keep !== 'not_start_failure' && keep !== 'not_own_machine') {
-    log.info('own_machine_start_failure.kept', {
+    log.info(keep ? 'own_machine_start_failure.kept' : 'own_machine_start_failure.ending', {
       taskId: input.task.id,
       workspaceId: input.workspace.id,
-      reason: keep,
+      nodeId: input.workspace.nodeId,
+      reason: keep ?? 'agent_never_started',
+      priorPromptAccepted: asReceived(input.priorPromptAccepted),
     });
   }
-  return false;
+  return keep === null;
 }
 
 /**
  * End the workspace `ownMachineStartFailureEnds` chose: the deletion a person's Delete requests
- * (explicit, files not kept), so its processes end and the machine's slot is free. Returns false
- * only when the deletion was fenced (the workspace changed hands meanwhile); the caller then stops
- * the task's run (`cleanupTaskRun`) without the failed-task save, which belongs to the workspace it
- * decided on. A deletion not yet confirmed stays queued with its retries.
+ * (explicit, files not kept), so its processes end and the machine's slot is free.
+ *
+ * The deletion ends the very program whose callback is being answered, so it is only queued here
+ * (`queueExplicitWorkspaceDeletion`); the machine is asked after the answer. By now the task's status,
+ * the decision and the chat's end are stored. If the request is cut off before the claim, the machine
+ * repeats its callback (a few times), which decides again; after the claim the queue finishes alone.
+ *
+ * Returns false only when the deletion was fenced (the workspace changed hands meanwhile); the caller
+ * then stops the task's run (`cleanupTaskRun`) without the failed-task save, which belongs to the
+ * workspace it decided on.
  */
 export async function endOwnMachineStartFailure(
   env: Env,
-  db: ReturnType<typeof drizzle<typeof schema>>,
   input: {
     task: { id: string };
     workspace: schema.Workspace;
@@ -260,19 +235,17 @@ export async function endOwnMachineStartFailure(
   }
 ): Promise<boolean> {
   await input.beforeSideEffect?.();
-  const outcome = await cleanupWorkspaceForDeletion({
-    db,
+  const outcome = await queueExplicitWorkspaceDeletion({
     env,
     workspace: input.workspace,
     userId: input.workspace.userId,
-    mode: 'explicit',
     logContext: { ...input.logContext, closePath: 'own_machine_start_failure' },
   });
-  log.info('own_machine_start_failure.ended', {
+  log.info('own_machine_start_failure.deletion_handed_over', {
     taskId: input.task.id,
     workspaceId: input.workspace.id,
     nodeId: input.workspace.nodeId,
-    outcome: outcome.status,
+    outcome,
   });
-  return outcome.status !== 'fenced';
+  return outcome === 'queued';
 }
