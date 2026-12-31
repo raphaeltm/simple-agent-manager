@@ -1,3 +1,4 @@
+// FILE SIZE EXCEPTION: Shared real SQLite harness covers purge lifecycle, ownership and race cases.
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -94,6 +95,48 @@ describe('expired saves of finished chats (real SQLite)', () => {
   function exists(id: string) {
     return Boolean(sqlite.prepare('SELECT 1 FROM session_snapshots WHERE id=?').get(id));
   }
+
+  it.each(['vm', 'cf-container'])(
+    'purges a finished %s save with no project or chat summary',
+    async (runtime) => {
+      seed('orphan', runtime);
+      sqlite.exec(`UPDATE session_snapshots SET project_id=NULL WHERE id='orphan';
+        DELETE FROM session_summaries WHERE id='orphan'`);
+      const result = await runScheduledSessionSnapshotPurge(env, now);
+      expect(exists('orphan')).toBe(false);
+      expect(result).toMatchObject({ deletedFinishedSnapshots: 1, deletedObjects: 3, errors: 0 });
+      expect(deleted).toHaveBeenCalledWith(['orphan/home', 'orphan/wip', 'orphan/manifest']);
+    }
+  );
+
+  it.each(
+    ['vm', 'cf-container'].flatMap((runtime) => [
+      {
+        runtime,
+        guard: 'live saved workspace',
+        mutation: "UPDATE workspaces SET status='running' WHERE id='protected-old'",
+      },
+      {
+        runtime,
+        guard: 'unfinished chat task',
+        mutation:
+          "INSERT INTO tasks(id,chat_session_id,status) VALUES('retry','protected','queued')",
+      },
+    ])
+  )(
+    'keeps a no-project/no-summary $runtime save with $guard beside a purged control',
+    async ({ runtime, mutation }) => {
+      seed('protected', runtime);
+      seed('control', runtime);
+      sqlite.exec(`UPDATE session_snapshots SET project_id=NULL;
+      DELETE FROM session_summaries; ${mutation}`);
+      const result = await runScheduledSessionSnapshotPurge(env, now);
+      expect(exists('protected')).toBe(true);
+      expect(exists('control')).toBe(false);
+      expect(result).toMatchObject({ deletedFinishedSnapshots: 1, deletedObjects: 3, errors: 0 });
+      expect(deleted).toHaveBeenCalledWith(['control/home', 'control/wip', 'control/manifest']);
+    }
+  );
 
   it.each(['vm', 'cf-container'])(
     'deletes an ended once-woken %s save without touching its chat or container',

@@ -23,8 +23,8 @@ A wake whose restore comes back `degraded` keeps its save. Before the fresh agen
 An expired save can also outlive a chat that woke and then ended before sleeping again.
 `purgeFinishedSnapshotCandidates()` (`apps/api/src/scheduled/finished-session-snapshot-purge.ts`)
 removes that storage without ending a chat or destroying a container. Its selection, claim and
-final deletion require terminal chat evidence, no non-deleted workspace through the current
-chat binding, saved workspace, recovery workspace or session summary, no live linked task, and
+final deletion require a stopped/failed summary or no project (a present nonterminal summary always vetoes),
+no non-deleted workspace through the current chat binding, saved workspace, recovery workspace or session summary, no live linked task, and
 no sleep or wake in progress, including a NULL `sleep_after` deadline. Even `terminal_failed`
 can retain a deadline for durable blocked-stop reconciliation; that queued work keeps its save.
 A save changed by a capture or wake wins the compare-and-set;

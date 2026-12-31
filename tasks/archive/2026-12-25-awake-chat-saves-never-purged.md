@@ -19,10 +19,10 @@ expired on 2026-08-13. At the average save size of about 34 MiB that is about 6 
 
 ## Acceptance criteria
 
-- [ ] An expired save whose chat has no live workspace is purged, whether or not `sleeping_at` is set
-- [ ] A save of a chat that is awake, waking or can still wake is never purged, with a test for each
-- [ ] The first run handles the existing backlog within the purge's batch limit
-- [ ] Kept saves (`session_snapshot_kept_saves`) still protect their objects
+- [x] An expired save whose chat has no live workspace is purged, whether or not `sleeping_at` is set
+- [x] A save of a chat that is awake, waking or can still wake is never purged, with a test for each
+- [x] The first run handles the existing backlog within the purge's batch limit
+- [x] Kept saves (`session_snapshot_kept_saves`) still protect their objects
 
 ## Implementation and safety
 
@@ -37,7 +37,7 @@ actions. The finished path checks the same snapshot and workspace bindings used 
 
 - `sleeping_at` and `sleep_after` absent; sleep state absent or terminal_failed; recovery state absent, failed
   or restored; every unknown or contradictory marker is kept.
-- A stopped/failed chat summary, or a deleted project; any present nonterminal summary vetoes.
+- A stopped/failed chat summary, or no project (including a deleted project); any present nonterminal summary vetoes.
 - No non-deleted workspace via the chat binding, source, recovery or summary workspace.
   Missing rows are absent; stopped, sleeping, error, creating, recovery and unknown states
   are preserved. No nonterminal task via chat, recovery task or summary task.
@@ -70,7 +70,7 @@ install and upgrade. Selection and claim use its `(retry_at,id)` index. A failed
 waits the existing claim lease so it cannot hide later work on the next tick.
 
 PR #3392 was read before design. It moves clearing VM sleep markers from file restore into
-the task's atomic handoff, which stays protected. Recheck its merge state and rebase before merge.
+the task's atomic handoff, which stays protected. It merged first and is included in staged integration head `e541cfc57fff6b478f41b754080944d59b1101e8`.
 
 ## Model, tests and bounds
 
@@ -95,8 +95,8 @@ ticks, with 125 per class on each full tick. Existing sleeping-purge regression 
 The shared default batch is 250 per five-minute tick: 50 candidates/minute total, guaranteed
 125/class/tick under saturation. At 10,000 candidates in each class, 80 ticks / 400 minutes,
 assuming successful D1/R2 and no new arrivals. An isolated 176-row safe backlog drains in one tick
-(at most five minutes from an arbitrary arrival); with saturated sleeping work it takes two
-ticks (at most ten minutes). Object cleanup has its own same-sized batch and normally drains
+(up to five minutes waiting for a tick, plus sweep/service runtime); with saturated sleeping work
+it takes two ticks (up to ten minutes waiting for ticks, plus runtime). Object cleanup has its own same-sized batch and normally drains
 in the same ticks. Cleanup retries use `max(claim lease, min(intent age, cap))`, with the
 existing ten-minute lease as a floor and the Admin Settings control
 `sessionSnapshots.objectCleanupMaxRetryDelayMs` as the cap (one day by default). New entries
@@ -131,20 +131,73 @@ cron logs held capture and state counts separately. Final count and wake-admissi
 subject to normal gates and a final pre-merge read-only recount. The independent Cloudflare
 review compared the census predicate with selection, claim and deletion and passed.
 
-Staging2 reserved for this task at 22:52:21–23:12:21 UTC on 2026-12-29; reconcile before deploying. Live evidence and annotated MP4
-pending; only test chats created for this task may be changed. Record exact expiry fixture edits.
+Final read-only production census at 22:33 UTC on 2026-12-30 remains 176 eligible rows, 86 with
+file-object keys: 148 VM and 28 Instant; save states available 64, degraded 32 and pending 80;
+94 NULL sleep markers and 82 terminal failures. Summaries are stopped 107, failed 64, or
+missing with no project 5. All lack pending captures/deadlines and kept generations. Expiry
+range remains August 13–December 21. SQL 34.517 ms / 1,155 ms request, 2,958 rows read.
+A separate read confirmed all five missing summaries have no project. No production mutation.
+A final pre-merge recount remains mandatory; notify the coordinator if above 190 or a new
+status appears. Natural new expiries are acceptable.
+
+Final primary staging deployed exact integration commit `e541cfc57fff6b478f41b754080944d59b1101e8`
+once on 2026-12-30, after main included PR #3392. The unchanged smoke suite passed 12 tests
+with one optional audit skipped. The coordinator approved read-only observation of a naturally
+expiring finished staging test save, paired with an own chat created after deployment. No
+expiry, marker, generation or key edits were made.
+
+The target still had its row and all three R2 objects at 23:05:37.919. Normal scheduled cron
+removed the D1 row and cleanup intent and returned R2 404 for all three objects at 23:06:08.351.
+The own sleeping control retained its row and all three objects at 23:06:20.531, then woke
+through a normal prompt on a replacement VM and read its matching marker at 23:12:19.849.
+At 23:36:41.527, a separate unfinished save was past its natural 23:34:11.711 expiry but kept
+its row, generation, keys and all three objects. All 43 older unfinished captures stayed
+unchanged; all 224 protected rows remained present, with no normal sleeping save due in the
+window. Live proof is VM; real SQL covers equivalent Instant behavior.
+
+Cleanup confirmed zero own workspaces, machines, active tasks and snapshot rows before
+project deletion. The shared sign-in was revoked and its server session verified absent.
+Primary staging was released at 23:37:42; staging2 and its Mac were untouched. The silent
+47-second annotated MP4 was uploaded, downloaded by exact Library file ID, checked at phone
+width and fully decoded. SHA-256 `f14c089c30c25c4beab3de89b817eef395401bcf2ea6117e9b0a6f0f09cefad3`.
+The verified video and timeline are linked in [PR #3404](https://github.com/raphaeltm/simple-agent-manager/pull/3404).
+Secret Scan passed at e541 in CI run 52864495282; its saved receipt artifact was downloaded
+and the fingerprint verified before this docs/test-only follow-up.
+
+The default observability-noise check FAILED before and after deployment. At 23:37 it found
+zero new groups since deploy start 21:37:43.543968; two older groups grew by one HTTP410 and
+two teardown-credential events, within baseline noise. No purge error signature appeared.
+Pre-existing noise waived per Raphaël 2026-11-18; this is not a green noise check or a waiver
+for new errors.
+
+An earlier primary run at fe945f8fe showed 96 eligible D1 rows become zero after normal cron,
+without verifying their R2 objects. Its own ended-chat purge was not shown. That incomplete
+run left two completed real sleep saves under its deleted test project, to expire normally.
+An attempted cleanup expiry update was denied and changed no row; no alternate credential
+or mutation path was used. The later natural-expiry proof above supplies acceptance evidence.
 
 After the owner-approved release (merge is not deployment), repeat the aggregate count and
 verify the eligible expired awake-save backlog reaches zero, the 94 held exceptions stay
 protected until reconciled, and no chat wake fails with a missing save. Record in the PR;
 never run Deploy Production.
 
-Local validation: 577 scheduled tests passed across 38 files, plus a real SQLite admin-setting resolution regression (89 focused SQL tests);
-root lint, API typecheck and build passed. Seven original guard mutations and two added
-terminal-admission/deadline mutations failed their targeted assertions. Three model negative controls failed as intended: final safety, atomic ownership,
-and fairness. Independent Cloudflare, test, docs and constitution reviews passed; completion
-review passed locally, with live staging evidence still pending. Archive location records
-implementation, not a claim that staging or release verification has completed.
+Local validation on the staged runtime included 774 affected tests across 45 files and the
+18-task build; the earlier full API run passed 21,005 tests before integrating current main.
+The final follow-up adds six no-project/no-summary cases: both runtimes purge the finished
+control and retain a live saved workspace or queued chat task. All 75 focused SQLite tests
+pass. Removing the saved-workspace guard once failed both matching controls; restoring it
+and removing the queued-task guard failed both of its controls. Runtime sources were restored
+byte-for-byte to e541. Seven original guard mutations and two terminal-admission/deadline
+mutations also failed their targeted assertions. Three model negative controls failed as
+intended: final safety, atomic ownership and fairness.
+
+Fresh full local API validation finished 2026-12-31T00:18:28.884Z: Test Files 1317 passed | 4 skipped (1321); Tests 21305 passed | 8 skipped (21313); 1658.24 seconds, two workers.
+The tested API file hash matches this follow-up, and runtime sources remain identical to e541.
+Site lint, type checks, tests, production build and links all passed; both edited paragraphs
+rendered correctly at 375px and 1280px with no horizontal overflow. Independent final
+completion review passed checks A–F with no unresolved material finding. Final-head
+CI/Sonar/review and the pre-merge production recount remain merge gates. This archive records
+implementation and completed live proof; production release verification is still pending.
 
 Deleting expired metadata also removes its old commit/branch hints for future archived-chat
 forks; task/workspace branch fallbacks remain. Existing sleeping expiry has the same effect.
@@ -178,4 +231,4 @@ another runtime revision and fresh staging. Do not treat the interrupted recordi
 At 22:51, cleanup confirmed zero own workspaces, nodes, active tasks and snapshot rows; the test
 project was deleted afterwards. One shared sign-in was revoked and verified absent. The Mac
 was untouched and retained fresh heartbeats. Staging2 was released at 22:52, ahead of the next
-task's original 23:12 turn. Primary staging is reserved for the final candidate.
+task's original 23:12 turn. Primary staging was reserved for the subsequent candidate; the completed, released final proof is recorded above.
