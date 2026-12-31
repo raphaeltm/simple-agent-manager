@@ -347,10 +347,15 @@ func TestChatWithOwnDockerArguments(t *testing.T) {
 	args := plain.chatEngineArgs(spec, "/run/docker/netns/abc")
 	for _, want := range []string{"--unit=sam-chat-w1.service", "--property=User=sam-chat-4099", "--property=OOMPolicy=continue",
 		"--property=NetworkNamespacePath=/run/docker/netns/abc", "--property=RootDirectory=" + layout.ChatEngine(false), "--property=ProtectProc=invisible",
-		"--property=KillMode=control-group", "--property=AppArmorProfile=" + appArmorProfile, "--disable-host-loopback", "--group=1000"} {
+		"--property=KillMode=control-group", "--disable-host-loopback", "--group=1000"} {
 		if !slices.Contains(args, want) {
 			t.Errorf("the service lacks %q", want)
 		}
+	}
+	// Asked for by name, the profile would not lift the restriction for this user on Ubuntu 26.04.
+	if strings.Contains(strings.Join(args, " "), "AppArmor") || args[slices.Index(args, "--")+1] != chatRootlessKit ||
+		!strings.Contains(appArmorProfileText, "profile "+appArmorProfile+" "+chatRootlessKit+" flags=(unconfined) {\n  userns,\n}") {
+		t.Errorf("the AppArmor profile does not belong to the program that the service starts: %v", args)
 	}
 	if slices.Contains(args, "chat-engine-enter") {
 		t.Error("without SELinux the service names a context")

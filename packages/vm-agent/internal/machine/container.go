@@ -31,6 +31,7 @@ const (
 	metadataNetwork        = "169.254.0.0/16"
 	appArmorProfile        = "sam-inner-docker"
 	appArmorProfilePath    = "/etc/apparmor.d/" + appArmorProfile
+	appArmorProfileText    = "abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile " + appArmorProfile + " " + chatRootlessKit + " flags=(unconfined) {\n  userns,\n}\n"
 	warmContainer          = "sam-agents"
 	dockerSecurityOption   = "--security-opt"
 	dockerDropCapabilities = "--cap-drop"
@@ -100,7 +101,9 @@ func newContainerLauncher(ctx context.Context, layout Layout) (launcher, error) 
 
 // loadInnerProfile returns the AppArmor profile for the inner Docker. Some systems (Ubuntu 23.10 and
 // later) refuse user namespaces to every program without a profile that asks for them, so there
-// SAM adds one that asks for that and restricts nothing else.
+// SAM adds one that asks for that and restricts nothing else. The helper container is given it by name.
+// A chat's own Docker gets it from the path of its program: since Ubuntu 26.04, a service that is not
+// root and asks for a profile by name keeps the restriction.
 func loadInnerProfile(ctx context.Context) (string, error) {
 	if enabled, _ := os.ReadFile("/sys/module/apparmor/parameters/enabled"); strings.TrimSpace(string(enabled)) != "Y" {
 		return "", nil
@@ -108,8 +111,7 @@ func loadInnerProfile(ctx context.Context) (string, error) {
 	if restricted, _ := os.ReadFile("/proc/sys/kernel/apparmor_restrict_unprivileged_userns"); strings.TrimSpace(string(restricted)) != "1" {
 		return "unconfined", nil
 	}
-	profile := "abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile " + appArmorProfile + " flags=(unconfined) {\n  userns,\n}\n"
-	if err := os.WriteFile(appArmorProfilePath, []byte(profile), 0o644); err != nil {
+	if err := os.WriteFile(appArmorProfilePath, []byte(appArmorProfileText), 0o644); err != nil {
 		return "", err
 	}
 	return appArmorProfile, command(ctx, "apparmor_parser", "--replace", appArmorProfilePath)

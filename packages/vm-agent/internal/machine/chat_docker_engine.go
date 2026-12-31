@@ -32,8 +32,10 @@ import (
 const (
 	chatUnitPrefix = "sam-chat-"
 	chatEngineName = "sam-chat-engine"
+	// chatRootlessKit is a path that no other program of the machine has: AppArmor knows it by that (loadInnerProfile).
+	chatRootlessKit = "/sam/rootlesskit"
 	// Another one for every change to what prepareChatEngine makes.
-	chatEngineRevision = "1"
+	chatEngineRevision = "2"
 	systemdSlice       = "/sys/fs/cgroup/system.slice"
 	chatStopTimeout    = 20 * time.Second
 	// The clouds' metadata services under IPv6. The usual one is metadataNetwork. Rented machines have a
@@ -123,6 +125,7 @@ func (l Layout) prepareChatEngine(ctx context.Context, labels bool) error {
 	sam := filepath.Join(fresh, filepath.Dir(chatengine.Inside))
 	if err := errors.Join(os.MkdirAll(sam, 0o755), os.MkdirAll(filepath.Join(fresh, "engine"), 0o755), os.MkdirAll(filepath.Join(fresh, slotInside), 0o755),
 		os.WriteFile(filepath.Join(fresh, chatengine.Inside), nil, 0o755), // something to mount SAM's program on
+		os.Rename(filepath.Join(fresh, "usr/local/bin/rootlesskit"), filepath.Join(fresh, chatRootlessKit)),
 		os.Chmod(sam, 0o755), os.Chmod(filepath.Join(fresh, "engine"), 0o755), os.Chmod(filepath.Join(fresh, slotInside), 0o755),
 		os.Symlink(filepath.Base(chatengine.Inside), filepath.Join(sam, chatengine.PortProxy))); err != nil {
 		return err
@@ -288,15 +291,12 @@ func (c containerLauncher) chatEngineArgs(spec launchSpec, network string) []str
 	} {
 		args = append(args, "--property="+property)
 	}
-	if c.innerProfile != "" && c.innerProfile != "unconfined" {
-		args = append(args, "--property=AppArmorProfile="+c.innerProfile)
-	}
 	args = append(args, "--setenv=HOME=/engine", "--setenv=XDG_RUNTIME_DIR=/engine/run",
 		"--setenv=PATH=/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin", "--")
 	if c.selinux {
 		args = append(args, chatengine.Inside, chatengine.EnterCommand, chatEngineContext)
 	}
-	return slices.Concat(args, []string{"/usr/local/bin/rootlesskit", "--state-dir=" + chatengine.StateDir,
+	return slices.Concat(args, []string{chatRootlessKit, "--state-dir=" + chatengine.StateDir,
 		// The machine's Docker does the same for the containers of the helper container.
 		"--net=slirp4netns", "--mtu=65520", "--slirp4netns-sandbox=auto", "--slirp4netns-seccomp=auto",
 		// The agent's own ports are for the agent.
