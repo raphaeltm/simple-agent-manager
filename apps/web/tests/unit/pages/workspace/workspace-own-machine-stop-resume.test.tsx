@@ -129,8 +129,9 @@ vi.mock('../../../../src/config/features', () => ({
   }),
 }));
 
-// The page itself polls every 20 ms unless a test says otherwise, but the reads that go to the machine wait a minute between
-// ticks. A read soon after a refused Stop can therefore only come from the resume, not a tick.
+// The page itself polls every 20 ms unless a test says otherwise, but the reads that go to the
+// machine wait a minute between ticks. A read soon after a refused Stop can therefore only come
+// from the resume, not a tick.
 vi.mock('../../../../src/lib/poll-intervals', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../src/lib/poll-intervals')>()),
   get WORKSPACE_STATE_POLL_MS() {
@@ -397,6 +398,40 @@ describe('Workspace page: reads of the machine resume at once after a refused St
       expect(screen.getByRole('button', { name: 'Stop', exact: true })).toBeInTheDocument();
       answer.reject(new Error('The machine is busy. Try again.'));
       expect(await screen.findByText('The machine is busy. Try again.')).toBeInTheDocument();
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it(
+    'a workspace that runs again is read with the token it gets then',
+    async () => {
+      renderWorkspace();
+      await waitFor(() => expect(mocks.listAgentSessionsLive).toHaveBeenCalled(), RESUME_WITHIN);
+      // It stops, so the page gives its token up.
+      mocks.getWorkspace.mockResolvedValue(workspace({ status: 'stopping' }));
+      expect((await screen.findAllByText(/stopping/i)).length).toBeGreaterThan(0);
+      // It runs again, and the new token is held back.
+      const giveToken = holdToken();
+      const tokensBefore = mocks.getWorkspaceConnectionToken.mock.calls.length;
+      mocks.getWorkspace.mockResolvedValue(workspace());
+      await waitFor(
+        () =>
+          expect(mocks.getWorkspaceConnectionToken.mock.calls.length).toBeGreaterThan(tokensBefore),
+        RESUME_WITHIN
+      );
+      // Turn the poll off for good; the edit draws the page again, so it takes the new interval.
+      polls.stateMs = NO_POLL_MS;
+      fireEvent.change(await screen.findByDisplayValue('Workspace A'), { target: { value: 'B' } });
+      await wait(200);
+      const readsBefore = mocks.getWorkspace.mock.calls.length;
+      const liveBefore = mocks.listAgentSessionsLive.mock.calls.length;
+      await wait(200);
+      expect(mocks.getWorkspace.mock.calls.length).toBe(readsBefore);
+      giveToken();
+      await waitFor(
+        () => expect(mocks.listAgentSessionsLive.mock.calls.length).toBeGreaterThan(liveBefore),
+        RESUME_WITHIN
+      );
     },
     TEST_TIMEOUT_MS
   );
