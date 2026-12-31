@@ -117,7 +117,7 @@ func TestFirstAgentStartRetriesCredentialAndCreatesOneSession(t *testing.T) {
 	host.config.PreviousAcpSessionID, host.config.PreviousAgentType = "", ""
 	host.config.AgentCredentialRetry = callbackretry.Config{InitialDelay: time.Millisecond, MaxDelay: time.Millisecond, MaxElapsed: time.Second, MaxAttempts: 3}
 	defer host.Stop()
-	if err := host.SelectAgent(context.Background(), "claude-code"); err != nil || host.Status() != HostReady {
+	if _, err := host.SelectAgent(context.Background(), "claude-code"); err != nil || host.Status() != HostReady {
 		t.Fatalf("first start did not recover: status=%s err=%v", host.Status(), err)
 	}
 	if peer.newSessionCalls.Load() != 1 || peer.loadSessionCalls.Load() != 0 {

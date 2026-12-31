@@ -114,7 +114,7 @@ func loadInnerProfile(ctx context.Context) (string, error) {
 func slotContainer(workspaceID string) string { return "sam-ws-" + strings.ToLower(workspaceID) }
 func innerDocker(workspaceID string) string   { return slotContainer(workspaceID) + "-docker" }
 
-func (c containerLauncher) Prepare(dir string) (place, error) {
+func (c containerLauncher) Prepare(_ context.Context, dir string) (place, error) {
 	return place{Dir: slotInside, UserID: slotUserID, Ports: containerPorts,
 		Path: []string{filepath.Join(c.layout.Docker(), "bin")},
 		Env:  []string{"DOCKER_HOST=" + innerDockerHost(slotInside), "LANG=C.UTF-8", ownNetworkEnv + "=true", "USER=" + slotUserName},
@@ -154,7 +154,17 @@ func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (address 
 			return "", err
 		}
 	}
-	if err := command(ctx, "docker", c.slotArgs(spec)...); err != nil {
+	start := func() error {
+		return command(ctx, "docker", c.slotArgs(spec)...)
+	}
+	if c.selinux {
+		err = c.layout.withContainerBinary(ctx, spec.Binary, start)
+	} else {
+		// Preserve existing machines' read-only bind when Docker does not
+		// relabel it. No new privileged copy or path prerequisite is needed.
+		err = start()
+	}
+	if err != nil {
 		return "", err
 	}
 	// The workspace's agent waits for this route before it runs anything (awaitMetadataBlock).
@@ -220,7 +230,12 @@ func (c containerLauncher) slotArgs(spec launchSpec) []string {
 		"--volume", c.layout.Run() + ":" + c.layout.Run() + ":ro",
 		"--volume", filepath.Join(c.layout.Docker(), "cli-plugins") + ":" + dockerPlugins + ":ro",
 		"--workdir", slotInside}
-	for _, shared := range []string{spec.Binary, c.layout.Node(), c.layout.Agents(), c.layout.Docker(), acp.SharedCodexRuntimeRoot} {
+	binary := spec.Binary
+	if c.selinux {
+		binary = c.layout.containerBinary()
+	}
+	args = append(args, "--volume", binary+":"+spec.Binary+":ro")
+	for _, shared := range []string{c.layout.Node(), c.layout.Agents(), c.layout.Docker(), acp.SharedCodexRuntimeRoot} {
 		args = append(args, "--volume", shared+":"+shared+":ro")
 	}
 	if c.selinux {
@@ -398,18 +413,28 @@ func (l Layout) prepareDocker(ctx context.Context) error {
 func (c containerLauncher) warmShared(ctx context.Context, controlPlaneURL string) error {
 	ctx, cancel := context.WithTimeout(ctx, warmTimeout)
 	defer cancel()
-	if err := unlessMissing(command(ctx, "docker", "rm", "--force", warmContainer)); err != nil {
-		return err
+	warm := func() error {
+		if err := unlessMissing(command(ctx, "docker", "rm", "--force", warmContainer)); err != nil {
+			return err
+		}
+		return command(ctx, "docker", c.warmArgs(controlPlaneURL)...)
 	}
-	return command(ctx, "docker", c.warmArgs(controlPlaneURL)...)
+	if c.selinux {
+		return c.layout.withWarmBinary(ctx, warm)
+	}
+	return warm()
 }
 
 func (c containerLauncher) warmArgs(controlPlaneURL string) []string {
 	l := c.layout
+	binary := l.Binary()
+	if c.selinux {
+		binary = l.warmBinary()
+	}
 	args := []string{"run", "--rm", "--name", warmContainer, "--label", machineLabel, "--log-driver", "none",
 		// Root, so that the agents belong to root and no workspace can change them.
 		"--user", "0:0", dockerDropCapabilities, "ALL", dockerSecurityOption, "no-new-privileges", dockerProcessLimit, slotProcessLimit,
-		"--volume", l.Binary() + ":" + l.Binary() + ":ro", "--volume", l.Node() + ":" + l.Node() + ":ro",
+		"--volume", binary + ":" + l.Binary() + ":ro", "--volume", l.Node() + ":" + l.Node() + ":ro",
 		"--volume", l.Agents() + ":" + l.Agents(), "--volume", acp.SharedCodexRuntimeRoot + ":" + acp.SharedCodexRuntimeRoot,
 		"--env", "HOME=/tmp/home", "--env", "NPM_CONFIG_PREFIX=" + l.Agents(), "--env", "NPM_CONFIG_CACHE=/tmp/npm",
 		"--env", "PATH=" + filepath.Join(l.Agents(), "bin") + ":" + filepath.Join(l.Node(), "bin") + ":/usr/local/bin:/usr/bin:/bin"}

@@ -20,7 +20,11 @@ import type {
 import type { Env } from '../env';
 import { createModuleLogger } from '../lib/logger';
 import { NodeAgentHttpError, nodeAgentRequest } from './node-agent';
-import { CapabilitiesSchema, ReceiptSchema } from './vm-prompt-delivery-adapter-schemas';
+import {
+  CapabilitiesSchema,
+  ReceiptSchema,
+  UnclaimedReceiptSchema,
+} from './vm-prompt-delivery-adapter-schemas';
 import type {
   VmPromptDeliverySourceTaskGuard,
   VmPromptDeliveryTarget,
@@ -133,6 +137,18 @@ export async function lookupDeliveryReceipt(
         ...(sourceTaskGuard ? { sourceTaskGuard } : {}),
       }
     );
+    const unclaimed = v.safeParse(UnclaimedReceiptSchema, raw);
+    if (unclaimed.success && unclaimed.output.deliveryId === claim.message.id) {
+      // Decided from the VM's stored record: an unclaimed receipt never reached the agent. This
+      // is what a lost refusal leaves behind (a busy agent, or a turn that could not be saved).
+      return {
+        kind: 'retry',
+        reason: 'receipt_not_found',
+        error: 'VM receipt shows the prompt was never taken',
+        runtimeIdentity: capabilities.runtimeIdentity,
+        capabilities,
+      };
+    }
     const receipt: VmPromptDeliveryReceipt = v.parse(ReceiptSchema, raw);
     if (receipt.deliveryId !== claim.message.id) {
       return {
@@ -229,3 +245,12 @@ function parseNotFoundReceipt(error: unknown): VmPromptDeliveryReceipt | null {
     return null;
   }
 }
+
+export function isMissingActiveAgentSession(error: unknown): boolean {
+  return (
+    error instanceof NodeAgentHttpError &&
+    error.statusCode === 404 &&
+    error.responseBody.toLowerCase().includes('no active agent session found')
+  );
+}
+

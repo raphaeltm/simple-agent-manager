@@ -443,6 +443,18 @@ describe('projectFlow', () => {
     expect(result.range).toBe('30d');
   });
 
+  it('counts an agent that never started where it counted before the start failure had its own name', async () => {
+    run('start', { status: 'failed', error_message: 'agent_start_failed' });
+    run('prompt', { status: 'failed', error_message: 'agent_prompt_failed: no agent' });
+    // Control: an error no rule names still falls through to other_error.
+    run('unknown', { status: 'failed', error_message: 'something else entirely' });
+    const result = await projectFlow(ctx(), { projectId: 'p', range: '30d', nowMs: NOW });
+    expect(Object.fromEntries(result.stopReasons.map((r) => [r.reason, r.count]))).toEqual({
+      agent_stopped: 2,
+      other_error: 1,
+    });
+  });
+
   it('skips a malformed idea row without failing the page', async () => {
     idea('good', { created_at: daysAgo(3) });
     // A row the schema rejects (a title that is not text) is skipped, the good one is kept.

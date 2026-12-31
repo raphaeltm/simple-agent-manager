@@ -296,6 +296,9 @@ jobs:
               # The generated Worker config is built from wrangler.toml, so its text-binding
               # guard and effective-config tests must run when only wrangler.toml changes.
               - 'apps/api/wrangler.toml'
+              # Validate Deploy Scripts runs the quality suite, including the SonarCloud gate tests.
+              - 'scripts/quality/sonarcloud*.ts'
+              - 'scripts/quality/check-sonarcloud-head*.ts'
               - 'scripts/quality/deploy*.test.ts'
               - 'scripts/quality/claude-workflow.test.ts'
               - 'scripts/quality/sync-wrangler-config.test.ts'
@@ -429,12 +432,20 @@ jobs:
         with:
           persist-credentials: false
 
-      # Fetch only the exact event base tree; no full history or moving base tip.
+      # Fetch only the tree of the base the checked-out merge was built on: the
+      # merge commit's first parent, read from the depth-1 checkout itself. The
+      # event's base SHA can be older than that base, and diffing against it would
+      # count files that only landed on the base branch as PR changes.
       - name: Fetch PR base for UI diff
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           BASE_REF: ${{ github.base_ref }}
-        run: git fetch --no-tags --depth=1 origin "$BASE_SHA:refs/remotes/origin/$BASE_REF"
+        run: |
+          set -- $(git cat-file -p HEAD | sed -n '/^$/q; s/^parent //p')
+          if [ "$#" -ne 2 ]; then
+            echo "::error::UI diff base: expected the pull request merge commit (2 parents), found $# parent(s)"
+            exit 1
+          fi
+          git fetch --no-tags --depth=1 origin "$1:refs/remotes/origin/$BASE_REF"
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -1436,11 +1447,10 @@ jobs:
     name: VM Agent Test
     needs: [changes]
     if: (github.event_name == 'push' || needs.changes.outputs.vm-agent == 'true' || needs.changes.outputs.ci-workflow == 'true') && !github.event.pull_request.draft
-    # Observed: ~10m35s without reproducibility; slow checkout adds 3m36s.
-    # The 2 GiB capture/restore proof adds ~2m25s plus a normal-build compile; 25m
-    # leaves headroom for that volume check and runner variance. Sharding the internal/server
-    # race run stops it overlapping the other packages, which adds their run time to the job.
-    timeout-minutes: 25
+    # Observed 2026-12-30: main runs reached 24m; a PR run hit the 25m limit
+    # after its recorded test steps passed. Allow 40m for the full sequential job
+    # and runner variance; retain per-package Go timeouts to catch hanging tests.
+    timeout-minutes: 40
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

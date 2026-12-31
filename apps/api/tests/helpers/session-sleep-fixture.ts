@@ -100,6 +100,30 @@ vi.mock('../../src/services/vm-agent-container', () => ({
   sleepVmAgentContainer: (...args: unknown[]) => sleepBoundaryMocks.sleepVmAgentContainer(...args),
 }));
 
+/**
+ * How Workers RPC rethrows a rejection to the caller: built-in error types keep their name, and a
+ * custom-named error arrives as a plain `Error` with the name folded into the message (probed on
+ * local workerd with the production compatibility date). Custom properties are lost either way.
+ */
+const RPC_PRESERVED_ERROR_NAMES = new Set([
+  'Error',
+  'TypeError',
+  'RangeError',
+  'SyntaxError',
+  'ReferenceError',
+  'EvalError',
+  'URIError',
+]);
+export function asWorkersRpcRejection(error: unknown): unknown {
+  if (!(error instanceof Error)) return error;
+  if (RPC_PRESERVED_ERROR_NAMES.has(error.name)) {
+    const copy = new Error(error.message);
+    copy.name = error.name;
+    return copy;
+  }
+  return new Error(`${error.name}: ${error.message}`);
+}
+
 export const SLEEP_START = new Date('2026-08-14T05:00:00.000Z');
 const HOME_SHA256 = 'ab'.repeat(32);
 
@@ -337,7 +361,9 @@ export function createSessionSleepFixture(taskStatus: string, getActivity: () =>
             } as unknown as DurableObjectState,
             env
           );
-          return owner.sleepWorkspaceSession(input);
+          return owner.sleepWorkspaceSession(input).catch((error: unknown) => {
+            throw asWorkersRpcRejection(error);
+          });
         },
         markIdle: mocks.markIdle,
         scheduleWorkspaceDeletion: mocks.scheduleWorkspaceDeletion,

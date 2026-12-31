@@ -311,6 +311,10 @@ export interface VmPromptDeliveryAdapterInput {
   resolvedTarget?: VmPromptDeliveryTarget;
   /** Revalidates a parent wake immediately before recovery/container/VM mutations. */
   beforeSideEffect?: () => Promise<PromptDeliveryResult | null>;
+  /** Begin one file attempt before R2; repeat calls renew its lease before each upload. */
+  beforeAttachmentTransfer?: () => boolean;
+  /** Complete the whole file batch before prompt submission; releases only its file budget. */
+  afterAttachmentTransfer?: () => boolean;
   /** Synchronous durable claim fence after preparation, immediately before possible prompt submission. */
   beforeSubmit?: (capabilities: VmPromptDeliveryCapabilities) => boolean;
   /** Makes snapshot recovery's D1 claim conditional on the source parent. */

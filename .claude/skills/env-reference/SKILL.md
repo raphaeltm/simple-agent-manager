@@ -200,6 +200,8 @@ Activity coalescing and binding caches are per Worker isolate. Delayed flushes c
 - `SESSION_SNAPSHOT_PURGE_ENABLED` — Kill switch for expired snapshot cleanup in D1 and R2 (default: enabled)
 - `SESSION_SNAPSHOT_PURGE_BATCH_SIZE` — Maximum expired snapshot rows deleted per run (default: `250`)
 
+Admin → Settings controls object-cleanup retries through `sessionSnapshots.objectCleanupMaxRetryDelayMs` (default `86400000` milliseconds; range `600000`–`604800000`). `purgeSnapshotObjectIntents` uses `max(sleep claim lease, min(intent age, cap))`, or the cap for unreadable age, always respecting the lease floor. Keys stay queued for automatic retry.
+
 ### Deployment Storage Retention
 
 - `DEPLOYMENT_RELEASE_RETENTION_ENABLED` — Kill switch for superseded terminal release pruning (default: enabled)

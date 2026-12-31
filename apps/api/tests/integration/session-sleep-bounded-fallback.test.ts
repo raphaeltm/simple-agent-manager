@@ -404,6 +404,11 @@ describe('bounded sleep-failure episode: transcript-and-Git fallback', () => {
     vi.resetAllMocks();
     sqlite = new Database(':memory:');
     createAllSchemaTables(sqlite, schema);
+    // The purge's private cleanup outbox is installed by the shipped API migration.
+    applySqliteMigration(
+      sqlite,
+      new URL('../../src/db/migrations/0289_session_snapshot_purge_objects.sql', import.meta.url)
+    );
     sqlite.exec(
       'CREATE UNIQUE INDEX idx_session_snapshots_chat_session_id ON session_snapshots(chat_session_id)'
     );
@@ -2499,11 +2504,11 @@ describe('bounded sleep-failure episode: transcript-and-Git fallback', () => {
       const purgeEnv = { ...env, SESSION_SNAPSHOT_PURGE_ENABLED: 'true' } as Env;
 
       const early = await runSessionSnapshotPurge(purgeEnv, new Date(sleepingAt + 7 * DAY_MS - 1));
-      expect(early.deletedSnapshots).toBe(0);
+      expect(early).toMatchObject({ deletedSnapshots: 0, errors: 0 });
       expect(row()).toMatchObject({ sleep_status: 'sleeping' });
 
       const due = await runSessionSnapshotPurge(purgeEnv, new Date(sleepingAt + 7 * DAY_MS + 1));
-      expect(due.deletedSnapshots).toBe(1);
+      expect(due).toMatchObject({ deletedSnapshots: 1, errors: 0 });
       expect(row()).toBeUndefined();
       expect(projectData.get('chat-a')?.status).toBe('stopped');
       expect(r2Objects.has('session-snapshots/chat-a/gen-chat-a-3/wip.bundle')).toBe(false);

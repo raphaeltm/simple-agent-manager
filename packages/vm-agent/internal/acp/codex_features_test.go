@@ -318,7 +318,7 @@ case " $* " in
   *) exit 0 ;;
 esac
 `
-	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o700); err != nil {
+	if err := writeExecFixture(filepath.Join(dir, "docker"), []byte(script), 0o700); err != nil {
 		t.Fatalf("write fake docker: %v", err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))

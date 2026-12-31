@@ -26,7 +26,7 @@ import (
 // Main runs `vm-agent machine <command>` and returns the exit code.
 func Main(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: vm-agent machine install|uninstall|lock|unlock|docker|run|warm|version")
+		fmt.Fprintln(os.Stderr, "usage: vm-agent machine install|uninstall|lock|unlock|docker|accounts|run|warm|version")
 		return 2
 	}
 	flags := flag.NewFlagSet("machine "+args[0], flag.ContinueOnError)
@@ -65,6 +65,8 @@ func Main(args []string) int {
 		err = unlockHere(ctx, layout)
 	case "docker":
 		err = dockerCommand(ctx, layout, flags.Args())
+	case "accounts":
+		err = printAccounts(os.Stdout, layout)
 	case "uninstall":
 		err = uninstall(ctx, layout)
 	default:
@@ -188,17 +190,24 @@ func installSelf(to string) error {
 		return err
 	}
 	defer in.Close()
-	tmp := to + ".new"
-	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	if err := checkExecutablePath(to, true); err != nil {
+		return err
+	}
+	out, err := os.CreateTemp(filepath.Dir(to), ".vm-agent-*")
 	if err != nil {
 		return err
 	}
+	tmp := out.Name()
+	defer os.Remove(tmp)
 	_, copyErr := io.Copy(out, in)
 	if err := errors.Join(copyErr, out.Chmod(0o755), out.Close()); err != nil {
 		return err
 	}
 	if err := hardenBinary(context.Background(), tmp); err != nil {
 		return errors.Join(err, os.Remove(tmp))
+	}
+	if err := nativeExecutableLabel(context.Background(), tmp, to); err != nil {
+		return err
 	}
 	return os.Rename(tmp, to)
 }

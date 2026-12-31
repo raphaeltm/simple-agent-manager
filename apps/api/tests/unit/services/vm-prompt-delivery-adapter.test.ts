@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 
+import { AttachmentTransferBudgetExhausted } from '@simple-agent-manager/project-data/internal/do/prompt-attachment-budget';
 import Database from 'better-sqlite3';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,6 +11,7 @@ import {
   type VmPromptDeliveryAdapterInput,
 } from '../../../src/services/vm-prompt-delivery-adapter';
 import { createSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
+import { acceptedPromptResponse } from '../../helpers/vm-prompt-delivery-fixtures';
 
 const mocks = vi.hoisted(() => ({
   nodeAgentRequest: vi.fn(),
@@ -67,6 +69,7 @@ const protocolFixture = JSON.parse(
   duplicatePrompt: Record<string, unknown>;
   newPrompt: Record<string, unknown>;
   notReadyPrompt: Record<string, unknown>;
+  notSavedPrompt: Record<string, unknown>;
   notFoundReceipt: Record<string, unknown>;
 };
 const promptProtocolCapabilities = {
@@ -522,12 +525,12 @@ describe('VM prompt delivery adapter', () => {
     }
   );
 
-  it('still confirms an accepted receipt using only no-wake reads', async () => {
+  it('still confirms a receipt the agent took using only no-wake reads', async () => {
     mocks.nodeAgentRequest
       .mockResolvedValueOnce(protocolFixture.capabilities)
       .mockResolvedValueOnce({
         deliveryId: 'delivery-1',
-        state: 'accepted',
+        state: 'in_flight',
         runtimeIdentity: 'runtime-vm-01',
         acceptedAt: 500,
         completedAt: null,
@@ -839,7 +842,7 @@ describe('VM prompt delivery adapter', () => {
       .mockResolvedValueOnce(protocolFixture.capabilities)
       .mockResolvedValueOnce({
         deliveryId: 'delivery-1',
-        state: 'accepted',
+        state: 'in_flight',
         runtimeIdentity: 'runtime-vm-01',
         acceptedAt: 500,
         completedAt: null,
@@ -957,7 +960,7 @@ describe('VM prompt delivery adapter', () => {
       .mockResolvedValueOnce(protocolFixture.capabilities)
       .mockResolvedValueOnce({
         deliveryId: 'delivery-1',
-        state: 'accepted',
+        state: 'in_flight',
         runtimeIdentity: 'runtime-vm-01',
         acceptedAt: 500,
         completedAt: null,
@@ -1128,6 +1131,41 @@ describe('VM prompt delivery adapter', () => {
           })
         )
       );
+    const adapter = new DefaultVmPromptDeliveryAdapter(envWithTarget());
+
+    const result = await adapter.reconcile(input(false));
+
+    expect(result).toMatchObject({ kind: 'ambiguous', reason: 'receipt_unavailable' });
+  });
+
+  it('sends again when the VM receipt shows the agent never took the prompt', async () => {
+    mocks.nodeAgentRequest
+      .mockResolvedValueOnce(protocolFixture.capabilities)
+      .mockResolvedValueOnce({ ...protocolFixture.unclaimedReceipt, deliveryId: 'delivery-1' });
+    const adapter = new DefaultVmPromptDeliveryAdapter(envWithTarget());
+
+    const result = await adapter.reconcile(input(false));
+
+    expect(result).toMatchObject({ kind: 'retry', reason: 'receipt_not_found' });
+    expect(mocks.sendPromptToAgentOnNode).not.toHaveBeenCalled();
+  });
+
+  it('sends again after a lost refusal leaves the receipt untaken', async () => {
+    mocks.sendPromptToAgentOnNode.mockRejectedValue(new Error('connection reset'));
+    mocks.nodeAgentRequest
+      .mockResolvedValueOnce(protocolFixture.capabilities)
+      .mockResolvedValueOnce({ ...protocolFixture.unclaimedReceipt, deliveryId: 'delivery-1' });
+    const adapter = new DefaultVmPromptDeliveryAdapter(envWithTarget());
+
+    const result = await adapter.submit(input(false));
+
+    expect(result).toMatchObject({ kind: 'retry', reason: 'receipt_not_found' });
+  });
+
+  it('does not send again on an untaken receipt for another delivery', async () => {
+    mocks.nodeAgentRequest
+      .mockResolvedValueOnce(protocolFixture.capabilities)
+      .mockResolvedValueOnce({ ...protocolFixture.unclaimedReceipt, deliveryId: 'delivery-other' });
     const adapter = new DefaultVmPromptDeliveryAdapter(envWithTarget());
 
     const result = await adapter.reconcile(input(false));
@@ -1335,6 +1373,41 @@ describe('VM prompt delivery adapter — urgent busy-turn stop hook', () => {
     }
   });
 
+  it('never stops a turn when the VM refused because it could not record the turn', async () => {
+    // The shared fixture is what the VM writes (`writeTurnNotSavedResponse`): no turn is running and
+    // the receipt is open, so it is a plain not-ready retry and nothing is stopped, for any class.
+    mocks.sendPromptToAgentOnNode.mockRejectedValue(
+      new mocks.NodeAgentHttpError(
+        409,
+        JSON.stringify({
+          ...protocolFixture.notSavedPrompt,
+          sessionId: 'acp-1',
+          receipt: {
+            ...(protocolFixture.notSavedPrompt.receipt as Record<string, unknown>),
+            deliveryId: 'delivery-1',
+          },
+        })
+      )
+    );
+    for (const messageClass of [
+      'interrupt',
+      'preempt_and_replan',
+      'shutdown_with_final_prompt',
+    ] as const) {
+      const onBusyTurn = vi.fn(async () => {});
+      const adapter = new DefaultVmPromptDeliveryAdapter(envWithTarget());
+
+      const result = await adapter.submit({ ...urgentInput(messageClass), onBusyTurn });
+
+      expect(result).toMatchObject({
+        kind: 'retry',
+        reason: 'not_ready',
+        error: 'Target VM could not record the turn and refused the prompt',
+      });
+      expect(onBusyTurn).not.toHaveBeenCalled();
+    }
+  });
+
   it('never invokes onBusyTurn for informational classes', async () => {
     const onBusyTurn = vi.fn(async () => {});
     const adapter = new DefaultVmPromptDeliveryAdapter(envWithTarget());
@@ -1390,6 +1463,61 @@ describe('attachment delivery ordering', () => {
     size: 4,
     contentType: 'image/png',
   };
+  it('records exhausted file work as terminal before reading R2 or sending', async () => {
+    vi.clearAllMocks();
+    const env = envWithTarget();
+    env.R2 = { head: vi.fn() } as unknown as R2Bucket;
+    const request = input(false);
+    request.claim.message.metadata = { attachments: [attachment] };
+    request.beforeAttachmentTransfer = () => {
+      throw new AttachmentTransferBudgetExhausted();
+    };
+    mocks.nodeAgentRequest.mockResolvedValue(promptProtocolCapabilities);
+    await expect(new DefaultVmPromptDeliveryAdapter(env).submit(request)).resolves.toMatchObject({
+      kind: 'failed',
+      reason: 'attachment_transfer',
+    });
+    expect(env.R2.head).not.toHaveBeenCalled();
+    expect(mocks.transferWorkspaceAttachments).not.toHaveBeenCalled();
+    expect(mocks.sendPromptToAgentOnNode).not.toHaveBeenCalled();
+  });
+  it.each([false, true])(
+    'requires current whole-batch completion before sending (owned=%s)',
+    async (owned) => {
+      vi.clearAllMocks();
+      const env = envWithTarget();
+      env.R2 = { head: vi.fn().mockResolvedValue({ size: 4 }) } as unknown as R2Bucket;
+      const request = input(false);
+      request.claim.message.metadata = { attachments: [attachment] };
+      request.beforeAttachmentTransfer = vi.fn(() => true);
+      request.afterAttachmentTransfer = vi.fn(() => owned);
+      mocks.nodeAgentRequest.mockResolvedValue(promptProtocolCapabilities);
+      mocks.transferWorkspaceAttachments.mockImplementation(async (transfer) => {
+        expect(request.beforeAttachmentTransfer).toHaveBeenCalledTimes(1);
+        expect(request.beforeAttachmentTransfer.mock.invocationCallOrder[0]).toBeLessThan(
+          vi.mocked(env.R2.head).mock.invocationCallOrder[0]!
+        );
+        expect(request.afterAttachmentTransfer).not.toHaveBeenCalled();
+        await transfer.beforeTransfer?.();
+      });
+      mocks.sendPromptToAgentOnNode.mockResolvedValue(
+        acceptedPromptResponse(
+          'acp-1',
+          request.claim.message.id,
+          String(promptProtocolCapabilities.runtimeIdentity),
+          Date.now()
+        )
+      );
+      const result = await new DefaultVmPromptDeliveryAdapter(env).submit(request);
+      expect(request.afterAttachmentTransfer).toHaveBeenCalledOnce();
+      expect(result.kind).toBe(owned ? 'accepted' : 'retry');
+      expect(mocks.sendPromptToAgentOnNode).toHaveBeenCalledTimes(owned ? 1 : 0);
+      if (owned)
+        expect(request.afterAttachmentTransfer.mock.invocationCallOrder[0]).toBeLessThan(
+          mocks.sendPromptToAgentOnNode.mock.invocationCallOrder[0]!
+        );
+    }
+  );
   it('copies owned staged files before sending an agent prompt and keeps bytes for retries', async () => {
     const env = envWithTarget();
     env.R2 = { head: vi.fn().mockResolvedValue({ size: 4 }) } as unknown as R2Bucket;
@@ -1411,18 +1539,52 @@ describe('attachment delivery ordering', () => {
       mocks.sendPromptToAgentOnNode.mock.invocationCallOrder.at(-1)!
     );
   });
-  it('does not submit the prompt if the file transfer fails', async () => {
+  it.each([false, true])('honors the attachment lease fence (owned=%s)', async (owned) => {
     vi.clearAllMocks();
     const env = envWithTarget();
     env.R2 = { head: vi.fn().mockResolvedValue({ size: 4 }) } as unknown as R2Bucket;
     const request = input(false);
     request.claim.message.metadata = { attachments: [attachment] };
+    request.beforeAttachmentTransfer = vi.fn(() => owned);
     mocks.nodeAgentRequest.mockResolvedValue(promptProtocolCapabilities);
-    mocks.transferWorkspaceAttachments.mockRejectedValue(new Error('transfer unavailable'));
+    mocks.transferWorkspaceAttachments.mockImplementation(async (transfer) => {
+      await transfer.beforeTransfer?.();
+    });
+    mocks.sendPromptToAgentOnNode.mockResolvedValue(
+      acceptedPromptResponse(
+        'acp-1',
+        request.claim.message.id,
+        String(promptProtocolCapabilities.runtimeIdentity),
+        Date.now()
+      )
+    );
     const result = await new DefaultVmPromptDeliveryAdapter(env).submit(request);
-    expect(result.kind).toBe('retry');
-    expect(mocks.sendPromptToAgentOnNode).not.toHaveBeenCalled();
+    expect(request.beforeAttachmentTransfer).toHaveBeenCalledTimes(owned ? 2 : 1);
+    expect(mocks.transferWorkspaceAttachments).toHaveBeenCalledTimes(owned ? 1 : 0);
+    expect(result.kind).toBe(owned ? 'accepted' : 'retry');
+    expect(mocks.sendPromptToAgentOnNode).toHaveBeenCalledTimes(owned ? 1 : 0);
   });
+
+  it.each([false, true])(
+    'does not submit when file transfer fails (permanent=%s)',
+    async (permanent) => {
+      vi.clearAllMocks();
+      const env = envWithTarget();
+      env.R2 = { head: vi.fn().mockResolvedValue({ size: 4 }) } as unknown as R2Bucket;
+      const request = input(false);
+      request.claim.message.metadata = { attachments: [attachment] };
+      mocks.nodeAgentRequest.mockResolvedValue(promptProtocolCapabilities);
+      mocks.transferWorkspaceAttachments.mockRejectedValue(
+        Object.assign(new Error('transfer unavailable'), { permanent })
+      );
+      const result = await new DefaultVmPromptDeliveryAdapter(env).submit(request);
+      expect(result).toMatchObject({
+        kind: permanent ? 'failed' : 'retry',
+        reason: 'attachment_transfer',
+      });
+      expect(mocks.sendPromptToAgentOnNode).not.toHaveBeenCalled();
+    }
+  );
   it('rejects attachments from a sender other than the workspace owner', async () => {
     vi.clearAllMocks();
     const request = input(false);

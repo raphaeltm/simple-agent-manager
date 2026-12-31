@@ -405,6 +405,7 @@ export {
   WORKING_ACTIVITIES,
 } from './session-state-prompt';
 export {
+  chatPromptEverReported,
   getLatestPersistedPlan,
   getSessionState,
   listWorkingChatSessionIds,

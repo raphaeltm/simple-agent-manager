@@ -1,0 +1,6 @@
+# Controlled native versionlock fixture
+Package name: moby-engine
+evr = 0:28.4.0-1.fc43
+
+Package name: docker-*
+arch = x86_64

@@ -131,6 +131,8 @@ type instantStartupScenario struct {
 	siblingDuringHandshake, stoppedSibling                                   bool
 	holdHandshake                                                            bool
 	handleExtra                                                              func(http.ResponseWriter, *http.Request) bool
+	// beforeRetry503 runs while the first delivery is being refused (retry503).
+	beforeRetry503 func()
 }
 
 type instantStartupFixture struct {
@@ -138,6 +140,9 @@ type instantStartupFixture struct {
 	received         chan map[string]any
 	handshakeReached chan struct{}
 	releaseHandshake func()
+	// onAgentKey, when set, runs before the agent's credential is answered: agent selection is
+	// under way then, outside the host's lock, with the host starting.
+	onAgentKey atomic.Pointer[func()]
 }
 
 func TestInstantStartupFailureReportsTerminalTaskThroughStartEndpoint(t *testing.T) {
@@ -200,6 +205,9 @@ func newInstantStartupFixture(t *testing.T, tc instantStartupScenario) *instantS
 			<-releaseHandshake
 			io.WriteString(w, `{}`)
 		case strings.HasSuffix(r.URL.Path, "/agent-key"):
+			if hook := f.onAgentKey.Load(); hook != nil {
+				(*hook)()
+			}
 			io.WriteString(w, `{"apiKey":"test-only-invalid","credentialKind":"api-key","credentialProvider":"openai","providerMode":"direct"}`)
 		case strings.HasSuffix(r.URL.Path, "/runtime-assets"):
 			env := append([]map[string]any{{"key": "SAM_CODEX_C2_CANDIDATE", "value": "0"}}, tc.runtimeEnv...)
@@ -255,6 +263,9 @@ func (f *instantStartupFixture) receiveCallback(t *testing.T, tc instantStartupS
 	}
 	count := attempts.Add(1)
 	if count == 1 && tc.retry503 {
+		if tc.beforeRetry503 != nil {
+			tc.beforeRetry503()
+		}
 		w.WriteHeader(http.StatusServiceUnavailable)
 		io.WriteString(w, `{"error":"temporary failure"}`)
 		return

@@ -34,9 +34,64 @@ before you add one that holds something private.
 
 When Docker uses SELinux, SAM labels only its own folders that it shares with chats. It keeps
 SELinux on and leaves the labels of your home and other files alone.
+Starting chats with Docker SELinux additionally requires SAM's executable to have real
+parent directories protected from replacement by other users. New installations validate
+their destination on every machine.
+The installer secures SAM's own files and folders, but leaves existing parents such as
+`/opt` alone. If a chat reports that an executable path is writable by other users, its
+error names the file or folder to fix. Have the machine administrator remove group and
+world write access from that path.
+If the reported path is a symbolic link, have the administrator install SAM through real
+directories instead. SAM does not change existing parent permissions or links.
+With Docker SELinux off, chats keep their existing read-only native executable mount.
+With Docker SELinux on, chats and agent installation use a separate executable copy, so container labels cannot stop
+SAM's native background service or its update unit from starting. SAM repairs its own executable
+using your installed SELinux policy during installation, startup, upgrades and rollback.
+Startup and rollback log a failed repair and keep their original behavior. A poisoned fallback
+whose label cannot be repaired may still need administrator recovery.
+Native agent updates also require a safe executable path and working installed SELinux policy
+tools whenever the host uses SELinux, even if Docker does not. A refused version is tried again
+after six hours; the administrator must fix the reported path or policy lookup before updates
+can resume. Existing chats with Docker SELinux off keep working.
+If an older SAM release already left its service unable to execute, follow
+[Recover a service that cannot start](#recover-a-service-that-cannot-start). A service that
+cannot start cannot repair itself.
 Keep Docker's built-in seccomp profile. SAM refuses to start a chat with SELinux if that profile
 is missing or replaced. Each chat and its Docker helper keep their own private SELinux categories;
 SAM does not install a broader policy or disable label checks.
+
+### Recover a service that cannot start
+
+Use this on an already registered Linux machine when `sam-machine.service` fails with
+`203/EXEC` because SELinux denies execution of SAM's binary. Keep SELinux enforcing.
+First update your SAM installation to a release containing this fix. The normal
+installer downloads that installation's current agent for your processor, checks
+that it understands the machine's lock, and restores SAM's executable label using
+the machine's installed policy.
+
+Keep the saved registration in `/opt/sam/state` intact. If it is missing or cannot
+be read, stop and ask the machine administrator to diagnose it. Do not delete the
+state or add a second machine in SAM. With the saved registration, **no real join
+code is needed**: `recovery` below is only a nonsecret placeholder and is not sent
+to enroll the machine again.
+
+Run these commands on the machine, replacing `https://api.example.com` with your
+installation's HTTPS API address:
+
+```bash
+sudo systemctl stop sam-machine.service
+{ echo SAM_JOIN_CODE=recovery; curl -fsSL https://api.example.com/api/machines/install.sh; } | sudo sh
+```
+
+Stopping the failed service first cancels its automatic restarts, so the installer
+can repair the existing installation. If the download or installation reports an
+error, fix that cause before trying again.
+
+Then open the existing machine in SAM. It should come online under the same name,
+without a second machine appearing. Send a new message in the chat you had open on
+it and check that it replies. If installation reports an unsafe parent path or
+missing policy tool, have the machine administrator fix that cause and repeat the
+recovery; SAM leaves existing parent directories alone.
 
 ### Prepare a Mac
 
@@ -47,6 +102,10 @@ SAM does not install a broader policy or disable label checks.
 - **Close the home folders of the people who use it.** On a new Mac they are closed to other users. That of
   an older account can be open, and then chats can look into it too. The command that adds the Mac names
   such a folder and says how to close it.
+- **Do not give Full Disk Access to programs that chats run**, such as `node`, `git`, Xcode's tools or
+  SAM's own `/opt/sam/bin/vm-agent`, in System Settings under **Privacy & Security**. Chats run them too,
+  and would then reach what macOS otherwise keeps from them. SAM does not need it. A terminal app you use
+  yourself is fine.
 - **Leave it on mains power.** SAM keeps such a Mac awake, but not one that runs on its battery or whose
   lid is closed.
 - **Turn on starting up after a power failure** in System Settings, under Energy. If FileVault is on, a
@@ -243,10 +302,24 @@ sudo /opt/sam/bin/vm-agent machine docker off
 When you leave a chat alone for a while, by default 15 minutes, it goes to sleep, as on a cloud
 machine. On your own machine its files stay where they are. Write in the chat again and it goes on with
 all of them, also with what a backup leaves out, such as installed packages and build output. Not kept are
-containers the agent started, the data inside them, and files outside the repository and the home
-folder, such as in `/tmp`.
+containers the agent started and the data inside them. On Linux, files outside the repository and the
+home folder, such as in `/tmp`, are not kept either.
 
-A Mac keeps the chat's user account as well, with its simulators.
+A Mac keeps the chat's user account as well, with its simulators, and the files the chat left in shared
+folders such as `/tmp`: SAM removes those only when the chat is deleted. Going to sleep ends every
+process of the account. If macOS or anything else starts one there later, the machine service ends it,
+usually within 15 seconds, and writes what it was to its log (`/opt/sam/state/machine.log`). While
+SAM is measuring or clearing up that chat's files, this waits until it is done: a few seconds for most
+chats, about a minute for one with a million files.
+
+A chat on a Mac cannot schedule a job of its own: macOS refuses its account `cron`, `at` and launchd
+jobs, so nothing it scheduled runs while it sleeps. SAM cannot remove such a job either, and does not need
+the extra access that would allow it. Only an administrator of the Mac, such as over ssh, can make one for
+a chat's account. If a `cron` or `at` job is there when the chat goes to sleep, the chat stays on "stopping", its files
+stay, and you cannot write in it. The machine service tries again after 1, 2, 4, 8 and 16 minutes, then
+every 30 minutes. The chat finishes going to sleep at the first try that finds the job gone, or after
+about an hour, when the account's number is retired: the chat keeps that number and its files. The
+commands to remove the job are below, under the accounts SAM reuses.
 
 SAM also keeps a small backup of a sleeping chat. On a Mac the backup has nothing from the account's
 `Library` folder, where Xcode keeps simulators, build output and signing keys. If the machine is off or
@@ -265,11 +338,40 @@ The files of a sleeping chat are deleted:
   can [change both](/docs/guides/admin-settings/#peoples-own-machines);
 - when the disk gets nearly full, by default 80%. SAM then deletes download caches of sleeping chats first, on
   a Mac also simulators and what Xcode built, and after that the files of the chats that slept longest, until
-  there is room again. Those chats go on from their backup;
+  there is room again. Those chats go on from their backup. On a Mac, SAM goes on past one such deletion
+  that waits for something of that chat's own, but gives up no other chat while two have not ended, or
+  while one waits for SAM's walk through the folders all chats share, by default for up to two hours:
+  theirs would wait for the same walk;
 - when a chat went on from its backup on another machine and falls asleep there. What the backup left out
   is then gone.
 
+**Stop** on a chat's workspace (on the machine's page or the workspace's page) puts the chat to sleep
+on your machine: SAM saves it, ends its processes, keeps its files as above and frees its place on the
+machine. The workspace's page then opens the chat, shown as sleeping, and the machine's page shows the
+workspace as sleeping until SAM has removed it from the machine. Send a message to go on with it. The stop button in the chat itself only
+interrupts the agent.
+
+If SAM cannot save the chat, Stop says why and leaves it running. A chat whose agent never started has
+nothing to save: choose **Delete** on its workspace to end it. If the save only failed for now, SAM
+tries again, so the chat may fall asleep a little later. Stop is also refused while the machine is
+offline or not healthy, or when SAM cannot reach it during the save. If SAM saved the chat but could
+not finish stopping it, Stop says so and SAM keeps trying until the chat sleeps. A workspace that SAM itself stops, for example when a task is cancelled,
+still only stops its agent for now: choose **Delete** on it to end its processes and free its place.
+
 If a workspace stops or fails before SAM could save all of it, its files stay until you delete it.
+One exception: when a new task's agent cannot start at all, for example because it has no provider
+connection, SAM deletes the workspace by itself. Its place on the machine is free again within a few
+minutes. Nothing has run in it then: it holds SAM's copy of the repository, and anything you changed
+from its terminal or uploaded to it while the agent was starting. A message you send just before the
+workspace ends is not answered either. The chat says why the agent did not start.
+
+SAM does this only when your machine says that no agent in the workspace ever took on a message. The
+workspace stays until you delete it if an agent had already started working in it before failing to
+start again, if the task's first message had files attached, if the chat was ever saved (a chat woken
+from sleep), or if another agent was opened in it. It also stays when the machine says nothing about
+earlier messages, as machines do that have not updated to SAM's newer machine program. If the
+workspace is still there a few minutes after the chat says the agent did not start, choose **Delete**
+on it to free its place.
 
 SAM never deletes files of a chat you are using, or anything of your own. The machine's page shows how
 many chats sleep there and how much disk they take.
@@ -297,8 +399,10 @@ waiting:
 - **There is not enough free processor, memory or disk space.** Stop a chat that is open on the machine,
   or add another machine.
 - **The disk is nearly full.** SAM starts no chats on a machine whose disk is nearly full. It deletes what
-  sleeping chats can spare within a few minutes. If the message stays, delete files of your own there,
-  or add another machine.
+  sleeping chats can spare within a few minutes. On a Mac it first lists the folders open to every user
+  (up to two hours, `SAM_ACCOUNT_SWEEP_LIST_TIMEOUT`) and then walks through them (up to three more hours,
+  `SAM_ACCOUNT_SWEEP_PASS_TIMEOUT`). If the message stays, delete files of your own there, or add another
+  machine.
 - **The machine is still updating itself**, even after that wait. Try again a little later. If the message
   stays, restart the machine.
 
@@ -316,10 +420,11 @@ a warning, and chats still run there.
 
 ![The Your tools section of a Mac. Docker is off, with a Turn on Docker button. macOS 26.7.4 has an update to 26.7.5 that needs a restart, and FileVault is off. Xcode 27.2 is installed and Apple publishes 27.3. Under each of those two is a How to update line to expand.](/images/docs/own-machine-tools-mac.png)
 
-SAM can update **Docker on Ubuntu, Debian** and other systems that use `apt`, if you installed it from
-Docker's own packages or from the system's. Choose **Update Docker** on the machine's page. On a Mac, the page has
-a button that [turns Docker on or off](#docker-on-a-mac), and SAM keeps that Docker up to date itself. Everything
-else you update on the machine itself, and the page says how.
+SAM can update **Docker on Ubuntu, Debian and Fedora**, and other systems that use `apt` or `dnf5`, if
+you installed it from Docker's own packages or from the system's, including Fedora's Moby packages.
+Choose **Update Docker** on the machine's page. Machines that use `dnf4`, and Docker installed by other
+means, still need updating by hand. On a Mac, the page has a button that [turns Docker on or off](#docker-on-a-mac),
+and SAM keeps that Docker up to date itself. Everything else you update on the machine itself, and the page says how.
 
 ### macOS and Xcode: check here, update on the Mac
 
@@ -375,12 +480,19 @@ Only you can do this. Agents cannot, and neither can an API token on its own: ev
 factor. An administrator can [turn these updates off](/docs/guides/admin-settings/#peoples-own-machines) or
 change how long the waits are.
 
+On Fedora, any versionlock rule for an installed Docker package stops the update, including a version range
+or an excluded release. SAM leaves the rule alone. It also stops if the lock listing is unfamiliar or uses
+bracket patterns or escapes that SAM cannot check safely. After dnf finishes, SAM checks that every planned
+Docker package version was actually installed; a transaction run in dnf's test mode does not count as an update.
+
 **What this protects against, and what not.** The updates are built into SAM's program on the machine, and SAM
 can only name one of them. Nobody can use the button to run something else. Someone who gets into your
 account needs your second factor too, and one that they add themselves does not work for a day or longer. It does not protect the machine from the
 people who run your SAM installation: they could change that program itself.
 
-If an update fails on Linux, its log is on the machine:
+If an update fails on Linux, check the machine's package-manager logs. On Fedora, dnf5 keeps
+them in `/var/log/dnf5.log`. SAM's update service journal also records lifecycle
+details:
 
 ```bash
 sudo journalctl -u sam-tool-update -u sam-machine
@@ -449,5 +561,25 @@ sudo /opt/sam/bin/vm-agent machine uninstall
 On a Mac, SAM reuses its hidden user accounts. After a chat ends, its account stays behind empty, and
 uninstalling deletes it. macOS may refuse that to the Terminal app. The command then says so: allow
 Terminal under **Privacy & Security**, **Full Disk Access** in System Settings, and run it again.
+
+Before an account goes to another chat, SAM clears what was left there. If an administrator made a `cron` or `at`
+job for the account, SAM cannot remove it: the account's number waits, and after an hour of tries
+that all find the job, it is retired and goes to no chat again. Deleting the chat finishes once the job is
+gone or the number is retired. `sudo /opt/sam/bin/vm-agent machine accounts` lists waiting and retired
+numbers, with what holds them. To clear the job, run these as an administrator on the Mac, with the
+account (`_samws<number>`) from that list and, for an `at` job, the job number `sudo atq` shows:
+
+```bash
+sudo crontab -u _samws<number> -r      # its cron jobs
+sudo atrm <job number>                 # an at job
+sudo rm /opt/sam/state/clearing/<number>   # a waiting number: try again now
+sudo rm /opt/sam/state/retired/<number>    # a retired number: give it back
+```
+
+If macOS answers "Operation not permitted", the program you run them from needs Full Disk Access:
+allow Terminal as above, or run them over ssh where remote logins have that
+access, then run them again.
+
+Give a retired number back only once nothing of its last chat is left.
 
 You can also do these things [through the API](/docs/reference/api/#machines-you-add-yourself).

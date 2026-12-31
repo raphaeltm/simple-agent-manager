@@ -66,7 +66,7 @@ func TestCredentialRetryBeforeLocalAIRoute(t *testing.T) {
 						f.host.config.PreviousAgentType = h.agentType
 						err = f.host.RestoreAgent(context.Background(), h.agentType, "saved-wake-session")
 					} else {
-						err = f.host.SelectAgent(context.Background(), h.agentType)
+						_, err = f.host.SelectAgent(context.Background(), h.agentType)
 					}
 					if err != nil {
 						t.Fatal(err)

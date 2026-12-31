@@ -31,6 +31,8 @@ export const DEFAULT_SESSION_SNAPSHOT_TTL_DAYS = 7;
  */
 export const MAX_SESSION_SNAPSHOT_TTL_DAYS = 365;
 
+export const DEFAULT_SNAPSHOT_OBJECT_MAX_RETRY_DELAY_MS = 86_400_000;
+
 export const DEFAULT_SLEEP_QUESTION_MINUTES = 5;
 const MAX_SLEEP_QUESTION_MINUTES = 60;
 
@@ -38,7 +40,8 @@ export type SessionSnapshotSettingName =
   | 'sessionSnapshots.saveMaxMb'
   | 'sessionSnapshots.keepDays'
   | 'sessionSnapshots.uncompressedMaxMb'
-  | 'sessionSnapshots.askAgentMinutes';
+  | 'sessionSnapshots.askAgentMinutes'
+  | 'sessionSnapshots.objectCleanupMaxRetryDelayMs';
 
 const BYTES_PER_MB = 1024 * 1024;
 
@@ -87,6 +90,13 @@ export const SESSION_SNAPSHOT_SETTINGS: readonly AdminSettingDefinition[] = [
     'Operations',
     'Most megabytes of files outside the repository that one sleep save can hold before compression, which is also the most a wake writes back to disk. The saved copy itself is limited by the sleep save size setting.',
     { min: 256, max: MAX_SESSION_SNAPSHOT_UNCOMPRESSED_MB }
+  ),
+  integerDefinition(
+    'sessionSnapshots.objectCleanupMaxRetryDelayMs',
+    DEFAULT_SNAPSHOT_OBJECT_MAX_RETRY_DELAY_MS,
+    'Operations',
+    'Longest delay in milliseconds between retries of expired save object cleanup. The delay grows with the cleanup entry age, with the sleep claim lease as its minimum. Failed entries retain their object keys and keep retrying automatically.',
+    { min: 600_000, max: 604_800_000 }
   ),
   integerDefinition(
     'sessionSnapshots.askAgentMinutes',

@@ -50,6 +50,28 @@ export function listWorkingChatSessionIds(sql: SqlStorage): string[] {
     .filter((id): id is string => typeof id === 'string' && id.length > 0);
 }
 
+/**
+ * Whether the machine ever reported a prompt running for this chat, under the chat itself or any
+ * of its ACP sessions. The machine sends a turn start only while a prompt is in flight
+ * (vm-agent `activePromptStartedAt`), and `reported_prompt_started_at` only grows (`MAX` in
+ * `upsertActivityState`), so no later report clears it. Control-plane writers never set it.
+ */
+export function chatPromptEverReported(sql: SqlStorage, chatSessionId: string): boolean {
+  const row = sql
+    .exec(
+      `SELECT EXISTS (
+         SELECT 1 FROM session_state s
+         WHERE COALESCE(s.reported_prompt_started_at, 0) > 0
+           AND (s.session_id = ?
+                OR s.session_id IN (SELECT a.id FROM acp_sessions a WHERE a.chat_session_id = ?))
+       ) AS reported`,
+      chatSessionId,
+      chatSessionId
+    )
+    .toArray()[0];
+  return row?.reported === 1;
+}
+
 export function getSessionState(sql: SqlStorage, sessionId: string): SessionStateSnapshot | null {
   const rows = sql
     .exec(

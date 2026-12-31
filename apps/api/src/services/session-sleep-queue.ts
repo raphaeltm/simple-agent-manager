@@ -5,6 +5,7 @@ import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { parsePositiveInt } from '../lib/route-helpers';
+import { SLEEP_WORKSPACE_MISSING_OWNERSHIP_MESSAGE } from './session-sleep-workspace';
 import {
   DEFAULT_SESSION_SLEEP_AFTER_MS,
   ensureSessionSnapshotForSleep,
@@ -45,7 +46,7 @@ export async function queueWorkspaceSessionSleep(
     !workspace.nodeId ||
     !workspace.nodeRuntime
   ) {
-    throw new Error('Workspace is missing persistent-session ownership metadata');
+    throw new Error(SLEEP_WORKSPACE_MISSING_OWNERSHIP_MESSAGE);
   }
   input.signal?.throwIfAborted();
   if (input.expectedNodeId && workspace.nodeId !== input.expectedNodeId) {

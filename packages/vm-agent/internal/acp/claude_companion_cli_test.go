@@ -86,7 +86,7 @@ func TestShippedClaudeAdapterRunsCompanionCLI(t *testing.T) {
 	}
 	shimDir, marker := t.TempDir(), filepath.Join(t.TempDir(), "invoked")
 	shim := "#!/bin/sh\necho invoked >> '" + marker + "'\nexec '" + cli + "' \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(shimDir, "claude"), []byte(shim), 0o755); err != nil {
+	if err := writeExecFixture(filepath.Join(shimDir, "claude"), []byte(shim), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", shimDir+string(os.PathListSeparator)+os.Getenv("PATH"))

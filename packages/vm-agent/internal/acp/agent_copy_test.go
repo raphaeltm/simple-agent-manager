@@ -52,7 +52,7 @@ case "$command" in
     shift; exec "$@" ;;
 esac
 `, f.hooks, f.root)
-	if err := os.WriteFile(f.path, []byte(script), 0o755); err != nil {
+	if err := writeExecFixture(f.path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	f.copies = f.newStore()

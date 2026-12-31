@@ -94,6 +94,11 @@ describe('saves kept after a failed restore', { timeout: 30_000 }, () => {
     origin = createOrigin(root);
     sqlite = new Database(':memory:');
     createAllSchemaTables(sqlite, schema);
+    // The cleanup outbox is private to the API and deliberately absent from the shared schema.
+    applySqliteMigration(
+      sqlite,
+      new URL('../../src/db/migrations/0289_session_snapshot_purge_objects.sql', import.meta.url)
+    );
     sqlite.exec('DROP TABLE session_snapshot_kept_saves');
     applySqliteMigration(
       sqlite,

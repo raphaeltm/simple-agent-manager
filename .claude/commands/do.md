@@ -239,6 +239,8 @@ link the run in the PR and finish Phase 6 without a staging turn. A skipped or
 missing proof job blocks merge. Recheck the selection after each push.
 If Secret Scan reports “Reused verified record”, keep the original evidence,
 verify all selected jobs passed again and take no new turn.
+For quality tests check the selected Code Quality Checks or Validate Deploy Scripts job.
+For public Markdown or MDX prose check both site jobs, including on reuse.
 
 Otherwise deploy and verify the branch. Plan and record the real staging run, including
 non-UI changes. Explain the problem, relevant iterations and outcome in the MP4. Zoom in and

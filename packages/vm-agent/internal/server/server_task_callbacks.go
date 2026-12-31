@@ -39,6 +39,9 @@ func (s *Server) makeTaskCompletionCallbackForSession(
 			"toStatus": "failed", "reason": reason,
 			"errorMessage":          agentStartupFailedStopReason,
 			"startupAgentSessionId": agentSessionID,
+			"priorPromptAccepted": priorPromptEvidence(func() bool {
+				return s.priorPromptAccepted(workspaceID, agentSessionID)
+			}),
 		})
 	}
 }

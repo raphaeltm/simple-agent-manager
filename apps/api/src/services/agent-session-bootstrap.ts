@@ -16,6 +16,7 @@ import {
   runMaybePhased,
   transitionAcpSessionToRunning,
 } from './agent-session-acp-lifecycle';
+import { resolveFreshStartQueuedPrompt } from './fresh-start-queued-prompt';
 import { buildInstantSamMcpEntry, buildSessionMcpServers } from './mcp-connection-resolution';
 import {
   generateMcpToken,
@@ -60,7 +61,10 @@ export interface SamAwareAgentStartInput {
   restoreSnapshotChatSessionId?: string | null;
   promptKind: McpInstructionContextType;
   taskContext?: {
-    /** True only for the initial launch into a new Instant workspace; never a restore. */
+    /**
+     * True only for the initial launch into a new Instant workspace, or into a person's own
+     * machine with nothing but SAM's clone (`handleAgentSession`); never a restore.
+     */
     freshWorkspace?: boolean;
     taskId: string;
     taskMode: McpTaskMode;
@@ -442,8 +446,29 @@ export async function startSamAwareAgentSession(
     }
 
     if (shouldStartFreshSession) {
+      // A person's queued message that caused this wake is the fresh agent's first prompt, so it
+      // is answered once (`fresh-start-queued-prompt.ts`).
+      const queuedChatSessionId = input.chatSessionId ?? restoreSnapshotChatSessionId;
+      const queuedPrompt =
+        freshStart && queuedChatSessionId
+          ? await runMaybePhased(input, 'resolve_fresh_start_queued_prompt', () =>
+              resolveFreshStartQueuedPrompt(
+                env,
+                {
+                  nodeId: input.nodeId,
+                  workspaceId: input.workspaceId,
+                  projectId: input.projectId,
+                  userId: input.userId,
+                  chatSessionId: queuedChatSessionId,
+                  recoveryPrompt: input.visibleInitialPrompt,
+                },
+                guardedMutationOptions
+              )
+            )
+          : null;
       const injectedInstructions = [
         buildSamBootstrapInstructions({ contextType: input.promptKind }),
+        queuedPrompt?.recoveryInstructions,
         input.historicalContext,
         freshStart?.reason === 'degraded_restore'
           ? failedRestoreAgentInstructions(freshStart.report)
@@ -460,7 +485,7 @@ export async function startSamAwareAgentSession(
             input.workspaceId,
             agentSessionId,
             input.agentType,
-            input.visibleInitialPrompt,
+            queuedPrompt?.prompt ?? input.visibleInitialPrompt,
             env,
             input.userId,
             sessionMcpServers,
@@ -479,7 +504,12 @@ export async function startSamAwareAgentSession(
             guardedMutationOptions,
             contract.acpInteractions,
           ] as const;
-          return startAgentSessionOnNode(...args);
+          return queuedPrompt
+            ? startAgentSessionOnNode(...args, {
+                deliveryId: queuedPrompt.deliveryId,
+                messageId: queuedPrompt.messageId,
+              })
+            : startAgentSessionOnNode(...args);
         },
         { calleeGuards: true }
       );

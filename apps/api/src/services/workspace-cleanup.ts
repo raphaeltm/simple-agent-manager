@@ -78,6 +78,25 @@ function deletionSnapshotMatchesRequest(
   );
 }
 
+function deletionSnapshotMatchesOrLogs(
+  expected: WorkspaceDeletionSnapshot | null,
+  workspace: schema.Workspace,
+  userId: string,
+  logContext: Record<string, unknown>
+): expected is WorkspaceDeletionSnapshot {
+  if (deletionSnapshotMatchesRequest(expected, workspace, userId)) return true;
+  log.warn('workspace.deletion_identity_fenced', {
+    ...workspaceDeletionIdentityLogContext(
+      requestedWorkspaceDeletionIdentity(workspace, userId),
+      expected
+    ),
+    reason: 'workspace_assignment_changed',
+    action: 'rejected',
+    ...logContext,
+  });
+  return false;
+}
+
 function nodeLifecycleStub(env: Env, nodeId: string | null): NodeLifecycleStub | undefined {
   if (!nodeId) return undefined;
   return env.NODE_LIFECYCLE.get(env.NODE_LIFECYCLE.idFromName(nodeId)) as NodeLifecycleStub;
@@ -122,6 +141,40 @@ async function claimExplicitWorkspaceDeletion(
     ...logContext,
   });
   return { status: 'fenced', reason: 'workspace_active' };
+}
+
+/**
+ * Hand the deletion a person's Delete requests to the durable queue and return before the machine is
+ * asked. For callers the deletion itself would cut off: a callback from the program it ends.
+ *
+ * The claim (`NodeLifecycle`) stores the explicit attempt with its alarm, then marks the workspace
+ * `stopping`. The alarm asks the machine after `WORKSPACE_DELETION_RETRY_BASE_MS` and repeats until the
+ * deletion is confirmed. `fenced`: the workspace changed hands, and nothing was queued.
+ */
+export async function queueExplicitWorkspaceDeletion(options: {
+  env: Env;
+  workspace: schema.Workspace;
+  userId: string;
+  logContext?: Record<string, unknown>;
+}): Promise<'queued' | 'fenced'> {
+  const { env, workspace, userId, logContext = {} } = options;
+  const expected = await loadWorkspaceDeletionSnapshot(env.DATABASE, workspace.id);
+  if (
+    !workspace.nodeId ||
+    !deletionSnapshotMatchesOrLogs(expected, workspace, userId, logContext)
+  ) {
+    return 'fenced';
+  }
+  const refused = await claimExplicitWorkspaceDeletion(
+    nodeLifecycleStub(env, workspace.nodeId),
+    workspace,
+    userId,
+    expected,
+    logContext,
+    'explicit'
+  );
+  // An attempt that is already claimed for the same workspace is the same deletion, under way.
+  return refused?.status === 'fenced' ? 'fenced' : 'queued';
 }
 
 async function finishConfirmedWorkspaceCleanup(
@@ -206,14 +259,7 @@ export async function cleanupWorkspaceForDeletion(
     mode = 'explicit',
   } = options;
   const expected = await loadWorkspaceDeletionSnapshot(env.DATABASE, workspace.id);
-  const requestedIdentity = requestedWorkspaceDeletionIdentity(workspace, userId);
-  if (!deletionSnapshotMatchesRequest(expected, workspace, userId)) {
-    log.warn('workspace.deletion_identity_fenced', {
-      ...workspaceDeletionIdentityLogContext(requestedIdentity, expected),
-      reason: 'workspace_assignment_changed',
-      action: 'rejected',
-      ...logContext,
-    });
+  if (!deletionSnapshotMatchesOrLogs(expected, workspace, userId, logContext)) {
     return { status: 'fenced', reason: 'workspace_assignment_changed' };
   }
   const runtimeAlreadyTerminated =
