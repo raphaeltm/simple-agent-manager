@@ -95,6 +95,8 @@ interface FixtureOptions {
   deletionAnswer?: 'confirmed' | 'error';
   /** The deletion queue cannot be reached this many times: the request ends there. */
   queueUnreachable?: number;
+  /** Holds the claim on the deletion queue: `reached` is called, then it waits for `released`. */
+  holdClaim?: { reached: () => void; released: Promise<void> };
 }
 
 async function fixture(options: FixtureOptions = {}) {
@@ -238,21 +240,33 @@ async function fixture(options: FixtureOptions = {}) {
   );
 
   let unreachable = options.queueUnreachable ?? 0;
-  const queueEnv: Env = options.queueUnreachable
-    ? ({
-        ...testEnv,
-        NODE_LIFECYCLE: {
-          idFromName: (name: string) => testEnv.NODE_LIFECYCLE.idFromName(name),
-          get: (id: DurableObjectId) => {
-            if (unreachable > 0) {
-              unreachable -= 1;
-              throw new Error('request cut off');
-            }
-            return testEnv.NODE_LIFECYCLE.get(id);
+  const { holdClaim } = options;
+  const queueEnv: Env =
+    options.queueUnreachable || holdClaim
+      ? ({
+          ...testEnv,
+          NODE_LIFECYCLE: {
+            idFromName: (name: string) => testEnv.NODE_LIFECYCLE.idFromName(name),
+            get: (id: DurableObjectId) => {
+              if (unreachable > 0) {
+                unreachable -= 1;
+                throw new Error('request cut off');
+              }
+              const stub = testEnv.NODE_LIFECYCLE.get(id);
+              if (!holdClaim) return stub;
+              return {
+                claimWorkspaceDeletionAttempt: async (
+                  ...claim: Parameters<typeof stub.claimWorkspaceDeletionAttempt>
+                ) => {
+                  holdClaim.reached();
+                  await holdClaim.released;
+                  return stub.claimWorkspaceDeletionAttempt(...claim);
+                },
+              };
+            },
           },
-        },
-      } as unknown as Env)
-    : testEnv;
+        } as unknown as Env)
+      : testEnv;
   const routeEnv: Env = options.launchReadFails
     ? ({
         ...testEnv,
@@ -346,9 +360,11 @@ async function fixture(options: FixtureOptions = {}) {
       routeEnv,
       execution
     );
+    // Read before background work is drained: what SAM's own checks see once the machine is answered.
+    const workspaceWhenAnswered = await workspaceRow();
     const text = await response.text();
     await waitOnExecutionContext(execution);
-    return { status: response.status, text };
+    return { status: response.status, text, workspaceWhenAnswered };
   }
 
   async function workspaceRow() {
@@ -537,6 +553,29 @@ describe('failed callback for an own-machine task whose agent never started', ()
     expect(await f.queuedDeletion()).toBeUndefined();
 
     expect((await f.failedCallback()).status).toBe(200);
+    await expectEnded(f);
+  });
+
+  // SAM hands a stopping workspace no new message and no new connection. That covers the time until
+  // the machine is asked only if the status is written before the machine gets its answer.
+  it('answers the callback only once the workspace is marked stopping', async () => {
+    let reached = () => {};
+    let release = () => {};
+    const claimReached = new Promise<void>((resolve) => (reached = resolve));
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const f = await fixture({ holdClaim: { reached, released } });
+
+    const callback = f.failedCallback();
+    await claimReached;
+    // Time for an answer that does not wait for the claim: it would find the workspace running.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(await f.workspaceRow()).toMatchObject({ status: 'running' });
+
+    release();
+    const response = await callback;
+    expect(response.status, response.text).toBe(200);
+    expect(response.workspaceWhenAnswered).toMatchObject({ status: 'stopping' });
+    // The machine has not been asked yet.
     await expectEnded(f);
   });
 
