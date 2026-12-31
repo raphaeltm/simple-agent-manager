@@ -108,9 +108,14 @@ func (p *containerProof) checkChatsApart() {
 	if one == two {
 		p.t.Fatal("two chats have the same user ids")
 	}
+	// The brackets keep the search from finding itself. Root of the machine does find these.
+	const machineProcesses = `cat /proc/[0-9]*/cmdline | tr "\0" " " | grep -o "[s]am-ws-live2\|/[s]bin/init\|[s]ystemd-journald\|[s]shd" | sort -u | sed "s/^/SEEN /"`
+	if seen, err := output(p.ctx, "sh", "-c", machineProcesses); err != nil || !strings.Contains(seen, "SEEN systemd-journald") {
+		p.t.Errorf("the search for the machine's processes finds nothing even as root: %q %v", seen, err)
+	}
 	host := "docker run --rm --privileged --pid=host --network=host --ipc=host --uts=host --cgroupns=host -v /:/m alpine "
 	for name, check := range map[string]struct{ script, want string }{
-		"sees no process but its own Docker's": {host + "sh -c 'cat /proc/[0-9]*/cmdline | tr \"\\0\" \" \" | grep -c \"machine run\\|LIVE2\\|/sbin/init\\|systemd\"' || true", "0"},
+		"sees no process but its own Docker's": {host + "sh -c '" + machineProcesses + "; echo end'", "end"},
 		"sees none of the machine's files":     {host + "sh -c 'ls /m" + p.layout.Root + " /m/home/* /m/root/* 2>/dev/null | wc -l; test -e " + p.sentinel + " && echo SEEN; test -e /m" + p.sentinel + " && echo SEEN; echo end'", "end"},
 		"cannot leave shared memory":           {host + "sh -c 'echo x > /m/dev/shm/sam-left && echo written'", "written"},
 		"has no cloud metadata":                {host + "sh -c 'wget -q -T 3 -O- http://169.254.169.254/ || echo unreachable' 2>/dev/null", "unreachable"},
