@@ -20,6 +20,10 @@ func (containerLauncher) SamToolsPorts(string) ([]int, error) { return nil, nil 
 // SamToolsNeedsStandIn: the container's namespace decides who reaches its listeners.
 func (containerLauncher) SamToolsNeedsStandIn() bool { return false }
 
+// CarriesAIRoute: the machine service keeps the workspace credential outside the container and
+// carries the chat's AI calls on the listener in the container's namespace.
+func (containerLauncher) CarriesAIRoute() bool { return true }
+
 // SamToolsProbes: nothing to test where a namespace keeps listeners to their slot.
 func (containerLauncher) SamToolsProbes() []int { return nil }
 

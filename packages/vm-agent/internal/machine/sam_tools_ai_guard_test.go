@@ -188,90 +188,93 @@ func TestMacKeptCredentialFollowsHandedOverCredentials(t *testing.T) {
 
 // The AI route names a credential that has expired by the machine's clock in the node's log, once,
 // and still lets SAM decide; a newer credential handed over resolves the report.
-func TestMacAIRouteNamesAnExpiredCredential(t *testing.T) {
-	r := newAIRig(t)
-	grant := r.modelRoute(t, "S1")
-	stale := unsignedToken(t, "WS1", "gen-current", time.Now().Add(-time.Minute))
-	if err := r.slots.change("WS1", func(s *Slot) { s.CallbackToken = stale }); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if got := r.sends(t, grant); got != "Bearer "+stale {
-			t.Fatal("the request did not reach SAM with the kept credential")
+func TestAIRouteNamesAnExpiredCredential(t *testing.T) {
+	forEachAIRig(t, func(t *testing.T, r *aiRig) {
+		grant := r.modelRoute(t, "S1")
+		stale := unsignedToken(t, "WS1", "gen-current", time.Now().Add(-time.Minute))
+		if err := r.slots.change("WS1", func(s *Slot) { s.CallbackToken = stale }); err != nil {
+			t.Fatal(err)
 		}
-	}
-	eventually(t, "the expired credential is reported", func() bool { return len(r.reports(t, workspaceTokenExpired)) == 1 })
-	fresh := r.sam.callback(t, "WS1", "gen-current", time.Hour)
-	if got := r.handOver(t, fresh); got != "" {
-		t.Fatalf("a current credential was refused: %s", got)
-	}
-	eventually(t, "the report is resolved", func() bool { return len(r.reports(t, workspaceTokenExpired)) == 2 })
-	if got := r.sends(t, grant); got != "Bearer "+fresh {
-		t.Fatal("the current credential is not used")
-	}
+		for range 2 {
+			if got := r.sends(t, grant); got != "Bearer "+stale {
+				t.Fatal("the request did not reach SAM with the kept credential")
+			}
+		}
+		eventually(t, "the expired credential is reported", func() bool { return len(r.reports(t, workspaceTokenExpired)) == 1 })
+		fresh := r.sam.callback(t, "WS1", "gen-current", time.Hour)
+		if got := r.handOver(t, fresh); got != "" {
+			t.Fatalf("a current credential was refused: %s", got)
+		}
+		eventually(t, "the report is resolved", func() bool { return len(r.reports(t, workspaceTokenExpired)) == 2 })
+		if got := r.sends(t, grant); got != "Bearer "+fresh {
+			t.Fatal("the current credential is not used")
+		}
+	})
 }
 
 // A restart writes a current credential into the record directly; the slot's agent then hands the
 // same credential over. That repeat writes nothing, and it resolves the open expired report.
-func TestMacRepeatOfACurrentCredentialResolvesTheExpiredReport(t *testing.T) {
-	r := newAIRig(t)
-	grant := r.modelRoute(t, "S1")
-	stale := unsignedToken(t, "WS1", "gen-current", time.Now().Add(-time.Minute))
-	if err := r.slots.change("WS1", func(s *Slot) { s.CallbackToken = stale }); err != nil {
-		t.Fatal(err)
-	}
-	r.sends(t, grant)
-	eventually(t, "the expired credential is reported", func() bool { return len(r.reports(t, workspaceTokenExpired)) == 1 })
-	fresh := r.sam.callback(t, "WS1", "gen-current", time.Hour)
-	if err := r.slots.change("WS1", func(s *Slot) { s.CallbackToken = fresh }); err != nil {
-		t.Fatal(err)
-	}
-	if got := r.handOver(t, fresh); got != "" {
-		t.Fatalf("a repeat of the kept credential was refused: %s", got)
-	}
-	eventually(t, "the report is resolved", func() bool { return len(r.reports(t, workspaceTokenExpired)) == 2 })
-	if got := r.sends(t, grant); got != "Bearer "+fresh {
-		t.Fatal("the current credential is not used")
-	}
+func TestRepeatOfACurrentCredentialResolvesTheExpiredReport(t *testing.T) {
+	forEachAIRig(t, func(t *testing.T, r *aiRig) {
+		grant := r.modelRoute(t, "S1")
+		stale := unsignedToken(t, "WS1", "gen-current", time.Now().Add(-time.Minute))
+		if err := r.slots.change("WS1", func(s *Slot) { s.CallbackToken = stale }); err != nil {
+			t.Fatal(err)
+		}
+		r.sends(t, grant)
+		eventually(t, "the expired credential is reported", func() bool { return len(r.reports(t, workspaceTokenExpired)) == 1 })
+		fresh := r.sam.callback(t, "WS1", "gen-current", time.Hour)
+		if err := r.slots.change("WS1", func(s *Slot) { s.CallbackToken = fresh }); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.handOver(t, fresh); got != "" {
+			t.Fatalf("a repeat of the kept credential was refused: %s", got)
+		}
+		eventually(t, "the report is resolved", func() bool { return len(r.reports(t, workspaceTokenExpired)) == 2 })
+		if got := r.sends(t, grant); got != "Bearer "+fresh {
+			t.Fatal("the current credential is not used")
+		}
+	})
 }
 
 // A credential the record could not take is refused with a status the slot's agent retries, and the
 // retry writes it: it is not answered as a repeat of a credential that was never recorded.
-func TestMacUnrecordedCredentialIsWrittenByTheRetry(t *testing.T) {
-	r := newAIRig(t)
-	grant := r.modelRoute(t, "S1")
-	kept := r.sam.callback(t, "WS1", "gen-current", time.Hour)
-	if err := r.slots.change("WS1", func(s *Slot) { s.CallbackToken = kept }); err != nil {
-		t.Fatal(err)
-	}
-	renewed := r.sam.callback(t, "WS1", "gen-current", 2*time.Hour)
-	dir := filepath.Dir(r.slots.layout.SlotFile("WS1"))
-	if err := os.Chmod(dir, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-	if got := r.handOver(t, renewed); got != samtools.MachineTokenNotKept {
-		t.Fatalf("a hand-over whose record write failed was answered %q", got)
-	}
-	if got := r.sends(t, grant); got != "Bearer "+kept {
-		t.Fatal("the route uses a credential the record does not hold")
-	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if got := r.handOver(t, renewed); got != "" {
-		t.Fatalf("the retry was refused: %s", got)
-	}
-	var onDisk Slot
-	if raw, err := os.ReadFile(r.slots.layout.SlotFile("WS1")); err != nil || json.Unmarshal(raw, &onDisk) != nil {
-		t.Fatalf("read the record: %v", err)
-	}
-	if onDisk.CallbackToken != renewed {
-		t.Fatal("the retry was answered without writing the record")
-	}
-	if got := r.sends(t, grant); got != "Bearer "+renewed {
-		t.Fatal("the recorded credential is not used")
-	}
+func TestUnrecordedCredentialIsWrittenByTheRetry(t *testing.T) {
+	forEachAIRig(t, func(t *testing.T, r *aiRig) {
+		grant := r.modelRoute(t, "S1")
+		kept := r.sam.callback(t, "WS1", "gen-current", time.Hour)
+		if err := r.slots.change("WS1", func(s *Slot) { s.CallbackToken = kept }); err != nil {
+			t.Fatal(err)
+		}
+		renewed := r.sam.callback(t, "WS1", "gen-current", 2*time.Hour)
+		dir := filepath.Dir(r.slots.layout.SlotFile("WS1"))
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+		if got := r.handOver(t, renewed); got != samtools.MachineTokenNotKept {
+			t.Fatalf("a hand-over whose record write failed was answered %q", got)
+		}
+		if got := r.sends(t, grant); got != "Bearer "+kept {
+			t.Fatal("the route uses a credential the record does not hold")
+		}
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.handOver(t, renewed); got != "" {
+			t.Fatalf("the retry was refused: %s", got)
+		}
+		var onDisk Slot
+		if raw, err := os.ReadFile(r.slots.layout.SlotFile("WS1")); err != nil || json.Unmarshal(raw, &onDisk) != nil {
+			t.Fatalf("read the record: %v", err)
+		}
+		if onDisk.CallbackToken != renewed {
+			t.Fatal("the retry was answered without writing the record")
+		}
+		if got := r.sends(t, grant); got != "Bearer "+renewed {
+			t.Fatal("the recorded credential is not used")
+		}
+	})
 }
 
 // A grant whose chat stops, or whose slot starts deleting, after its checks and before its record
@@ -308,120 +311,124 @@ func TestMacGrantOverlappingAStopWritesNothing(t *testing.T) {
 
 // A restart's token is kept only when its run is not older than the one recorded, so a restart that
 // arrives late cannot put back a retired token.
-func TestMacRestartKeepsOnlyANewerRunsToken(t *testing.T) {
-	r := newAIRig(t)
-	grant := r.modelRoute(t, "S1")
-	r.sam.answers = map[string]any{"/api/workspaces/WS1/mcp-token/rotate": map[string]string{"token": "rotated"}}
-	restart := func(run, token string) {
-		t.Helper()
-		if w := call(r.http, "POST", "/workspaces/WS1/restart", r.sam.management(t, "NODE1", "WS1", "user1"), route("WS1"),
-			map[string]string{"evictionGeneration": run, "callbackToken": token}); w.Code != http.StatusOK {
-			t.Fatalf("restart: %d %s", w.Code, w.Body)
+func TestRestartKeepsOnlyANewerRunsToken(t *testing.T) {
+	forEachAIRig(t, func(t *testing.T, r *aiRig) {
+		grant := r.modelRoute(t, "S1")
+		r.sam.answers = map[string]any{"/api/workspaces/WS1/mcp-token/rotate": map[string]string{"token": "rotated"}}
+		restart := func(run, token string) {
+			t.Helper()
+			if w := call(r.http, "POST", "/workspaces/WS1/restart", r.sam.management(t, "NODE1", "WS1", "user1"), route("WS1"),
+				map[string]string{"evictionGeneration": run, "callbackToken": token}); w.Code != http.StatusOK {
+				t.Fatalf("restart: %d %s", w.Code, w.Body)
+			}
 		}
-	}
-	restart(secondRun, "cb-second")
-	if got := r.sends(t, grant); got != "Bearer cb-second" {
-		t.Fatalf("the newer run's token was not kept: %q", got)
-	}
-	restart(firstRun, "cb-first")
-	if got := r.sends(t, grant); got != "Bearer cb-second" || r.slots.get("WS1").Generation != secondRun {
-		t.Fatalf("a late restart of an older run replaced the kept token: %q", got)
-	}
-	// Control: the same run sent again (SAM repeating a call whose answer it lost) is kept.
-	restart(secondRun, "cb-second-again")
-	if got := r.sends(t, grant); got != "Bearer cb-second-again" {
-		t.Fatalf("a repeated restart of the recorded run was not kept: %q", got)
-	}
+		restart(secondRun, "cb-second")
+		if got := r.sends(t, grant); got != "Bearer cb-second" {
+			t.Fatalf("the newer run's token was not kept: %q", got)
+		}
+		restart(firstRun, "cb-first")
+		if got := r.sends(t, grant); got != "Bearer cb-second" || r.slots.get("WS1").Generation != secondRun {
+			t.Fatalf("a late restart of an older run replaced the kept token: %q", got)
+		}
+		// Control: the same run sent again (SAM repeating a call whose answer it lost) is kept.
+		restart(secondRun, "cb-second-again")
+		if got := r.sends(t, grant); got != "Bearer cb-second-again" {
+			t.Fatalf("a repeated restart of the recorded run was not kept: %q", got)
+		}
+	})
 }
 
 // SAM moves a workspace to a new run in its own database before it tells the machine. A credential
 // of the new run that reaches the slot's agent in that gap (a checkpoint's, say) is refused as another
 // run's, and the route keeps the old one; once the restart is recorded the new run's credentials are
 // kept again.
-func TestMacNewRunsCredentialIsKeptOnlyOnceTheRestartIsRecorded(t *testing.T) {
-	r := newAIRig(t)
-	grant := r.modelRoute(t, "S1")
-	r.sam.answers = map[string]any{"/api/workspaces/WS1/mcp-token/rotate": map[string]string{"token": "rotated"}}
-	kept := r.sam.callback(t, "WS1", firstRun, time.Hour)
-	if err := r.slots.change("WS1", func(s *Slot) { s.Generation, s.CallbackToken = firstRun, kept }); err != nil {
-		t.Fatal(err)
-	}
-	early := r.sam.callback(t, "WS1", secondRun, 5*time.Hour)
-	if got := r.handOver(t, early); got != samtools.MachineTokenOtherRun {
-		t.Fatalf("a credential of a run the machine has not recorded was answered %q", got)
-	}
-	if got := r.sends(t, grant); got != "Bearer "+kept {
-		t.Fatal("the route took a credential of a run the machine has not recorded")
-	}
-	restarted := r.sam.callback(t, "WS1", secondRun, 2*time.Hour)
-	if w := call(r.http, "POST", "/workspaces/WS1/restart", r.sam.management(t, "NODE1", "WS1", "user1"), route("WS1"),
-		map[string]string{"evictionGeneration": secondRun, "callbackToken": restarted}); w.Code != http.StatusOK {
-		t.Fatalf("restart: %d %s", w.Code, w.Body)
-	}
-	if got := r.sends(t, grant); got != "Bearer "+restarted {
-		t.Fatal("the restart's credential was not kept")
-	}
-	if got := r.handOver(t, early); got != "" {
-		t.Fatalf("a later credential of the recorded run was refused: %s", got)
-	}
-	if got := r.sends(t, grant); got != "Bearer "+early {
-		t.Fatal("the recorded run's later credential is not used")
-	}
+func TestNewRunsCredentialIsKeptOnlyOnceTheRestartIsRecorded(t *testing.T) {
+	forEachAIRig(t, func(t *testing.T, r *aiRig) {
+		grant := r.modelRoute(t, "S1")
+		r.sam.answers = map[string]any{"/api/workspaces/WS1/mcp-token/rotate": map[string]string{"token": "rotated"}}
+		kept := r.sam.callback(t, "WS1", firstRun, time.Hour)
+		if err := r.slots.change("WS1", func(s *Slot) { s.Generation, s.CallbackToken = firstRun, kept }); err != nil {
+			t.Fatal(err)
+		}
+		early := r.sam.callback(t, "WS1", secondRun, 5*time.Hour)
+		if got := r.handOver(t, early); got != samtools.MachineTokenOtherRun {
+			t.Fatalf("a credential of a run the machine has not recorded was answered %q", got)
+		}
+		if got := r.sends(t, grant); got != "Bearer "+kept {
+			t.Fatal("the route took a credential of a run the machine has not recorded")
+		}
+		restarted := r.sam.callback(t, "WS1", secondRun, 2*time.Hour)
+		if w := call(r.http, "POST", "/workspaces/WS1/restart", r.sam.management(t, "NODE1", "WS1", "user1"), route("WS1"),
+			map[string]string{"evictionGeneration": secondRun, "callbackToken": restarted}); w.Code != http.StatusOK {
+			t.Fatalf("restart: %d %s", w.Code, w.Body)
+		}
+		if got := r.sends(t, grant); got != "Bearer "+restarted {
+			t.Fatal("the restart's credential was not kept")
+		}
+		if got := r.handOver(t, early); got != "" {
+			t.Fatalf("a later credential of the recorded run was refused: %s", got)
+		}
+		if got := r.sends(t, grant); got != "Bearer "+early {
+			t.Fatal("the recorded run's later credential is not used")
+		}
+	})
 }
 
 // Two grants for one chat at once end with one key, and both agents hold it.
-func TestMacConcurrentGrantsShareOneKey(t *testing.T) {
-	r := newAIRig(t)
-	first, release := make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	aiRouteBeforeRecord = func() {
-		held := false
-		once.Do(func() { held = true })
-		if held {
-			close(first)
-			<-release // the first grant waits here while the second completes
+func TestConcurrentGrantsShareOneKey(t *testing.T) {
+	forEachAIRig(t, func(t *testing.T, r *aiRig) {
+		first, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		aiRouteBeforeRecord = func() {
+			held := false
+			once.Do(func() { held = true })
+			if held {
+				close(first)
+				<-release // the first grant waits here while the second completes
+			}
 		}
-	}
-	t.Cleanup(func() { aiRouteBeforeRecord = func() {} })
-	var held samtools.MachineRouteGrant
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		held, _ = r.ask(t, "S1", samtools.MachineRouteModels, r.upstream.URL+"/ai/v1")
-	}()
-	<-first
-	other := r.modelRoute(t, "S1")
-	close(release)
-	<-done
-	recorded := r.slots.get("WS1").SamTools["S1"].AIRoute.Key
-	if held.Key == "" || held.Key != other.Key || other.Key != recorded {
-		t.Fatal("two concurrent grants gave the chat's agents different keys")
-	}
-	r.sends(t, held)
+		t.Cleanup(func() { aiRouteBeforeRecord = func() {} })
+		var held samtools.MachineRouteGrant
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			held, _ = r.ask(t, "S1", samtools.MachineRouteModels, r.upstream.URL+"/ai/v1")
+		}()
+		<-first
+		other := r.modelRoute(t, "S1")
+		close(release)
+		<-done
+		recorded := r.slots.get("WS1").SamTools["S1"].AIRoute.Key
+		if held.Key == "" || held.Key != other.Key || other.Key != recorded {
+			t.Fatal("two concurrent grants gave the chat's agents different keys")
+		}
+		r.sends(t, held)
+	})
 }
 
 // A redelivery of the chat's tools that overlaps a grant keeps the granted key.
-func TestMacRedeliveryKeepsAKeyGrantedWhileItsListenerOpened(t *testing.T) {
-	r := newAIRig(t)
-	launcher := r.launcher
-	calls := 0
-	var grant samtools.MachineRouteGrant
-	launcher.changeNamespace = func(string) {
-		calls++
-		if calls == 2 { // the redelivery's check after its listener opened
-			grant = r.modelRoute(t, "S1")
+func TestRedeliveryKeepsAKeyGrantedWhileItsListenerOpened(t *testing.T) {
+	forEachAIRig(t, func(t *testing.T, r *aiRig) {
+		launcher := r.launcher
+		calls := 0
+		var grant samtools.MachineRouteGrant
+		launcher.changeNamespace = func(string) {
+			calls++
+			if calls == 2 { // the redelivery's check after its listener opened
+				grant = r.modelRoute(t, "S1")
+			}
 		}
-	}
-	if code, _ := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(r.upstream.URL+"/mcp")); code != http.StatusOK {
-		t.Fatalf("redelivery: %d", code)
-	}
-	launcher.changeNamespace = nil
-	if grant.Key == "" {
-		t.Fatal("no grant overlapped the redelivery")
-	}
-	if code := callWith(t, grant.URL+"/responses", map[string]string{"Authorization": "Bearer " + grant.Key}); code != http.StatusOK {
-		t.Fatalf("the key granted during the redelivery was lost: %d", code)
-	}
+		if code, _ := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(r.upstream.URL+"/mcp")); code != http.StatusOK {
+			t.Fatalf("redelivery: %d", code)
+		}
+		launcher.changeNamespace = nil
+		if grant.Key == "" {
+			t.Fatal("no grant overlapped the redelivery")
+		}
+		if code := callWith(t, grant.URL+"/responses", map[string]string{"Authorization": "Bearer " + grant.Key}); code != http.StatusOK {
+			t.Fatalf("the key granted during the redelivery was lost: %d", code)
+		}
+	})
 }
 
 // The route refuses calls for a stopped chat, a deleting slot, while the packet filter is down, and a
@@ -487,31 +494,32 @@ func (r *aiRig) setChat(t *testing.T, edit func(*SlotSamTools)) {
 
 // The renewal segment admits the caller, so the reports of refused renewals never name it, nor the
 // segment another caller presented.
-func TestMacRenewalRefusalsDoNotShowTheSegment(t *testing.T) {
-	r := newAIRig(t)
-	renewal, err := r.ask(t, "S1", samtools.MachineRouteCodexRenewal, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	segment := r.slots.get("WS1").SamTools["S1"].AIRoute.RefreshPath
-	proxy := r.slots.chatListener("WS1", "S1")
-	const presented = "fixture-presented-segment"
-	if code := callWith(t, proxy.CodexRefreshURLAt(presented), nil); code != http.StatusUnauthorized {
-		t.Fatalf("another segment: %d", code)
-	}
-	if code := callWith(t, proxy.CodexRefreshURL(), nil); code != http.StatusUnauthorized {
-		t.Fatalf("no segment: %d", code)
-	}
-	r.setChat(t, func(c *SlotSamTools) { c.Stopped = true })
-	if code := callWith(t, renewal.URL, nil); code == http.StatusOK {
-		t.Fatal("a renewal on a stopped chat was carried")
-	}
-	reports := r.reports(t, "")
-	if len(r.reports(t, "sam_tools_ai_wrong_renewal_path:")) != 1 || len(r.reports(t, "sam_tools_ai_no_renewal_path:")) != 1 {
-		t.Fatalf("control: the refusals were not reported (%d reports)", len(reports))
-	}
-	raw, _ := json.Marshal(reports)
-	if strings.Contains(string(raw), segment) || strings.Contains(string(raw), presented) || strings.Contains(string(raw), samtools.CodexRefreshPath+"/") {
-		t.Fatal("a report names the renewal path or a segment")
-	}
+func TestRenewalRefusalsDoNotShowTheSegment(t *testing.T) {
+	forEachAIRig(t, func(t *testing.T, r *aiRig) {
+		renewal, err := r.ask(t, "S1", samtools.MachineRouteCodexRenewal, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		segment := r.slots.get("WS1").SamTools["S1"].AIRoute.RefreshPath
+		proxy := r.slots.chatListener("WS1", "S1")
+		const presented = "fixture-presented-segment"
+		if code := callWith(t, proxy.CodexRefreshURLAt(presented), nil); code != http.StatusUnauthorized {
+			t.Fatalf("another segment: %d", code)
+		}
+		if code := callWith(t, proxy.CodexRefreshURL(), nil); code != http.StatusUnauthorized {
+			t.Fatalf("no segment: %d", code)
+		}
+		r.setChat(t, func(c *SlotSamTools) { c.Stopped = true })
+		if code := callWith(t, renewal.URL, nil); code == http.StatusOK {
+			t.Fatal("a renewal on a stopped chat was carried")
+		}
+		reports := r.reports(t, "")
+		if len(r.reports(t, "sam_tools_ai_wrong_renewal_path:")) != 1 || len(r.reports(t, "sam_tools_ai_no_renewal_path:")) != 1 {
+			t.Fatalf("control: the refusals were not reported (%d reports)", len(reports))
+		}
+		raw, _ := json.Marshal(reports)
+		if strings.Contains(string(raw), segment) || strings.Contains(string(raw), presented) || strings.Contains(string(raw), samtools.CodexRefreshPath+"/") {
+			t.Fatal("a report names the renewal path or a segment")
+		}
+	})
 }
