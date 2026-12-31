@@ -62,7 +62,7 @@ const (
 // together with a second container that has looser ones it could step around them.
 type containerLauncher struct {
 	layout Layout
-	// innerProfile is the AppArmor profile of the second container; empty without AppArmor.
+	// innerProfile is the AppArmor profile of the chat's Docker, in a second container or in a service of its own; empty without AppArmor.
 	innerProfile string
 	// selinux follows the Docker daemon, not the distribution or the host alone.
 	selinux bool
@@ -123,7 +123,8 @@ func (c containerLauncher) Prepare(_ context.Context, dir string) (place, error)
 		return place{}, err
 	}
 	first, err := chatIDs(dir)
-	if err == nil && first == 0 && c.ownDocker {
+	// The owner may have switched it off since this service started. Then it is off.
+	if err == nil && first == 0 && c.ownDocker && exists(c.layout.chatDockerSetting()) {
 		first, err = c.layout.claimChatIDs(dir)
 	}
 	return place{Dir: slotInside, UserID: first + slotUserID, Ports: containerPorts,
@@ -163,6 +164,9 @@ func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (address 
 		return "", errors.New("Docker's SELinux mode changed; restart the SAM machine service")
 	}
 	if spec.FirstID, err = c.layout.slotChatIDs(spec.WorkspaceID); err != nil {
+		return "", err
+	}
+	if err := checkChatIDs(spec.FirstID); err != nil {
 		return "", err
 	}
 	name := slotContainer(spec.WorkspaceID)
@@ -219,7 +223,7 @@ func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (address 
 		return "", err
 	}
 	if spec.FirstID != 0 {
-		err = c.startChatDocker(ctx, spec, name)
+		err = c.startOwnDocker(ctx, spec, name)
 	} else {
 		err = c.startInnerDocker(ctx, spec, name)
 	}
@@ -334,9 +338,14 @@ func (containerLauncher) Dial(ctx context.Context, address string) (net.Conn, er
 	return (&net.Dialer{}).DialContext(ctx, "tcp", address)
 }
 
-func (containerLauncher) Address(ctx context.Context, workspaceID string) (string, error) {
+// Address is empty for a chat whose own Docker is not there, so that the chat starts again with it. One
+// that only restarts is there.
+func (c containerLauncher) Address(ctx context.Context, workspaceID string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, containerQueryTimeout)
 	defer cancel()
+	if lost, err := c.lostOwnDocker(ctx, workspaceID); err != nil || lost {
+		return "", err
+	}
 	out, err := output(ctx, "docker", "port", slotContainer(workspaceID), strconv.Itoa(slotIngressPort)+"/tcp")
 	if err != nil {
 		if isMissing(err) || strings.Contains(strings.ToLower(err.Error()), "no public port") {
@@ -364,13 +373,6 @@ func (c containerLauncher) Stop(ctx context.Context, workspaceID string) error {
 		unlessMissing(command(ctx, "docker", "stop", slotContainer(workspaceID))),
 		unlessMissing(command(ctx, "docker", "stop", innerDocker(workspaceID))),
 		c.stopOwnDocker(ctx, workspaceID))
-}
-
-func (c containerLauncher) stopOwnDocker(ctx context.Context, workspaceID string) error {
-	if first, err := c.layout.slotChatIDs(workspaceID); err != nil || first == 0 {
-		return err
-	}
-	return stopChatDocker(ctx, workspaceID)
 }
 
 func (c containerLauncher) Remove(ctx context.Context, workspaceID string) error {

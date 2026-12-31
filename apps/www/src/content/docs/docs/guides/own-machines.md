@@ -57,8 +57,9 @@ If an older SAM release already left its service unable to execute, follow
 [Recover a service that cannot start](#recover-a-service-that-cannot-start). A service that
 cannot start cannot repair itself.
 Keep Docker's built-in seccomp profile. SAM refuses to start a chat with SELinux if that profile
-is missing or replaced. Each chat and its Docker helper keep their own private SELinux categories;
-SAM does not install a broader policy or disable label checks.
+is missing or replaced. Each chat and its Docker helper keep their own private SELinux categories. A chat
+with [a Docker of its own](#a-docker-of-its-own-for-each-linux-chat) has no helper, and SELinux does not confine
+that Docker. SAM does not install a broader policy or disable label checks.
 
 ### Recover a service that cannot start
 
@@ -190,8 +191,8 @@ that mode, such as some local Kubernetes setups. Ordinary containers, image buil
 
 This is off until you switch it on, and needs a release after `v2026.12.30`. With it, every new chat on the
 machine gets a block of 65,536 user ids that nothing else on the machine has, and a Docker that runs as the
-first of them. A program that gets out of a container is then still a user without any rights on your
-computer, also when it was root in a `--privileged` container. Agents can use:
+first of them. A program that gets out of a container is then still an ordinary user without administrator
+rights on your computer, also when it was root in a `--privileged` container. Agents can use:
 
 - `--privileged` containers and Docker in Docker;
 - memory and processor limits for containers;
@@ -209,23 +210,29 @@ sudo /opt/sam/bin/vm-agent machine chat-docker on
 
 SAM first checks what the machine has, then starts such a Docker once and removes it again. If something is
 missing or the trial fails, the command says what, and changes nothing. The machine needs `systemd` 255 or
-later and only version 2 of control groups. Ubuntu 24.04 and Fedora 44 have both, and are what SAM was tested with.
+later, only version 2 of control groups, and accounts in its own files: SAM refuses a machine that gets accounts from
+a directory service such as LDAP. Ubuntu 24.04 and Fedora 44 have what is needed, and are what SAM was tested with.
+A chat that is just starting when you switch this on or off may fail to start.
 
-- **Chats that are there already stay as they are**, also when they sleep and wake. The same holds for chats with a
-  Docker of their own after you switch this off. `machine chat-docker status` says how many there are of each.
+- **Chats that are there already stay as they are**, also when they sleep and wake, for as long as their files are on
+  the machine. A chat that goes on from its backup gets what is switched on at that moment. The same holds for chats
+  with a Docker of their own after you switch this off. `sudo /opt/sam/bin/vm-agent machine chat-docker status` says
+  how many there are of each.
 - **What SAM adds to your computer:** an account `sam-chats` without a login, which reserves the ids in `/etc/subuid`
   and `/etc/subgid`, and while a chat runs, an account `sam-chat-…` and a service `sam-chat-….service`.
-  Deleting a chat ends everything that runs as its ids and deletes its files and images.
+  Each account has a group with the same name. Deleting a chat ends everything that runs as its ids and deletes its files
+  and images. `sam-chats` goes when you switch this off and no chat with a Docker of its own is left, or when you remove SAM.
 - **Your own Docker** still starts the container that the agent is in, as before. Your containers, images and volumes
   are not touched, and what the chat starts is not in your `docker ps`.
-- **What a chat can still see and reach:** hardware and kernel information in `/sys` and parts of `/proc`, the internet, your network,
+- **What a chat can still see and reach:** hardware and kernel information in `/sys` and parts of `/proc`, the names of your computer's
+  services and containers and of the other chats' (not what they do or contain), the internet, your network,
   and services on your computer that listen on all addresses. It cannot reach a service that listens only on
   `127.0.0.1`, your files, your other programs, other chats, or the metadata service of a cloud.
 - **It is not a virtual machine.** All chats use your computer's kernel, and a flaw in it could let one out. With SELinux, the
   chat's Docker runs in the type `spc_t`, which SELinux does not confine, because it has to create users and mounts of its own.
   The user ids and the closed-off view of the machine hold it there. The agent's own container stays confined by SELinux.
-- **Going back to a SAM release from before this feature:** chats with a Docker of their own do not start with it. They
-  start again after the machine has updated.
+- **Going back to a SAM release from before this feature:** chats with a Docker of their own do not work with it. Leave
+  them closed until the machine has updated again; then they go on. If you delete one before that, its Docker may run on until the computer restarts.
 
 Switch it off for new chats with:
 
@@ -379,7 +386,7 @@ sudo /opt/sam/bin/vm-agent machine docker off
 When you leave a chat alone for a while, by default 15 minutes, it goes to sleep, as on a cloud
 machine. On your own machine its files stay where they are. Write in the chat again and it goes on with
 all of them, also with what a backup leaves out, such as installed packages and build output. Not kept are
-containers the agent started and the data inside them. On Linux, files outside the repository and the
+containers the agent started, their images and the data inside them. On Linux, files outside the repository and the
 home folder, such as in `/tmp`, are not kept either.
 
 A Mac keeps the chat's user account as well, with its simulators, and the files the chat left in shared

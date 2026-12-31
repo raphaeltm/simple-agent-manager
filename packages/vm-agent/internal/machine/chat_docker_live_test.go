@@ -39,6 +39,7 @@ func TestChatDockerOnRealMachine(t *testing.T) {
 		t.Fatal("the recreated peer dev server did not answer")
 	}
 	p.checkChatKeepsIDs()
+	p.checkOwnDockerComesBack()
 	p.checkSleepWake()
 	p.checkNothingLeft()
 }
@@ -113,6 +114,10 @@ func (p *containerProof) checkChatsApart() {
 	if seen, err := output(p.ctx, "sh", "-c", machineProcesses); err != nil || !strings.Contains(seen, "SEEN systemd-journald") {
 		p.t.Errorf("the search for the machine's processes finds nothing even as root: %q %v", seen, err)
 	}
+	// The other chat's root writes wherever its Docker lets it. Only its own folders keep that.
+	if got, err := p.in("LIVE2", `docker run --rm --privileged -v /:/m alpine sh -c 'find /m -xdev -type d 2>/dev/null | while read -r d; do touch "$d/left-by-two" 2>/dev/null; done; test -e /m/tmp/left-by-two && echo wrote'`); err != nil || got != "wrote" {
+		p.t.Errorf("the other chat wrote nothing: %q %v", got, err)
+	}
 	host := "docker run --rm --privileged --pid=host --network=host --ipc=host --uts=host --cgroupns=host -v /:/m alpine "
 	for name, check := range map[string]struct{ script, want string }{
 		"sees no process but its own Docker's": {host + "sh -c '" + machineProcesses + "; echo end'", "end"},
@@ -121,6 +126,7 @@ func (p *containerProof) checkChatsApart() {
 		"has no cloud metadata":                {host + "sh -c 'wget -q -T 3 -O- http://169.254.169.254/ || echo unreachable' 2>/dev/null", "unreachable"},
 		"cannot load a kernel module":          {host + "sh -c 'modprobe dummy 2>/dev/null; echo b > /proc/sysrq-trigger' 2>/dev/null || echo refused", "refused"},
 		"cannot reach the other's Docker":      {"ls /workspaces/../LIVE2 " + p.layout.SlotDir("LIVE2") + " 2>/dev/null || echo refused", "refused"},
+		"sees nothing that the other left":     {host + "sh -c 'find /m -xdev -name left-by-two 2>/dev/null; echo end'", "end"},
 		"cannot see the agent's own secret":    {host + "sh -c 'cat /proc/[0-9]*/environ | tr \"\\0\" \"\\n\" | grep -c CALLBACK_TOKEN' || true", "0"},
 	} {
 		p.t.Run(name, func(t *testing.T) {
@@ -133,6 +139,9 @@ func (p *containerProof) checkChatsApart() {
 	}
 	if exists("/dev/shm/sam-left") {
 		p.t.Error("a chat left a file in the machine's shared memory")
+	}
+	if left, err := output(p.ctx, "find", p.layout.chatEngines(), "-name", "left-by-two", "-print", "-quit"); err != nil || left != "" {
+		p.t.Errorf("a chat changed the programs of all chats: %q %v", left, err)
 	}
 	// All of it runs as the chat's own ids, in the chat's own service.
 	pids, err := chatProcesses(one)
@@ -164,6 +173,48 @@ func (p *containerProof) checkChatKeepsIDs() {
 	c.ownDocker = true
 	if at, err := c.Prepare(p.ctx, old); err != nil || at.UserID != slotUserID {
 		t.Errorf("a chat from before got user ids of its own: %d %v", at.UserID, err)
+	}
+	// Switched off, while the service still runs that started with it on.
+	fresh := p.layout.SlotDir("FRESH")
+	defer os.RemoveAll(fresh)
+	if err := os.Remove(p.layout.chatDockerSetting()); err != nil {
+		t.Fatal(err)
+	}
+	if at, err := c.Prepare(p.ctx, fresh); err != nil || at.UserID != slotUserID {
+		t.Errorf("a chat got user ids of its own with that switched off: %d %v", at.UserID, err)
+	}
+	if err := writePrivate(p.layout.chatDockerSetting(), nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// checkOwnDockerEnded is for a chat that sleeps or was stopped: its files stay, nothing of it runs.
+func (p *containerProof) checkOwnDockerEnded(id string) {
+	if !p.ownDocker {
+		return
+	}
+	if pids, err := chatProcesses(p.first(id)); err != nil || len(pids) != 0 {
+		p.t.Errorf("processes of %s still run: %v %v", id, pids, err)
+	}
+	if exists(filepath.Join(systemdSlice, chatUnit(id))) {
+		p.t.Errorf("the Docker service of %s is still there", id)
+	}
+}
+
+// checkOwnDockerComesBack: a chat never goes on without its Docker, whoever ended that.
+func (p *containerProof) checkOwnDockerComesBack() {
+	for name, end := range map[string]string{
+		"its Docker was asked to end": "kill -TERM $(pgrep -u " + strconv.Itoa(p.first("LIVE2")) + " -x dockerd)",
+		"its service was stopped":     "systemctl stop " + chatUnit("LIVE2"),
+	} {
+		if _, err := output(p.ctx, "sh", "-c", end); err != nil {
+			p.t.Fatalf("%s: %v", name, err)
+		}
+		eventually(p.t, "a chat has Docker again after "+name, func() bool {
+			p.r.slots.settle(p.ctx)
+			got, err := p.in("LIVE2", "docker version -f '{{.Server.Os}}'")
+			return err == nil && got == "linux"
+		})
 	}
 }
 

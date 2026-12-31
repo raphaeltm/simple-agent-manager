@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // A machine's owner can give every chat a Docker of its own that runs as a user of its own, instead of
@@ -26,11 +28,13 @@ import (
 // The first id of a block has an account on the machine only while the chat's Docker may run: systemd starts
 // nothing for a user it does not know.
 //
-// Who owns a chat's folder says which block the chat has, or that it has none. The chat cannot change
-// that to anything outside its block, and it stays with the files while the chat sleeps. So a chat
-// keeps the kind of Docker it began with, whatever the owner chooses later.
+// Which block a chat has, or that it has none, is written on its folder (chatIDsAttribute). Only root of
+// the machine can read or change that, and it stays with the files while the chat sleeps. So a chat
+// keeps the kind of Docker it began with, whatever the owner chooses later. The folder's owner would
+// not do: a SAM release from before this gives every folder to user 1000.
 
 const (
+	chatIDsAttribute = "trusted.sam.chat-ids"
 	// chatAccount holds the blocks in /etc/subuid and /etc/subgid, where every program that hands
 	// out user ids looks. Nobody logs in as it, and nothing runs as it.
 	chatAccount = "sam-chats"
@@ -39,6 +43,9 @@ const (
 	accountShell   = "/usr/sbin/nologin"
 	// Another program may be changing the machine's accounts at that moment.
 	accountAttempts = 5
+	// Chats that sleep keep their ids, and the machine's files keep the reserved ones. So the four numbers
+	// below may never change.
+	//
 	// chatIDCount is what one chat gets, as many as a container image can use.
 	chatIDCount = 1 << 16
 	// chatBlocks is more than the chats, also sleeping ones, that a machine keeps at a time.
@@ -54,21 +61,27 @@ var (
 	accountIDs     = []string{"/etc/passwd", "/etc/group"}
 )
 
-// claiming keeps two chats from choosing the same block, and from changing the machine's accounts at
-// the same time.
+// claiming keeps two chats from changing the machine's accounts at the same time.
 var claiming sync.Mutex
 
 // chatDockerSetting exists while new chats get a Docker of their own.
 func (l Layout) chatDockerSetting() string { return filepath.Join(l.State(), "chat-docker.on") }
 
-// chatIDs returns the first id of the block that the owner of a chat's folder is in, or 0 if the chat has no
-// block.
+// chatIDs returns the first id of the block of the chat with that folder, or 0 if the chat has no block.
 func chatIDs(dir string) (int, error) {
-	owner, err := ownerOf(dir)
-	if err != nil || owner < firstChatID {
-		return 0, err
+	value := make([]byte, 32)
+	size, err := unix.Lgetxattr(dir, chatIDsAttribute, value)
+	if errors.Is(err, unix.ENODATA) || errors.Is(err, unix.ENOTSUP) {
+		return 0, nil
 	}
-	return owner - owner%chatIDCount, nil
+	if err != nil {
+		return 0, &os.PathError{Op: "read the user ids of", Path: dir, Err: err}
+	}
+	first, err := strconv.Atoi(string(value[:size]))
+	if err != nil || first < firstChatID || first >= lastChatID || first%chatIDCount != 0 {
+		return 0, fmt.Errorf("%s names no user ids of a chat: %q", dir, value[:size])
+	}
+	return first, nil
 }
 
 // slotChatIDs is chatIDs of a workspace that may be gone.
@@ -93,16 +106,16 @@ func ownerOf(path string) (int, error) {
 }
 
 // claimChatIDs gives the chat that begins in dir a free block. It leaves a chat alone that began
-// already.
+// already. While it looks, no other chat gets a block and no chat's files move to another (moveSlotDir).
 func (l Layout) claimChatIDs(dir string) (int, error) {
-	claiming.Lock()
-	defer claiming.Unlock()
+	numbering.Lock()
+	defer numbering.Unlock()
 	owner, err := ownerOf(dir)
 	if err != nil {
 		return 0, err
 	}
-	if owner != 0 {
-		return chatIDs(dir)
+	if has, err := chatIDs(dir); err != nil || has != 0 || owner != 0 {
+		return has, err
 	}
 	reserved, err := reservedChatIDs()
 	if err != nil {
@@ -123,6 +136,14 @@ func (l Layout) claimChatIDs(dir string) (int, error) {
 		}
 		taken[first] = true
 	}
+	// An account that is still there belongs to a chat that was not removed completely.
+	accounts, err := chatUsers()
+	if err != nil {
+		return 0, err
+	}
+	for _, first := range accounts {
+		taken[first] = true
+	}
 	for first := reserved; first < reserved+chatBlocks*chatIDCount; first += chatIDCount {
 		if taken[first] {
 			continue
@@ -134,6 +155,9 @@ func (l Layout) claimChatIDs(dir string) (int, error) {
 			}
 			continue
 		}
+		if err := unix.Lsetxattr(dir, chatIDsAttribute, []byte(strconv.Itoa(first)), 0); err != nil {
+			return 0, fmt.Errorf("this machine cannot keep on %s which user ids a chat has: %w", dir, err)
+		}
 		return first, os.Lchown(dir, first+slotUserID, first+slotUserID)
 	}
 	return 0, errors.New("this machine has no user ids left for another chat")
@@ -143,13 +167,13 @@ func (l Layout) claimChatIDs(dir string) (int, error) {
 func reservedChatIDs() (int, error) {
 	first := 0
 	for i, file := range subordinateIDs {
-		ranges, err := idRanges(file)
+		ranges, err := idRanges(file, chatAccount+":")
 		if err != nil {
 			return 0, err
 		}
 		found := 0
 		for _, r := range ranges {
-			if r.name == chatAccount && r.first >= firstChatID && r.first%chatIDCount == 0 && r.count == chatBlocks*chatIDCount {
+			if r.first >= firstChatID && r.first%chatIDCount == 0 && r.count == chatBlocks*chatIDCount {
 				found = r.first
 			}
 		}
@@ -166,9 +190,9 @@ type idRange struct {
 	first, count int
 }
 
-// idRanges reads a file with lines such as "someone:100000:65536".
-func idRanges(file string) ([]idRange, error) {
-	return readIDs(file, func(fields []string) (idRange, error) {
+// idRanges reads a file with lines such as "someone:100000:65536", of names that begin with prefix.
+func idRanges(file, prefix string) ([]idRange, error) {
+	return readIDs(file, prefix, func(fields []string) (idRange, error) {
 		if len(fields) != 3 {
 			return idRange{}, errors.New("unexpected line")
 		}
@@ -182,14 +206,14 @@ func idRanges(file string) ([]idRange, error) {
 func takenIDs() ([]idRange, error) {
 	var all []idRange
 	for _, file := range subordinateIDs {
-		found, err := idRanges(file)
+		found, err := idRanges(file, "")
 		if err != nil {
 			return nil, err
 		}
 		all = append(all, found...)
 	}
 	for _, file := range accountIDs {
-		found, err := accountRanges(file)
+		found, err := accountRanges(file, "")
 		if err != nil {
 			return nil, err
 		}
@@ -198,9 +222,9 @@ func takenIDs() ([]idRange, error) {
 	return all, nil
 }
 
-// accountRanges reads a file with lines such as "someone:x:1000:...".
-func accountRanges(file string) ([]idRange, error) {
-	return readIDs(file, func(fields []string) (idRange, error) {
+// accountRanges reads a file with lines such as "someone:x:1000:...", of names that begin with prefix.
+func accountRanges(file, prefix string) ([]idRange, error) {
+	return readIDs(file, prefix, func(fields []string) (idRange, error) {
 		if len(fields) < 3 {
 			return idRange{}, errors.New("unexpected line")
 		}
@@ -209,7 +233,9 @@ func accountRanges(file string) ([]idRange, error) {
 	})
 }
 
-func readIDs(file string, parse func([]string) (idRange, error)) ([]idRange, error) {
+// readIDs does not stop at a line that it cannot read if the line is not about prefix: a machine that
+// never had chats with ids of their own must not depend on what others wrote there.
+func readIDs(file, prefix string, parse func([]string) (idRange, error)) ([]idRange, error) {
 	raw, err := os.ReadFile(file)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -221,7 +247,7 @@ func readIDs(file string, parse func([]string) (idRange, error)) ([]idRange, err
 	for line := range strings.Lines(string(raw)) {
 		line = strings.TrimSpace(line)
 		// "+" and "-" lines stand for accounts of a directory service.
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "+") || strings.HasPrefix(line, "-") {
+		if line == "" || !strings.HasPrefix(line, prefix) || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "+") || strings.HasPrefix(line, "-") {
 			continue
 		}
 		r, err := parse(strings.Split(line, ":"))
@@ -252,8 +278,8 @@ search:
 	return 0, errors.New("this machine has no free range of user ids for chats")
 }
 
-// reserveChatIDs reserves ids for chats, if that did not happen yet.
-func reserveChatIDs(ctx context.Context) error {
+// reserveChatIDs reserves ids for chats, if that did not happen yet. A failure leaves nothing behind.
+func reserveChatIDs(ctx context.Context) (err error) {
 	if reserved, err := reservedChatIDs(); err != nil || reserved != 0 {
 		return err
 	}
@@ -265,6 +291,11 @@ func reserveChatIDs(ctx context.Context) error {
 	if err := releaseChatIDs(ctx); err != nil {
 		return err
 	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, releaseChatIDs(context.WithoutCancel(ctx)))
+		}
+	}()
 	if err := addAccount(ctx, chatAccount, "Reserves user ids for SAM chats", "--user-group"); err != nil {
 		return err
 	}
@@ -274,7 +305,7 @@ func reserveChatIDs(ctx context.Context) error {
 	}
 	reserved, err := reservedChatIDs()
 	if err == nil && reserved != first {
-		err = errors.New("this machine did not reserve user ids for chats")
+		return errors.New("this machine did not reserve user ids for chats")
 	}
 	return err
 }
@@ -283,6 +314,36 @@ func reserveChatIDs(ctx context.Context) error {
 func releaseChatIDs(ctx context.Context) error { return deleteAccount(ctx, chatAccount) }
 
 func chatUser(first int) string { return chatUserPrefix + strconv.Itoa(first/chatIDCount) }
+
+// chatUsers lists the blocks that have an account now.
+func chatUsers() ([]int, error) {
+	accounts, err := accountRanges(accountIDs[0], chatUserPrefix)
+	if err != nil {
+		return nil, err
+	}
+	var found []int
+	for _, account := range accounts {
+		if account.first >= firstChatID && account.first%chatIDCount == 0 && account.name == chatUser(account.first) {
+			found = append(found, account.first)
+		}
+	}
+	return found, nil
+}
+
+// checkChatIDs refuses a block that is not reserved any more: others may have it too.
+func checkChatIDs(first int) error {
+	if first == 0 {
+		return nil
+	}
+	reserved, err := reservedChatIDs()
+	if err != nil {
+		return err
+	}
+	if reserved == 0 || first < reserved || first >= reserved+chatBlocks*chatIDCount {
+		return fmt.Errorf("the user ids of this chat are not reserved on this machine any more: the entries of %q in /etc/subuid and /etc/subgid were changed", chatAccount)
+	}
+	return nil
+}
 
 // addChatUser makes the account that a chat's Docker runs as, unless it is there.
 func addChatUser(ctx context.Context, first int) error {
@@ -339,14 +400,12 @@ func deleteAccount(ctx context.Context, name string) error {
 func accountID(name string) (user, group int, err error) {
 	found := [2]int{}
 	for i, file := range accountIDs {
-		accounts, err := accountRanges(file)
+		accounts, err := accountRanges(file, name+":")
 		if err != nil {
 			return 0, 0, err
 		}
 		for _, account := range accounts {
-			if account.name == name {
-				found[i] = account.first
-			}
+			found[i] = account.first
 		}
 	}
 	return found[0], found[1], nil

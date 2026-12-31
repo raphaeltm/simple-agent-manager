@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/opencontainers/selinux/go-selinux"
@@ -28,11 +29,14 @@ import (
 // in the agent's container because it needs what that is denied.
 
 const (
-	chatUnitPrefix  = "sam-chat-"
-	chatEngineName  = "sam-chat-engine"
-	systemdSlice    = "/sys/fs/cgroup/system.slice"
-	chatStopTimeout = 20 * time.Second
-	// The clouds' metadata services under IPv6. The usual one is metadataNetwork.
+	chatUnitPrefix = "sam-chat-"
+	chatEngineName = "sam-chat-engine"
+	// Another one for every change to what prepareChatEngine makes.
+	chatEngineRevision = "1"
+	systemdSlice       = "/sys/fs/cgroup/system.slice"
+	chatStopTimeout    = 20 * time.Second
+	// The clouds' metadata services under IPv6. The usual one is metadataNetwork. Rented machines have a
+	// list of their own, in internal/rootlessdocker/setup.sh.
 	metadataIPv6 = "fd00:ec2::254 fd20:ce::254"
 	// Entering a container's type is only allowed from this one, and only to files of this label.
 	chatStarterLabel = "container_runtime_exec_t"
@@ -46,20 +50,41 @@ func chatUnit(workspaceID string) string {
 	return chatUnitPrefix + strings.ToLower(workspaceID) + ".service"
 }
 
-// ChatEngine has the programs of the chats' Docker, in a directory for each version (see Docker). It is
-// closed to this machine's users: some of these programs may do more than whoever starts them.
-func (l Layout) ChatEngine() string {
-	return filepath.Join(l.Root, "chat-engine", filepath.Base(l.Docker()))
+func (l Layout) chatEngines() string { return filepath.Join(l.Root, "chat-engine") }
+
+// ChatEngine has the programs of the chats' Docker, in a directory for each version (see Docker) and
+// each way that prepareChatEngine prepared them. It is closed to this machine's users: some of these
+// programs may do more than whoever starts them.
+func (l Layout) ChatEngine(labels bool) string {
+	name := filepath.Base(l.Docker()) + "-" + chatEngineRevision
+	if labels {
+		name += "-selinux"
+	}
+	return filepath.Join(l.chatEngines(), name)
 }
+
+func (l Layout) chatDockers() string { return filepath.Join(l.State(), "chat-docker") }
 
 // ChatDocker has what one chat's Docker keeps: images, containers and volumes.
 func (l Layout) ChatDocker(workspaceID string) string {
-	return filepath.Join(l.State(), "chat-docker", workspaceID)
+	return filepath.Join(l.chatDockers(), workspaceID)
 }
 
-// prepareChatEngine takes the programs out of the image. It is quick when they are there.
+// prepareChatEngine takes the programs out of the image. It is quick when they are there. Chats that start
+// together and the owner's command wait for each other here.
 func (l Layout) prepareChatEngine(ctx context.Context, labels bool) error {
-	to := l.ChatEngine()
+	to := l.ChatEngine(labels)
+	if exists(to) {
+		return nil
+	}
+	lock, err := os.OpenFile(filepath.Join(l.State(), "chat-engine.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
 	if exists(to) {
 		return nil
 	}
@@ -88,10 +113,18 @@ func (l Layout) prepareChatEngine(ctx context.Context, labels bool) error {
 			return fmt.Errorf("this machine cannot keep the rights of %s, which a chat's own Docker needs: %w", name, err)
 		}
 	}
+	// Whatever this process makes files with, the chats' users must get in here. Nobody else gets this far.
+	if err := os.Chmod(fresh, 0o755); err != nil {
+		return err
+	}
 	sam := filepath.Join(fresh, filepath.Dir(chatengine.Inside))
 	if err := errors.Join(os.MkdirAll(sam, 0o755), os.MkdirAll(filepath.Join(fresh, "engine"), 0o755), os.MkdirAll(filepath.Join(fresh, slotInside), 0o755),
 		os.WriteFile(filepath.Join(fresh, chatengine.Inside), nil, 0o755), // something to mount SAM's program on
+		os.Chmod(sam, 0o755), os.Chmod(filepath.Join(fresh, "engine"), 0o755), os.Chmod(filepath.Join(fresh, slotInside), 0o755),
 		os.Symlink(filepath.Base(chatengine.Inside), filepath.Join(sam, chatengine.PortProxy))); err != nil {
+		return err
+	}
+	if err := closeToChats(fresh); err != nil {
 		return err
 	}
 	if labels {
@@ -100,6 +133,22 @@ func (l Layout) prepareChatEngine(ctx context.Context, labels bool) error {
 		}
 	}
 	return os.Rename(fresh, to)
+}
+
+// closeToChats takes the right to write from everyone but root. All chats see the same programs, and the
+// image has folders that anyone may write to: a chat could leave something there for another. What the
+// chat's Docker does write to, the service mounts for it (chatEngineArgs).
+func closeToChats(root string) error {
+	return filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.Type()&os.ModeSymlink != 0 {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil || info.Mode().Perm()&0o022 == 0 {
+			return err
+		}
+		return os.Chmod(path, info.Mode()&^0o022)
+	})
 }
 
 // writeChatAccounts writes what programs look users up in: for the chat's Docker, whose own user is the
@@ -161,10 +210,41 @@ func (c containerLauncher) startChatDocker(ctx context.Context, spec launchSpec,
 		return errors.New("Docker did not say where the workspace's network is")
 	}
 	if err := command(ctx, "systemd-run", c.chatEngineArgs(spec, network)...); err != nil {
-		why, _ := output(ctx, "journalctl", "--unit", chatUnit(spec.WorkspaceID), "--lines", "15", "--output", "cat", "--no-pager")
+		// The reason may be that the time to start is over, so asking for it has a time of its own.
+		ask, cancel := context.WithTimeout(context.WithoutCancel(ctx), containerQueryTimeout)
+		defer cancel()
+		why, _ := output(ask, "journalctl", "--unit", chatUnit(spec.WorkspaceID), "--lines", "15", "--output", "cat", "--no-pager")
 		return fmt.Errorf("the chat's own Docker did not start: %w: %s", err, why)
 	}
 	return nil
+}
+
+// startOwnDocker leaves no agent running without Docker: that would count as a chat that started, and
+// nothing would try again (settleSlot).
+func (c containerLauncher) startOwnDocker(ctx context.Context, spec launchSpec, container string) error {
+	err := c.startChatDocker(ctx, spec, container)
+	if err == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), containerRemoveTimeout)
+	defer cancel()
+	return errors.Join(err, stopChatDocker(ctx, spec.WorkspaceID), removeContainers(ctx, spec.WorkspaceID))
+}
+
+// lostOwnDocker says whether a chat's own Docker is not there. One that only restarts is.
+func (c containerLauncher) lostOwnDocker(ctx context.Context, workspaceID string) (bool, error) {
+	if first, err := c.layout.slotChatIDs(workspaceID); err != nil || first == 0 {
+		return false, err
+	}
+	state, err := output(ctx, "systemctl", "show", "--property=LoadState", "--value", chatUnit(workspaceID))
+	return state != "loaded", err
+}
+
+func (c containerLauncher) stopOwnDocker(ctx context.Context, workspaceID string) error {
+	if first, err := c.layout.slotChatIDs(workspaceID); err != nil || first == 0 {
+		return err
+	}
+	return stopChatDocker(ctx, workspaceID)
 }
 
 func (c containerLauncher) chatProgram(spec launchSpec) string {
@@ -182,7 +262,7 @@ func (c containerLauncher) chatEngineArgs(spec launchSpec, network string) []str
 		"NotifyAccess=all",
 		"User=" + chatUser(spec.FirstID), "Group=" + chatUser(spec.FirstID),
 		"NetworkNamespacePath=" + network,
-		"RootDirectory=" + c.layout.ChatEngine(),
+		"RootDirectory=" + c.layout.ChatEngine(c.selinux),
 		"MountAPIVFS=yes", "ProtectProc=invisible", "PrivateIPC=yes",
 		"BindPaths=" + spec.Dir + ":" + slotInside + " " + filepath.Join(dir, "engine") + ":/engine" +
 			// systemd shows /sys read-only to a service in another network. Containers could then not mount
@@ -196,6 +276,8 @@ func (c containerLauncher) chatEngineArgs(spec launchSpec, network string) []str
 		// Nothing the chat writes may stay on the machine outside its folders.
 		"TemporaryFileSystem=/tmp:mode=1777 /var/tmp:mode=1777 /home:mode=0755 /dev/shm:mode=1777",
 		"InaccessiblePaths=-/dev/mqueue",
+		// What newuidmap and newgidmap need. In its own user namespace the chat's Docker has all the others.
+		"CapabilityBoundingSet=CAP_SETUID CAP_SETGID",
 		"DevicePolicy=closed", "DeviceAllow=/dev/net/tun rw", "DeviceAllow=/dev/fuse rw",
 		"IPAddressDeny=" + metadataNetwork + " " + metadataIPv6,
 		// Docker accounts for its containers below its own group, and all of it ends with the service.
@@ -204,7 +286,7 @@ func (c containerLauncher) chatEngineArgs(spec launchSpec, network string) []str
 		"TasksMax=" + slotProcessLimit, "LimitNOFILE=1048576", "OOMScoreAdjust=500",
 		// A container that runs out of its own memory must not end the whole Docker.
 		"OOMPolicy=continue",
-		"Restart=on-failure", "RestartSec=5", "StartLimitIntervalSec=0",
+		"Restart=always", "RestartSec=5", "StartLimitIntervalSec=0",
 	} {
 		args = append(args, "--property="+property)
 	}
@@ -280,24 +362,18 @@ func noChatProcesses(ctx context.Context, first int) error {
 	}
 }
 
-// removeChatDockers does that for every chat, when SAM leaves the machine. The caller deletes the files.
+// removeChatDockers does that for every chat, when SAM leaves the machine. The caller deletes the files. It
+// goes by the names SAM gave, so that nothing stays because someone changed what is reserved.
 func removeChatDockers(ctx context.Context) error {
-	reserved, err := reservedChatIDs()
-	if err != nil || reserved == 0 {
-		return errors.Join(err, releaseChatIDs(ctx))
-	}
 	if err := unlessNotLoaded(command(ctx, "systemctl", "stop", chatUnitPrefix+"*.service")); err != nil {
 		return err
 	}
-	accounts, err := accountRanges(accountIDs[0])
+	accounts, err := chatUsers()
 	if err != nil {
 		return err
 	}
-	for _, account := range accounts {
-		if account.first < reserved || account.first >= reserved+chatBlocks*chatIDCount {
-			continue
-		}
-		if err := errors.Join(noChatProcesses(ctx, account.first), deleteChatUser(ctx, account.first)); err != nil {
+	for _, first := range accounts {
+		if err := errors.Join(noChatProcesses(ctx, first), deleteChatUser(ctx, first)); err != nil {
 			return err
 		}
 	}

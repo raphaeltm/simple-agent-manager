@@ -6,12 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -23,6 +22,7 @@ const (
 	// The first version this was tested with. Ubuntu 24.04 has it.
 	chatDockerSystemd = 255
 	chatDockerTrial   = "sam-chat-docker-trial"
+	chatDockerAnswer  = 10 * time.Second
 	chatDockerUsageOf = "usage: vm-agent machine chat-docker on | off | status"
 )
 
@@ -78,15 +78,14 @@ func switchChatDockerOn(ctx context.Context, layout Layout) error {
 	if err := reserveChatIDs(ctx); err != nil {
 		return err
 	}
-	c.ownDocker = true
 	if err := c.tryChatDocker(ctx); err != nil {
-		_, with := layout.releaseUnusedChatIDs(ctx)
+		_, with := layout.releaseUnusedChatIDs(context.WithoutCancel(ctx))
 		return errors.Join(fmt.Errorf("a chat's own Docker does not work on this machine, so nothing was changed: %w", err), with)
 	}
 	if err := writePrivate(layout.chatDockerSetting(), nil); err != nil {
 		return err
 	}
-	// The service reads the choice when it starts. Chats go on meanwhile.
+	// The service reads the choice when it starts. Chats that run go on meanwhile.
 	if err := hostService().Start(ctx); err != nil {
 		return errors.Join(err, os.Remove(layout.chatDockerSetting()))
 	}
@@ -109,6 +108,9 @@ func switchChatDockerOff(ctx context.Context, layout Layout) error {
 		return err
 	}
 	fmt.Println("sam: new chats no longer get a Docker and user ids of their own.")
+	if err := (containerLauncher{layout: layout}).removeTrial(ctx); err != nil {
+		return err
+	}
 	with, err := layout.releaseUnusedChatIDs(ctx)
 	if err == nil && with > 0 {
 		fmt.Printf("sam: %d chats keep theirs until they are deleted. Run this again then to delete the %q account too.\n", with, chatAccount)
@@ -121,7 +123,7 @@ func (l Layout) releaseUnusedChatIDs(ctx context.Context) (with int, err error) 
 	if with, _, err = l.chatDockerCount(); err != nil || with > 0 {
 		return with, err
 	}
-	return 0, errors.Join(releaseChatIDs(ctx), os.RemoveAll(filepath.Dir(l.ChatEngine())))
+	return 0, errors.Join(removeChatDockers(ctx), os.RemoveAll(l.chatEngines()), os.RemoveAll(l.chatDockers()))
 }
 
 // chatDockerCount counts the chats on this machine, also sleeping ones.
@@ -162,10 +164,55 @@ func chatDockerMissing(ctx context.Context) error {
 	if most, err := os.ReadFile("/proc/sys/user/max_user_namespaces"); err != nil || strings.TrimSpace(string(most)) == "0" {
 		missing = append(missing, errors.New("user namespaces (the kernel setting user.max_user_namespaces is 0)"))
 	}
+	for device, purpose := range map[string]string{"/dev/net/tun": "its containers' network", "/dev/fuse": "their files"} {
+		if !exists(device) {
+			missing = append(missing, fmt.Errorf("%s, for %s (a kernel module)", device, purpose))
+		}
+	}
+	if services := directoryServices(nameServices); len(services) > 0 {
+		missing = append(missing, fmt.Errorf("accounts in its own files only: it also has them from %s, where SAM cannot see which user ids are taken", strings.Join(services, ", ")))
+	}
 	if len(missing) > 0 {
 		return fmt.Errorf("this machine lacks what a chat's own Docker needs, so nothing was changed:\n%w", errors.Join(missing...))
 	}
 	return nil
+}
+
+// nameServices says where a machine's accounts come from. Fedora names SSSD there also when nobody set it up.
+var nameServices, sssdSettings = "/etc/nsswitch.conf", []string{"/etc/sssd/sssd.conf", "/etc/sssd/conf.d/*.conf"}
+
+// directoryServices lists the services that give this machine accounts of an organization.
+func directoryServices(file string) []string {
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return nil // then there are only the files
+	}
+	var found []string
+	for line := range strings.Lines(string(raw)) {
+		line, _, _ = strings.Cut(line, "#")
+		database, services, _ := strings.Cut(line, ":")
+		if database = strings.TrimSpace(database); database != "passwd" && database != "group" {
+			continue
+		}
+		for _, service := range strings.Fields(services) {
+			switch service {
+			case "sss":
+				if !slices.ContainsFunc(sssdSettings, func(pattern string) bool {
+					files, _ := filepath.Glob(pattern)
+					return len(files) > 0
+				}) {
+					continue
+				}
+			case "ldap", "winbind", "nis", "nisplus", "hesiod":
+			default:
+				continue
+			}
+			if !slices.Contains(found, service) {
+				found = append(found, service)
+			}
+		}
+	}
+	return found
 }
 
 // systemdVersion reads "systemd 255 (255.4-1ubuntu8)".
@@ -179,33 +226,39 @@ func systemdVersion(answer string) int {
 	return version
 }
 
+// removeTrial removes what tryChatDocker made, also if that was cut off.
+func (c containerLauncher) removeTrial(ctx context.Context) error {
+	dir := c.layout.SlotDir(chatDockerTrial)
+	if !exists(dir) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), containerRemoveTimeout)
+	defer cancel()
+	if err := c.Remove(ctx, chatDockerTrial); err != nil {
+		return err
+	}
+	return os.RemoveAll(dir)
+}
+
 // tryChatDocker starts a Docker as a chat would get it and asks it something. Whether a machine allows
 // all it needs, only that shows.
 func (c containerLauncher) tryChatDocker(ctx context.Context) (err error) {
 	id := chatDockerTrial
 	dir := c.layout.SlotDir(id)
-	remove := func() error {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), containerRemoveTimeout)
-		defer cancel()
-		if err := c.Remove(ctx, id); err != nil {
-			return err
-		}
-		return os.RemoveAll(dir)
-	}
-	if err := remove(); err != nil { // an earlier trial that was cut off
+	if err := c.removeTrial(ctx); err != nil { // an earlier one
 		return err
 	}
-	defer func() { err = errors.Join(err, remove()) }()
-	at, err := c.Prepare(ctx, dir)
+	defer func() { err = errors.Join(err, c.removeTrial(ctx)) }()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	first, err := c.layout.claimChatIDs(dir)
 	if err != nil {
 		return err
 	}
+	user := first + slotUserID
 	run := filepath.Join(dir, "run")
-	if err := errors.Join(os.Mkdir(run, 0o700), os.Lchown(run, at.UserID, at.UserID)); err != nil {
-		return err
-	}
-	first, err := chatIDs(dir)
-	if err != nil {
+	if err := errors.Join(os.Mkdir(run, 0o700), os.Lchown(run, user, user)); err != nil {
 		return err
 	}
 	name := slotContainer(id)
@@ -213,8 +266,8 @@ func (c containerLauncher) tryChatDocker(ctx context.Context) (err error) {
 		return err
 	}
 	if err := command(ctx, "docker", "run", "--detach", "--name", name, "--label", machineLabel, "--network", name, "--restart", "no",
-		"--user", fmt.Sprintf("%d:%d", at.UserID, at.UserID), dockerDropCapabilities, "ALL", dockerSecurityOption, "no-new-privileges",
-		"--entrypoint", "/bin/sleep", slotImage, "300"); err != nil {
+		"--user", fmt.Sprintf("%d:%d", user, user), dockerDropCapabilities, "ALL", dockerSecurityOption, "no-new-privileges",
+		"--entrypoint", "/bin/sleep", slotImage, "infinity"); err != nil {
 		return err
 	}
 	spec := launchSpec{WorkspaceID: id, Binary: c.layout.Binary(), Dir: dir, FirstID: first}
@@ -224,25 +277,7 @@ func (c containerLauncher) tryChatDocker(ctx context.Context) (err error) {
 	if err := c.startChatDocker(ctx, spec, name); err != nil {
 		return err
 	}
-	return pingDocker(ctx, filepath.Join(run, "docker.sock"))
-}
-
-func pingDocker(ctx context.Context, socket string) error {
-	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true,
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-		}}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/_ping", nil)
-	if err != nil {
-		return err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("it answered HTTP %d", resp.StatusCode)
-	}
-	return nil
+	ctx, cancel := context.WithTimeout(ctx, chatDockerAnswer)
+	defer cancel()
+	return command(ctx, "docker", "--host", "unix://"+filepath.Join(run, "docker.sock"), "version")
 }

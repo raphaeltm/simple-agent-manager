@@ -172,6 +172,7 @@ func (a portAPI) open(ctx context.Context, wanted port) (int, error) {
 		}
 	}
 	if wanted.ChildIP == "::1" {
+		slog.Warn("port not published for IPv6", "port", wanted.ParentPort, "error", err)
 		return 0, nil
 	}
 	return 0, fmt.Errorf("publish port %d: %w", wanted.ParentPort, err)

@@ -134,7 +134,8 @@ func (m *slotManager) memory(ctx context.Context) []slotMemory {
 // container that was made again has another place, and reading the old one then fails.
 var slotCgroups sync.Map
 
-// Usage counts what the workspace's own containers use too: they run inside the second container.
+// Usage counts what the workspace's own containers use too: they run in the second container or in
+// the service of the chat's own Docker.
 func (c containerLauncher) Usage(ctx context.Context, workspaceID string) ([]usedPart, error) {
 	workspace, err := containerUsage(ctx, slotContainer(workspaceID))
 	if err != nil {

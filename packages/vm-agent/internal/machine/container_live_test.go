@@ -151,6 +151,9 @@ func newContainerProofWith(t *testing.T, ownDocker bool) *containerProof {
 	if ownDocker {
 		c := l.(containerLauncher)
 		c.ownDocker = true
+		if err := writePrivate(layout.chatDockerSetting(), nil); err != nil {
+			t.Fatal(err)
+		}
 		l = c
 		reserveLiveChatIDs(t, ctx)
 	}
@@ -395,6 +398,7 @@ func (p *containerProof) checkSleepWake() {
 	if left, err := output(ctx, "docker", "ps", "--all", "--quiet", "--filter", "name="+slotContainer("LIVE1")); err != nil || left != "" {
 		t.Errorf("a sleeping workspace still has containers: %q %v", left, err)
 	}
+	p.checkOwnDockerEnded("LIVE1")
 	r.slots.tidy(ctx, keptRules{Days: 7, DiskPercent: 100})
 	if kept := r.slots.kept(); len(kept) != 1 || kept[0].Bytes < 4096 {
 		t.Errorf("kept: %+v", kept)
@@ -451,6 +455,7 @@ func (p *containerProof) checkMachineRemoval() {
 	if err != nil || running != "" {
 		t.Errorf("still running on a removed machine: %q %v", running, err)
 	}
+	p.checkOwnDockerEnded("LIVE2")
 	r.slots.removed.Store(false)
 	r.slots.settle(ctx)
 	eventually(t, "the workspace is back once more", func() bool { got, err := in("LIVE2", "cat kept"); return err == nil && got == "hi" })

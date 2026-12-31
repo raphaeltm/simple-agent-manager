@@ -1,12 +1,16 @@
 package machine
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // testAccounts gives a test files of its own in place of the machine's lists of accounts.
@@ -52,9 +56,165 @@ func TestReservedChatIDs(t *testing.T) {
 			}
 		})
 	}
-	testAccounts(t, "broken line\n", "", "")
+	// What others wrote there must not stop a machine that never had chats with ids of their own.
+	testAccounts(t, "broken line\nsomeone:x:y\n", "", "")
+	if got, err := reservedChatIDs(); err != nil || got != 0 {
+		t.Errorf("a line about something else: %d %v", got, err)
+	}
+	testAccounts(t, chatAccount+":x:y\n", "", "")
 	if _, err := reservedChatIDs(); err == nil {
-		t.Error("an unreadable file counted as no ids")
+		t.Error("a broken entry of SAM's own counted as no ids")
+	}
+	testAccounts(t, "broken line\n", "", "")
+	if _, err := freeChatIDs(); err == nil {
+		t.Error("ids were chosen without knowing which are taken")
+	}
+}
+
+// A block is not free while an account has it, nor while a chat's files move to the chat's next workspace.
+func TestClaimChatIDsSkipsWhatIsTaken(t *testing.T) {
+	block := func(n int) int { return firstChatID + n*chatIDCount }
+	passwd := chatUser(block(0)) + ":x:" + strconv.Itoa(block(0)) + ":1::/:/bin/false\n" +
+		"someone:x:" + strconv.Itoa(block(1)) + ":1::/:/bin/false\n"
+	testAccounts(t, reservedLine(firstChatID), reservedLine(firstChatID), passwd)
+	if users, err := chatUsers(); err != nil || !slices.Equal(users, []int{block(0)}) {
+		t.Errorf("accounts of chats: %v %v", users, err)
+	}
+	if os.Geteuid() != 0 {
+		t.Skip("only root can give a folder to another user")
+	}
+	layout := Layout{Root: t.TempDir()}
+	asleep, begins := layout.SlotDir("ASLEEP"), layout.SlotDir("NEW")
+	// An older SAM release gave the sleeping chat's folder to user 1000. It keeps its block all the same.
+	if err := errors.Join(os.MkdirAll(asleep, 0o700), os.MkdirAll(begins, 0o700), os.Chown(asleep, slotUserID, slotUserID),
+		unix.Lsetxattr(asleep, chatIDsAttribute, []byte(strconv.Itoa(block(1))), 0)); err != nil {
+		t.Fatal(err)
+	}
+	if at, err := (containerLauncher{layout: layout}).Prepare(t.Context(), asleep); err != nil || at.UserID != block(1)+slotUserID {
+		t.Errorf("a chat lost its ids to an older release: %d %v", at.UserID, err)
+	}
+	numbering.Lock()
+	claimed := make(chan int, 1)
+	go func() {
+		first, err := layout.claimChatIDs(begins)
+		if err != nil {
+			t.Error(err)
+		}
+		claimed <- first
+	}()
+	select {
+	case first := <-claimed:
+		t.Errorf("block %d was chosen while files could move", first)
+	case <-time.After(50 * time.Millisecond):
+	}
+	numbering.Unlock()
+	if first := <-claimed; first != block(2) {
+		t.Errorf("got %d, want %d", first, block(2))
+	}
+}
+
+func TestCheckChatIDs(t *testing.T) {
+	testAccounts(t, reservedLine(firstChatID), reservedLine(firstChatID), "")
+	if err := errors.Join(checkChatIDs(0), checkChatIDs(firstChatID+chatIDCount)); err != nil {
+		t.Errorf("chats as they should be: %v", err)
+	}
+	if err := checkChatIDs(firstChatID + chatBlocks*chatIDCount); err == nil {
+		t.Error("a block that is not reserved was accepted")
+	}
+	testAccounts(t, "", "", "")
+	if err := checkChatIDs(firstChatID); err == nil || !strings.Contains(err.Error(), chatAccount) {
+		t.Errorf("without a reservation: %v", err)
+	}
+}
+
+func TestCloseToChats(t *testing.T) {
+	root := t.TempDir()
+	open, program := filepath.Join(root, "certs", "client"), filepath.Join(root, "certs", "program")
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := errors.Join(os.MkdirAll(open, 0o755), os.WriteFile(program, nil, 0o755), os.WriteFile(outside, nil, 0o600), os.Chmod(outside, 0o666),
+		os.Chmod(filepath.Dir(open), 0o777|os.ModeSticky), os.Chmod(open, 0o777|os.ModeSticky), os.Chmod(program, 0o775|os.ModeSetuid),
+		os.Symlink(outside, filepath.Join(root, "link"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := closeToChats(root); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]os.FileMode{open: 0o755 | os.ModeSticky | os.ModeDir, filepath.Dir(open): 0o755 | os.ModeSticky | os.ModeDir,
+		program: 0o755 | os.ModeSetuid, outside: 0o666} {
+		if info, err := os.Lstat(path); err != nil || info.Mode() != want {
+			t.Errorf("%s: %v %v, want %v", path, info.Mode(), err, want)
+		}
+	}
+}
+
+func TestDirectoryServices(t *testing.T) {
+	before := sssdSettings
+	t.Cleanup(func() { sssdSettings = before })
+	dir := t.TempDir()
+	sssdSettings = []string{filepath.Join(dir, "sssd.conf"), filepath.Join(dir, "conf.d", "*.conf")}
+	file := filepath.Join(dir, "nsswitch.conf")
+	check := func(content string, want ...string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := directoryServices(file); !slices.Equal(got, want) {
+			t.Errorf("%q: got %v, want %v", content, got, want)
+		}
+	}
+	const fedora = "passwd: files sss systemd\ngroup: files [SUCCESS=merge] sss systemd\nnetgroup: sss nis\n"
+	check("# passwd: ldap\npasswd:   files systemd # ldap\nnetgroup: nis\n")
+	check(fedora)
+	check("passwd: files ldap\ngroup: files winbind ldap\n", "ldap", "winbind")
+	if err := os.WriteFile(sssdSettings[0], nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check(fedora, "sss")
+	if got := directoryServices(filepath.Join(dir, "none")); got != nil {
+		t.Errorf("without the file: %v", got)
+	}
+}
+
+// fakePrograms are the only ones that the test finds.
+func fakePrograms(t *testing.T, scripts map[string]string) {
+	t.Helper()
+	dir := t.TempDir()
+	for name, script := range scripts {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+}
+
+func TestReserveChatIDsLeavesNothingAfterAFailure(t *testing.T) {
+	testAccounts(t, "", "", "")
+	fakePrograms(t, map[string]string{
+		"useradd": "echo " + chatAccount + ":x:990:990::/:/bin/false >> " + accountIDs[0],
+		"usermod": "echo refused >&2; exit 1",
+		"userdel": ": > " + accountIDs[0],
+	})
+	if err := reserveChatIDs(t.Context()); err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Errorf("the failure was not told: %v", err)
+	}
+	if user, _, err := accountID(chatAccount); err != nil || user != 0 {
+		t.Errorf("the account is still there: %d %v", user, err)
+	}
+}
+
+func TestChatDockerMissingNamesEverythingAtOnce(t *testing.T) {
+	fakePrograms(t, map[string]string{"systemctl": "echo 'systemd 249 (249.11)'", "tar": "", "useradd": ""})
+	err := chatDockerMissing(t.Context())
+	if err == nil {
+		t.Fatal("a machine without the programs was accepted")
+	}
+	for _, want := range []string{"nothing was changed", `"systemd-run"`, `"usermod"`, `"groupdel"`, "systemd 255 or later (this is 249)"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("does not name %s: %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), `"tar"`) {
+		t.Errorf("names a program that is there: %v", err)
 	}
 }
 
@@ -132,7 +292,7 @@ func TestChatWithOwnDockerArguments(t *testing.T) {
 
 	args := plain.chatEngineArgs(spec, "/run/docker/netns/abc")
 	for _, want := range []string{"--unit=sam-chat-w1.service", "--property=User=sam-chat-4099", "--property=OOMPolicy=continue",
-		"--property=NetworkNamespacePath=/run/docker/netns/abc", "--property=RootDirectory=" + layout.ChatEngine(), "--property=ProtectProc=invisible",
+		"--property=NetworkNamespacePath=/run/docker/netns/abc", "--property=RootDirectory=" + layout.ChatEngine(false), "--property=ProtectProc=invisible",
 		"--property=KillMode=control-group", "--property=AppArmorProfile=" + appArmorProfile, "--disable-host-loopback", "--group=1000"} {
 		if !slices.Contains(args, want) {
 			t.Errorf("the service lacks %q", want)

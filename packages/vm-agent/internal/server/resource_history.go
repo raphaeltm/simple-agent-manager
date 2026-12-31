@@ -157,7 +157,7 @@ func (s *Server) resourceHistoryContainerResolver(labelValue string) func(contex
 }
 
 // machineUsageReader asks the service of a person's own machine, which alone sees the whole workspace:
-// on Linux it is two containers, on a Mac every process of its user. Nil everywhere else.
+// on Linux it is the chat's container and its Docker, on a Mac every process of its user. Nil everywhere else.
 func (s *Server) machineUsageReader() func(context.Context) (resourcehistory.Counters, error) {
 	if s.config.ResourceUsageURL == "" {
 		return nil
