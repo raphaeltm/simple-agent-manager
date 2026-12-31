@@ -181,9 +181,57 @@ Each chat gets its own container with SAM's default image. Agents can:
 
 Tools that need installing with `apt` can run in a container instead.
 
-Containers that need `--privileged` do not start inside a Linux chat. This affects tools that require
+Containers that need `--privileged` do not start inside a Linux chat, unless you give
+[each chat a Docker of its own](#a-docker-of-its-own-for-each-linux-chat). This affects tools that require
 that mode, such as some local Kubernetes setups. Ordinary containers, image builds and
 `docker compose` can run.
+
+### A Docker of its own for each Linux chat
+
+This is off until you switch it on, and needs a release after `v2026.12.30`. With it, every new chat on the
+machine gets a block of 65,536 user ids that nothing else on the machine has, and a Docker that runs as the
+first of them. A program that gets out of a container is then still a user without any rights on your
+computer, also when it was root in a `--privileged` container. Agents can use:
+
+- `--privileged` containers and Docker in Docker;
+- memory and processor limits for containers;
+- the repository's dev container, which an agent can start itself with the
+  [Dev Container CLI](https://github.com/devcontainers/cli):
+  `devcontainer up --update-remote-user-uid-default never --workspace-folder .` Without that option the CLI
+  tries to give the container's user a number that does not exist in it, and stops. The chat itself goes on
+  running in SAM's image.
+
+Switch it on with this command on the machine:
+
+```bash
+sudo /opt/sam/bin/vm-agent machine chat-docker on
+```
+
+SAM first checks what the machine has, then starts such a Docker once and removes it again. If something is
+missing or the trial fails, the command says what, and changes nothing. The machine needs `systemd` 255 or
+later and only version 2 of control groups. Ubuntu 24.04 and Fedora 44 have both, and are what SAM was tested with.
+
+- **Chats that are there already stay as they are**, also when they sleep and wake. The same holds for chats with a
+  Docker of their own after you switch this off. `machine chat-docker status` says how many there are of each.
+- **What SAM adds to your computer:** an account `sam-chats` without a login, which reserves the ids in `/etc/subuid`
+  and `/etc/subgid`, and while a chat runs, an account `sam-chat-…` and a service `sam-chat-….service`.
+  Deleting a chat ends everything that runs as its ids and deletes its files and images.
+- **Your own Docker** still starts the container that the agent is in, as before. Your containers, images and volumes
+  are not touched, and what the chat starts is not in your `docker ps`.
+- **What a chat can still see and reach:** hardware and kernel information in `/sys` and parts of `/proc`, the internet, your network,
+  and services on your computer that listen on all addresses. It cannot reach a service that listens only on
+  `127.0.0.1`, your files, your other programs, other chats, or the metadata service of a cloud.
+- **It is not a virtual machine.** All chats use your computer's kernel, and a flaw in it could let one out. With SELinux, the
+  chat's Docker runs in the type `spc_t`, which SELinux does not confine, because it has to create users and mounts of its own.
+  The user ids and the closed-off view of the machine hold it there. The agent's own container stays confined by SELinux.
+- **Going back to a SAM release from before this feature:** chats with a Docker of their own do not start with it. They
+  start again after the machine has updated.
+
+Switch it off for new chats with:
+
+```bash
+sudo /opt/sam/bin/vm-agent machine chat-docker off
+```
 
 ### On a Mac
 
@@ -252,7 +300,7 @@ The limit guards against a chat that runs away; it is not a hard boundary. It is
 them together: a few chats at their limits can still fill the table (`sysctl kern.maxproc`, 4000 unless
 changed). Processes that macOS starts for the chat, such as a simulator's, count towards it but are not held to
 it. A chat that was running when the Mac updated to a version with the limit has none until SAM next starts its
-program. On Linux each of a chat's two containers (its own and its Docker one) keeps its limit of 8192
+program. On Linux a chat's container and its Docker each keep a limit of 8192
 processes and threads.
 
 ### Ports and ids that SAM keeps for itself on a Mac
