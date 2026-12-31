@@ -120,7 +120,7 @@ turning it on rather than blockers for that merge. Security details are on idea
       (`admin-settings-vm-docker-definitions.ts`) still said devcontainer setup commands on the
       machine run as root; since #3409 the devcontainer CLI and `initializeCommand` run as the
       Docker user. Reason: admins read that text when they turn the switch on. Corrected in the
-      one-sentence follow-up PR to #3409
+      one-sentence follow-up PR to #3409 (#3422)
 - [ ] LOW: `guides/admin-settings.md` says the other repositories "build as before"; that was not
       shown for a repository that sets `updateRemoteUserUID` on a switch-on node. Reason: an
       unverified claim in user docs
