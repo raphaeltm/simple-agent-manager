@@ -1773,7 +1773,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.vm-agent == 'true' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -1815,7 +1815,7 @@ jobs:
       # Root, as the service on a person's own machine is.
       - name: Run workspaces of an own machine on real Docker
         working-directory: packages/vm-agent
-        run: sudo env "PATH=$PATH" go test -v -tags integration -timeout 10m -run RealDocker ./internal/machine/
+        run: sudo env "PATH=$PATH" CI=true go test -v -tags integration -timeout 25m -run 'RealDocker|ChatDockerOnRealMachine|ChatIDs|CloseToChats' ./internal/machine/
 
       - name: Run VM Agent E2E tests
         working-directory: packages/vm-agent

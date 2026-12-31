@@ -34,7 +34,6 @@ import (
 // not do: a SAM release from before this gives every folder to user 1000.
 
 const (
-	chatIDsAttribute = "trusted.sam.chat-ids"
 	// chatAccount holds the blocks in /etc/subuid and /etc/subgid, where every program that hands
 	// out user ids looks. Nobody logs in as it, and nothing runs as it.
 	chatAccount = "sam-chats"
@@ -55,10 +54,11 @@ const (
 	lastChatID  = 6 << 28
 )
 
-// The files that say which ids are taken. A test has its own.
+// The files that say which ids are taken, and the attribute of a chat's folder. A test has its own.
 var (
-	subordinateIDs = []string{"/etc/subuid", "/etc/subgid"}
-	accountIDs     = []string{"/etc/passwd", "/etc/group"}
+	chatIDsAttribute = "trusted.sam.chat-ids"
+	subordinateIDs   = []string{"/etc/subuid", "/etc/subgid"}
+	accountIDs       = []string{"/etc/passwd", "/etc/group"}
 )
 
 // claiming keeps two chats from changing the machine's accounts at the same time.
@@ -124,17 +124,9 @@ func (l Layout) claimChatIDs(dir string) (int, error) {
 	if reserved == 0 {
 		return 0, errors.New("no user ids are reserved for chats: switch their own Docker on again")
 	}
-	taken := map[int]bool{}
-	folders, err := os.ReadDir(l.Slots())
+	taken, err := l.blocksOfChats()
 	if err != nil {
 		return 0, err
-	}
-	for _, folder := range folders {
-		first, err := l.slotChatIDs(folder.Name())
-		if err != nil {
-			return 0, err
-		}
-		taken[first] = true
 	}
 	// An account that is still there belongs to a chat that was not removed completely.
 	accounts, err := chatUsers()
@@ -161,6 +153,23 @@ func (l Layout) claimChatIDs(dir string) (int, error) {
 		return first, os.Lchown(dir, first+slotUserID, first+slotUserID)
 	}
 	return 0, errors.New("this machine has no user ids left for another chat")
+}
+
+// blocksOfChats has the first id of every block that a chat on this machine has. The caller holds numbering.
+func (l Layout) blocksOfChats() (map[int]bool, error) {
+	folders, err := os.ReadDir(l.Slots())
+	if err != nil {
+		return nil, err
+	}
+	blocks := map[int]bool{}
+	for _, folder := range folders {
+		first, err := l.slotChatIDs(folder.Name())
+		if err != nil {
+			return nil, err
+		}
+		blocks[first] = true
+	}
+	return blocks, nil
 }
 
 // reservedChatIDs returns the first of the ids reserved for chats, or 0 if there are none.

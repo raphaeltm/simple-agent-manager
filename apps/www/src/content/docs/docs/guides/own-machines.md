@@ -231,8 +231,9 @@ A chat that is just starting when you switch this on or off may fail to start.
 - **It is not a virtual machine.** All chats use your computer's kernel, and a flaw in it could let one out. With SELinux, the
   chat's Docker runs in the type `spc_t`, which SELinux does not confine, because it has to create users and mounts of its own.
   The user ids and the closed-off view of the machine hold it there. The agent's own container stays confined by SELinux.
-- **Going back to a SAM release from before this feature:** chats with a Docker of their own do not work with it. Leave
-  them closed until the machine has updated again; then they go on. If you delete one before that, its Docker may run on until the computer restarts.
+- **Going back to a SAM release from before this feature:** chats with a Docker of their own do not start with it, so that
+  they never run with less protection than they were given. They go on when the machine has updated again. If you delete one
+  before that, its Docker may run on until then.
 
 Switch it off for new chats with:
 

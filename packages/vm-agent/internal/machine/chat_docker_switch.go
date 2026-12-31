@@ -43,9 +43,24 @@ func chatDockerSwitch(ctx context.Context, layout Layout, system string, args []
 	defer stop()
 	switch args[0] {
 	case "on":
-		return switchChatDockerOn(ctx, layout)
+		return switchChatDockerOn(ctx, layout, func(ctx context.Context) error {
+			if err := chatDockerMissing(ctx); err != nil {
+				return err
+			}
+			l, err := newContainerLauncher(ctx, layout)
+			if err != nil {
+				return err
+			}
+			if err := errors.Join(layout.prepareDocker(ctx), reserveChatIDs(ctx)); err != nil {
+				return err
+			}
+			if err := l.(containerLauncher).tryChatDocker(ctx); err != nil {
+				return fmt.Errorf("a chat's own Docker does not work on this machine, so nothing was changed: %w", err)
+			}
+			return nil
+		}, hostService().Start)
 	case "off":
-		return switchChatDockerOff(ctx, layout)
+		return switchChatDockerOff(ctx, layout, hostService().Start)
 	}
 	with, without, err := layout.chatDockerCount()
 	if err != nil {
@@ -59,34 +74,21 @@ func chatDockerSwitch(ctx context.Context, layout Layout, system string, args []
 	return nil
 }
 
-func switchChatDockerOn(ctx context.Context, layout Layout) error {
+// switchChatDockerOn makes the choice only once try has shown that the machine can do it.
+func switchChatDockerOn(ctx context.Context, layout Layout, try, restartService func(context.Context) error) error {
 	if exists(layout.chatDockerSetting()) {
 		fmt.Println("sam: this is on already.")
 		return nil
 	}
-	if err := chatDockerMissing(ctx); err != nil {
-		return err
-	}
-	l, err := newContainerLauncher(ctx, layout)
-	if err != nil {
-		return err
-	}
-	c := l.(containerLauncher)
-	if err := layout.prepareDocker(ctx); err != nil {
-		return err
-	}
-	if err := reserveChatIDs(ctx); err != nil {
-		return err
-	}
-	if err := c.tryChatDocker(ctx); err != nil {
-		_, with := layout.releaseUnusedChatIDs(context.WithoutCancel(ctx))
-		return errors.Join(fmt.Errorf("a chat's own Docker does not work on this machine, so nothing was changed: %w", err), with)
+	if err := try(ctx); err != nil {
+		_, undone := layout.releaseUnusedChatIDs(context.WithoutCancel(ctx))
+		return errors.Join(err, undone)
 	}
 	if err := writePrivate(layout.chatDockerSetting(), nil); err != nil {
 		return err
 	}
 	// The service reads the choice when it starts. Chats that run go on meanwhile.
-	if err := hostService().Start(ctx); err != nil {
+	if err := restartService(ctx); err != nil {
 		return errors.Join(err, os.Remove(layout.chatDockerSetting()))
 	}
 	_, without, err := layout.chatDockerCount()
@@ -100,11 +102,11 @@ func switchChatDockerOn(ctx context.Context, layout Layout) error {
 	return nil
 }
 
-func switchChatDockerOff(ctx context.Context, layout Layout) error {
+func switchChatDockerOff(ctx context.Context, layout Layout, restartService func(context.Context) error) error {
 	if err := os.Remove(layout.chatDockerSetting()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := hostService().Start(ctx); err != nil {
+	if err := restartService(ctx); err != nil {
 		return err
 	}
 	fmt.Println("sam: new chats no longer get a Docker and user ids of their own.")
@@ -146,6 +148,8 @@ func (l Layout) chatDockerCount() (with, without int, err error) {
 	return with, without, nil
 }
 
+var chatDevices = map[string]string{"/dev/net/tun": "its containers' network", "/dev/fuse": "their files"}
+
 // chatDockerMissing says everything that this machine lacks for it, not only the first.
 func chatDockerMissing(ctx context.Context) error {
 	var missing []error
@@ -164,7 +168,7 @@ func chatDockerMissing(ctx context.Context) error {
 	if most, err := os.ReadFile("/proc/sys/user/max_user_namespaces"); err != nil || strings.TrimSpace(string(most)) == "0" {
 		missing = append(missing, errors.New("user namespaces (the kernel setting user.max_user_namespaces is 0)"))
 	}
-	for device, purpose := range map[string]string{"/dev/net/tun": "its containers' network", "/dev/fuse": "their files"} {
+	for device, purpose := range chatDevices {
 		if !exists(device) {
 			missing = append(missing, fmt.Errorf("%s, for %s (a kernel module)", device, purpose))
 		}
@@ -262,16 +266,20 @@ func (c containerLauncher) tryChatDocker(ctx context.Context) (err error) {
 		return err
 	}
 	name := slotContainer(id)
-	if err := command(ctx, "docker", "network", "create", "--label", machineLabel, name); err != nil {
+	spec := launchSpec{WorkspaceID: id, Binary: c.layout.Binary(), Dir: dir, FirstID: first}
+	if err := prepareNetwork(ctx, spec); err != nil {
 		return err
 	}
-	if err := command(ctx, "docker", "run", "--detach", "--name", name, "--label", machineLabel, "--network", name, "--restart", "no",
+	if err := command(ctx, "docker", "run", "--detach", "--name", name, "--label", machineLabel, "--network", spec.network(), "--restart", "no",
 		"--user", fmt.Sprintf("%d:%d", user, user), dockerDropCapabilities, "ALL", dockerSecurityOption, "no-new-privileges",
 		"--entrypoint", "/bin/sleep", slotImage, "infinity"); err != nil {
 		return err
 	}
-	spec := launchSpec{WorkspaceID: id, Binary: c.layout.Binary(), Dir: dir, FirstID: first}
-	if err := c.layout.writeChatAccounts(id, first); err != nil {
+	pid, err := output(ctx, "docker", "inspect", "--format", "{{.State.Pid}}", name)
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(blockMetadata(ctx, spec, pid), c.layout.writeChatAccounts(id, first)); err != nil {
 		return err
 	}
 	if err := c.startChatDocker(ctx, spec, name); err != nil {

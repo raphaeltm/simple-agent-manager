@@ -140,7 +140,7 @@ func (c containerLauncher) Tools(ctx context.Context) error {
 	if reserved, err := reservedChatIDs(); err != nil || reserved == 0 {
 		return err
 	}
-	return c.layout.prepareChatEngine(ctx, c.selinux)
+	return errors.Join(c.layout.removeLostChatDockers(ctx), c.layout.prepareChatEngine(ctx, c.selinux))
 }
 
 func (c containerLauncher) Warm(ctx context.Context, controlPlaneURL string) error {
@@ -178,10 +178,8 @@ func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (address 
 			return "", err
 		}
 	}
-	if err := command(ctx, "docker", "network", "inspect", name); err != nil {
-		if err := command(ctx, "docker", "network", "create", "--label", machineLabel, name); err != nil {
-			return "", err
-		}
+	if err := prepareNetwork(ctx, spec); err != nil {
+		return "", err
 	}
 	start := func() error {
 		return command(ctx, "docker", c.slotArgs(spec)...)
@@ -219,7 +217,7 @@ func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (address 
 			return "", fmt.Errorf("the workspace container changed while its SAM tools listeners opened: %w", err)
 		}
 	}
-	if err := command(ctx, "nsenter", "--target", pid, "--net", "ip", "route", "add", "unreachable", metadataNetwork); err != nil {
+	if err := blockMetadata(ctx, spec, pid); err != nil {
 		return "", err
 	}
 	if spec.FirstID != 0 {
@@ -261,7 +259,7 @@ func (c containerLauncher) slotArgs(spec launchSpec) []string {
 		dockerDropCapabilities, "ALL", dockerSecurityOption, "no-new-privileges", dockerProcessLimit, slotProcessLimit,
 		// The supervisor starts it again: Docker would do so without the metadata block.
 		"--restart", "no",
-		"--network", slotContainer(spec.WorkspaceID),
+		"--network", spec.network(),
 		"--publish", "127.0.0.1::" + strconv.Itoa(slotIngressPort),
 		// When memory runs out, workspaces go before the owner's own programs.
 		"--oom-score-adj", "500",
@@ -386,7 +384,8 @@ func (c containerLauncher) Remove(ctx context.Context, workspaceID string) error
 	}
 	return errors.Join(
 		unlessMissing(command(ctx, "docker", "volume", "rm", innerDocker(workspaceID))),
-		unlessMissing(command(ctx, "docker", "network", "rm", slotContainer(workspaceID))))
+		unlessMissing(command(ctx, "docker", "network", "rm", slotContainer(workspaceID))),
+		unlessMissing(command(ctx, "docker", "network", "rm", ownNetwork(workspaceID))))
 }
 
 func (containerLauncher) RemoveAll(ctx context.Context) error {

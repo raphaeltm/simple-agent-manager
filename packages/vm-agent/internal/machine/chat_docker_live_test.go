@@ -20,6 +20,9 @@ import (
 //	sudo env PATH="$PATH" go test -tags integration ./internal/machine -run ChatDockerOnRealMachine -v
 func TestChatDockerOnRealMachine(t *testing.T) {
 	if err := chatDockerMissing(t.Context()); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal(err) // the machine that must have it
+		}
 		t.Skip(err)
 	}
 	p := newContainerProofWith(t, true)
@@ -118,14 +121,19 @@ func (p *containerProof) checkChatsApart() {
 	if got, err := p.in("LIVE2", `docker run --rm --privileged -v /:/m alpine sh -c 'find /m -xdev -type d 2>/dev/null | while read -r d; do touch "$d/left-by-two" 2>/dev/null; done; test -e /m/tmp/left-by-two && echo wrote'`); err != nil || got != "wrote" {
 		p.t.Errorf("the other chat wrote nothing: %q %v", got, err)
 	}
+	other := filepath.Join(p.layout.SlotDir("LIVE2"), "run", "docker.sock")
+	if err := command(p.ctx, "docker", "--host", "unix://"+other, "version"); err != nil {
+		p.t.Errorf("the other chat's Docker does not answer root there either: %v", err)
+	}
+	p.checkMetadataBlocks()
 	host := "docker run --rm --privileged --pid=host --network=host --ipc=host --uts=host --cgroupns=host -v /:/m alpine "
 	for name, check := range map[string]struct{ script, want string }{
 		"sees no process but its own Docker's": {host + "sh -c '" + machineProcesses + "; echo end'", "end"},
 		"sees none of the machine's files":     {host + "sh -c 'ls /m" + p.layout.Root + " /m/home/* /m/root/* 2>/dev/null | wc -l; test -e " + p.sentinel + " && echo SEEN; test -e /m" + p.sentinel + " && echo SEEN; echo end'", "end"},
 		"cannot leave shared memory":           {host + "sh -c 'echo x > /m/dev/shm/sam-left && echo written'", "written"},
 		"has no cloud metadata":                {host + "sh -c 'wget -q -T 3 -O- http://169.254.169.254/ || echo unreachable' 2>/dev/null", "unreachable"},
-		"cannot load a kernel module":          {host + "sh -c 'modprobe dummy 2>/dev/null; echo b > /proc/sysrq-trigger' 2>/dev/null || echo refused", "refused"},
-		"cannot reach the other's Docker":      {"ls /workspaces/../LIVE2 " + p.layout.SlotDir("LIVE2") + " 2>/dev/null || echo refused", "refused"},
+		"cannot change the kernel":             {host + "sh -c 'for f in sys/kernel/core_pattern sys/kernel/printk sysrq-trigger; do (echo 4 > /proc/$f) 2>/dev/null && echo SEEN $f; done; echo end'", "end"},
+		"cannot reach the other's Docker":      {"docker -H unix://" + other + " version >/dev/null 2>&1 && echo SEEN; " + host + "sh -c 'ls " + other + " /m" + other + " 2>/dev/null | sed \"s/^/SEEN /\"; echo end'", "end"},
 		"sees nothing that the other left":     {host + "sh -c 'find /m -xdev -name left-by-two 2>/dev/null; echo end'", "end"},
 		"cannot see the agent's own secret":    {host + "sh -c 'cat /proc/[0-9]*/environ | tr \"\\0\" \"\\n\" | grep -c CALLBACK_TOKEN' || true", "0"},
 	} {
@@ -153,6 +161,36 @@ func (p *containerProof) checkChatsApart() {
 		if err == nil && !strings.Contains(string(group), chatUnit("LIVE1")) && !strings.Contains(string(group), "docker") {
 			p.t.Errorf("process %d of the chat runs outside its service: %s", pid, group)
 		}
+	}
+}
+
+// checkMetadataBlocks: the network refuses it, and the service of the chat's Docker does too.
+func (p *containerProof) checkMetadataBlocks() {
+	pid, err := output(p.ctx, "docker", "inspect", "--format", "{{.State.Pid}}", slotContainer("LIVE1"))
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	route := func(to ...string) error {
+		return command(p.ctx, "nsenter", append([]string{"--target", pid, "--net", "ip", "route", "get"}, to...)...)
+	}
+	for _, address := range append([]string{"169.254.169.254"}, otherMetadata...) {
+		if route(address) == nil {
+			p.t.Errorf("the chat's network leads to %s", address)
+		}
+	}
+	if route(azureWireServer, "ipproto", "tcp") == nil {
+		p.t.Error("the chat's network leads to Azure's settings")
+	}
+	if err := errors.Join(route(azureWireServer, "ipproto", "udp"), route("1.1.1.1")); err != nil {
+		p.t.Errorf("more is blocked than should be: %v", err)
+	}
+	denied, err := output(p.ctx, "systemctl", "show", "--property=IPAddressDeny", "--value", chatUnit("LIVE1"))
+	if err != nil || !strings.Contains(denied, "169.254.0.0/16") || !strings.Contains(denied, "fd00:ec2::254") {
+		p.t.Errorf("the service refuses %q %v", denied, err)
+	}
+	// What a release does that knows nothing about such chats.
+	if err := command(p.ctx, "docker", "run", "--rm", "--network", slotContainer("LIVE1"), "alpine", "true"); err == nil {
+		p.t.Error("an older release could start this chat without its user ids")
 	}
 }
 
@@ -232,6 +270,13 @@ func (p *containerProof) checkNothingLeft() {
 	if _, err := resourcehistory.ReadCgroupCounters(unit); err != nil {
 		t.Fatal(err)
 	}
+	// The machine's own file systems, not what other programs mounted.
+	files := func() (string, error) {
+		return output(p.ctx, "find", "/", "/tmp", "/var", "/dev/shm", "/run", "-xdev", "-uid", "+"+strconv.Itoa(first-1), "-uid", "-"+strconv.Itoa(first+chatIDCount), "-print", "-quit")
+	}
+	if found, err := files(); found == "" {
+		t.Errorf("the search finds no files of a chat that has some: %v", err)
+	}
 	if err := errors.Join(p.r.slots.markDeleting("LIVE2", "", false), p.r.slots.remove(p.ctx, "LIVE2")); err != nil {
 		t.Fatal(err)
 	}
@@ -246,11 +291,10 @@ func (p *containerProof) checkNothingLeft() {
 	if user, group, err := accountID(chatUser(first)); err != nil || user != 0 || group != 0 {
 		t.Errorf("the chat's account is still there: %d %d %v", user, group, err)
 	}
-	block := strconv.Itoa(first)
-	last := strconv.Itoa(first + chatIDCount - 1)
-	// The machine's own file systems, not what other programs mounted.
-	found, err := output(p.ctx, "find", "/", "/tmp", "/var", "/dev/shm", "/run", "-xdev", "-uid", "+"+strconv.Itoa(first-1), "-uid", "-"+strconv.Itoa(first+chatIDCount), "-print", "-quit")
-	if found != "" {
-		t.Errorf("files of ids %s to %s are left: %s %v", block, last, found, err)
+	if found, err := files(); found != "" {
+		t.Errorf("files of the ids from %d are left: %s %v", first, found, err)
+	}
+	if networks, err := output(p.ctx, "docker", "network", "ls", "--quiet", "--filter", "name="+slotContainer("LIVE2")); err != nil || networks != "" {
+		t.Errorf("networks are left: %q %v", networks, err)
 	}
 }

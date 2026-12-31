@@ -4,6 +4,7 @@ package chatengine
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -215,6 +216,46 @@ func TestPortProxyTakesOverAStalePort(t *testing.T) {
 	}
 	if _, ok := kit.open[1]; ok || len(kit.open) != 1 {
 		t.Errorf("open ports: %v", kit.open)
+	}
+}
+
+// The same number for another protocol is another port.
+func TestPortProxyLeavesOtherPortsAlone(t *testing.T) {
+	kit, socket := startRootlessKit(t)
+	kit.open[1], kit.next = port{Proto: "udp", ParentIP: "0.0.0.0", ParentPort: 8080}, 2
+	kit.open[2] = port{Proto: "tcp", ParentIP: "0.0.0.0", ParentPort: 8080}
+	if answer, _ := startAsDocker(t, socket, `printf '0\n' >&3; exec sleep 30`, published...); answer != "0\n" {
+		t.Fatalf("Docker got %q", answer)
+	}
+	if _, ok := kit.open[1]; !ok || len(kit.open) != 2 {
+		t.Errorf("open ports: %v", kit.open)
+	}
+}
+
+// Docker waits for an answer until nobody has its file open any more, and wants to know how it ended.
+func TestPortProxyEndsAsDockersProxyDoes(t *testing.T) {
+	kit, socket := startRootlessKit(t)
+	answer, cmd := startAsDocker(t, socket, `exec 3>&-; sleep 0.3; exit 7`, published...)
+	if answer != "" {
+		t.Errorf("Docker got %q", answer)
+	}
+	if cmd.ProcessState != nil {
+		t.Error("the answer came only with the end")
+	}
+	var ended *exec.ExitError
+	if err := cmd.Wait(); !errors.As(err, &ended) || ended.ExitCode() != 7 {
+		t.Errorf("it ended with %v, want 7", err)
+	}
+	if open, _ := kit.state(); open != 0 {
+		t.Errorf("%d ports are still open", open)
+	}
+}
+
+func TestMainLeavesOtherCommandsAlone(t *testing.T) {
+	for _, argv := range [][]string{nil, {"vm-agent"}, {"vm-agent", "machine", "run"}, {"/opt/sam/bin/vm-agent", "slot"}} {
+		if code, ok := Main(argv); ok || code != 0 {
+			t.Errorf("%v: taken over with %d", argv, code)
+		}
 	}
 }
 

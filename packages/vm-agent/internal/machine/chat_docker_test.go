@@ -1,12 +1,15 @@
 package machine
 
 import (
+	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -104,12 +107,46 @@ func TestClaimChatIDsSkipsWhatIsTaken(t *testing.T) {
 	}()
 	select {
 	case first := <-claimed:
-		t.Errorf("block %d was chosen while files could move", first)
+		numbering.Unlock()
+		t.Fatalf("block %d was chosen while files could move", first)
 	case <-time.After(50 * time.Millisecond):
 	}
 	numbering.Unlock()
 	if first := <-claimed; first != block(2) {
 		t.Errorf("got %d, want %d", first, block(2))
+	}
+
+	// What a chat left running keeps its block from the next one.
+	left := exec.Command("sleep", "60")
+	left.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(block(3) + 7), Gid: uint32(block(3) + 7)}}
+	if err := left.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = left.Process.Kill(); _ = left.Wait() }()
+	next := layout.SlotDir("NEXT")
+	if err := os.Mkdir(next, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if first, err := layout.claimChatIDs(next); err != nil || first != block(4) {
+		t.Errorf("got %d %v, want %d", first, err, block(4))
+	}
+	// Its removal does not count as done either.
+	short, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if err := noChatProcesses(short, block(3)); err == nil {
+		t.Error("a chat counted as ended while a process of it runs")
+	}
+
+	testAccounts(t, "", "", "")
+	unreserved := layout.SlotDir("UNRESERVED")
+	if err := os.Mkdir(unreserved, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if first, err := layout.claimChatIDs(unreserved); err == nil {
+		t.Errorf("without a reservation it chose %d", first)
+	}
+	if owner, err := ownerOf(unreserved); err != nil || owner != 0 {
+		t.Errorf("a chat that got no ids has the folder of %d %v", owner, err)
 	}
 }
 
@@ -216,6 +253,17 @@ func TestChatDockerMissingNamesEverythingAtOnce(t *testing.T) {
 	if strings.Contains(err.Error(), `"tar"`) {
 		t.Errorf("names a program that is there: %v", err)
 	}
+
+	devices, services := chatDevices, nameServices
+	t.Cleanup(func() { chatDevices, nameServices = devices, services })
+	chatDevices = map[string]string{filepath.Join(t.TempDir(), "tun"): "the network"}
+	nameServices = filepath.Join(t.TempDir(), "nsswitch.conf")
+	if err := os.WriteFile(nameServices, []byte("passwd: files ldap\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := chatDockerMissing(t.Context()); err == nil || !strings.Contains(err.Error(), "for the network") || !strings.Contains(err.Error(), "from ldap") {
+		t.Errorf("a missing device or accounts from elsewhere: %v", err)
+	}
 }
 
 func TestFreeChatIDsAvoidsEveryAccount(t *testing.T) {
@@ -281,7 +329,8 @@ func TestChatWithOwnDockerArguments(t *testing.T) {
 	slot := plain.slotArgs(spec)
 	agent := strconv.Itoa(first + slotUserID)
 	for _, want := range []string{"--user " + agent + ":" + agent + " ", "--cap-drop ALL", "no-new-privileges",
-		layout.chatRun() + ":" + layout.Run() + ":ro", layout.ChatDocker("W1") + "/agent-passwd:/etc/passwd:ro"} {
+		layout.chatRun() + ":" + layout.Run() + ":ro", layout.ChatDocker("W1") + "/agent-passwd:/etc/passwd:ro",
+		layout.ChatDocker("W1") + "/agent-group:/etc/group:ro"} {
 		if !strings.Contains(strings.Join(slot, " "), want) {
 			t.Errorf("the agent's container lacks %q: %v", want, slot)
 		}
@@ -301,12 +350,23 @@ func TestChatWithOwnDockerArguments(t *testing.T) {
 	if slices.Contains(args, "chat-engine-enter") {
 		t.Error("without SELinux the service names a context")
 	}
-	// Only the chat's two folders may be written to, and nothing of the machine is mounted but these.
-	for _, arg := range args {
-		if list, ok := strings.CutPrefix(arg, "--property=BindPaths="); ok &&
-			list != "/opt/sam/slots/W1:/workspaces "+layout.ChatDocker("W1")+"/engine:/engine /sys:/sys" {
-			t.Errorf("writable folders: %s", list)
+	// Each of these holds the chat somewhere. Only its two folders may be written to, and nothing of the
+	// machine is mounted but these.
+	own := layout.ChatDocker("W1")
+	for _, want := range []string{"BindPaths=/opt/sam/slots/W1:/workspaces " + own + "/engine:/engine /sys:/sys",
+		"BindReadOnlyPaths=" + own + "/passwd:/etc/passwd " + own + "/group:/etc/group " + own + "/subids:/etc/subuid " + own + "/subids:/etc/subgid " +
+			own + "/resolv.conf:/etc/resolv.conf " + layout.Binary() + ":/sam/vm-agent",
+		"TemporaryFileSystem=/tmp:mode=1777 /var/tmp:mode=1777 /home:mode=0755 /dev/shm:mode=1777", "InaccessiblePaths=-/dev/mqueue",
+		"PrivateIPC=yes", "MountAPIVFS=yes", "DevicePolicy=closed", "DeviceAllow=/dev/net/tun rw", "DeviceAllow=/dev/fuse rw",
+		"CapabilityBoundingSet=CAP_SETUID CAP_SETGID", "IPAddressDeny=169.254.0.0/16 100.100.100.200 192.0.0.192 fd00:ec2::254 fd20:ce::254",
+		"TasksMax=" + slotProcessLimit, "Delegate=yes", "Restart=always", "Group=sam-chat-4099"} {
+		if !slices.Contains(args, "--property="+want) {
+			t.Errorf("the service lacks %q", want)
 		}
+	}
+	mounts := slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return !strings.Contains(arg, "Bind") })
+	if len(mounts) != 2 {
+		t.Errorf("more is mounted: %v", mounts)
 	}
 	labelled := containerLauncher{layout: layout, selinux: true}.chatEngineArgs(spec, "/n")
 	at := slices.Index(labelled, "chat-engine-enter")

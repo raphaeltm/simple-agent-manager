@@ -47,6 +47,8 @@ const (
 	chatEngineContext = "system_u:system_r:spc_t:s0"
 )
 
+var lchown = os.Lchown // for a test without root
+
 func chatUnit(workspaceID string) string {
 	return chatUnitPrefix + strings.ToLower(workspaceID) + ".service"
 }
@@ -190,7 +192,7 @@ func (c containerLauncher) startChatDocker(ctx context.Context, spec launchSpec,
 		return err
 	}
 	for _, folder := range []string{engine, filepath.Join(engine, "run")} {
-		if err := errors.Join(os.MkdirAll(folder, 0o700), os.Lchown(folder, spec.FirstID, spec.FirstID)); err != nil {
+		if err := errors.Join(os.MkdirAll(folder, 0o700), lchown(folder, spec.FirstID, spec.FirstID)); err != nil {
 			return err
 		}
 	}
@@ -280,7 +282,7 @@ func (c containerLauncher) chatEngineArgs(spec launchSpec, network string) []str
 		// What newuidmap and newgidmap need. In its own user namespace the chat's Docker has all the others.
 		"CapabilityBoundingSet=CAP_SETUID CAP_SETGID",
 		"DevicePolicy=closed", "DeviceAllow=/dev/net/tun rw", "DeviceAllow=/dev/fuse rw",
-		"IPAddressDeny=" + metadataNetwork + " " + metadataIPv6,
+		"IPAddressDeny=" + metadataNetwork + " " + strings.Join(otherMetadata, " ") + " " + metadataIPv6, // besides blockMetadata
 		// Docker accounts for its containers below its own group, and all of it ends with the service.
 		"Delegate=yes", "KillMode=control-group", "TimeoutStopSec=" + strconv.Itoa(int(chatStopTimeout.Seconds())),
 		"TimeoutStartSec=" + strconv.Itoa(int(containerStartTimeout.Seconds())),
