@@ -22,7 +22,7 @@ import "log/slog"
 //     the platform AI proxy key and base URL where the agent holds them (not
 //     through the local AI route, prepareAIRoute; injectPlatformProxyCredential,
 //     proxyBaseURL), the Codex refresh proxy URL (codexRefreshProxyEnv) and the
-//     Codex proxy provider config (writeCodexStartupConfig), and the agent-key
+//     Codex proxy provider config (writeCodexStartupConfig) in the same case, and the agent-key
 //     and runtime-asset fetches;
 //   - the MCP servers through h.mcpServers() (updated by SetMcpServers): the
 //     NewSession/LoadSession MCP list (session_host_handshake.go) and Codex

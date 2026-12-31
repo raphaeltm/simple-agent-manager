@@ -21,10 +21,14 @@ var (
 )
 
 // samToolsChat is what one chat's listener needs: where it forwards, and whom it admits (nil:
-// whatever reaches the listener, where a namespace decides that).
+// whatever reaches the listener, where a namespace decides that). ai, codexRefresh and aiAdmit are
+// the chat's AI route, where this machine offers it (sam_tools_ai.go).
 type samToolsChat struct {
-	upstream samtools.Upstream
-	admit    func(*http.Request) error
+	upstream     samtools.Upstream
+	admit        func(*http.Request) error
+	ai           samtools.Upstream
+	codexRefresh samtools.Upstream
+	aiAdmit      func(*http.Request) error
 }
 
 func (m *slotManager) samToolsChat(workspaceID, sessionID string) samToolsChat {
@@ -32,12 +36,12 @@ func (m *slotManager) samToolsChat(workspaceID, sessionID string) samToolsChat {
 	if m.launcher.SamToolsNeedsStandIn() {
 		chat.admit = m.samToolsCaller(workspaceID, sessionID)
 	}
-	return chat
+	return m.withAIRoute(chat, workspaceID, sessionID)
 }
 
 // openChat opens a listener for chat with cfg, the shared configuration or one with a borrowed port.
 func (l *samToolsListeners) openChat(cfg samtools.Config, ns samtools.ContainerNamespace, port int, chat samToolsChat) (*samtools.Proxy, error) {
-	cfg.Admit = chat.admit
+	cfg.Admit, cfg.AI, cfg.CodexRefresh, cfg.AIAdmit = chat.admit, chat.ai, chat.codexRefresh, chat.aiAdmit
 	return l.open(cfg, ns, port, chat.upstream)
 }
 

@@ -300,6 +300,9 @@ type Config struct {
 	SamToolsProxyMaxIdleConnsPerHost   int
 	SamToolsProxyInspectTimeout        time.Duration
 	SamToolsProxyIdleTimeout           time.Duration
+	// The machine service's local AI route for a slot's chats (EnvSlotAIRoute).
+	SlotAIRoute        bool
+	SlotAIRouteTimeout time.Duration
 
 	// Error reporting settings - configurable per constitution principle XI
 	ErrorReportFlushInterval  time.Duration // Background flush interval (default: 30s)
