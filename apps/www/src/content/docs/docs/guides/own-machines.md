@@ -211,7 +211,7 @@ sudo /opt/sam/bin/vm-agent machine chat-docker on
 SAM first checks what the machine has, then starts such a Docker once and removes it again. If something is
 missing or the trial fails, the command says what, removes the trial and leaves this off. The machine needs `systemd` 255 or
 later, only version 2 of control groups, and accounts in its own files: SAM refuses a machine that gets accounts from
-elsewhere, such as from a directory service (LDAP) or an image-based system (Fedora Silverblue or CoreOS). Ubuntu 24.04 and Fedora 44 have what is needed, and are what SAM was tested with.
+elsewhere, such as from a directory service (LDAP) or an image-based system (Fedora Silverblue or CoreOS). Ubuntu 24.04 and 26.04 and Fedora 44 have what is needed, and are what SAM was tested with.
 A chat that is just starting when you switch this on or off may fail to start.
 
 - **Chats that are there already stay as they are**, also when they sleep and wake, for as long as their files are on

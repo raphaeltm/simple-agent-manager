@@ -50,6 +50,10 @@ Test details are in the project Library (`/experiments/per-chat-rootless/`), not
   systems, 31 December 2026.
 - A chat's Docker can list the names in `/sys/fs/cgroup`, so also those of the machine's services and containers and of
   other chats. It needs that tree to give limits. The owner guide says so.
+- Ubuntu 26.04 keeps its restriction on user namespaces when a service that is not root asks for an AppArmor profile by
+  name: the profile is then added to the restricted one. It lifts it when the profile belongs to the path of the program.
+  Ubuntu 24.04 lifts it both ways. Seen in this branch's first full CI run, on 26.04, and compared on GitHub's runners
+  for both versions, 31 December 2026.
 
 ## Checklist
 

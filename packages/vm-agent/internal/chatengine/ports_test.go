@@ -49,6 +49,8 @@ type rootlessKit struct {
 	next   int
 	closed []int
 	refuse func(port) string
+	// listeners is nil in a test that needs no real sockets.
+	listeners map[int]net.Listener
 }
 
 func startRootlessKit(t *testing.T) (*rootlessKit, string) {
@@ -91,6 +93,14 @@ func startRootlessKit(t *testing.T) (*rootlessKit, string) {
 			}
 		}
 		k.next++
+		if k.listeners != nil {
+			listener, err := net.Listen(p.Proto, net.JoinHostPort(p.ParentIP, strconv.Itoa(p.ParentPort))) // as RootlessKit does
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			k.listeners[k.next] = listener
+		}
 		k.open[k.next] = p
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(openPort{k.next, p})
@@ -100,6 +110,9 @@ func startRootlessKit(t *testing.T) (*rootlessKit, string) {
 		defer k.mu.Unlock()
 		id, _ := strconv.Atoi(r.PathValue("id"))
 		delete(k.open, id)
+		if listener := k.listeners[id]; listener != nil {
+			_ = listener.Close()
+		}
 		k.closed = append(k.closed, id)
 	})
 	server := &http.Server{Handler: mux}
@@ -210,7 +223,7 @@ func TestPortProxySaysWhyNot(t *testing.T) {
 
 func TestPortProxyTakesOverAStalePort(t *testing.T) {
 	kit, socket := startRootlessKit(t)
-	kit.open[1], kit.next = port{Proto: "tcp", ParentIP: "0.0.0.0", ParentPort: 8080}, 1
+	kit.open[1], kit.next = port{Proto: "tcp4", ParentIP: "0.0.0.0", ParentPort: 8080}, 1
 	if answer, _ := startAsDocker(t, socket, `printf '0\n' >&3; exec sleep 30`, published...); answer != "0\n" {
 		t.Fatalf("Docker got %q", answer)
 	}
@@ -222,8 +235,8 @@ func TestPortProxyTakesOverAStalePort(t *testing.T) {
 // The same number for another protocol is another port.
 func TestPortProxyLeavesOtherPortsAlone(t *testing.T) {
 	kit, socket := startRootlessKit(t)
-	kit.open[1], kit.next = port{Proto: "udp", ParentIP: "0.0.0.0", ParentPort: 8080}, 2
-	kit.open[2] = port{Proto: "tcp", ParentIP: "0.0.0.0", ParentPort: 8080}
+	kit.open[1], kit.next = port{Proto: "udp4", ParentIP: "0.0.0.0", ParentPort: 8080}, 2
+	kit.open[2] = port{Proto: "tcp4", ParentIP: "0.0.0.0", ParentPort: 8080}
 	if answer, _ := startAsDocker(t, socket, `printf '0\n' >&3; exec sleep 30`, published...); answer != "0\n" {
 		t.Fatalf("Docker got %q", answer)
 	}
@@ -256,6 +269,35 @@ func TestMainLeavesOtherCommandsAlone(t *testing.T) {
 		if code, ok := Main(argv); ok || code != 0 {
 			t.Errorf("%v: taken over with %d", argv, code)
 		}
+	}
+}
+
+// Docker publishes a port on every address with two proxies, first for IPv4 and then for IPv6.
+func TestPortProxyPublishesForBothKindsOfAddress(t *testing.T) {
+	free, err := net.Listen("tcp6", "[::]:0")
+	if err != nil {
+		t.Skipf("no IPv6 here: %v", err)
+	}
+	number := strconv.Itoa(free.Addr().(*net.TCPAddr).Port)
+	_ = free.Close()
+	kit, socket := startRootlessKit(t)
+	kit.listeners = map[int]net.Listener{}
+	t.Cleanup(func() {
+		for _, listener := range kit.listeners {
+			_ = listener.Close()
+		}
+	})
+	for host, reach := range map[string]string{"0.0.0.0": "127.0.0.1", "::": "::1"} {
+		args := slices.Clone(published)
+		args[3], args[5] = host, number
+		if answer, _ := startAsDocker(t, socket, `printf '0\n' >&3; exec sleep 30`, args...); answer != "0\n" {
+			t.Fatalf("%s: Docker got %q", host, answer)
+		}
+		conn, err := net.Dial("tcp", net.JoinHostPort(reach, number))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.Close()
 	}
 }
 
@@ -292,8 +334,12 @@ func TestProxyPort(t *testing.T) {
 			t.Errorf("%v gave %+v", bad, got)
 		}
 	}
-	got, err := proxyPort([]string{"-proto", "udp", "-host-ip", "::", "-host-port", "53"})
-	if want := (port{Proto: "udp6", ParentIP: "::", ParentPort: 53, ChildIP: "::1", ChildPort: 53}); err != nil || got != want {
-		t.Errorf("got %+v %v, want %+v", got, err, want)
+	for host, want := range map[string]port{
+		"::":      {Proto: "udp6", ParentIP: "::", ParentPort: 53, ChildIP: "::1", ChildPort: 53},
+		"0.0.0.0": {Proto: "udp4", ParentIP: "0.0.0.0", ParentPort: 53, ChildPort: 53},
+	} {
+		if got, err := proxyPort([]string{"-proto", "udp", "-host-ip", host, "-host-port", "53"}); err != nil || got != want {
+			t.Errorf("got %+v %v, want %+v", got, err, want)
+		}
 	}
 }

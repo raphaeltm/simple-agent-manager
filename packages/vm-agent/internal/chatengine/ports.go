@@ -141,7 +141,8 @@ func proxyPort(args []string) (port, error) {
 	if proto != "tcp" && proto != "udp" {
 		return port{}, fmt.Errorf("SAM cannot publish a %q port", proto)
 	}
-	p := port{Proto: proto, ParentIP: host.String(), ParentPort: number, ChildPort: number}
+	// With "tcp" alone, RootlessKit takes 0.0.0.0 for IPv6 too, and Docker's next request, for ::, fails.
+	p := port{Proto: proto + "4", ParentIP: host.String(), ParentPort: number, ChildPort: number}
 	if host.Is6() {
 		p.Proto, p.ChildIP = proto+"6", "::1"
 	}

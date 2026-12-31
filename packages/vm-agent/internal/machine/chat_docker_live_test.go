@@ -93,6 +93,7 @@ func (p *containerProof) checkOwnDocker() {
 		"files have the right owners both ways": {`touch mine && docker run --rm -u 1000 -v $PWD:/w alpine sh -c 'rm /w/mine && mkdir /w/theirs && touch /w/theirs/x' && rm -r theirs && docker run --rm -v $PWD:/w alpine touch /w/byroot && stat -c %u byroot`,
 			strconv.Itoa(p.first("LIVE1"))},
 		"a published port for IPv4 only": {"docker run -d --name four -p 127.0.0.1:8099:80 nginx:alpine >/dev/null; sleep 1; curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8099; docker rm -f four >/dev/null", "200"},
+		"a published port for IPv6":      {"docker run -d --name six -p 8098:80 nginx:alpine >/dev/null; sleep 1; curl -s -o /dev/null -w '%{http_code}' 'http://[::1]:8098'; docker rm -f six >/dev/null", "200"},
 		"its port is free again":         {"docker run --rm -d --name four -p 8099:80 nginx:alpine >/dev/null; sleep 1; curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8099; docker rm -f four >/dev/null", "200"},
 	} {
 		p.t.Run(name, func(t *testing.T) {
