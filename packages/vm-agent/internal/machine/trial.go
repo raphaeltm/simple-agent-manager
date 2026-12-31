@@ -105,10 +105,14 @@ func (l Layout) beginTrial(ctx context.Context, period time.Duration, undo func(
 
 // undoUpdate returns errUpdated once the version before this one is back.
 func (l Layout) undoUpdate(why string) error {
+	// Not while `machine chat-docker on` or an update looks at the versions here, in this order as in update.
+	return l.changeLock(func() error { return l.bringBackPrevious(why) })
+}
+
+func (l Layout) bringBackPrevious(why string) error {
 	hardening.Lock()
 	defer hardening.Unlock()
 	if exists(l.previousBinary()) {
-		// No ids are reserved meanwhile: that is refused as long as this version is there (staysWithChatDocker).
 		if err := keepsChatDocker(context.Background(), l.previousBinary()); err != nil {
 			slog.Error("machine: the version before this one cannot come back, this one goes on", "error", err)
 			return err

@@ -61,9 +61,10 @@ Test details are in the project Library (`/experiments/per-chat-rootless/`), not
 - [x] Unit tests; live test with the real launcher (`TestChatDockerOnRealMachine`)
 - [x] Live test of the unchanged mode (`TestContainersOnRealDocker`) on both systems
 - [x] Owner guide and security page
-- [ ] A registered machine: switch on, a real chat, sleep and wake, restart of the machine, switch off, uninstall
-- [ ] Reviews, and an independent security review by another model
-- [ ] Follow-up: the repository's dev container as the chat's place, a separate setting (idea 01MB5AM7GC75JRX08X7K6M2S3M)
+- [x] A registered machine: switch on, a real chat, sleep and wake, restart of the machine, switch off, uninstall
+- [x] Reviews, and an independent security review by another model, in rounds until it had nothing high left
+
+Deferred to idea 01MB5AM7GC75JRX08X7K6M2S3M: the repository's dev container as the chat's place, a separate setting.
 
 ## Acceptance criteria
 
@@ -80,7 +81,9 @@ Test details are in the project Library (`/experiments/per-chat-rootless/`), not
 - [x] `--privileged`, Docker in Docker, Compose, Testcontainers' socket path, memory and processor limits work
 - [x] A dev container started by the agent works, also one that needs `--privileged` (run by hand on both systems, log in
       the Library)
-- [ ] The above on a registered machine with a real chat
+- [x] The main ones on a registered machine with a real chat (Ubuntu 24.04 on staging)
+- [x] The machine never goes back to a release that does not know these chats, by an update or a failed one
+      (`TestOnlyReleasesThatKnowChatDockerTakeOver`)
 
 ## What this does not do
 

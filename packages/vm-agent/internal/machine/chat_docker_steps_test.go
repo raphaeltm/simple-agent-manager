@@ -3,12 +3,14 @@ package machine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -264,7 +266,19 @@ func TestOnlyReleasesThatKnowChatDockerTakeOver(t *testing.T) {
 	if err := errors.Join(r.layout.staysWithChatDocker(t.Context()), os.MkdirAll(filepath.Dir(r.layout.trialFile()), 0o700)); err != nil {
 		t.Error(err)
 	}
-	if err := r.layout.undoUpdate("a test"); !errors.Is(err, errUpdated) {
+	back := make(chan error, 1)
+	if err := r.layout.changeLock(func() error { // as while the owner switches this on
+		go func() { back <- r.layout.undoUpdate("a test") }()
+		select {
+		case err := <-back:
+			return fmt.Errorf("a version came back meanwhile: %w", err)
+		case <-time.After(300 * time.Millisecond):
+			return nil
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-back; !errors.Is(err, errUpdated) {
 		t.Errorf("a release that knows these chats does not come back: %v", err)
 	}
 	testAccounts(t, "", "", "")
