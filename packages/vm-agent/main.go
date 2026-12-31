@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/workspace/vm-agent/internal/bootlog"
+	"github.com/workspace/vm-agent/internal/chatengine"
 	"github.com/workspace/vm-agent/internal/config"
 	"github.com/workspace/vm-agent/internal/deploy"
 	"github.com/workspace/vm-agent/internal/errorreport"
@@ -22,6 +23,9 @@ import (
 
 func main() {
 	logging.Setup()
+	if code, ok := chatengine.Main(os.Args); ok {
+		os.Exit(code)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "machine" {
 		os.Exit(machine.Main(os.Args[2:]))
 	}

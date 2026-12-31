@@ -85,7 +85,7 @@ func TestAccountsOnARealMac(t *testing.T) {
 	timed("agents", func() error { return l.Warm(ctx, "http://127.0.0.1:9") })
 
 	r := newRigAt(t, l, layout)
-	listener, err := listenForSlots(ctx, layout)
+	listener, err := listenForSlotsWith(ctx, layout, net.Listen)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +367,7 @@ func onlyRunningChatsGetIn(t *testing.T, l accountLauncher, in func(id, script s
 	if _, err := newAccountLauncher(ctx, l.layout); err != nil {
 		t.Fatal(err)
 	}
-	listener, err := listenForSlots(ctx, l.layout)
+	listener, err := listenForSlotsWith(ctx, l.layout, net.Listen)
 	if err != nil {
 		t.Fatal(err)
 	}

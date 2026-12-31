@@ -26,7 +26,7 @@ import (
 // Main runs `vm-agent machine <command>` and returns the exit code.
 func Main(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: vm-agent machine install|uninstall|lock|unlock|docker|accounts|run|warm|version")
+		fmt.Fprintln(os.Stderr, "usage: vm-agent machine install|uninstall|lock|unlock|docker|chat-docker|accounts|run|warm|version")
 		return 2
 	}
 	flags := flag.NewFlagSet("machine "+args[0], flag.ContinueOnError)
@@ -65,6 +65,8 @@ func Main(args []string) int {
 		err = unlockHere(ctx, layout)
 	case "docker":
 		err = dockerCommand(ctx, layout, flags.Args())
+	case chatDockerCommand:
+		err = chatDockerSwitch(ctx, layout, runtime.GOOS, flags.Args())
 	case "accounts":
 		err = printAccounts(os.Stdout, layout)
 	case "uninstall":
@@ -253,11 +255,18 @@ func uninstall(ctx context.Context, layout Layout) error {
 			return err
 		}
 	}
-	removeWorkspaces := func(context.Context) error { return nil } // without Docker there are none
+	removeWorkspaces := func(context.Context) error { return nil } // without Docker there are no containers
 	if runtime.GOOS == "darwin" {
 		removeWorkspaces = accountLauncher{layout: layout}.RemoveAll
 	} else if _, err := exec.LookPath("docker"); err == nil {
 		removeWorkspaces = containerLauncher{layout: layout}.RemoveAll
+	}
+	if runtime.GOOS == "linux" {
+		removeContainers := removeWorkspaces
+		removeWorkspaces = func(ctx context.Context) error {
+			// The chats' agents first: they may still be using their Docker.
+			return errors.Join(removeContainers(ctx), removeChatDockers(ctx))
+		}
 	}
 	if err := deleteAll(ctx, removeWorkspaces, service.Path(), layout.Root, acp.SharedCodexRuntimeRoot); err != nil {
 		return err

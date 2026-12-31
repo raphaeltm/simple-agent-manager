@@ -1,0 +1,248 @@
+package machine
+
+// The owner's command that gives new chats a Docker and user ids of their own, or stops doing so.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const (
+	chatDockerCommand = "chat-docker"
+	// The first version this was tested with. Ubuntu 24.04 has it.
+	chatDockerSystemd = 255
+	chatDockerTrial   = "sam-chat-docker-trial"
+	chatDockerUsageOf = "usage: vm-agent machine chat-docker on | off | status"
+)
+
+func chatDockerSwitch(ctx context.Context, layout Layout, system string, args []string) error {
+	if len(args) != 1 || (args[0] != "on" && args[0] != "off" && args[0] != "status") {
+		return errors.New(chatDockerUsageOf)
+	}
+	if system != "linux" {
+		return errors.New("this is only for Linux: on a Mac, every chat has a user of its own already")
+	}
+	if os.Geteuid() != 0 {
+		return errors.New("run this with sudo")
+	}
+	if _, err := layout.loadIdentity(); err != nil {
+		return fmt.Errorf("this machine is not registered with SAM: %w", err)
+	}
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	switch args[0] {
+	case "on":
+		return switchChatDockerOn(ctx, layout)
+	case "off":
+		return switchChatDockerOff(ctx, layout)
+	}
+	with, without, err := layout.chatDockerCount()
+	if err != nil {
+		return err
+	}
+	state := "off"
+	if exists(layout.chatDockerSetting()) {
+		state = "on"
+	}
+	fmt.Printf("sam: a Docker of their own for new chats is %s. Chats here now: %d with, %d without.\n", state, with, without)
+	return nil
+}
+
+func switchChatDockerOn(ctx context.Context, layout Layout) error {
+	if exists(layout.chatDockerSetting()) {
+		fmt.Println("sam: this is on already.")
+		return nil
+	}
+	if err := chatDockerMissing(ctx); err != nil {
+		return err
+	}
+	l, err := newContainerLauncher(ctx, layout)
+	if err != nil {
+		return err
+	}
+	c := l.(containerLauncher)
+	if err := layout.prepareDocker(ctx); err != nil {
+		return err
+	}
+	if err := reserveChatIDs(ctx); err != nil {
+		return err
+	}
+	c.ownDocker = true
+	if err := c.tryChatDocker(ctx); err != nil {
+		_, with := layout.releaseUnusedChatIDs(ctx)
+		return errors.Join(fmt.Errorf("a chat's own Docker does not work on this machine, so nothing was changed: %w", err), with)
+	}
+	if err := writePrivate(layout.chatDockerSetting(), nil); err != nil {
+		return err
+	}
+	// The service reads the choice when it starts. Chats go on meanwhile.
+	if err := hostService().Start(ctx); err != nil {
+		return errors.Join(err, os.Remove(layout.chatDockerSetting()))
+	}
+	_, without, err := layout.chatDockerCount()
+	if err != nil {
+		return err
+	}
+	fmt.Println("sam: every new chat now gets a Docker and user ids of its own.")
+	if without > 0 {
+		fmt.Printf("sam: %d chats that are here already keep what they have until they are deleted, also when they sleep and wake.\n", without)
+	}
+	return nil
+}
+
+func switchChatDockerOff(ctx context.Context, layout Layout) error {
+	if err := os.Remove(layout.chatDockerSetting()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := hostService().Start(ctx); err != nil {
+		return err
+	}
+	fmt.Println("sam: new chats no longer get a Docker and user ids of their own.")
+	with, err := layout.releaseUnusedChatIDs(ctx)
+	if err == nil && with > 0 {
+		fmt.Printf("sam: %d chats keep theirs until they are deleted. Run this again then to delete the %q account too.\n", with, chatAccount)
+	}
+	return err
+}
+
+// releaseUnusedChatIDs undoes what chats need on the machine once no chat has it, and says how many do.
+func (l Layout) releaseUnusedChatIDs(ctx context.Context) (with int, err error) {
+	if with, _, err = l.chatDockerCount(); err != nil || with > 0 {
+		return with, err
+	}
+	return 0, errors.Join(releaseChatIDs(ctx), os.RemoveAll(filepath.Dir(l.ChatEngine())))
+}
+
+// chatDockerCount counts the chats on this machine, also sleeping ones.
+func (l Layout) chatDockerCount() (with, without int, err error) {
+	folders, err := os.ReadDir(l.Slots())
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, folder := range folders {
+		first, err := l.slotChatIDs(folder.Name())
+		if err != nil {
+			return 0, 0, err
+		}
+		if first != 0 {
+			with++
+		} else {
+			without++
+		}
+	}
+	return with, without, nil
+}
+
+// chatDockerMissing says everything that this machine lacks for it, not only the first.
+func chatDockerMissing(ctx context.Context) error {
+	var missing []error
+	for _, tool := range []string{"systemctl", "systemd-run", "journalctl", "useradd", "usermod", "userdel", "groupadd", "groupdel", "tar"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			missing = append(missing, fmt.Errorf("the %q command", tool))
+		}
+	}
+	answer, _ := output(ctx, "systemctl", "--version")
+	if version := systemdVersion(answer); version < chatDockerSystemd {
+		missing = append(missing, fmt.Errorf("systemd %d or later (this is %d)", chatDockerSystemd, version))
+	}
+	if !exists("/sys/fs/cgroup/cgroup.controllers") {
+		missing = append(missing, errors.New("control groups version 2 only (a kernel setting)"))
+	}
+	if most, err := os.ReadFile("/proc/sys/user/max_user_namespaces"); err != nil || strings.TrimSpace(string(most)) == "0" {
+		missing = append(missing, errors.New("user namespaces (the kernel setting user.max_user_namespaces is 0)"))
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("this machine lacks what a chat's own Docker needs, so nothing was changed:\n%w", errors.Join(missing...))
+	}
+	return nil
+}
+
+// systemdVersion reads "systemd 255 (255.4-1ubuntu8)".
+func systemdVersion(answer string) int {
+	fields := strings.Fields(answer)
+	if len(fields) < 2 || fields[0] != "systemd" {
+		return 0
+	}
+	number, _, _ := strings.Cut(fields[1], ".")
+	version, _ := strconv.Atoi(number)
+	return version
+}
+
+// tryChatDocker starts a Docker as a chat would get it and asks it something. Whether a machine allows
+// all it needs, only that shows.
+func (c containerLauncher) tryChatDocker(ctx context.Context) (err error) {
+	id := chatDockerTrial
+	dir := c.layout.SlotDir(id)
+	remove := func() error {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), containerRemoveTimeout)
+		defer cancel()
+		if err := c.Remove(ctx, id); err != nil {
+			return err
+		}
+		return os.RemoveAll(dir)
+	}
+	if err := remove(); err != nil { // an earlier trial that was cut off
+		return err
+	}
+	defer func() { err = errors.Join(err, remove()) }()
+	at, err := c.Prepare(ctx, dir)
+	if err != nil {
+		return err
+	}
+	run := filepath.Join(dir, "run")
+	if err := errors.Join(os.Mkdir(run, 0o700), os.Lchown(run, at.UserID, at.UserID)); err != nil {
+		return err
+	}
+	first, err := chatIDs(dir)
+	if err != nil {
+		return err
+	}
+	name := slotContainer(id)
+	if err := command(ctx, "docker", "network", "create", "--label", machineLabel, name); err != nil {
+		return err
+	}
+	if err := command(ctx, "docker", "run", "--detach", "--name", name, "--label", machineLabel, "--network", name, "--restart", "no",
+		"--user", fmt.Sprintf("%d:%d", at.UserID, at.UserID), dockerDropCapabilities, "ALL", dockerSecurityOption, "no-new-privileges",
+		"--entrypoint", "/bin/sleep", slotImage, "300"); err != nil {
+		return err
+	}
+	spec := launchSpec{WorkspaceID: id, Binary: c.layout.Binary(), Dir: dir, FirstID: first}
+	if err := c.layout.writeChatAccounts(id, first); err != nil {
+		return err
+	}
+	if err := c.startChatDocker(ctx, spec, name); err != nil {
+		return err
+	}
+	return pingDocker(ctx, filepath.Join(run, "docker.sock"))
+}
+
+func pingDocker(ctx context.Context, socket string) error {
+	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		}}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/_ping", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("it answered HTTP %d", resp.StatusCode)
+	}
+	return nil
+}

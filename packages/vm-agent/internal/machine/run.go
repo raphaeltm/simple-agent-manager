@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -93,7 +94,15 @@ func run(layout Layout) error {
 	if err != nil {
 		return err
 	}
-	serve(brokerListener, &broker{cp: cp, slots: slots, verify: verifyWorkspaceTokenWith(jwt)}, time.Minute)
+	forSlots := &broker{cp: cp, slots: slots, verify: verifyWorkspaceTokenWith(jwt)}
+	serve(brokerListener, forSlots, time.Minute)
+	chatListener, err := listenForChats(l, layout)
+	if err != nil {
+		return err
+	}
+	if chatListener != nil {
+		serve(chatListener, forSlots, time.Minute)
+	}
 	tunnelListener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", id.Tunnel.Port))
 	if err != nil {
 		return err
@@ -113,12 +122,8 @@ func run(layout Layout) error {
 	}
 }
 
-// listenForSlots opens the broker's socket for the slots. Which slot is calling, the broker knows by
+// listenForSlotsWith opens the broker's socket for the slots. Which slot is calling, the broker knows by
 // its secret.
-func listenForSlots(ctx context.Context, layout Layout) (net.Listener, error) {
-	return listenForSlotsWith(ctx, layout, net.Listen)
-}
-
 func listenForSlotsWith(ctx context.Context, layout Layout, listen func(string, string) (net.Listener, error)) (listener net.Listener, err error) {
 	path := layout.BrokerSocket()
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -146,6 +151,32 @@ func listenForSlotsWith(ctx context.Context, layout Layout, listen func(string, 
 		return listener, nil
 	}
 	return listener, os.Chown(path, slotUserID, slotUserID)
+}
+
+// listenForChats opens the broker's socket for chats with user ids of their own, if there can be any.
+func listenForChats(l launcher, layout Layout) (net.Listener, error) {
+	if _, ok := l.(containerLauncher); !ok {
+		return nil, nil
+	}
+	if reserved, err := reservedChatIDs(); err != nil || reserved == 0 {
+		return nil, err
+	}
+	dir := layout.chatRun()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(dir, filepath.Base(layout.BrokerSocket()))
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	listener, err := listenLabelled(l, func(listen listenFunc) (net.Listener, error) { return listen("unix", path) })
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(path, 0o666); err != nil {
+		return nil, errors.Join(err, listener.Close())
+	}
+	return listener, nil
 }
 
 // keepTunnel runs the connector and starts it again whenever it ends. cloudflared reconnects by

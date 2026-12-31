@@ -67,7 +67,7 @@ func TestDockerOnARealMac(t *testing.T) {
 	metadata.Start()
 	t.Cleanup(metadata.Close)
 	r := newRigAt(t, l, layout)
-	listener, err := listenForSlots(ctx, layout)
+	listener, err := listenForSlotsWith(ctx, layout, net.Listen)
 	if err != nil {
 		t.Fatal(err)
 	}

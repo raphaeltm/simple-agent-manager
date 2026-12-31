@@ -35,6 +35,10 @@ func (l Layout) SlotFile(id string) string {
 func (l Layout) Run() string          { return filepath.Join(l.Root, "run") }
 func (l Layout) BrokerSocket() string { return filepath.Join(l.Run(), "broker.sock") }
 
+// chatRun holds another socket of the broker, for chats with user ids of their own. It is open to every
+// user, but only root can come near it, and the containers it is mounted in, at Run.
+func (l Layout) chatRun() string { return filepath.Join(l.State(), "chat-run") }
+
 // Docker holds the Docker client that slots use for their own containers. Like Node, it has a
 // directory for each version, because running slots keep the one they started with.
 func (l Layout) Docker() string {

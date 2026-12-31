@@ -135,13 +135,22 @@ func (m *slotManager) memory(ctx context.Context) []slotMemory {
 var slotCgroups sync.Map
 
 // Usage counts what the workspace's own containers use too: they run inside the second container.
-func (containerLauncher) Usage(ctx context.Context, workspaceID string) ([]usedPart, error) {
+func (c containerLauncher) Usage(ctx context.Context, workspaceID string) ([]usedPart, error) {
 	workspace, err := containerUsage(ctx, slotContainer(workspaceID))
 	if err != nil {
 		return nil, err
 	}
 	parts := []usedPart{workspace}
-	inner, err := containerUsage(ctx, innerDocker(workspaceID))
+	first, err := c.layout.slotChatIDs(workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	var inner usedPart
+	if first != 0 {
+		inner, err = chatDockerUsage(workspaceID)
+	} else {
+		inner, err = containerUsage(ctx, innerDocker(workspaceID))
+	}
 	switch {
 	case err == nil:
 		parts = append(parts, inner)
