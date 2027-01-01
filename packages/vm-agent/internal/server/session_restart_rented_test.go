@@ -189,7 +189,14 @@ func (vm *rentedVM) startAgent(agent string) *Server {
 	s.config.Role, s.config.PersistenceDBPath, s.config.ControlPlaneURL = config.RoleWorkspace, filepath.Join(vm.dir, "state.db"), vm.control.URL
 	s.acpConfig = acp.GatewayConfig{ControlPlaneURL: vm.control.URL, CallbackToken: "test-token", NodeID: "node-test", ContainerWorkDir: vm.dir,
 		ProcessLauncher: providerLimitFixtureLauncher{json.RawMessage(agent)}, SettingsResolved: true}
-	vm.t.Cleanup(func() { s.stopSessionHostsForWorkspace("ws") })
+	// The VM's disk is removed after this. A start that the stop cuts off ends its turn on record from
+	// its own goroutine, when the stop has returned already. beginEndingAgents waits for a record being
+	// written, and none is written after it: turns stay as they are, and a chat that is gone is not saved.
+	vm.t.Cleanup(func() {
+		s.stopSessionHostsForWorkspace("ws")
+		s.agentSessions.RemoveWorkspace("ws")
+		s.beginEndingAgents()
+	})
 	return s
 }
 
