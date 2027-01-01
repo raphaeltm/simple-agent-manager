@@ -86,14 +86,14 @@ If it prints `max`, your limit isn't there. If the file is missing, your system 
 
 ## The agent stays outside
 
-The plan was to put the agent into the chat's new Docker as well. We changed that while building it. The agent's process holds a secret that lets it act for this one chat, and whoever controls a Docker controls every container in it. The agent's own commands could then have read that secret.
+The plan was to put the agent into the chat's new Docker as well. We changed that while building it. Beside the agent runs a program of mine, which starts it and talks to the rest of SAM. That program holds a secret for this one chat, which the agent isn't meant to read. But whoever controls a Docker controls every container in it, so the agent's commands could then have got at the secret.
 
 So your Docker still starts the agent's container, and the chat's Docker runs next to it. They share the chat's files, its network and its block of ids.
 
 ```mermaid
 flowchart TB
     subgraph machine["Your Linux machine"]
-        yours["Your Docker"] --> agent["Agent's container<br/>no root, holds the secret"]
+        yours["Your Docker"] --> agent["Agent's container<br/>no root, and my program with the secret"]
         systemd["systemd"] --> own["The chat's own Docker<br/>an ordinary user"]
         own --> c1["Database"]
         own --> c2["Privileged container"]
@@ -110,7 +110,7 @@ docker run --rm --privileged --pid=host --network=host --ipc=host \
   --uts=host --cgroupns=host -v /:/m alpine
 ```
 
-With a normal Docker, that is close to handing over the computer. Here, "host" only means what the chat's Docker itself can see. From inside, the test looks for the machine's processes and files, the other chat's Docker and the agent's secret, and it tries to change settings of the kernel. It found none of them, and the three kernel settings it tried refused the change. That covers the ways out we thought of. It doesn't prove there are no others. The test passes on Ubuntu 24.04 and 26.04, and on Fedora 44.
+With a normal Docker, that is close to handing over the computer. Here, "host" only means what the chat's Docker itself can see. From inside, the test looks for the machine's processes and files, the other chat's Docker and that secret, and it tries to change settings of the kernel. It found none of them, and the three kernel settings it tried refused the change. That covers the ways out we thought of. It doesn't prove there are no others. The test passes on Ubuntu 24.04 and 26.04, and on Fedora 44.
 
 Before the release, a review found a quieter way from one chat to another. All chats use the same copy of the Docker programs, and that copy had folders anyone could write to. One chat could have left a file there for the next. Now only the machine's root can write to them. The test has one chat drop a file in every folder it can reach, and the other chat go looking.
 
