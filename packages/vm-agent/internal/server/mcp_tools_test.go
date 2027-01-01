@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -524,9 +525,7 @@ func TestMcpExposePort_InvalidPort_Negative(t *testing.T) {
 // A person's own machine has no port scanner, so the port itself has to answer.
 func TestMcpExposePort_WithoutAScannerThePortIsTried(t *testing.T) {
 	t.Parallel()
-	server := httptest.NewServer(http.NotFoundHandler())
-	t.Cleanup(server.Close)
-	port := server.Listener.Addr().(*net.TCPAddr).Port
+	port, listen := reserveClosedPort(t)
 
 	ask := func(agentPort int) McpExposePortResponse {
 		t.Helper()
@@ -545,19 +544,44 @@ func TestMcpExposePort_WithoutAScannerThePortIsTried(t *testing.T) {
 	want := McpExposePortResponse{
 		Port:        port,
 		ExternalURL: fmt.Sprintf("https://ws-ws-001--%d.example.com", port),
-		Listening:   true,
+		Listening:   false,
 		Label:       "dev server",
 	}
 	if got := ask(0); got != want {
-		t.Errorf("a running server: got %+v, want %+v", got, want)
+		t.Errorf("no server: got %+v, want %+v", got, want)
 	}
-	want.Listening = false
+	listen()
 	if got := ask(port); got != want {
 		t.Errorf("SAM's own port, whose link is refused: got %+v, want %+v", got, want)
 	}
-	server.Close()
+	want.Listening = true
 	if got := ask(0); got != want {
-		t.Errorf("no server: got %+v, want %+v", got, want)
+		t.Errorf("a running server: got %+v, want %+v", got, want)
+	}
+}
+
+// reserveClosedPort holds a port of 127.0.0.1 that refuses connections until listen is called. The port
+// of a server that was closed is free, and a test running in parallel can be given it.
+func reserveClosedPort(t *testing.T) (port int, listen func()) {
+	t.Helper()
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Close(fd) })
+	syscall.CloseOnExec(fd)
+	if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+		t.Fatal(err)
+	}
+	address, err := syscall.Getsockname(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return address.(*syscall.SockaddrInet4).Port, func() {
+		t.Helper()
+		if err := syscall.Listen(fd, syscall.SOMAXCONN); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
