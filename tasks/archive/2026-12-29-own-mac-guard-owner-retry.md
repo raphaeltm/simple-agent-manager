@@ -1,5 +1,11 @@
 # Own Mac: SAM tools guard tolerates refused owner test connections under loopback load
 
+## Closed on 1 January 2027
+
+Merged as #3356 (https://github.com/raphaeltm/simple-agent-manager/pull/3356). **Not recorded as done:** the live check under load still
+open below. The rented test Mac was deleted on 31 December 2026, so it was closed without it.
+The owner confirmed closing it.
+
 Idea: 01MAZFP9YSCQWFP2CA6SAW17MQ. Coordinator: task 01MAT689Y04HJPDHQ1PPS3RB9H (part 1 approved as its own
 draft PR; part 2, skipping stopped slots, left as a follow-up on the idea).
 

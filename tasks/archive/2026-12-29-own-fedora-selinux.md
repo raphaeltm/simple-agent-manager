@@ -1,5 +1,11 @@
 # Own Fedora machines with SELinux enforcing
 
+## Closed on 1 January 2027
+
+Merged as #3363 (https://github.com/raphaeltm/simple-agent-manager/pull/3363), with its follow-up #3412 (https://github.com/raphaeltm/simple-agent-manager/pull/3412).
+Boxes still open below were not ticked in this file; the evidence is in the pull requests.
+The owner confirmed closing it.
+
 ## Problem and scope
 
 A real Fedora 44 own machine using distribution Moby and default enforcing SELinux cannot start a chat. Docker reports `name=selinux`. SAM's ordinary bind mounts retain `usr_t`; the confined shared-agent installer cannot write its SAM directories, and a slot cannot write its state. The slot exits before its nested Docker starts, so the subsequent missing network namespace is a consequence.

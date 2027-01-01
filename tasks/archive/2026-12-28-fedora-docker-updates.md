@@ -1,5 +1,11 @@
 # Update Docker on own Fedora machines
 
+## Closed on 1 January 2027
+
+Merged as #3333 (https://github.com/raphaeltm/simple-agent-manager/pull/3333) and released in v2026.12.31. The change passed on a real Fedora 44 machine with SELinux
+enforcing. Boxes still open below were not ticked in this file; the evidence is in the pull request.
+The owner confirmed closing it.
+
 ## Problem
 
 Extend the own-machine Docker Update button to Fedora using dnf5, preserving the owner’s

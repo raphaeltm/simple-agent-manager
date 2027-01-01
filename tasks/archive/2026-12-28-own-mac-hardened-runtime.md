@@ -1,5 +1,11 @@
 # Own Mac: sign SAM's workspace agent with the hardened runtime
 
+## Closed on 1 January 2027
+
+Merged as #3353 (https://github.com/raphaeltm/simple-agent-manager/pull/3353). **Not recorded as done:** the two live checks still open
+below. The rented test Mac was deleted on 31 December 2026, so they were closed without them.
+The owner confirmed closing it.
+
 ## Problem
 
 On a person's own Mac, each chat's workspace agent (`vm-agent`, started by the machine service as

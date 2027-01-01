@@ -1,5 +1,11 @@
 # Preserve native executable labels on own Linux machines
 
+## Closed on 1 January 2027
+
+Merged as #3412 (https://github.com/raphaeltm/simple-agent-manager/pull/3412) and released in v2026.12.31. The change passed on a real Fedora 44 machine with SELinux
+enforcing. Boxes still open below were not ticked in this file; the evidence is in the pull request.
+The owner confirmed closing it.
+
 Follow-up to PR #3363 and prerequisite for #3333. A real Fedora 44 enforcing
 test showed `sam-tool-update.service` failing with 203/EXEC after Docker's
 shared bind relabeled the native executable. Docker and every RPM stayed unchanged.
