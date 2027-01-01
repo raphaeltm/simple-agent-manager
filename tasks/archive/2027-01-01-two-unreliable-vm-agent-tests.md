@@ -20,7 +20,7 @@ Scope: test files only. Raphaël approved this on 2027-01-01. Ideas 01MAZ5SGHKG5
 2. **Turn test.** The start is still under way when the test ends. The cleanup stops the host, and the
    stop returns before the start's own goroutine has noticed. That goroutine then ends the turn on
    record: `selectAgentForInitialPrompt` → `rememberTurnEnded` → `writeRememberedSession`. In 18 of 20
-   ordinary runs this write came after the stop had taken the host away, and 2 of those 20 failed with
+   runs with only a log line added, this write came after the stop had taken the host away, and 2 of those 20 failed with
    CI's error. Only the plain start has a turn on record to end, so only that subtest failed.
    The product is right to write the record then: on a rented VM its folder stays.
 
@@ -33,6 +33,8 @@ Scope: test files only. Raphaël approved this on 2027-01-01. Ideas 01MAZ5SGHKG5
       `beginEndingAgents` after stopping the hosts. That call waits for a record being written (it takes
       `rememberedSessionsMu`), and later writes are refused by the product's own rules. Every test that
       uses `startAgent` gets this.
+- [x] `accepted_turn_on_record_test.go`: two tests hold that same lock while they send a request. They
+      now release it also when the request fails the test, or the new cleanup would hang.
 
 Waiting for the start's goroutine itself was not possible from test files: nothing in the product
 tracks it. Waiting for the record writer and closing it removes the cause all the same.
@@ -42,7 +44,7 @@ tracks it. Waiting for the record writer and closing it removes the cause all th
 | Forced order                                                                 | Before         | After                                                                                          |
 | ---------------------------------------------------------------------------- | -------------- | ---------------------------------------------------------------------------------------------- |
 | Another listener takes the closed port                                       | fails 10 of 10 | the port was never given out in 10 runs of 200,000 listeners, and could not be taken by number |
-| The record write lands after the folder was emptied and before it is removed | fails 20 of 20 | passes 20 of 20                                                                                |
+| The record write lands after the folder was emptied and before it is removed | fails 20 of 20 | the cleanup waits for the write; passes 20 of 20                                               |
 
 The tests still catch the real faults. With the fault put into the product code, each fails 10 of 10:
 
@@ -55,5 +57,7 @@ The tests still catch the real faults. With the fault put into the product code,
 - [x] Each cause forced, failing every time without the fix
 - [x] No retry, longer sleep, skip or ignored cleanup error
 - [x] Both tests still fail on the real faults
-- [ ] Repeated race runs of both tests, and of every test that uses the changed helper, pass
+- [x] Repeated race runs pass: the port test 250 times, the turn test 90 times, and all 64 tests that
+      use the changed helper 5 times each. No failure, skip or data race. Tests behind the
+      `integration` build tag need Docker and run in CI only.
 - [x] Only test files and this note change

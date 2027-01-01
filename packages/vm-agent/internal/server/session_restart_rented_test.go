@@ -191,7 +191,8 @@ func (vm *rentedVM) startAgent(agent string) *Server {
 		ProcessLauncher: providerLimitFixtureLauncher{json.RawMessage(agent)}, SettingsResolved: true}
 	// The VM's disk is removed after this. A start that the stop cuts off ends its turn on record from
 	// its own goroutine, when the stop has returned already. beginEndingAgents waits for a record being
-	// written, and none is written after it: turns stay as they are, and a chat that is gone is not saved.
+	// written. After it that goroutine writes none: turns stay as they are, and a chat that is gone is
+	// not saved.
 	vm.t.Cleanup(func() {
 		s.stopSessionHostsForWorkspace("ws")
 		s.agentSessions.RemoveWorkspace("ws")

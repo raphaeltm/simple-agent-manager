@@ -579,7 +579,7 @@ func reserveClosedPort(t *testing.T) (port int, listen func()) {
 	}
 	return address.(*syscall.SockaddrInet4).Port, func() {
 		t.Helper()
-		if err := syscall.Listen(fd, 1); err != nil {
+		if err := syscall.Listen(fd, syscall.SOMAXCONN); err != nil {
 			t.Fatal(err)
 		}
 	}

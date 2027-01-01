@@ -446,8 +446,10 @@ func TestAHousekeepingPromptIsNotPutOnRecord(t *testing.T) {
 	readyChat(t, vm, s)
 
 	s.rememberedSessionsMu.Lock()
+	release := sync.OnceFunc(s.rememberedSessionsMu.Unlock)
+	defer release() // also when the request fails the test: the agent's cleanup takes this lock
 	w := postWithSnapshot(t, s, s.handleSendPrompt, "session", followUp("tidy", true))
-	s.rememberedSessionsMu.Unlock()
+	release()
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("housekeeping: %d %s", w.Code, w.Body)
 	}
@@ -498,8 +500,10 @@ func TestAnOwnMachineAcceptsWithoutPuttingATurnOnRecord(t *testing.T) {
 	readyChat(t, vm, s)
 
 	s.rememberedSessionsMu.Lock()
+	release := sync.OnceFunc(s.rememberedSessionsMu.Unlock)
+	defer release() // also when the request fails the test: the agent's cleanup takes this lock
 	code := vm.prompt(s, "session", "next")
-	s.rememberedSessionsMu.Unlock()
+	release()
 	if code != http.StatusAccepted {
 		t.Fatalf("own machine follow-up: %d", code)
 	}
