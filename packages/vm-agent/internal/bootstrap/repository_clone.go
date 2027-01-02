@@ -182,9 +182,14 @@ func authenticatedGitCommand(ctx context.Context, cfg *config.Config, repoURL, c
 	// checkout may name a local one. Git approves URL credentials after a
 	// successful fetch; never let those helpers persist SAM's scoped token.
 	// An empty helper resets the helper list, without disabling repository hooks.
-	cmd.Env = append(cmd.Env,
-		"GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=credential.helper", "GIT_CONFIG_VALUE_0=",
-		"GIT_CONFIG_KEY_1=url."+cloneURL+".insteadOf", "GIT_CONFIG_VALUE_1="+repoURL)
+	if cloneURL != repoURL {
+		cmd.Env = append(cmd.Env,
+			"GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=credential.helper", "GIT_CONFIG_VALUE_0=",
+			"GIT_CONFIG_KEY_1=url."+cloneURL+".insteadOf", "GIT_CONFIG_VALUE_1="+repoURL)
+	} else {
+		// With no injected credentials, keep existing user authentication helpers.
+		cmd.Env = append(cmd.Env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=url."+cloneURL+".insteadOf", "GIT_CONFIG_VALUE_0="+repoURL)
+	}
 	return cmd, nil
 }
 

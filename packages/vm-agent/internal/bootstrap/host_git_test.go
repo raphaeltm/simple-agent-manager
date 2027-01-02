@@ -3,6 +3,8 @@ package bootstrap
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -35,6 +37,24 @@ func TestHostGitUsesOrdinaryCredentialsAndOnlyBuiltEnvironment(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(cmd.Args, " "), "synthetic-token") || !strings.Contains(env, "GIT_CONFIG_COUNT=2") || !strings.Contains(env, "GIT_CONFIG_KEY_0=credential.helper\nGIT_CONFIG_VALUE_0=\n") || !strings.Contains(env, "HOME=/home/docker-user") {
 		t.Fatal("clone authentication must be command-scoped environment, with the ordinary home")
+	}
+}
+
+func TestHostGitWithoutInjectedTokenPreservesRegularCredentialHelpers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(path, []byte("[credential]\n helper = ordinary-helper-canary\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", path)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	url := "https://example.invalid/repo.git"
+	cmd, err := authenticatedGitCommand(t.Context(), &config.Config{}, url, url, "config", "--get-all", "credential.helper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := cmd.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(output)) != "ordinary-helper-canary" {
+		t.Fatalf("no-token regular clone lost its user authentication helper: %v", err)
 	}
 }
 

@@ -35,17 +35,26 @@ func TestRootlessNode_OrdinaryFiltered(t *testing.T) {
 			hostGitBinaryPath = wrapper
 			t.Cleanup(func() { hostGitBinaryPath = oldGit })
 			credentialCapture := ""
+			hookProof := ""
 			if tc == "credentials" {
 				home := sharedTempDir(t, 0o755)
 				if err := os.Chown(home, int(account.uid), int(account.gid)); err != nil {
 					t.Fatal(err)
 				}
 				credentialCapture = filepath.Join(home, "stored-token")
+				hookProof = filepath.Join(home, "hook-ran")
+				hooks := filepath.Join(home, "hooks")
+				if err := os.Mkdir(hooks, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte("#!/bin/sh\nprintf HOOK_OK > \"$HOME/hook-ran\"\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
 				helper := filepath.Join(home, "helper")
 				if err := os.WriteFile(helper, []byte("#!/bin/sh\nif [ \"$1\" = store ]; then cat > \"$HOME/stored-token\"; else cat >/dev/null; fi\n"), 0o755); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[credential]\n helper = "+helper+"\n"), 0o644); err != nil {
+				if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[credential]\n helper = "+helper+"\n[core]\n hooksPath = "+hooks+"\n"), 0o644); err != nil {
 					t.Fatal(err)
 				}
 				copy := *account
@@ -88,6 +97,9 @@ func TestRootlessNode_OrdinaryFiltered(t *testing.T) {
 			if credentialCapture != "" {
 				if _, err := os.Stat(credentialCapture); !os.IsNotExist(err) {
 					t.Fatal("SAM's scoped token reached an ordinary global credential store")
+				}
+				if proof, err := os.ReadFile(hookProof); err != nil || string(proof) != "HOOK_OK" {
+					t.Fatal("credential-store protection disabled the repository's checkout hook")
 				}
 			}
 			assertOrdinaryOwnership(t, d)
