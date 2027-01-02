@@ -38,6 +38,44 @@ const reply = (value: unknown) => new Response(JSON.stringify(value));
 afterEach(() => vi.unstubAllGlobals());
 
 describe('GCP reboot capability', () => {
+  it('refuses operation tickets from another provider project without a network call', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    await expect(
+      provider().getVMRebootStatus(
+        JSON.stringify({
+          v: 1,
+          project: 'foreign-project',
+          zone: target.location,
+          id: target.id,
+          operation: 'operation-123',
+        })
+      )
+    ).rejects.toThrow();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it.each([
+    { ...operation, status: 'DONE', targetId: '999' },
+    { ...operation, status: 'DONE', operationType: 'delete' },
+    { ...operation, status: 'DONE', name: 'other-operation' },
+    { ...operation, status: 'DONE', startTime: undefined },
+    { ...operation, status: 'DONE', startTime: 'invalid' },
+  ])('does not accept an unrelated or malformed completion record', async (value) => {
+    const fetch = vi.fn().mockImplementation(async () => reply(value));
+    vi.stubGlobal('fetch', fetch);
+    await expect(
+      provider().getVMRebootStatus(
+        JSON.stringify({
+          v: 1,
+          project: target.providerScope,
+          zone: target.location,
+          id: target.id,
+          operation: operation.name,
+        })
+      )
+    ).rejects.toThrow();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
   it('resets the numeric identity once and separately observes its operation', async () => {
     const fetch = vi
       .fn()

@@ -133,7 +133,7 @@ export async function startDisposableNodeReboot(
       error.statusCode &&
       error.statusCode >= 400 &&
       error.statusCode < 500
-        ? 'provider_rejected: verify the pinned identity has compute.instances.reset; this node will not be retried'
+        ? `provider_rejected_http_${error.statusCode}: verify exact identity, numeric reset support and compute.instances.reset; this node will not be retried`
         : 'dispatch_unconfirmed: inspect provider operation and node boot evidence; never resend this test';
     await env.DATABASE.prepare(
       'UPDATE disposable_node_reboot_tests SET dispatch_error = ? WHERE node_id = ? AND request_id = ?'

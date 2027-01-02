@@ -91,3 +91,35 @@ test('HTTP refusal is surfaced without polling or fallback', async () => {
   await assert.rejects(run(argv, f.deps), /refused.*403/);
   assert.equal(f.calls.filter((x) => x.method === 'GET').length, 0);
 });
+
+test('inspection timeout then 503 then unproven can recover with exactly one POST', async () => {
+  const f = fixture([
+    { recovery: 'unproven' },
+    { recovery: 'recovered', provider: { state: 'complete' } },
+  ]);
+  const send = f.deps.fetch;
+  let reads = 0;
+  f.deps.fetch = async (url, init) => {
+    if (!init.method && ++reads === 1) throw new DOMException('synthetic timeout', 'TimeoutError');
+    if (!init.method && reads === 2) return json({}, 503);
+    return send(url, init);
+  };
+  // Four polls need more than the default three 10s intervals in this 30s plan.
+  assert.equal(await run([...argv, '--poll-ms', '1000'], f.deps), 0);
+  assert.equal(f.calls.filter((x) => x.method === 'POST' && !x.url.includes('login')).length, 1);
+  assert.equal(reads, 4);
+});
+
+test('a late recovered inspection cannot pass the caller deadline', async () => {
+  const f = fixture([{ recovery: 'recovered', provider: { state: 'complete' } }]);
+  const send = f.deps.fetch;
+  let current = 0;
+  f.deps.now = () => current;
+  f.deps.fetch = async (url, init) => {
+    const response = await send(url, init);
+    if (!init.method) current = 30_001;
+    return response;
+  };
+  assert.equal(await run(argv, f.deps), 1);
+  assert.match(f.output.at(-1), /timed_out/);
+});

@@ -23,9 +23,9 @@ Level 3: concurrent starts, admission versus claim, interruption between claim/s
 ## Checklist and acceptance
 
 - [x] Run bounded TLC, positive and broken-transition controls; preserve exact model/config/results.
-- [ ] Add optional provider reboot request/status capability; test exact identity/scope, missing ownership, cancellation, pending, failed and malformed operations; no retry or name fallback.
-- [ ] Add staging-only one-shot node caller and indexed admission fence; test actual HTTP entry point and real SQL races/refusals, including production, owner-added/shared/foreign/ambiguous targets.
-- [ ] Document exact CLI invocation and interpretation; caller tests cover pending/failure/unknown/timeouts and fresh boot plus current heartbeat.
+- [x] Add optional provider reboot request/status capability; test exact identity/scope, missing ownership, cancellation, pending, failed and malformed operations; no retry or name fallback.
+- [x] Add staging-only one-shot node caller and indexed admission fence; test actual HTTP entry point and real SQL races/refusals, including production, owner-added/shared/foreign/ambiguous targets.
+- [x] Document exact CLI invocation and interpretation; caller tests cover pending/failure/unknown/timeouts and fresh boot plus current heartbeat.
 - [ ] Local lint/typecheck/test/build and specialist/task-completion reviews, then ready PR/CI/CodeRabbit gates.
 - [ ] Own-lease staging deployment, bounded disposable GCP reset and recovery evidence (under $1 compute), restore settings and delete only own resources; concrete evidenced blocker is allowed by request if safe alternatives fail.
 - [ ] Return exact PR, invocation, evidence and limitations through coordination channel; merge only with all gates passing. Parent owns combined managed staging test and rollout.
@@ -37,3 +37,7 @@ No cloud resources created or mutations performed. Provider tests: 20 red before
 Model: `docs/architecture/DisposableReboot.{tla,cfg}`. Final expanded model includes an unrelated boot before the provider operation begins: 942 generated, 294 distinct, zero queue, depth 11; all invariants and BoundedExit pass. Earlier model's removed admission fence trips NoSharing; NeverRecovered positive control reaches recovery. Rerun controls on final revision before completion. Java 17.0.21.1 via pinned eclipse-temurin digest `7b3f930567d8ba7b2abb76dda6a57a4ee8d626e561358e59913dd10a86284acf`; official v1.8.0 GitHub asset digest `31fe0a81bb10c68f42b1a3fbfb9b3134122e866bfe6191869291b4d41a55191c` verified against release API (repo reference's old digest differs). Actual TLC 2026.12.31.144741 rev7695719. Bounded pass verifies selected abstract actions only, not implementation.
 
 Specialist review found expiry-during-provider-read, deadline-after-await, and expected reboot-downtime polling gaps. Fixes and targeted regressions in progress. Fresh boot now binds to the exact provider operation's validated startTime, not claim time.
+
+PR https://github.com/raphaeltm/simple-agent-manager/pull/3431. All specialist findings now addressed; independent security and Cloudflare re-reviews PASS. Doc-sync findings (API reference and precise operation/claim wording) corrected. Provider26/API36/Workers22/CLI8 focused tests passed. Full lint22tasks/typecheck36tasks/build18tasks passed. Full tests first hit unrelated installer timing under simultaneous checks; serialized rerun pending (installer853passed/1skipped, project-data595passed). Model final controls re-run successfully: broken NoSharing trace and positive recovery trace.
+
+Read-only staging2 prerequisites: existing own user GCP WIF credential, sam-staging-infra/europe-west1-b, superadmin workload sign-in works, no live nodes, rootless switch false. Catalog API/Cloud Billing pricing2vCPU8GB e2-standard-2+50GB USD0.080564775/hour; one disposable <=1h conservative <$0.20 vs <$1 budget. No lease/resources/compute yet. Parent/sibling notified; sibling uses primary staging, this task plans staging2.

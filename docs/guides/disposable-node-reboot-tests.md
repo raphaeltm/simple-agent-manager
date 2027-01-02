@@ -89,8 +89,10 @@ if the cost budget and coordinator permit it.
 - `provider.state: failed` is a provider failure, never SAM recovery.
 - `dispatch: unknown` means acceptance is unproven, including refusal or a lost response. The
   fixed `dispatchError` explains whether IAM/provider refusal was observed. Do not resend.
-- `recovery: recovered` additionally requires a host uptime sample proving a boot after dispatch,
-  a heartbeat after that boot that is still current, and unchanged node/provider incarnation.
+- `recovery: recovered` additionally requires a host uptime sample proving a boot after this exact
+  reset operation's validated `startTime` (`provider.startedAt` in the output), a heartbeat after
+  that boot that is still current, and unchanged node/provider incarnation. `requestedAt` records
+  the durable claim time, before provider lookup and dispatch; it is not the reset's start time.
   Restarting just the agent cannot satisfy this check. Provider completion alone cannot pass.
 - `recovery: timed_out`, malformed/missing evidence, unreachable diagnostics and identity changes
   do not prove recovery. Read-only inspection may be repeated; reset may not.
