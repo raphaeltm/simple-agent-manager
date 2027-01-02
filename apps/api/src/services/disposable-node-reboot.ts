@@ -194,8 +194,7 @@ export async function inspectDisposableNodeReboot(env: Env, nodeId: string, user
   const bootedAfterDispatch =
     Number.isFinite(started) &&
     started >= requested &&
-    observedAt - uptime * 1000 >= started &&
-    uptime < record.before_uptime;
+    observedAt - uptime * 1000 >= started;
   const currentHeartbeat =
     heartbeat > requested &&
     heartbeat > receivedAt - uptime * 1000 &&

@@ -358,6 +358,17 @@ describe('disposable reboot HTTP caller', () => {
     sqlite.prepare('UPDATE nodes SET last_heartbeat_at=?').run('2027-01-02T00:00:59Z');
     expect(await (await request('GET')).json()).toMatchObject({ recovery: 'recovered' });
   });
+  it('accepts a proven new boot when delayed inspection uptime exceeds pre-reset uptime', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2027-01-02T00:00:00Z'));
+    await env.KV.put(`disposable-node-reboot-test:${nodeId}`, JSON.stringify(plan()));
+    mocks.info.mockResolvedValue({ uptime: { seconds: 120 } });
+    await request();
+    vi.setSystemTime(new Date('2027-01-02T00:04:00Z'));
+    mocks.info.mockResolvedValue({ uptime: { seconds: 170 } });
+    sqlite.prepare('UPDATE nodes SET last_heartbeat_at=?').run('2027-01-02T00:03:59Z');
+    expect(await (await request('GET')).json()).toMatchObject({ recovery: 'recovered' });
+  });
   it.each(['pending', 'failed'])('does not claim SAM recovery on provider %s', async (state) => {
     await request();
     mocks.provider.getVMRebootStatus.mockResolvedValue({
