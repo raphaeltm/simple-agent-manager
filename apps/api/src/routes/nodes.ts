@@ -26,6 +26,7 @@ import { createNodeRecord, stopNodeResources } from '../services/nodes';
 import { recordNodeRoutingMetric } from '../services/telemetry';
 import { deleteNodeRoute } from './nodes/delete';
 import { nodeDiagnosticsRoutes } from './nodes/diagnostics';
+import { disposableNodeRebootRoutes } from './nodes/disposable-reboot-test';
 import { confirmManualNodeDeletionRoute } from './nodes/manual-deletion';
 import {
   loadDeploymentEnvironmentSummaries,
@@ -283,5 +284,6 @@ nodesRoutes.post(
 );
 
 nodesRoutes.route('/', nodeDiagnosticsRoutes);
+nodesRoutes.route('/', disposableNodeRebootRoutes);
 
 export { nodesRoutes };

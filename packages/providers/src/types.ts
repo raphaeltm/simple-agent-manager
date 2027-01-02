@@ -3,6 +3,7 @@ import type { ProviderInstanceOffering, VMSize } from '@simple-agent-manager/sha
 import type { GcpCatalogOptions } from './gcp';
 import type { GcpBootDiskPolicy } from './gcp-boot-disk';
 import type { ProviderVmDeletionRequests } from './vm-deletion';
+import type { ProviderVmRebootRequests } from './vm-reboot';
 
 /**
  * Configuration for creating a VM.
@@ -291,7 +292,7 @@ export interface ProviderRequestContext {
  * Cloud provider interface.
  * Implementations handle VM lifecycle through their respective cloud APIs.
  */
-export interface Provider extends ProviderVmDeletionRequests {
+export interface Provider extends ProviderVmDeletionRequests, ProviderVmRebootRequests {
   /** Provider identifier matching CredentialProvider type */
   readonly name: string;
 

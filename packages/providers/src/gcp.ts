@@ -43,6 +43,7 @@ import {
   resolveGcpSourceImage,
 } from './gcp-native-instance';
 import type { GcpPriceTable } from './gcp-pricing';
+import { getGcpRebootStatus, requestGcpReboot } from './gcp-reboot';
 import { getProviderCatalogOfferings } from './instance-offerings';
 import {
   type NativeVMConfigSource,
@@ -77,6 +78,7 @@ import type {
   VmDeletionStatus,
   VmDeletionTicket,
 } from './vm-deletion';
+import type { VmRebootTarget } from './vm-reboot';
 
 export type { GcpTokenProvider } from './gcp-metadata';
 export {
@@ -299,6 +301,18 @@ export class GcpProvider implements Provider {
 
   async powerOn(id: string, context?: ProviderRequestContext): Promise<void> {
     await this.runInstanceAction(id, 'start', 'powerOn', context);
+  }
+
+  async requestVMReboot(
+    target: VmRebootTarget,
+    requestId: string,
+    context?: ProviderRequestContext
+  ) {
+    return requestGcpReboot(this.api, target, requestId, context);
+  }
+
+  async getVMRebootStatus(ticket: string, context?: ProviderRequestContext) {
+    return getGcpRebootStatus(this.api, ticket, context);
   }
 
   /** POST `stop`/`start` on the instance and wait for the operation. */

@@ -22,6 +22,7 @@ import {
 export function buildWorkspaceAdmissionSql(
   input: Pick<
     WorkspacePlacementInput,
+    | 'id'
     | 'nodeId'
     | 'projectId'
     | 'userId'
@@ -55,7 +56,11 @@ export function buildWorkspaceAdmissionSql(
     requireProjectMembership: true,
     authorityMode: 'existing-node',
   });
-  const hold = buildProvisionedNodeHoldSqlPredicate('n', input.taskLifecycleGuard?.taskId);
+  const hold = buildProvisionedNodeHoldSqlPredicate(
+    'n',
+    input.taskLifecycleGuard?.taskId,
+    input.id
+  );
   const requestedReservationJson = JSON.stringify(resolvedReservation);
   const admissionAt = new Date();
   const admissionNow = admissionAt.toISOString();
