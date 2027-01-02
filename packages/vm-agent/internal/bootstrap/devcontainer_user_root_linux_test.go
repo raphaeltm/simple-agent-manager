@@ -249,14 +249,13 @@ func TestRootlessNode_WorkspaceErrorCarriesNoticeWhenBothBuildsFail(t *testing.T
 	}
 }
 
-// Option A's known limit, tracked by idea 01MB0BV7W8SAPRQ62Z26CJPD12: the clone stays root's, so
-// an initializeCommand running as the Docker user cannot write in it. When option B ships, this
-// test changes to assert the write lands.
-func TestRootlessNode_InitializeCommandCannotWriteRepository_Pending01MB0BV7W8SAPRQ62Z26CJPD12(t *testing.T) {
+// Completed checkouts created before ordinary-account Git keep their permissions.
+// Fresh clones take the writable path in ordinary_git_linux_test.go instead.
+func TestRootlessNode_LegacyCheckoutStillRefusesWrites(t *testing.T) {
 	requireRootForDevcontainerUser(t)
 	run := runRootlessRepository(t, rootlessOptions{})
 	if got := strings.TrimSpace(run.read(t, "write")); got != "refused" {
-		t.Fatalf("initializeCommand write = %q; if option B shipped, update this test", got)
+		t.Fatalf("initializeCommand write on a legacy checkout = %q, want refused", got)
 	}
 }
 

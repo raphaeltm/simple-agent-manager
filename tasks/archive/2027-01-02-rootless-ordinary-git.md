@@ -1,0 +1,60 @@
+# One ordinary account for the rented rootless VM checkout
+
+## Problem and scope
+
+The host clone is root-owned while the Dev Containers CLI runs as the configured ordinary Docker account. A strict initializeCommand that writes into the checkout and runs Git fails. Clone-only handoff also fails branch selection, submodules, SAM remote setup and history repair. Start from main 9351653ce, not the split-owner experiment.
+
+SAM task 01MBBGTCJF0P1ZANZ6JVV31VEG; parent 01MB8GF7RKJXTQ5XG40NNCP350. Coordinate on `feature.rented-rootless-01mbbgp2`. Shared default-on checklist: [preconditions](../backlog/2026-12-29-rootless-docker-default-on-preconditions.md), reference only. Rootless remains opt-in. No production changes. Parent owns combined managed staging test and rollout.
+
+## Preflight
+
+Classes: business-logic-change, cross-component-change, security-sensitive-change, docs-sync-change, infra-change. No new external service contract, dependency, setting or default.
+
+Trace: server `provisionWorkspaceRuntime` takes the existing workspace lifecycle lock → records root device/inode with `createOwnedWorkspaceRoot` → bootstrap `ensureRepositoryReady` → host clone/branches/submodules/SAM remote → volume population → ordinary `devcontainerCLI` and initializeCommand → container Git/history compatibility. Container edits live in the separate named volume; an already-populated volume is never repopulated. Own-machine and Instant standalone clone paths are separate and unchanged. Regular rented Docker retains its identity.
+
+Threat boundary: rented VM belongs to one user; ordinary checkout must never cause privileged Git execution. Host agent credentials stay outside ordinary subprocess environments. Existing root-owned legacy checkouts are preserved without recursive chown, permission widening, replacing their root or re-cloning over edits. Rootless host Git always uses the ordinary account, including when a legacy clone rejects it; best-effort remote behavior stays best-effort. History repair that cannot run fails visibly. No global safe.directory bypass.
+
+Evidence: Library ordinary-user-git.md (01MBAKY2JTAGHGAVC53CFTN4ZB), corrected tests ZIP (01MBAKY47AEB8ZR1EAXZ89G0N9), prior staging failure 01MB8ME1QJSYKAHN0BDAE9N06Z, idea 01MB0BV7W8SAPRQ62Z26CJPD12. Local `sudo -n id` confirms separate identities can be exercised; Go 1.26.12 available. Existing root-identity deletion incident is retained in rule 06-vm-agent-patterns. Comparison experiments are evidence, not implementation patches.
+
+## Correctness model before coding
+
+Depth 2: reuse the existing workspace lifecycle lock and process-group cancellation; no new writer or interleaving protocol. Provision, retry/restart and deletion serialize under that lock (`workspace_provisioning.go`); systemd kills the agent's remaining children. Test cancellation actually kills download helpers before cleanup. Escalate if a new unguarded writer is found. No TLC claim.
+
+| Actor/state/event                            | Guard                                                    | Next state and durable effect                                                                                                   | Observable property                                                                           |
+| -------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Provision/empty root/start                   | Valid non-root configured account; lifecycle lock held   | Write sibling unfinished marker, clear entries in place, hand empty root to ordinary account using open descriptor, clone as it | Device/inode unchanged; all Git files ordinary-owned; no widened write permissions            |
+| Clone/partial/failure or cancellation        | Git and helpers have ended                               | Clear entries in place; keep unfinished marker                                                                                  | Retry cannot mistake partial .git for success; no later helper writes                         |
+| Retry/unfinished marker                      | Same lifecycle lock                                      | Clear incomplete contents, repeat ordinary clone                                                                                | Eventual usable clone after transient failure                                                 |
+| Process crash/partial clone/restart          | Marker remains outside checkout                          | Repeat clone before exposing workspace                                                                                          | No half clone accepted                                                                        |
+| Clone/completed/restart                      | .git present, marker absent                              | No handoff, clear, clone or worktree mutation; remote configured as ordinary                                                    | Local edits and inode preserved, no privileged Git                                            |
+| Legacy checkout/restart                      | .git present, no marker                                  | Preserve ownership and edits; ordinary Git may refuse legacy ownership                                                          | Never switch to privileged Git or erase legacy work; legacy write limitation remains explicit |
+| CLI/new ordinary checkout/build              | Repository config directory ordinary-writable            | Ordinary hook writes and uses Git; repository Features lockfile may be written                                                  | Build consumes generated host content; strict Git check succeeds                              |
+| CLI/legacy or generated default config/build | Not an ordinary-owned repository configuration directory | Keep existing lockfile safeguards                                                                                               | No permission widening or misleading writable notice                                          |
+| Delete/after provision, retry or restart     | Existing lifecycle lock plus recorded device/inode proof | Existing cleanup removes only recorded root, containers and volume                                                              | Ordinary ownership does not revoke host cleanup authority                                     |
+| Delete/identity mismatch                     | Recorded root no longer matches                          | Existing refusal                                                                                                                | No deletion outside proven resources                                                          |
+
+Assumptions: parent directories are controlled by host agent and traversable; one VM user's ordinary Docker account is trusted for that user's workload, not control-plane credentials. No automatic migration of legacy ownership. Finite tests cover these transitions, plus rejected users and regular control; they do not prove all OS schedules.
+
+## Plan and acceptance
+
+- [x] One explicit configuration-aware host Git launcher used for clone, both branch cases, submodules, SAM remote and full-history repair, with a built environment and combined credential/process-group attributes.
+- [x] Fresh empty root handoff in place; unfinished marker, failure/cancellation cleanup and retries preserved. Existing checkouts and working volumes untouched.
+- [x] Writable Features lockfile behavior and accurate boot/error notices; read-only legacy/default controls.
+- [x] Real Git lifecycle regression tests with separate identities, strict initializeCommand through real CLI, branches, authenticated filtering, history, submodules, conflicting SAM remote, missing user, failures, cancellation, restarts and inode cleanup. Demonstrate failing controls.
+- [x] Docs updated with fresh writable case, legacy limitations and unchanged threat boundary.
+- [x] Relevant lint/typecheck/test/build and Go race/coverage; local specialist reviews and task completion validation.
+      PR delivery gates remain tracked in [PR3430](https://github.com/raphaeltm/simple-agent-manager/pull/3430): exact-head CI and accepted Sonar verdict, manually requested CodeRabbit review/wait with every finding resolved, and verified MP4. Ready PR and local review are complete; no merge is authorized by those alone.
+- [x] Own staging service lease: disposable fresh managed rootless node, strict hook write + Git check and actual build consumption, normal startup, edit/Git restart persistence, cleanup, regular Docker control. Restore settings; delete only own test resources; annotated Library MP4. Under $1 incremental compute, bounded trial; estimate from billed/provider metrics before provisioning.
+      After every PR gate passes, merge, monitor the merge commit main CI, deliver exact PR/evidence/limitations to parent and complete the SAM task. These release outcomes are recorded on the PR and SAM task; no production deployment is part of this work.
+
+## Verification record
+
+Candidate d8133e14608e8eaeaaad99920a9151023b00593d; VM build-input release fdd6bf6aaec02b1d21e32f8e71ce4a8795107726. Local lint/typecheck/build and full bounded JavaScript test run: 39/39 tasks pass (API 21,311; web 6,288; installer 853; documented skips). Real Linux root Git/CLI/race/deletion coverage passes, plus failing clone-only and legacy controls. Independent Go/test, security, docs, constitution and final task-completion review pass; credential-helper and fixture-environment findings were fixed. Exact candidate CI code jobs passed; PR evidence and Sonar acceptance remain final release gates.
+
+Own primary staging service deploy2a79f8dc420ba393ad969aab72bcdc53 and smoke: 12 passed, 1 optional audit skipped. Fresh rootless Full normal running at 17:04:05UTC: strict setup write plus Git as configured sam-docker, actual Dockerfile consumption of proof/HEAD/user/marker, initialized committed empty Features lockfile, nested Compose and remote user node. Tracked and untracked edits plus Git survived stop/restart at 17:04:40. Fresh regular Full repeated the same checks as root at 17:05:36/17:06:10. Fixture commit f74f172e76171875cf4f33abf2125c44af1a28c9.
+
+Rootless setting restored to false at 16:58:09; all own fixture resources deleted. Final D1 audit at 17:07:51 found 0 rows for 5 trial nodes, 4 workspaces and 5 temporary projects across setup attempts; pre-existing cache-check-a unchanged. Lease released at 17:08:25. Five whole test VM-hours at provider catalog EUR 0.0088/hour bound test compute at EUR 0.044, below $1 under a conservative 2 USD/EUR bound; actual invoice not claimed.
+
+Evidence: [local verification](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MBBMTWSDPE42MVG6B8YZATFJ), [live verification](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MBBP8WPRQWD1HGKT60W423NZ), [real result sequence](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MBBP8ZC2ZTG1MQTGYS5SJNRC), [runnable fixture](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MBBNT5E2QYTE70CQ5PVV759G). Verified annotated MP4 is attached in the PR.
+
+Limits: empty committed Features lock initialization is verified; implicit generation of a missing file is not claimed. Existing legacy ownership/edits remain without migration or privileged Git fallback. Lightweight and owned-machine paths retain local/CI regression coverage; the live ownership slice covered fresh managed Full plus regular control. No node reboot; parent owns combined managed reboot verification and rollout. Rootless remains opt-in and the shared default-on checklist is unchanged.
