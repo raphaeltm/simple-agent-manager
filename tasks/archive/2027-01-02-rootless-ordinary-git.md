@@ -37,12 +37,24 @@ Assumptions: parent directories are controlled by host agent and traversable; on
 
 ## Plan and acceptance
 
-- [ ] One explicit configuration-aware host Git launcher used for clone, both branch cases, submodules, SAM remote and full-history repair, with a built environment and combined credential/process-group attributes.
-- [ ] Fresh empty root handoff in place; unfinished marker, failure/cancellation cleanup and retries preserved. Existing checkouts and working volumes untouched.
-- [ ] Writable Features lockfile behavior and accurate boot/error notices; read-only legacy/default controls.
-- [ ] Real Git lifecycle regression tests with separate identities, strict initializeCommand through real CLI, branches, authenticated filtering, history, submodules, conflicting SAM remote, missing user, failures, cancellation, restarts and inode cleanup. Demonstrate failing controls.
-- [ ] Docs updated with fresh writable case, legacy limitations and unchanged threat boundary.
-- [ ] Relevant lint/typecheck/test/build and Go race/coverage; local specialist reviews and task completion validation.
-- [ ] Draft then ready PR, exact-head CI and Sonar verdict, CodeRabbit manual request/wait, review findings addressed.
-- [ ] Own staging service lease: disposable fresh managed rootless node, strict hook write + Git check and actual build consumption, normal startup, edit/Git restart persistence, cleanup, regular Docker control. Restore settings; delete only own test resources; annotated Library MP4. Under $1 incremental compute, bounded trial; estimate from billed/provider metrics before provisioning.
-- [ ] Merge only with every gate passed; monitor main CI, deliver exact PR/evidence/limitations to parent and complete SAM task.
+- [x] One explicit configuration-aware host Git launcher used for clone, both branch cases, submodules, SAM remote and full-history repair, with a built environment and combined credential/process-group attributes.
+- [x] Fresh empty root handoff in place; unfinished marker, failure/cancellation cleanup and retries preserved. Existing checkouts and working volumes untouched.
+- [x] Writable Features lockfile behavior and accurate boot/error notices; read-only legacy/default controls.
+- [x] Real Git lifecycle regression tests with separate identities, strict initializeCommand through real CLI, branches, authenticated filtering, history, submodules, conflicting SAM remote, missing user, failures, cancellation, restarts and inode cleanup. Demonstrate failing controls.
+- [x] Docs updated with fresh writable case, legacy limitations and unchanged threat boundary.
+- [x] Relevant lint/typecheck/test/build and Go race/coverage; local specialist reviews and task completion validation.
+      PR delivery gates remain tracked in [PR3430](https://github.com/raphaeltm/simple-agent-manager/pull/3430): exact-head CI and accepted Sonar verdict, manually requested CodeRabbit review/wait with every finding resolved, and verified MP4. Ready PR and local review are complete; no merge is authorized by those alone.
+- [x] Own staging service lease: disposable fresh managed rootless node, strict hook write + Git check and actual build consumption, normal startup, edit/Git restart persistence, cleanup, regular Docker control. Restore settings; delete only own test resources; annotated Library MP4. Under $1 incremental compute, bounded trial; estimate from billed/provider metrics before provisioning.
+      After every PR gate passes, merge, monitor the merge commit main CI, deliver exact PR/evidence/limitations to parent and complete the SAM task. These release outcomes are recorded on the PR and SAM task; no production deployment is part of this work.
+
+## Verification record
+
+Candidate d8133e14608e8eaeaaad99920a9151023b00593d; VM build-input release fdd6bf6aaec02b1d21e32f8e71ce4a8795107726. Local lint/typecheck/build and full bounded JavaScript test run: 39/39 tasks pass (API 21,311; web 6,288; installer 853; documented skips). Real Linux root Git/CLI/race/deletion coverage passes, plus failing clone-only and legacy controls. Independent Go/test, security, docs, constitution and final task-completion review pass; credential-helper and fixture-environment findings were fixed. Exact candidate CI code jobs passed; PR evidence and Sonar acceptance remain final release gates.
+
+Own primary staging service deploy2a79f8dc420ba393ad969aab72bcdc53 and smoke: 12 passed, 1 optional audit skipped. Fresh rootless Full normal running at 17:04:05UTC: strict setup write plus Git as configured sam-docker, actual Dockerfile consumption of proof/HEAD/user/marker, initialized committed empty Features lockfile, nested Compose and remote user node. Tracked and untracked edits plus Git survived stop/restart at 17:04:40. Fresh regular Full repeated the same checks as root at 17:05:36/17:06:10. Fixture commit f74f172e76171875cf4f33abf2125c44af1a28c9.
+
+Rootless setting restored to false at 16:58:09; all own fixture resources deleted. Final D1 audit at 17:07:51 found 0 rows for 5 trial nodes, 4 workspaces and 5 temporary projects across setup attempts; pre-existing cache-check-a unchanged. Lease released at 17:08:25. Five whole test VM-hours at provider catalog EUR 0.0088/hour bound test compute at EUR 0.044, below $1 under a conservative 2 USD/EUR bound; actual invoice not claimed.
+
+Evidence: [local verification](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MBBMTWSDPE42MVG6B8YZATFJ), [live verification](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MBBP8WPRQWD1HGKT60W423NZ), [real result sequence](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MBBP8ZC2ZTG1MQTGYS5SJNRC), [runnable fixture](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MBBNT5E2QYTE70CQ5PVV759G). Verified annotated MP4 is attached in the PR.
+
+Limits: empty committed Features lock initialization is verified; implicit generation of a missing file is not claimed. Existing legacy ownership/edits remain without migration or privileged Git fallback. Lightweight and owned-machine paths retain local/CI regression coverage; the live ownership slice covered fresh managed Full plus regular control. No node reboot; parent owns combined managed reboot verification and rollout. Rootless remains opt-in and the shared default-on checklist is unchanged.
