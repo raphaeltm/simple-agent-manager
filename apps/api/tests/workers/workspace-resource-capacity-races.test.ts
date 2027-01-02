@@ -15,8 +15,11 @@ import type {
   TaskRunnerContext,
   TaskRunnerState,
 } from '../../src/durable-objects/task-runner/types';
+import type { Env } from '../../src/env';
+import { claimRebootTest } from '../../src/services/disposable-node-reboot-store';
 import {
   reserveWorkspacePlacement,
+  reserveWorkspaceRestart,
   type WorkspacePlacementInput,
 } from '../../src/services/workspace-placement';
 import {
@@ -31,6 +34,95 @@ import type { NodeLifecycleTestDouble } from './support/expected-error-doubles';
 const USER_ID = 'user-workspace-resource-capacity';
 const INSTALLATION_ID = 'installation-workspace-resource-capacity';
 const PROJECT_ID = 'project-workspace-resource-capacity';
+
+describe('disposable reboot claim and final admission on migrated D1', () => {
+  it('claims once, refuses new admission after workspace release, and admits only the original restart', async () => {
+    const nodeId = 'node-reboot-admission',
+      workspaceId = 'workspace-reboot-original';
+    await makeReadyNode(nodeId);
+    const snapshot = await seedCurrentAuthorityForNode({
+      nodeId,
+      userId: USER_ID,
+      projectId: PROJECT_ID,
+      suffix: 'reboot',
+    });
+    await env.DATABASE.batch([
+      env.DATABASE.prepare(
+        "UPDATE nodes SET cloud_provider='gcp',vm_location='us-central1-a',provider_instance_id='123456789',runtime_incarnation_id='reboot-incarnation' WHERE id=?"
+      ).bind(nodeId),
+      env.DATABASE.prepare("UPDATE capacity_sources SET provider='gcp' WHERE id=?").bind(
+        snapshot.capacitySourceId
+      ),
+      env.DATABASE.prepare(
+        "UPDATE platform_credentials SET provider='gcp' WHERE id=(SELECT platform_credential_id FROM capacity_sources WHERE id=?)"
+      ).bind(snapshot.capacitySourceId),
+      env.DATABASE.prepare(
+        "UPDATE capacity_pool_candidates SET provider='gcp',location='us-central1-a' WHERE id=?"
+      ).bind(snapshot.capacityPoolCandidateId),
+    ]);
+    const exclusive = reservation({ exclusiveNode: true });
+    await seedWorkspace(workspaceId, nodeId, USER_ID, {
+      projectId: PROJECT_ID,
+      resolvedReservationJson: JSON.stringify(exclusive),
+    });
+    const plan = {
+      nodeId,
+      workspaceId,
+      userId: USER_ID,
+      incarnation: 'reboot-incarnation',
+      instanceId: '123456789',
+      providerScope: 'test-project',
+      location: 'us-central1-a',
+      installationId: 'a'.repeat(32),
+      environment: 'staging',
+      expiresAt: Date.now() + 60_000,
+      deadlineSeconds: 300,
+      disposable: true as const,
+    };
+    const claims = await Promise.all([
+      claimRebootTest(env as Env, plan, 1000),
+      claimRebootTest(env as Env, plan, 1000),
+    ]);
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    await env.DATABASE.prepare("UPDATE workspaces SET status='stopped' WHERE id=?")
+      .bind(workspaceId)
+      .run();
+    const input = placement('workspace-reboot-contender', nodeId, {
+      vmLocation: 'us-central1-a',
+      capacityPlacementSnapshot: snapshot,
+    });
+    expect(await reserveWorkspacePlacement(env.DATABASE, input, admissionPolicy())).toBe(false);
+    expect(
+      await reserveWorkspaceRestart(
+        env.DATABASE,
+        {
+          ...input,
+          id: workspaceId,
+          resolvedReservation: exclusive,
+          chatSessionId: null,
+          evictionGeneration: 'reboot-restart',
+          expectedEvictionGeneration: null,
+          expectedStatus: 'stopped',
+        },
+        admissionPolicy()
+      )
+    ).toBe(true);
+    expect(
+      await env.DATABASE.prepare('SELECT status FROM workspaces WHERE id=?')
+        .bind(workspaceId)
+        .first('status')
+    ).toBe('creating');
+    // The test fence alone causes the refusal: with no claim the released host admits a new id.
+    await env.DATABASE.prepare("UPDATE workspaces SET status='stopped' WHERE id=?")
+      .bind(workspaceId)
+      .run();
+    await env.DATABASE.prepare('DELETE FROM disposable_node_reboot_tests WHERE node_id=?')
+      .bind(nodeId)
+      .run();
+    expect(await reserveWorkspacePlacement(env.DATABASE, input, admissionPolicy())).toBe(true);
+    expect(await claimRebootTest(env as Env, plan, 1000)).toBe(false);
+  });
+});
 
 beforeAll(async () => {
   await seedUser(USER_ID);

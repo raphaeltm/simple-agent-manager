@@ -87,6 +87,12 @@ export type {
   VmDeletionStatus,
   VmDeletionTicket,
 } from './vm-deletion';
+export type {
+  ProviderVmRebootRequests,
+  VmRebootStatus,
+  VmRebootTarget,
+  VmRebootTicket,
+} from './vm-reboot';
 
 // Re-export providers and classification functions
 export type { DigitalOceanProviderRuntimeOptions } from './digitalocean';

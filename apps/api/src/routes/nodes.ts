@@ -25,6 +25,7 @@ import { getNodeResourceUsage } from '../services/node-resource-usage';
 import { createNodeRecord, stopNodeResources } from '../services/nodes';
 import { recordNodeRoutingMetric } from '../services/telemetry';
 import { deleteNodeRoute } from './nodes/delete';
+import { disposableNodeRebootRoutes } from './nodes/disposable-reboot-test';
 import { nodeDiagnosticsRoutes } from './nodes/diagnostics';
 import { confirmManualNodeDeletionRoute } from './nodes/manual-deletion';
 import {
@@ -283,5 +284,6 @@ nodesRoutes.post(
 );
 
 nodesRoutes.route('/', nodeDiagnosticsRoutes);
+nodesRoutes.route('/', disposableNodeRebootRoutes);
 
 export { nodesRoutes };

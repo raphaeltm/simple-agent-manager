@@ -8,7 +8,8 @@ import type { PlacementAuthoritySqlPredicate } from './placement-authority';
  */
 export function buildProvisionedNodeHoldSqlPredicate(
   nodeAlias: string,
-  requestingTaskId?: string | null
+  requestingTaskId?: string | null,
+  requestingWorkspaceId?: string | null
 ): PlacementAuthoritySqlPredicate {
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(nodeAlias)) throw new Error('Unsafe SQL alias');
   const alias = nodeAlias;
@@ -19,7 +20,12 @@ export function buildProvisionedNodeHoldSqlPredicate(
         AND provisioned_node_owner.workspace_id IS NULL
         AND provisioned_node_owner.status IN ('queued', 'delegated', 'in_progress')
         AND provisioned_node_owner.id IS NOT ?
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM disposable_node_reboot_tests reboot_test
+      WHERE reboot_test.node_id = ${alias}.id
+        AND (reboot_test.workspace_id IS NOT ? OR reboot_test.incarnation IS NOT ${alias}.runtime_incarnation_id)
     )`,
-    binds: [requestingTaskId ?? null],
+    binds: [requestingTaskId ?? null, requestingWorkspaceId ?? ''],
   };
 }

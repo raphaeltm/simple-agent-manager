@@ -1265,6 +1265,25 @@ export const gcpWifPoolIndex = sqliteTable(
   })
 );
 
+/** Durable staging-only one-shot reset claims; also fence new workspace admission. */
+export const disposableNodeRebootTests = sqliteTable('disposable_node_reboot_tests', {
+  nodeId: text('node_id')
+    .primaryKey()
+    .references(() => nodes.id, { onDelete: 'cascade' }),
+  userId: text('user_id').notNull(),
+  workspaceId: text('workspace_id').notNull(),
+  incarnation: text('incarnation').notNull(),
+  instanceId: text('instance_id').notNull(),
+  providerScope: text('provider_scope').notNull(),
+  requestId: text('request_id').notNull(),
+  requestedAt: text('requested_at').notNull(),
+  deadlineAt: text('deadline_at').notNull(),
+  beforeUptime: real('before_uptime').notNull(),
+  ticket: text('ticket'),
+  dispatchError: text('dispatch_error'),
+  dispatchState: text('dispatch_state').notNull(),
+});
+
 export const gcpWifPoolClaims = sqliteTable('gcp_wif_pool_claims', {
   poolKey: text('pool_key').primaryKey(),
   ownerKind: text('owner_kind').notNull(), // 'user' | 'platform'
