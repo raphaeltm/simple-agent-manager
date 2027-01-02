@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +18,17 @@ import (
 // Serve a local Git repository over dumb HTTP so the normal clone path runs.
 func newOrdinaryCheckoutFixture(t *testing.T, files map[string]string) *config.Config {
 	t.Helper()
+	// Isolate all fixture Git commands, including later calls in the test, from
+	// repository-selection and configuration overrides inherited by the runner.
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(name, "GIT_") {
+			t.Setenv(name, "") // Register restoration for the entire test scope.
+			if err := os.Unsetenv(name); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	base := sharedTempDir(t, 0755)
 	origin := filepath.Join(base, "repo.git")
 	git := func(args ...string) {
