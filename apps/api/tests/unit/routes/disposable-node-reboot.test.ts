@@ -252,10 +252,36 @@ describe('disposable reboot HTTP caller', () => {
     'instanceId',
     'location',
   ])('refuses changed plan %s', async (key) => {
-    const wrong = { ...plan(), [key]: 'foreign' };
+    const wrong = { ...plan(), [key]: key === 'instanceId' ? '987654321' : 'foreign' };
     await env.KV.put(`disposable-node-reboot-test:${nodeId}`, JSON.stringify(wrong));
-    expect([403, 409]).toContain((await request()).status);
+    expect((await request()).status).toBe(
+      ['installationId', 'environment', 'userId', 'nodeId'].includes(key) ? 403 : 409
+    );
     expect(mocks.provider.requestVMReboot).not.toHaveBeenCalled();
+  });
+  it.each([
+    "UPDATE nodes SET node_class='user-owned'",
+    "UPDATE nodes SET runtime='cf-container'",
+    "UPDATE nodes SET cloud_provider='hetzner'",
+    "UPDATE nodes SET node_role='deployment'",
+    "UPDATE nodes SET status='destroying'",
+    "UPDATE nodes SET provider_instance_id='987'",
+    "UPDATE nodes SET runtime_incarnation_id='replacement'",
+    "UPDATE nodes SET vm_location='europe-west3-a'",
+    "UPDATE nodes SET runtime_termination_confirmed_at='2027-01-02T00:00:00Z'",
+    "UPDATE nodes SET provider_deletion_requested_at='2027-01-02T00:00:00Z'",
+    "UPDATE workspaces SET user_id='foreign'",
+    "UPDATE workspaces SET status='stopped'",
+    "UPDATE workspaces SET resolved_reservation_json='{}'",
+  ])('cannot claim when authority changes during awaited host evidence: %s', async (sql) => {
+    mocks.info.mockImplementationOnce(async () => {
+      sqlite.exec(sql);
+      return { uptime: { seconds: 1000 } };
+    });
+    expect((await request()).status).toBe(409);
+    expect(mocks.provider.requestVMReboot).not.toHaveBeenCalled();
+    expect(sqlite.prepare('SELECT count(*) AS count FROM disposable_node_reboot_tests').get())
+      .toEqual({ count: 0 });
   });
   it('refuses missing authorization and unsupported pinned provider', async () => {
     await env.KV.delete(`disposable-node-reboot-test:${nodeId}`);
@@ -288,6 +314,48 @@ describe('disposable reboot HTTP caller', () => {
     sqlite
       .prepare('UPDATE nodes SET last_heartbeat_at=?')
       .run(new Date(Date.now() - 1000).toISOString());
+    expect(await (await request('GET')).json()).toMatchObject({ recovery: 'recovered' });
+  });
+  it.each([null, '2027-01-01T23:59:59Z', '2027-01-02T00:00:20Z', '2027-01-02T00:02:00Z'])(
+    'withholds recovery for invalid heartbeat %s even with a fresh host boot',
+    async (heartbeat) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2027-01-02T00:00:00Z'));
+      await env.KV.put(`disposable-node-reboot-test:${nodeId}`, JSON.stringify(plan()));
+      await request();
+      vi.setSystemTime(new Date('2027-01-02T00:01:00Z'));
+      mocks.info.mockResolvedValue({ uptime: { seconds: 30 } });
+      sqlite.prepare('UPDATE nodes SET last_heartbeat_at=?').run(heartbeat);
+      expect(await (await request('GET')).json()).toMatchObject({ recovery: 'unproven' });
+      sqlite.prepare('UPDATE nodes SET last_heartbeat_at=?').run('2027-01-02T00:00:59Z');
+      expect(await (await request('GET')).json()).toMatchObject({ recovery: 'recovered' });
+    }
+  );
+  it.each(['running', 'stopped', 'sleeping', 'creating', 'error'])(
+    'refuses a shared node with another %s workspace',
+    async (status) => {
+      sqlite.prepare(`INSERT INTO workspaces(id,user_id,node_id,project_id,name,status)
+        VALUES('another-workspace',?,?,'test-project','other',?)`).run(userId, nodeId, status);
+      expect((await request()).status).toBe(409);
+      expect(mocks.provider.requestVMReboot).not.toHaveBeenCalled();
+      expect(sqlite.prepare('SELECT count(*) AS count FROM disposable_node_reboot_tests').get())
+        .toEqual({ count: 0 });
+      sqlite.exec("UPDATE workspaces SET status='deleted' WHERE id='another-workspace'");
+      expect((await request()).status).toBe(202);
+      expect(mocks.provider.requestVMReboot).toHaveBeenCalledTimes(1);
+    }
+  );
+  it('requires a current heartbeat even when a post-boot heartbeat exists', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2027-01-02T00:00:00Z'));
+    env.NODE_HEARTBEAT_STALE_SECONDS = '10';
+    await env.KV.put(`disposable-node-reboot-test:${nodeId}`, JSON.stringify(plan()));
+    await request();
+    vi.setSystemTime(new Date('2027-01-02T00:01:00Z'));
+    mocks.info.mockResolvedValue({ uptime: { seconds: 30 } });
+    sqlite.prepare('UPDATE nodes SET last_heartbeat_at=?').run('2027-01-02T00:00:40Z');
+    expect(await (await request('GET')).json()).toMatchObject({ recovery: 'unproven' });
+    sqlite.prepare('UPDATE nodes SET last_heartbeat_at=?').run('2027-01-02T00:00:59Z');
     expect(await (await request('GET')).json()).toMatchObject({ recovery: 'recovered' });
   });
   it.each(['pending', 'failed'])('does not claim SAM recovery on provider %s', async (state) => {
