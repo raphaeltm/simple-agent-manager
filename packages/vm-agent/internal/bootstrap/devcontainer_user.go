@@ -23,14 +23,9 @@ import (
 // env_file and build secrets, and ${localEnv:...} substitution, which sees only the variables
 // below. Nodes on root's daemon are unchanged.
 //
-// Known limitation, tracked in idea 01MB0BV7W8SAPRQ62Z26CJPD12 (option B of note
-// 01MB03QJF3WZF72F436ATVPYTH on idea 01M4ER0YBMJ03NN592BYBY6VSR): the host clone stays
-// root's, because root runs git in it at every start. So an initializeCommand that writes in
-// the repository fails on these nodes; devcontainerUserNotice says so in the boot log and in
-// the build error the recovery workspace shows. For the same reason the CLI cannot write a
-// Features lockfile there: devcontainerLockfileArgs turns lockfile writing off when the
-// repository has none, and a committed lockfile that no longer matches its configuration fails
-// the build on these nodes, where root's CLI would have rewritten it.
+// Fresh host clones and every host Git step use that same account (host_git.go).
+// Existing completed checkouts retain their ownership and edits; no recursive
+// migration or privileged Git fallback is attempted for a legacy root-owned clone.
 
 // devcontainerLockfilename is the Features lockfile the devcontainer CLI keeps beside a
 // devcontainer.json.
@@ -39,7 +34,7 @@ const devcontainerLockfilename = "devcontainer-lock.json"
 // devcontainerUserNotice is what a person sees when a repository's initializeCommand runs on
 // such a node: in the boot log always, and at the top of the build error if the build fails.
 const devcontainerUserNotice = "This repository's initializeCommand runs as the Docker user, " +
-	"not root, and cannot write in the repository on this node."
+	"not root, in the VM checkout. Fresh checkouts are writable; older root-owned checkouts retain their permissions."
 
 // devcontainerUser is the VM account the devcontainer CLI runs as on a rootless node.
 type devcontainerUser struct {
@@ -138,6 +133,15 @@ func devcontainerUserEnv(u *devcontainerUser) ([]string, error) {
 	if dockerHost == "" {
 		return nil, errors.New("devcontainer CLI: DOCKER_HOST is not set on a node that runs workspaces on a Docker user's daemon")
 	}
+	return append(ordinaryUserEnv(u),
+		"DOCKER_HOST="+dockerHost,
+		"XDG_RUNTIME_DIR=/run/user/"+strconv.FormatUint(uint64(u.uid), 10),
+	), nil
+}
+
+// ordinaryUserEnv never inherits the host agent's credentials or Git overrides.
+// CLI and host Git use the same account, home and executable search path.
+func ordinaryUserEnv(u *devcontainerUser) []string {
 	path := os.Getenv("PATH")
 	if path == "" {
 		path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -148,9 +152,7 @@ func devcontainerUserEnv(u *devcontainerUser) ([]string, error) {
 		"USER=" + u.name,
 		"LOGNAME=" + u.name,
 		"LANG=C.UTF-8",
-		"DOCKER_HOST=" + dockerHost,
-		"XDG_RUNTIME_DIR=/run/user/" + strconv.FormatUint(uint64(u.uid), 10),
-	}, nil
+	}
 }
 
 // grantToDevcontainerUser lets the account the devcontainer CLI runs as read path, and
@@ -229,8 +231,9 @@ func openFolderToDevcontainerUser(cfg *config.Config, dir string) error {
 	}
 }
 
-// devcontainerLockfileArgs keeps the devcontainer CLI from writing a Features lockfile it cannot
-// write on a rootless node. lockfilePath is where the repository's lockfile would be, or "" for
+// devcontainerLockfileArgs lets the CLI write a Features lockfile in a fresh
+// ordinary-owned configuration directory, while retaining legacy safeguards.
+// lockfilePath is where the repository's lockfile would be, or "" for
 // SAM's own default configuration, whose Features are not pinned. A repository lockfile that
 // exists is still read, so its pins hold. A node on root's daemon is unchanged.
 func devcontainerLockfileArgs(cfg *config.Config, lockfilePath string) []string {
@@ -238,12 +241,28 @@ func devcontainerLockfileArgs(cfg *config.Config, lockfilePath string) []string 
 		return nil
 	}
 	if lockfilePath != "" {
+		if ordinaryConfigDirectory(cfg, filepath.Dir(lockfilePath)) {
+			return nil
+		}
 		// An empty lockfile asks the CLI to fill it in, which it cannot here; it pins nothing.
 		if info, err := os.Lstat(lockfilePath); err == nil && info.Size() > 0 {
 			return nil
 		}
 	}
 	return []string{"--no-lockfile"}
+}
+
+func ordinaryConfigDirectory(cfg *config.Config, dir string) bool {
+	u, err := devcontainerUserFor(cfg)
+	if err != nil || u == nil {
+		return false
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode().Perm()&0o300 != 0o300 {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && st.Uid == u.uid
 }
 
 // repoDevcontainerLockfilePath is where the devcontainer CLI keeps the Features lockfile of the

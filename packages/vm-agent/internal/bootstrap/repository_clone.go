@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/workspace/vm-agent/internal/childenv"
 	"github.com/workspace/vm-agent/internal/config"
 	"github.com/workspace/vm-agent/internal/gitrepo"
 )
@@ -29,7 +28,11 @@ func cloneWorkspaceRepository(ctx context.Context, cfg *config.Config, repoURL, 
 		args = append(args, "--filter="+cfg.StandaloneCloneFilter)
 	}
 	args = append(args, "--branch", cloneBranch, repoURL, cfg.WorkspaceDir)
-	raw, err := authenticatedGitCommand(ctx, repoURL, cloneURL, args...).CombinedOutput()
+	cmd, err := authenticatedGitCommand(ctx, cfg, repoURL, cloneURL, args...)
+	if err != nil {
+		return err
+	}
+	raw, err := cmd.CombinedOutput()
 	output := redactCloneCredentials(string(raw), cloneURL, cloneToken)
 	if err != nil {
 		return fmt.Errorf("git clone failed: %w: %s", err, output)
@@ -40,7 +43,7 @@ func cloneWorkspaceRepository(ctx context.Context, cfg *config.Config, repoURL, 
 			"warnings", warnings)
 	}
 
-	if err := createCheckoutBranch(ctx, cfg.WorkspaceDir, cloneBranch, branch, repoURL, cloneURL); err != nil {
+	if err := createCheckoutBranch(ctx, cfg, cfg.WorkspaceDir, cloneBranch, branch, repoURL, cloneURL); err != nil {
 		return errors.New(redactCloneCredentials(err.Error(), cloneURL, cloneToken))
 	}
 	return nil
@@ -94,7 +97,10 @@ func completeClone(ctx context.Context, cfg *config.Config, state *bootstrapStat
 		return fmt.Errorf("prepare clone URL: %w", err)
 	}
 	git := func(input string, eachLine func(string), args ...string) error {
-		cmd := authenticatedGitCommand(ctx, repoURL, cloneURL, append([]string{"-C", cfg.WorkspaceDir}, args...)...)
+		cmd, err := authenticatedGitCommand(ctx, cfg, repoURL, cloneURL, append([]string{"-C", cfg.WorkspaceDir}, args...)...)
+		if err != nil {
+			return err
+		}
 		cmd.Stdin = strings.NewReader(input)
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
@@ -167,11 +173,19 @@ func completeClone(ctx context.Context, cfg *config.Config, state *bootstrapStat
 // authenticatedGitCommand runs git so that it uses cloneURL, which carries the token, wherever it would
 // use repoURL. Git saves repoURL as origin, so the token never reaches the disk, also not when a clone
 // is interrupted. Not `git -c`: that splits at the first "=", which Artifacts tokens contain.
-func authenticatedGitCommand(ctx context.Context, repoURL, cloneURL string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, gitBinaryPath, args...)
-	cmd.Env = append(childenv.Environ(), "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=url."+cloneURL+".insteadOf", "GIT_CONFIG_VALUE_0="+repoURL)
-	gitrepo.StopWithHelpers(cmd)
-	return cmd
+func authenticatedGitCommand(ctx context.Context, cfg *config.Config, repoURL, cloneURL string, args ...string) (*exec.Cmd, error) {
+	cmd, err := hostGitCommand(ctx, cfg, args...)
+	if err != nil {
+		return nil, err
+	}
+	// An ordinary account may have a global credential store, and a reused
+	// checkout may name a local one. Git approves URL credentials after a
+	// successful fetch; never let those helpers persist SAM's scoped token.
+	// An empty helper resets the helper list, without disabling repository hooks.
+	cmd.Env = append(cmd.Env,
+		"GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=credential.helper", "GIT_CONFIG_VALUE_0=",
+		"GIT_CONFIG_KEY_1=url."+cloneURL+".insteadOf", "GIT_CONFIG_VALUE_1="+repoURL)
+	return cmd, nil
 }
 
 // redactCloneCredentials removes the clone token from git output, both raw and

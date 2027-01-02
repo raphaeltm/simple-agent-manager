@@ -80,13 +80,27 @@ func TestFreshlyClonedWorkspaceRootRemainsDeletable(t *testing.T) {
 		name string
 		// leftovers simulates a prior partial clone that bootstrap must clear.
 		leftovers bool
+		rootless  bool
 	}{
 		{name: "fresh owned root"},
 		{name: "owned root with partial clone leftovers", leftovers: true},
+		{name: "fresh rootless checkout", rootless: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.rootless && os.Geteuid() != 0 {
+				t.Skip("ownership handoff requires root")
+			}
 			repoURL := newGitHTTPRemote(t)
 			f := newDeletionFixture(t)
+			if tc.rootless {
+				// Open only this fixture's ancestors, like the real host-owned parent.
+				for parent := filepath.Dir(f.root); parent != os.TempDir() && parent != "/"; parent = filepath.Dir(parent) {
+					if err := os.Chmod(parent, 0711); err != nil {
+						t.Fatal(err)
+					}
+				}
+				f.server.config.Docker = config.DockerConfig{Mode: config.DockerModeRootless, RootlessUser: "nobody"}
+			}
 			// The fixture pre-creates the root; provisioning must create and record it itself.
 			if err := os.RemoveAll(f.root); err != nil {
 				t.Fatal(err)
@@ -176,6 +190,9 @@ func TestFreshlyClonedWorkspaceRootRemainsDeletable(t *testing.T) {
 			}
 			pinnedDev, pinnedIno := rootIdentity(t, pinnedInfo)
 			currentDev, currentIno := rootIdentity(t, currentInfo)
+			if tc.rootless && currentInfo.Sys().(*syscall.Stat_t).Uid == 0 {
+				t.Fatal("checkout still belongs to root")
+			}
 			if pinnedDev != currentDev || pinnedIno != currentIno {
 				t.Fatalf("bootstrap replaced the SAM-owned root: recorded %d/%d, now %d/%d", pinnedDev, pinnedIno, currentDev, currentIno)
 			}

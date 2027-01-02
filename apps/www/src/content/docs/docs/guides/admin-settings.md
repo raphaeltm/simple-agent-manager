@@ -454,14 +454,15 @@ workspaces on. It is off by default. [What it changes, and what it does not yet 
   install packages on the machine or write to root-owned paths: it fails there, and so does anything
   that relied on a root `initializeCommand` to set up the machine. The CLI also gets only the
   environment the agent builds for it (`devcontainerUserEnv`), so `${localEnv:...}` sees the Docker
-  user's variables, not the agent's. The repository clone stays root's, so an `initializeCommand`
-  that writes in the repository fails too. When a repository has an `initializeCommand`, the boot
-  log says it runs as the Docker user, and a failed build's error starts with the same sentence. A
-  committed Features lockfile that no longer matches its configuration also fails the build there
-  instead of being rewritten, and a build or Compose file that names a file on the machine only
-  root can read (an `env_file` or a build secret, for example) fails too. Repositories without an
-  `initializeCommand`, `${localEnv:...}` references, root-only files on the machine or a stale
-  committed lockfile build as before.
+  user's variables, not the agent's. Fresh host checkouts belong to the same Docker user, so setup
+  can generate files there and run Git. Clone, branch selection, submodules, SAM remote setup and
+  history downloads all run as that account, including after a restart (`hostGitCommand` in
+  `packages/vm-agent/internal/bootstrap/host_git.go`). The CLI can also create or update a Features
+  lockfile beside a configuration directory that account owns (`devcontainerLockfileArgs`).
+  Older completed root-owned checkouts keep their permissions and edits: setup still cannot write
+  there, and host Git does not fall back to root. Start a fresh workspace for the writable setup
+  behavior; preserve any unpushed work first. The boot log and failed build error explain both cases.
+  A build or Compose file naming a root-only host file still fails.
 - **Existing machines are not converted.** Remove them, or let them retire, to move a pool over.
 - **Not yet checked across a machine reboot.** Whether a switch-on machine comes back from a reboot
   with its Docker user's daemon, its metadata block and its workspaces has not been shown. Passing
