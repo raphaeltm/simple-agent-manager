@@ -32,7 +32,11 @@ func (s *Server) handleSystemInfo(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, struct {
 		*sysinfo.SystemInfo
+		// Explicit fields override the embedded cached uptime. The versioned marker
+		// lets reboot callers refuse older agents that cannot attest a live read.
+		Uptime             sysinfo.UptimeInfo             `json:"uptime"`
+		HostUptimeSource   string                         `json:"hostUptimeSource"`
 		PublishExecution   publish.ExecutionSnapshot      `json:"publishExecution"`
 		CallbackCredential nodeCallbackCredentialMetadata `json:"callbackCredential"`
-	}{info, publish.ExecutionCounters(), s.nodeCallbackCredentialMetadata()})
+	}{info, s.sysInfoCollector.CollectHostUptime(), "proc-uptime-live-v1", publish.ExecutionCounters(), s.nodeCallbackCredentialMetadata()})
 }

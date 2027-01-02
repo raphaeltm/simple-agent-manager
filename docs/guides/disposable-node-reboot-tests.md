@@ -50,6 +50,10 @@ is a refusal, never permission to try a name. Start/stop behavior is unchanged.
    Set `expiresAt` to an explicit near-future Unix millisecond timestamp covering your run. Use the
    actual environment binding (`staging` or `staging2`), not the installation's friendly name.
    The signed-in account must be an active superadmin and the exact node/workspace owner.
+   Use the VM-agent release from this change on the disposable node. The existing authenticated
+   `/system-info` response must carry `hostUptimeSource: "proc-uptime-live-v1"`: the handler reads
+   `/proc/uptime` directly after authorization while other system metrics may stay cached.
+   Older agents are refused before the one-shot claim or reset; do not bypass the marker.
 
 ## Authorize and invoke
 
@@ -94,6 +98,9 @@ if the cost budget and coordinator permit it.
   that boot that is still current, and unchanged node/provider incarnation. `requestedAt` records
   the durable claim time, before provider lookup and dispatch; it is not the reset's start time.
   Restarting just the agent cannot satisfy this check. Provider completion alone cannot pass.
+  The versioned live-uptime marker is mandatory both before dispatch and during inspection;
+  HTTP `no-store` alone does not make an agent's internally cached metrics fresh.
+  The inferred boot lower bound subtracts one centisecond for procfs uptime precision.
 - `recovery: timed_out`, malformed/missing evidence, unreachable diagnostics and identity changes
   do not prove recovery. Read-only inspection may be repeated; reset may not.
 

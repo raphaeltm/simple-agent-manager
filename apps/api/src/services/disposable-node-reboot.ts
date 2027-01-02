@@ -15,7 +15,17 @@ import { getRuntimeLimits } from './limits';
 import { getNodeSystemInfoFromNode } from './node-agent-diagnostics';
 import { expectedNodeOwnershipLabels, resolvePinnedNodeProvider } from './node-teardown-authority';
 
+// Linux /proc/uptime truncates to centiseconds. This is format precision, not a time budget.
+const HOST_UPTIME_RESOLUTION_MS = 10;
+
 function hostUptime(value: unknown): number {
+  if (
+    typeof value !== 'object' || value === null ||
+    !('hostUptimeSource' in value) || value.hostUptimeSource !== 'proc-uptime-live-v1'
+  )
+    throw errors.conflict(
+      'Agent does not provide live host uptime; provision this disposable node with the current VM agent before resetting'
+    );
   if (typeof value !== 'object' || value === null || !('uptime' in value))
     throw errors.conflict('Host uptime evidence is missing');
   const uptime = value.uptime;
@@ -167,8 +177,8 @@ export async function inspectDisposableNodeReboot(env: Env, nodeId: string, user
     throw errors.conflict('Exact pinned reboot provider is unavailable');
   const provider = await resolved.provider.getVMRebootStatus(record.ticket);
   if (provider.state !== 'complete') return { ...base, provider };
-  // Uptime comes from the host's /proc/uptime via the existing diagnostics path, not the agent's
-  // process age. Use request START to bound cached sample age conservatively.
+  // The versioned marker attests a direct host /proc/uptime read after this request starts.
+  // Full system metrics may be cached; cached uptime or agent process age cannot prove a boot.
   const observedAt = Date.now();
   let uptime: number;
   try {
@@ -194,7 +204,7 @@ export async function inspectDisposableNodeReboot(env: Env, nodeId: string, user
   const bootedAfterDispatch =
     Number.isFinite(started) &&
     started >= requested &&
-    observedAt - uptime * 1000 >= started;
+    observedAt - uptime * 1000 - HOST_UPTIME_RESOLUTION_MS >= started;
   const currentHeartbeat =
     heartbeat > requested &&
     heartbeat > receivedAt - uptime * 1000 &&

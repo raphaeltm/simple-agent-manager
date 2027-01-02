@@ -413,6 +413,12 @@ func ParseNetDev(content string) NetworkInfo {
 	return NetworkInfo{}
 }
 
+// CollectHostUptime reads the host clock directly, bypassing the full metrics cache.
+// Recovery evidence must be sampled after its HTTP request begins.
+func (c *Collector) CollectHostUptime() UptimeInfo {
+	return c.collectUptime()
+}
+
 // collectUptime reads /proc/uptime.
 func (c *Collector) collectUptime() UptimeInfo {
 	content, err := c.readFile("/proc/uptime")

@@ -29,6 +29,7 @@ let sqlite: Database.Database, env: Env;
 const nodeId = 'test-node',
   workspaceId = 'test-workspace',
   userId = 'test-user';
+const liveInfo = (seconds: number) => ({ hostUptimeSource: 'proc-uptime-live-v1', uptime: { seconds } });
 const installationId = 'a'.repeat(32);
 const plan = () => ({
   nodeId,
@@ -111,7 +112,7 @@ beforeEach(async () => {
     state: 'complete',
     startedAt: '2027-01-02T00:00:00Z',
   });
-  mocks.info.mockResolvedValue({ uptime: { seconds: 1000 } });
+  mocks.info.mockResolvedValue(liveInfo(1000));
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -170,7 +171,7 @@ describe('disposable reboot HTTP caller', () => {
       now: () => Date.now(),
       sleep: async () => {
         vi.setSystemTime(new Date('2027-01-02T00:01:00Z'));
-        mocks.info.mockResolvedValue({ uptime: { seconds: 30 } });
+        mocks.info.mockResolvedValue(liveInfo(30));
         sqlite
           .prepare('UPDATE nodes SET last_heartbeat_at=?')
           .run(new Date(Date.now() - 1000).toISOString());
@@ -276,7 +277,7 @@ describe('disposable reboot HTTP caller', () => {
   ])('cannot claim when authority changes during awaited host evidence: %s', async (sql) => {
     mocks.info.mockImplementationOnce(async () => {
       sqlite.exec(sql);
-      return { uptime: { seconds: 1000 } };
+      return liveInfo(1000);
     });
     expect((await request()).status).toBe(409);
     expect(mocks.provider.requestVMReboot).not.toHaveBeenCalled();
@@ -310,7 +311,7 @@ describe('disposable reboot HTTP caller', () => {
       recovery: 'unproven',
     });
     vi.setSystemTime(new Date('2027-01-02T00:01:00Z'));
-    mocks.info.mockResolvedValue({ uptime: { seconds: 30 } });
+    mocks.info.mockResolvedValue(liveInfo(30));
     sqlite
       .prepare('UPDATE nodes SET last_heartbeat_at=?')
       .run(new Date(Date.now() - 1000).toISOString());
@@ -324,7 +325,7 @@ describe('disposable reboot HTTP caller', () => {
       await env.KV.put(`disposable-node-reboot-test:${nodeId}`, JSON.stringify(plan()));
       await request();
       vi.setSystemTime(new Date('2027-01-02T00:01:00Z'));
-      mocks.info.mockResolvedValue({ uptime: { seconds: 30 } });
+      mocks.info.mockResolvedValue(liveInfo(30));
       sqlite.prepare('UPDATE nodes SET last_heartbeat_at=?').run(heartbeat);
       expect(await (await request('GET')).json()).toMatchObject({ recovery: 'unproven' });
       sqlite.prepare('UPDATE nodes SET last_heartbeat_at=?').run('2027-01-02T00:00:59Z');
@@ -352,7 +353,7 @@ describe('disposable reboot HTTP caller', () => {
     await env.KV.put(`disposable-node-reboot-test:${nodeId}`, JSON.stringify(plan()));
     await request();
     vi.setSystemTime(new Date('2027-01-02T00:01:00Z'));
-    mocks.info.mockResolvedValue({ uptime: { seconds: 30 } });
+    mocks.info.mockResolvedValue(liveInfo(30));
     sqlite.prepare('UPDATE nodes SET last_heartbeat_at=?').run('2027-01-02T00:00:40Z');
     expect(await (await request('GET')).json()).toMatchObject({ recovery: 'unproven' });
     sqlite.prepare('UPDATE nodes SET last_heartbeat_at=?').run('2027-01-02T00:00:59Z');
@@ -362,10 +363,10 @@ describe('disposable reboot HTTP caller', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2027-01-02T00:00:00Z'));
     await env.KV.put(`disposable-node-reboot-test:${nodeId}`, JSON.stringify(plan()));
-    mocks.info.mockResolvedValue({ uptime: { seconds: 120 } });
+    mocks.info.mockResolvedValue(liveInfo(120));
     await request();
     vi.setSystemTime(new Date('2027-01-02T00:04:00Z'));
-    mocks.info.mockResolvedValue({ uptime: { seconds: 170 } });
+    mocks.info.mockResolvedValue(liveInfo(170));
     sqlite.prepare('UPDATE nodes SET last_heartbeat_at=?').run('2027-01-02T00:03:59Z');
     expect(await (await request('GET')).json()).toMatchObject({ recovery: 'recovered' });
   });
@@ -434,7 +435,7 @@ describe('disposable reboot HTTP caller', () => {
         .run(new Date(Date.now() - 1000).toISOString());
       return { state: 'complete', startedAt: '2027-01-02T00:00:00Z' };
     });
-    mocks.info.mockResolvedValue({ uptime: { seconds: 30 } });
+    mocks.info.mockResolvedValue(liveInfo(30));
     expect(await (await request('GET')).json()).toMatchObject({ recovery: 'timed_out' });
   });
 
@@ -444,7 +445,7 @@ describe('disposable reboot HTTP caller', () => {
     await env.KV.put(`disposable-node-reboot-test:${nodeId}`, JSON.stringify(plan()));
     await request();
     vi.setSystemTime(new Date('2027-01-02T00:01:00Z'));
-    mocks.info.mockResolvedValue({ uptime: { seconds: 30 } });
+    mocks.info.mockResolvedValue(liveInfo(30));
     sqlite
       .prepare('UPDATE nodes SET last_heartbeat_at=?')
       .run(new Date(Date.now() - 1000).toISOString());
@@ -468,5 +469,39 @@ describe('disposable reboot HTTP caller', () => {
       diagnostic: 'host_boot_evidence_unavailable',
     });
     expect(mocks.provider.requestVMReboot).toHaveBeenCalledTimes(1);
+  });
+  it('refuses legacy cached uptime before claiming or dispatching a reset', async () => {
+    mocks.info.mockResolvedValue({ uptime: { seconds: 1000 } });
+    const response = await request();
+    expect(response.status).toBe(409);
+    expect((await response.json()).message).toContain('live host uptime');
+    expect(mocks.provider.requestVMReboot).not.toHaveBeenCalled();
+    expect(sqlite.prepare('SELECT count(*) AS count FROM disposable_node_reboot_tests').get())
+      .toEqual({ count: 0 });
+  });
+  it('cannot recover from cached evidence after dispatch, with a fresh boot-shaped value', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2027-01-02T00:00:00Z'));
+    await env.KV.put(`disposable-node-reboot-test:${nodeId}`, JSON.stringify(plan()));
+    await request();
+    vi.setSystemTime(new Date('2027-01-02T00:01:00Z'));
+    sqlite.prepare('UPDATE nodes SET last_heartbeat_at=?').run('2027-01-02T00:00:59Z');
+    mocks.info.mockResolvedValue({ uptime: { seconds: 30 } });
+    expect(await (await request('GET')).json()).toMatchObject({ recovery: 'unproven' });
+    mocks.info.mockResolvedValue(liveInfo(30));
+    expect(await (await request('GET')).json()).toMatchObject({ recovery: 'recovered' });
+    expect(mocks.provider.requestVMReboot).toHaveBeenCalledTimes(1);
+  });
+  it('does not turn procfs centisecond truncation into post-operation boot proof', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2027-01-02T00:00:00Z'));
+    await env.KV.put(`disposable-node-reboot-test:${nodeId}`, JSON.stringify(plan()));
+    await request();
+    vi.setSystemTime(new Date('2027-01-02T00:01:00Z'));
+    sqlite.prepare('UPDATE nodes SET last_heartbeat_at=?').run('2027-01-02T00:00:59Z');
+    mocks.info.mockResolvedValue(liveInfo(60));
+    expect(await (await request('GET')).json()).toMatchObject({ recovery: 'unproven' });
+    mocks.info.mockResolvedValue(liveInfo(59.98));
+    expect(await (await request('GET')).json()).toMatchObject({ recovery: 'recovered' });
   });
 });
